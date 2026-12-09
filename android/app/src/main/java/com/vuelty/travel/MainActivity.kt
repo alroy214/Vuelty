@@ -91,7 +91,7 @@ class MainActivity:ComponentActivity(){
     var tab by remember{mutableIntStateOf(0)}
     var timeline by rememberSaveable{mutableStateOf(false)}
     var day by remember{mutableStateOf(trip.start)}
-    var firstDay by remember{mutableStateOf(referenceDate)}
+    var firstDay by remember{mutableStateOf(trip.start)}
     var moveProposal by remember{mutableStateOf<Event?>(null)}
     var detail by remember{mutableStateOf<Event?>(null)}
     var edit by remember{mutableStateOf<Event?>(null)}
@@ -217,7 +217,7 @@ class MainActivity:ComponentActivity(){
                     }
                 }
                 2->{
-                    Text("Trip places",fontSize=24.sp,fontWeight=FontWeight.Bold,modifier=Modifier.padding(horizontal=12.dp));Text("Your saved locations · chronological order",color=muted,modifier=Modifier.padding(horizontal=12.dp))
+                    Text("Trip places",fontSize=24.sp,fontWeight=FontWeight.Bold,modifier=Modifier.padding(horizontal=12.dp));Text("Your saved accommodation and activities",color=muted,modifier=Modifier.padding(horizontal=12.dp))
                     Column(Modifier.verticalScroll(rememberScrollState())){
                         stays.filter{it.address.isNotBlank()}.forEach{stay->ListItem(headlineContent={Text(stay.name)},supportingContent={Text(stay.address)},leadingContent={Icon(Icons.Default.Hotel,null)},trailingContent={IconButton(onClick={openMap(stay.address)}){Icon(Icons.Default.Directions,"Directions")}})}
                         events.sortedWith(compareBy({it.date},{it.start})).filter{it.location.isNotBlank()}.forEach{e->ListItem(headlineContent={Text(e.title)},supportingContent={Text(e.location)},leadingContent={Icon(Icons.Default.LocationOn,null,tint=e.category.tint())},trailingContent={IconButton(onClick={openMap(e.location)}){Icon(Icons.Default.Directions,"Directions")}},modifier=Modifier.clickable{detail=e})}
@@ -238,7 +238,7 @@ class MainActivity:ComponentActivity(){
     }
     moveProposal?.let{candidate->
         val revision=remember(candidate){snapshot.revision}
-        AlertDialog(onDismissRequest={moveProposal=null},title={Text("Move event?")},text={Text(candidate.title+"\\n"+candidate.date+" · "+candidate.start)},confirmButton={TextButton(onClick={commit(CalendarChangeSet(revision,upserts=listOf(candidate))){moveProposal=null}}){Text("Move")}},dismissButton={TextButton(onClick={moveProposal=null}){Text("Cancel")}})
+        AlertDialog(onDismissRequest={moveProposal=null},title={Text("Move event?")},text={Text(candidate.title+"\n"+candidate.date+" · "+candidate.start)},confirmButton={TextButton(onClick={commit(CalendarChangeSet(revision,upserts=listOf(candidate))){moveProposal=null}}){Text("Move")}},dismissButton={TextButton(onClick={moveProposal=null}){Text("Cancel")}})
     }
     detail?.let{e->
         ModalBottomSheet(onDismissRequest={detail=null}){
