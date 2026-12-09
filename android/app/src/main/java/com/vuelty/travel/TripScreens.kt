@@ -12,6 +12,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.style.TextOverflow
+import java.time.format.DateTimeFormatter
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -39,34 +44,74 @@ fun TripHome(context: Context) {
         key(current.id){TripCalendar(context,repository,current,onTrips={model.select(null)})}
         return
     }
-    Scaffold(topBar={},containerColor=MaterialTheme.colorScheme.background){padding->
-        Column(Modifier.fillMaxSize().padding(padding).padding(horizontal=20.dp)){
-            Row(Modifier.fillMaxWidth().padding(vertical=14.dp),verticalAlignment=Alignment.CenterVertically){
-                Column(Modifier.weight(1f)){Text("vuelty.",fontSize=29.sp,fontWeight=FontWeight.Bold);Text("Your trips",color=MaterialTheme.colorScheme.onSurfaceVariant)}
-                FilledTonalIconButton(onClick={model.newTrip()},enabled=trips!=null&&!busy){Icon(Icons.Default.Add,"Create trip")}
-            }
-            if(error.isNotBlank()){Text(error,color=MaterialTheme.colorScheme.error);TextButton(onClick={model.refresh()},enabled=!busy){Text("Retry")}}
-            if(busy||trips==null){if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())}
-            else {
-                Button(onClick={model.newTrip()},modifier=Modifier.fillMaxWidth()){Text("Create a trip")}
-                if(trips.orEmpty().isEmpty())Text("Start with a destination and dates. Your itinerary is saved on this device.",Modifier.padding(vertical=18.dp))
-                LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(vertical=12.dp)){
-                    items(trips.orEmpty(),key={it.id}){trip->
-                        ElevatedCard(onClick={model.select(trip)},modifier=Modifier.fillMaxWidth()){
-                            Row(Modifier.padding(14.dp),verticalAlignment=Alignment.CenterVertically){
-                                Column(Modifier.weight(1f)){
-                                    Text(trip.title,fontSize=19.sp,fontWeight=FontWeight.SemiBold)
-                                    Text(trip.destinations)
-                                    Text(trip.start.toString()+" – "+trip.end,style=MaterialTheme.typography.bodySmall)
-                                    Text(if(trip.demo)"Sample / recovered preview" else trip.travelers.toString()+" traveler(s) · "+trip.pace,style=MaterialTheme.typography.labelSmall)
-                                }
-                                IconButton(onClick={model.editDraft(trip)}){Icon(Icons.Default.Edit,"Edit trip")}
-                                IconButton(onClick={model.requestDelete(trip)}){Icon(Icons.Default.Delete,"Delete trip")}
-                            }
+    Scaffold(containerColor=VueltyColors.Background){padding->
+        BoxWithConstraints(Modifier.fillMaxSize().padding(padding)){
+            val contentWidth=if(maxWidth>720.dp)720.dp else maxWidth
+            LazyColumn(
+                Modifier.align(Alignment.TopCenter).width(contentWidth).fillMaxHeight(),
+                contentPadding=PaddingValues(horizontal=20.dp,vertical=22.dp),
+                verticalArrangement=Arrangement.spacedBy(14.dp)
+            ){
+                item{
+                    VueltyWordmark()
+                    Text("Your travel workspace",style=MaterialTheme.typography.bodyMedium,color=VueltyColors.Secondary)
+                }
+                item{
+                    Column(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large)
+                        .background(Brush.linearGradient(listOf(VueltyColors.Selection,VueltyColors.Surface)))
+                        .padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+                        Icon(Icons.Default.Explore,null,tint=VueltyColors.Accent,modifier=Modifier.size(28.dp))
+                        Text("Where to next?",style=MaterialTheme.typography.headlineMedium)
+                        Text("Start with a destination. Make the trip yours.",style=MaterialTheme.typography.bodyMedium,color=VueltyColors.Secondary)
+                        Button(onClick={model.newTrip()},enabled=trips!=null&&!busy,modifier=Modifier.fillMaxWidth().height(50.dp)){
+                            Icon(Icons.Default.Add,null);Spacer(Modifier.width(8.dp));Text("Plan a trip")
                         }
                     }
                 }
-                TextButton(onClick={model.createSample()},enabled=!busy){Text("Explore an optional sample trip")}
+                if(error.isNotBlank())item{
+                    VueltyPanel{Text(error,color=MaterialTheme.colorScheme.error);TextButton(onClick={model.refresh()},enabled=!busy){Text("Retry")}}
+                }
+                if(busy||trips==null)item{if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())}
+                else{
+                    item{
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                            Text("Your trips",style=MaterialTheme.typography.titleLarge,modifier=Modifier.weight(1f))
+                            Text("${trips.size} saved",style=MaterialTheme.typography.labelMedium,color=VueltyColors.Secondary)
+                        }
+                    }
+                    if(trips.isEmpty())item{
+                        VueltyPanel{
+                            Text("A fresh start",style=MaterialTheme.typography.titleMedium)
+                            Text("Trips, stays and calendar events you create are saved on this device.",color=VueltyColors.Secondary,style=MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                    items(trips,key={it.id}){trip->
+                        val dateFormat=DateTimeFormatter.ofPattern("MMM d, yyyy",Locale.getDefault())
+                        var menu by remember{mutableStateOf(false)}
+                        Surface(onClick={model.select(trip)},shape=MaterialTheme.shapes.medium,
+                            color=VueltyColors.Surface,border=BorderStroke(1.dp,VueltyColors.Line)){
+                            Row(Modifier.fillMaxWidth().padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+                                Box(Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(VueltyColors.Selection),contentAlignment=Alignment.Center){
+                                    Icon(Icons.Default.Place,null,tint=VueltyColors.Accent)
+                                }
+                                Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
+                                    Text(trip.title,style=MaterialTheme.typography.titleMedium,maxLines=2,overflow=TextOverflow.Ellipsis)
+                                    if(trip.destinations!=trip.title)Text(trip.destinations,style=MaterialTheme.typography.bodySmall,color=VueltyColors.Secondary,maxLines=1,overflow=TextOverflow.Ellipsis)
+                                    Text(trip.start.format(dateFormat)+" – "+trip.end.format(dateFormat),style=MaterialTheme.typography.bodySmall,color=VueltyColors.Secondary)
+                                    Text(if(trip.demo)"Sample itinerary" else trip.travelers.toString()+" traveler(s) · "+trip.pace,style=MaterialTheme.typography.labelSmall,color=VueltyColors.Accent)
+                                }
+                                Box{
+                                    IconButton(onClick={menu=true}){Icon(Icons.Default.MoreVert,"Trip actions")}
+                                    DropdownMenu(expanded=menu,onDismissRequest={menu=false}){
+                                        DropdownMenuItem(text={Text("Edit trip")},onClick={menu=false;model.editDraft(trip)},leadingIcon={Icon(Icons.Default.Edit,null)})
+                                        DropdownMenuItem(text={Text("Delete trip")},onClick={menu=false;model.requestDelete(trip)},leadingIcon={Icon(Icons.Default.Delete,null)})
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    item{TextButton(onClick={model.createSample()},enabled=!busy){Text("Explore a sample itinerary")}}
+                }
             }
         }
     }
@@ -80,63 +125,3 @@ fun TripHome(context: Context) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable private fun TripEditor(trip:Trip,busy:Boolean,onDismiss:()->Unit,onSave:(Trip)->Unit,externalError:String){
-    var title by rememberSaveable(trip.id){mutableStateOf(trip.title)}
-    var destinations by rememberSaveable(trip.id){mutableStateOf(trip.destinations)}
-    var start by rememberSaveable(trip.id){mutableStateOf(trip.start.toString())}
-    var end by rememberSaveable(trip.id){mutableStateOf(trip.end.toString())}
-    var travelers by rememberSaveable(trip.id){mutableStateOf(trip.travelers.toString())}
-    var budget by rememberSaveable(trip.id){mutableStateOf(trip.budget)}
-    var currency by rememberSaveable(trip.id){mutableStateOf(trip.currency)}
-    var interests by rememberSaveable(trip.id){mutableStateOf(trip.interests)}
-    var pace by rememberSaveable(trip.id){mutableStateOf(trip.pace)}
-    var error by rememberSaveable(trip.id){mutableStateOf("")}
-    ModalBottomSheet(onDismissRequest=onDismiss){
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp).navigationBarsPadding(),verticalArrangement=Arrangement.spacedBy(8.dp)){
-            Text("Plan your trip",fontSize=24.sp,fontWeight=FontWeight.Bold)
-            OutlinedTextField(title,{title=it},label={Text("Trip name")},modifier=Modifier.fillMaxWidth())
-            OutlinedTextField(destinations,{destinations=it},label={Text("Destinations")},modifier=Modifier.fillMaxWidth())
-            OutlinedTextField(start,{start=it},label={Text("Start (YYYY-MM-DD)")},modifier=Modifier.fillMaxWidth())
-            OutlinedTextField(end,{end=it},label={Text("End (YYYY-MM-DD)")},modifier=Modifier.fillMaxWidth())
-            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){OutlinedTextField(travelers,{travelers=it},label={Text("Travelers")},modifier=Modifier.weight(1f));OutlinedTextField(currency,{currency=it.uppercase(Locale.ROOT)},label={Text("Currency")},modifier=Modifier.weight(1f))}
-            OutlinedTextField(budget,{budget=it},label={Text("Budget (optional)")},modifier=Modifier.fillMaxWidth())
-            OutlinedTextField(interests,{interests=it},label={Text("Interests (optional)")},modifier=Modifier.fillMaxWidth())
-            Text("Travel pace")
-            Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                listOf("Relaxed","Balanced","Intensive","Social","Custom").forEach{p->FilterChip(selected=pace==p,onClick={pace=p},label={Text(p)})}
-            }
-            if(error.isNotBlank()||externalError.isNotBlank())Text(error.ifBlank{externalError},color=MaterialTheme.colorScheme.error)
-            Button(enabled=!busy,onClick={
-                val candidate=runCatching{trip.copy(title=title.trim(),destinations=destinations.trim(),start=LocalDate.parse(start),end=LocalDate.parse(end),travelers=travelers.toInt(),budget=budget.trim(),currency=currency.trim(),interests=interests.trim(),pace=pace)}.getOrNull()
-                if(candidate==null)error="Check the dates and number of travelers."
-                else {error=validateTrip(candidate).orEmpty();if(error.isEmpty())onSave(candidate)}
-            },modifier=Modifier.fillMaxWidth()){Text(if(busy)"Saving…" else "Open trip calendar")}
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable fun StayEditor(stay:Stay,trip:Trip,stays:List<Stay>,busy:Boolean,onDismiss:()->Unit,onSave:(Stay)->Unit){
-    var name by rememberSaveable(stay.id){mutableStateOf(stay.name)}
-    var start by rememberSaveable(stay.id){mutableStateOf(stay.checkIn.toString())}
-    var end by rememberSaveable(stay.id){mutableStateOf(stay.checkOut.toString())}
-    var address by rememberSaveable(stay.id){mutableStateOf(stay.address)}
-    var ref by rememberSaveable(stay.id){mutableStateOf(stay.reference)}
-    var error by rememberSaveable(stay.id){mutableStateOf("")}
-    ModalBottomSheet(onDismissRequest=onDismiss){
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp).navigationBarsPadding(),verticalArrangement=Arrangement.spacedBy(8.dp)){
-            Text("Accommodation",fontSize=24.sp,fontWeight=FontWeight.Bold)
-            OutlinedTextField(name,{name=it},label={Text("Hotel / hostel name")},modifier=Modifier.fillMaxWidth())
-            OutlinedTextField(start,{start=it},label={Text("Check-in (YYYY-MM-DD)")},modifier=Modifier.fillMaxWidth())
-            OutlinedTextField(end,{end=it},label={Text("Checkout (YYYY-MM-DD)")},modifier=Modifier.fillMaxWidth())
-            OutlinedTextField(address,{address=it},label={Text("Address")},modifier=Modifier.fillMaxWidth())
-            OutlinedTextField(ref,{ref=it},label={Text("Reservation reference (optional)")},modifier=Modifier.fillMaxWidth())
-            if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
-            Button(enabled=!busy,onClick={
-                val candidate=runCatching{stay.copy(name=name.trim(),checkIn=LocalDate.parse(start),checkOut=LocalDate.parse(end),address=address.trim(),reference=ref.trim())}.getOrNull()
-                if(candidate==null)error="Check dates." else {error=validateStay(candidate,trip,stays).orEmpty();if(error.isEmpty())onSave(candidate)}
-            },modifier=Modifier.fillMaxWidth()){Text("Save stay")}
-        }
-    }
-}
