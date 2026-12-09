@@ -40,8 +40,9 @@ import androidx.compose.ui.platform.LocalContext
     var error by rememberSaveable(trip.id){mutableStateOf("")}
     ModalBottomSheet(onDismissRequest=onDismiss){
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp).navigationBarsPadding(),verticalArrangement=Arrangement.spacedBy(8.dp)){
-            Text("Plan your trip",fontSize=24.sp,fontWeight=FontWeight.Bold)
-            OutlinedTextField(destinations,{destinations=it},label={Text("Where are you going?")},placeholder={Text("e.g. Barcelona, Spain")},modifier=Modifier.fillMaxWidth())
+            Text("Where to next?",style=MaterialTheme.typography.headlineMedium)
+            Text("Choose a destination and dates to start your calendar.",color=VueltyColors.Secondary,style=MaterialTheme.typography.bodyMedium)
+            OutlinedTextField(destinations,{destinations=it},label={Text("Destination")},placeholder={Text("e.g. Barcelona, Spain")},leadingIcon={Icon(Icons.Default.Place,null)},singleLine=true,modifier=Modifier.fillMaxWidth())
             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                 OutlinedButton(onClick={val d=LocalDate.parse(start);DatePickerDialog(context,{_,y,m,day->val next=LocalDate.of(y,m+1,day);val duration=java.time.temporal.ChronoUnit.DAYS.between(LocalDate.parse(start),LocalDate.parse(end)).coerceAtLeast(0);start=next.toString();if(LocalDate.parse(end)<next)end=next.plusDays(duration).toString()},d.year,d.monthValue-1,d.dayOfMonth).show()},modifier=Modifier.weight(1f)){Column{Text("From",style=MaterialTheme.typography.labelSmall);Text(start)}}
                 OutlinedButton(onClick={val d=LocalDate.parse(end);DatePickerDialog(context,{_,y,m,day->end=LocalDate.of(y,m+1,day).toString()},d.year,d.monthValue-1,d.dayOfMonth).show()},modifier=Modifier.weight(1f)){Column{Text("Until",style=MaterialTheme.typography.labelSmall);Text(end)}}
@@ -62,7 +63,7 @@ import androidx.compose.ui.platform.LocalContext
                 val candidate=runCatching{trip.copy(title=title.trim().ifBlank{destinations.trim()},destinations=destinations.trim(),start=LocalDate.parse(start),end=LocalDate.parse(end),travelers=travelers.toInt(),budget=budget.trim(),currency=currency.trim(),interests=interests.trim(),pace=pace)}.getOrNull()
                 if(candidate==null)error="Check the dates and number of travelers."
                 else {error=validateTrip(candidate).orEmpty();if(error.isEmpty())onSave(candidate)}
-            },modifier=Modifier.fillMaxWidth()){Text(if(busy)"Saving…" else "Start planning")}
+            },modifier=Modifier.fillMaxWidth().height(50.dp)){Text(if(busy)"Saving…" else "Start planning")}
         }
     }
 }
