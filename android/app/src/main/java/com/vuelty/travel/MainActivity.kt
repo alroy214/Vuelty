@@ -99,7 +99,7 @@ class MainActivity:ComponentActivity(){
     var timeline by rememberSaveable{mutableStateOf(false)}
     var selectedDayOffset by rememberSaveable(trip.id){mutableLongStateOf(0L)}
     val day=trip.start.plusDays(selectedDayOffset).coerceIn(trip.start,trip.end)
-    val pageCount=((ChronoUnit.DAYS.between(trip.start,trip.end)+1+3)/4).coerceIn(1,Int.MAX_VALUE.toLong()).toInt()
+    val pageCount=tripPageCount(trip.start,trip.end)
     val pager=rememberPagerState(initialPage=(selectedDayOffset/4).toInt().coerceIn(0,pageCount-1)){pageCount}
     val firstDay=trip.start.plusDays(pager.currentPage*4L)
     var zoom by rememberSaveable(trip.id){mutableFloatStateOf(1f)}
@@ -402,22 +402,16 @@ class MainActivity:ComponentActivity(){
                                         onDragStart={dragX=0f;dragY=0f;dragging=true;dragId=e.id;dragDayIndex=dayIndex;currentDragging(true)},
                                         onDragCancel={dragX=0f;dragY=0f;dragging=false;dragId=null;dragDayIndex=-1;currentDragging(false)},
                                         onDragEnd={
-                                            val targetDay=(dayIndex+(dragX/colPx).roundToInt()).coerceIn(0,days.lastIndex)
-                                            val shift=((dragY/hourPx*60)/15).roundToInt()*15
-                                            val duration=e.end?.let{it.minutes()-start}
-                                            val latest=if(duration==null)1439 else 1439-duration
-                                            val newStart=(start+shift).coerceIn(0,latest.coerceAtLeast(0))
-                                            val newTime=LocalTime.of(newStart/60,newStart%60)
-                                            val candidate=e.copy(date=days[targetDay],start=newTime,end=duration?.let{newTime.plusMinutes(it.toLong())})
+                                            val candidate=proposedDrag(e,days,dayIndex,dragX,dragY,colPx,hourPx,trip)
                                             dragX=0f;dragY=0f;dragging=false;dragId=null;dragDayIndex=-1;currentDragging(false)
-                                            if(candidate!=e&&candidate.date in trip.start..trip.end)currentMove(candidate)
+                                            if(candidate!=null&&candidate!=e)currentMove(candidate)
                                         }
                                     ){change,amount->change.consume();dragX+=amount.x;dragY+=amount.y}
                                 }
                                 Box(Modifier.offset(y=hourHeight*((start-firstHour*60)/60f)).zIndex(if(dragging)2f else 0f).offset{IntOffset(if(dragging)dragX.roundToInt() else 0,if(dragging)dragY.roundToInt() else 0)}.padding(horizontal=1.dp).width(colWidth-2.dp).height(cardHeight).then(dragModifier).clip(RoundedCornerShape(5.dp)).background(c.copy(alpha=if(dragging).45f else .25f)).border(.8.dp,c.copy(alpha=.75f),RoundedCornerShape(5.dp)).clickable{onEvent(e)}.padding(horizontal=4.dp,vertical=if(short)1.dp else 4.dp)){
                                     Column{
                                         Text(e.title,fontSize=if(short)10.sp else 11.sp,lineHeight=if(short)11.sp else 13.sp,fontWeight=FontWeight.SemiBold,maxLines=if(short)1 else 3,overflow=TextOverflow.Ellipsis,color=Color(0xFFF1F5F9))
-                                        if(!short)Text(if(dragging)LocalTime.ofSecondOfDay(((start+((dragY/hourPx*60)/15).roundToInt()*15).coerceIn(0,1439)*60).toLong()).toString() else e.start.toString()+(e.end?.let{"–"+it}.orEmpty()),fontSize=9.sp,lineHeight=11.sp,color=Color(0xFFCBD5E1),maxLines=1,overflow=TextOverflow.Ellipsis)
+                                        if(!short)Text(if(dragging)(proposedDrag(e,days,dayIndex,dragX,dragY,colPx,hourPx,trip)?.start?:e.start).toString() else e.start.toString()+(e.end?.let{"–"+it}.orEmpty()),fontSize=9.sp,lineHeight=11.sp,color=Color(0xFFCBD5E1),maxLines=1,overflow=TextOverflow.Ellipsis)
                                         if(cardHeight>90.dp&&e.location.isNotBlank())Text(e.location,fontSize=10.sp,lineHeight=12.sp,color=Color(0xFFB6C3D7),maxLines=3,overflow=TextOverflow.Ellipsis,modifier=Modifier.padding(top=3.dp))
                                     }
                                 }
