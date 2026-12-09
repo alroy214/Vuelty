@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="itinerary_preview_title">Itinerary preview</string>
+    <string name="itinerary_preview_read_only">Suggestions only. Nothing has been added to your calendar or booked.</string>
+    <string name="itinerary_preview_loading">Checking available planning information…</string>
+    <string name="itinerary_preview_stale">This preview no longer matches your selected day or current calendar.</string>
+    <string name="itinerary_preview_day">%1$s · %2$s</string>
+    <string name="itinerary_preview_time_range">%1$s to %2$s</string>
+    <string name="itinerary_preview_unnamed_stop">Stop %1$d (name unavailable)</string>
+    <string name="itinerary_preview_verified">Availability was checked for this slot. No reservation was made.</string>
+    <string name="itinerary_preview_walk_in">Walk-in possible. Entry is not guaranteed.</string>
+    <string name="itinerary_preview_route_note">Route information was checked for this proposal. Transfer times are not scheduled.</string>
+    <string name="itinerary_preview_day_missing">The current trip day is unavailable.</string>
+    <string name="itinerary_preview_evidence_missing">There is not enough verified information to show a preview.</string>
+    <string name="itinerary_preview_unsupported">A preview is not available for this trip day.</string>
+    <string name="itinerary_preview_booking_time">An existing booking has an unverified time. No preview is shown.</string>
+    <string name="itinerary_preview_booking_place">An existing booking has an unverified location. No preview is shown.</string>
+    <string name="itinerary_preview_route_unknown">A required connection could not be verified.</string>
+    <string name="itinerary_preview_no_verified">No activities could be verified for this day. Other options may still be available.</string>
+</resources>
