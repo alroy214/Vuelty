@@ -1,0 +1,57 @@
+name: Publish signed Vuelty APK
+on:
+  workflow_run:
+    workflows: ["Android Preview"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      source_run:
+        description: Successful Android Preview run ID for the current main commit
+        required: true
+        type: string
+permissions:
+  actions: read
+  contents: read
+  pull-requests: read
+
+jobs:
+  publish:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (vars.VUELTY_SIGNED_PREVIEW_ENABLED == 'true' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      (github.event.workflow_run.event == 'pull_request' ||
+      github.event.workflow_run.head_branch == 'main')))
+    runs-on: ubuntu-latest
+    environment: ${{ github.event_name == 'workflow_dispatch' && 'vuelty-stable-signing' || 'vuelty-preview-signing' }}
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - name: Install pinned APK build tools
+        run: sdkmanager 'build-tools;35.0.0'
+      - name: Download and verify the exact candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ github.event.workflow_run.id || inputs.source_run }}
+          CHANNEL: ${{ github.event_name == 'workflow_dispatch' && 'stable' || 'preview' }}
+        run: bash scripts/vuelty-release.sh prepare
+      - name: Sign and verify the APK
+        env:
+          CHANNEL: ${{ github.event_name == 'workflow_dispatch' && 'stable' || 'preview' }}
+          SIGNING_KEY: ${{ secrets.VUELTY_KEYSTORE_BASE64 }}
+          SIGNING_PASSWORD: ${{ secrets.VUELTY_STORE_PASSWORD }}
+          CERT_PIN: ${{ vars.VUELTY_CERT_SHA256 }}
+        run: bash scripts/vuelty-release.sh sign
+      - name: Publish direct APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ github.event_name == 'workflow_dispatch' && 'stable' || 'preview' }}
+        run: bash scripts/vuelty-release.sh publish
