@@ -14,7 +14,15 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.platform.LocalContext
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
+import java.time.temporal.ChronoUnit
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.clip
@@ -27,7 +35,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.roundToInt
-import kotlin.math.abs
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -90,8 +97,15 @@ class MainActivity:ComponentActivity(){
     var stayDelete by remember{mutableStateOf<Stay?>(null)}
     var tab by remember{mutableIntStateOf(0)}
     var timeline by rememberSaveable{mutableStateOf(false)}
-    var day by remember{mutableStateOf(trip.start)}
-    var firstDay by remember{mutableStateOf(trip.start)}
+    var selectedDayOffset by rememberSaveable(trip.id){mutableLongStateOf(0L)}
+    val day=trip.start.plusDays(selectedDayOffset).coerceIn(trip.start,trip.end)
+    val pageCount=tripPageCount(trip.start,trip.end)
+    val pager=rememberPagerState(initialPage=(selectedDayOffset/4).toInt().coerceIn(0,pageCount-1)){pageCount}
+    val firstDay=trip.start.plusDays(pager.currentPage*4L)
+    var zoom by rememberSaveable(trip.id){mutableFloatStateOf(1f)}
+    var pinching by remember{mutableStateOf(false)}
+    var moving by remember{mutableStateOf(false)}
+    LaunchedEffect(pager.settledPage,timeline){if(!timeline)selectedDayOffset=pager.settledPage*4L}
     var moveProposal by remember{mutableStateOf<Event?>(null)}
     var detail by remember{mutableStateOf<Event?>(null)}
     var edit by remember{mutableStateOf<Event?>(null)}
@@ -120,10 +134,12 @@ class MainActivity:ComponentActivity(){
         edit=Event(title="",date=date,start=time,end=time.plusHours(1).takeIf{it>time},category=Category.SIGHTSEEING)
     }
     val visibleDays=(0L..3L).map{firstDay.plusDays(it)}
+    fun selectDay(date:LocalDate){selectedDayOffset=ChronoUnit.DAYS.between(trip.start,date.coerceIn(trip.start,trip.end))}
     fun page(delta:Long){
-        if(timeline){day=day.plusDays(delta).coerceIn(trip.start,trip.end);firstDay=day}
-        else{firstDay=firstDay.plusDays(delta*4).coerceIn(trip.start,trip.end);day=firstDay}
+        if(timeline)selectDay(day.plusDays(delta))
+        else scope.launch{pager.animateScrollToPage((pager.currentPage+delta.toInt()).coerceIn(0,pageCount-1))}
     }
+    fun toggleTimeline(){if(timeline){timeline=false;scope.launch{pager.scrollToPage((selectedDayOffset/4).toInt().coerceIn(0,pageCount-1))}}else{selectDay(firstDay);timeline=true}}
     fun changeStay(draft:Stay){
         if(busy)return
         busy=true
@@ -172,9 +188,9 @@ class MainActivity:ComponentActivity(){
                     Row(Modifier.fillMaxWidth().height(42.dp).padding(horizontal=4.dp),verticalAlignment=Alignment.CenterVertically){
                         IconButton(onClick={page(-1)},modifier=Modifier.size(36.dp)){Icon(Icons.Default.ChevronLeft,"Previous dates",Modifier.size(20.dp))}
                         val dateFormat=DateTimeFormatter.ofPattern("MMM d",Locale.ENGLISH)
-                        Text(if(timeline)day.format(dateFormat) else firstDay.format(dateFormat)+" – "+visibleDays.last().format(dateFormat),fontSize=13.sp,fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f))
+                        Text(if(timeline)day.format(dateFormat) else firstDay.format(dateFormat)+" – "+visibleDays.last().coerceAtMost(trip.end).format(dateFormat),fontSize=13.sp,fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f))
                         IconButton(onClick={page(1)},modifier=Modifier.size(36.dp)){Icon(Icons.Default.ChevronRight,"Next dates",Modifier.size(20.dp))}
-                        TextButton(onClick={timeline=!timeline;if(!timeline)firstDay=day},contentPadding=PaddingValues(horizontal=8.dp,vertical=0.dp)){Text(if(timeline)"Day" else "4 days",fontSize=12.sp);Icon(Icons.Default.ArrowDropDown,null,Modifier.size(16.dp))}
+                        TextButton(onClick={toggleTimeline()},contentPadding=PaddingValues(horizontal=8.dp,vertical=0.dp)){Text(if(timeline)"Day" else "4 days",fontSize=12.sp);Icon(Icons.Default.ArrowDropDown,null,Modifier.size(16.dp))}
                         IconButton(onClick={sheet="History:undo"},enabled=store.canUndo,modifier=Modifier.size(36.dp)){Icon(Icons.Default.Undo,"Undo",Modifier.size(18.dp))}
                         IconButton(onClick={sheet="History:redo"},enabled=store.canRedo,modifier=Modifier.size(36.dp)){Icon(Icons.Default.Redo,"Redo",Modifier.size(18.dp))}
                     }
@@ -185,13 +201,38 @@ class MainActivity:ComponentActivity(){
                             if(events.none{it.date==day})Text("No events",color=muted)
                         }
                     }else{
-                        Box(Modifier.weight(1f)){
-                            CalendarGrid(visibleDays,events,stays,trip,{detail=it},{stayDraft=it},
-                                onDay={if(it in trip.start..trip.end){day=it;timeline=true}},onSlot={d,t->if(d in trip.start..trip.end){day=d;newEvent(d,t)}},
-                                onPage={page(it)},onMove={candidate->
-                                    val problem=validate(candidate,events)
-                                    if(problem!=null)notice=problem else moveProposal=candidate
-                                })
+                        Box(Modifier.weight(1f).fillMaxWidth().pointerInput(trip.id){
+                            awaitEachGesture{
+                                awaitFirstDown(requireUnconsumed=false,pass=PointerEventPass.Initial)
+                                try{
+                                    do{
+                                        val event=awaitPointerEvent(PointerEventPass.Initial)
+                                        if(event.changes.count{it.pressed}>=2){
+                                            pinching=true
+                                            val factor=event.calculateZoom()
+                                            if(factor.isFinite()&&factor>0f)zoom=(zoom*factor).coerceIn(.65f,2.8f)
+                                        }
+                                        if(pinching)event.changes.forEach{it.consume()}
+                                    }while(event.changes.any{it.pressed})
+                                }finally{pinching=false}
+                            }
+                        }){
+                            HorizontalPager(state=pager,modifier=Modifier.fillMaxSize(),userScrollEnabled=!moving&&!pinching,key={it}){index->
+                                val dates=(0L..3L).map{trip.start.plusDays(index*4L+it)}
+                                CalendarGrid(dates,events,stays,trip,zoom,{detail=it},{stayDraft=it},
+                                    onDay={if(it in trip.start..trip.end){selectDay(it);timeline=true}},
+                                    onSlot={d,t->if(d in trip.start..trip.end){selectDay(d);newEvent(d,t)}},
+                                    onDragging={moving=it},onMove={candidate->
+                                        val problem=validate(candidate,events)
+                                        if(problem!=null)notice=problem else moveProposal=candidate
+                                    })
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth().height(38.dp).padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically){
+                            Text("Swipe dates · Pinch time",fontSize=11.sp,color=muted,modifier=Modifier.weight(1f))
+                            IconButton(onClick={zoom=(zoom/1.2f).coerceAtLeast(.65f)},modifier=Modifier.size(34.dp)){Icon(Icons.Default.ZoomOut,"Zoom out",Modifier.size(19.dp))}
+                            Text("${(zoom*100).roundToInt()}%",fontSize=11.sp,color=muted)
+                            IconButton(onClick={zoom=(zoom*1.2f).coerceAtMost(2.8f)},modifier=Modifier.size(34.dp)){Icon(Icons.Default.ZoomIn,"Zoom in",Modifier.size(19.dp))}
                         }
                     }
                 }
@@ -255,7 +296,7 @@ class MainActivity:ComponentActivity(){
         val revision=remember(e.id){snapshot.revision}
         EventEditor(e,events,onClose={edit=null},onSave={changed->
         if(e.locked&&changed!=e){edit=null;detail=null;notice="Protected event: changes not applied."}
-        else commit(CalendarChangeSet(revision,upserts=listOf(changed))){day=changed.date;tab=0;if(changed.date !in visibleDays)firstDay=changed.date;edit=null}
+        else commit(CalendarChangeSet(revision,upserts=listOf(changed))){selectDay(changed.date);tab=0;scope.launch{pager.scrollToPage((ChronoUnit.DAYS.between(trip.start,changed.date)/4).toInt().coerceIn(0,pageCount-1))};edit=null}
     })}
     if(sheet.isNotEmpty()){
         val revision=remember(sheet){snapshot.revision}
@@ -285,27 +326,27 @@ class MainActivity:ComponentActivity(){
         Column{Text(e.start.toString()+(e.end?.let{"–"+it}.orEmpty()),fontSize=10.sp,color=c,maxLines=1);Text(e.title,fontSize=12.sp,fontWeight=FontWeight.SemiBold,maxLines=3);if(e.location.isNotBlank())Text(e.location,color=muted,fontSize=10.sp,maxLines=1)}
     }
 }
-@Composable private fun CalendarGrid(days:List<LocalDate>,events:List<Event>,stays:List<Stay>,trip:Trip,onEvent:(Event)->Unit,onStay:(Stay)->Unit,onDay:(LocalDate)->Unit,onSlot:(LocalDate,LocalTime)->Unit,onPage:(Long)->Unit,onMove:(Event)->Unit){
+@Composable private fun CalendarGrid(days:List<LocalDate>,events:List<Event>,stays:List<Stay>,trip:Trip,zoom:Float,onEvent:(Event)->Unit,onStay:(Stay)->Unit,onDay:(LocalDate)->Unit,onSlot:(LocalDate,LocalTime)->Unit,onDragging:(Boolean)->Unit,onMove:(Event)->Unit){
     val density=LocalDensity.current
-    var zoom by rememberSaveable{mutableFloatStateOf(1f)}
     val shown=events.filter{it.date in days}
-    val firstHour=minOf(10,shown.minOfOrNull{it.start.hour}?:10)
-    val lastHour=maxOf(22,shown.maxOfOrNull{e->e.end?.let{it.hour+if(it.minute>0)1 else 0}?:minOf(24,e.start.hour+1)}?:22).coerceAtMost(24)
-    val hours=lastHour-firstHour
+    val firstHour=0
+    val lastHour=24
+    val hours=24
     val rail=36.dp
     val scroll=rememberScrollState()
-    val currentPage by rememberUpdatedState(onPage)
     val currentMove by rememberUpdatedState(onMove)
+    val currentDragging by rememberUpdatedState(onDragging)
+    var dragId by remember{mutableStateOf<String?>(null)}
+    var dragDayIndex by remember{mutableIntStateOf(-1)}
     BoxWithConstraints(Modifier.fillMaxSize()){
         val colWidth=(maxWidth-rail)/4
-        val hourHeight=((maxHeight-80.dp)/hours).coerceIn(40.dp,64.dp)*zoom
+        val hourHeight=48.dp*zoom
         val hourPx=with(density){hourHeight.toPx()}
         val colPx=with(density){colWidth.toPx()}
+        var positioned by rememberSaveable{mutableStateOf(false)}
+        LaunchedEffect(Unit){if(!positioned){scroll.scrollTo((hourPx*minOf(8,shown.minOfOrNull{it.start.hour}?:8)).roundToInt());positioned=true}}
         Column(Modifier.fillMaxSize()){
-            Row(Modifier.fillMaxWidth().background(navy).height(44.dp).pointerInput(Unit){
-                var dx=0f
-                detectHorizontalDragGestures(onDragStart={dx=0f},onDragEnd={if(abs(dx)>60f)currentPage(if(dx<0)1L else -1L)}){change,amount->change.consume();dx+=amount}
-            },verticalAlignment=Alignment.CenterVertically){
+            Row(Modifier.fillMaxWidth().background(navy).height(44.dp),verticalAlignment=Alignment.CenterVertically){
                 Box(Modifier.width(rail),contentAlignment=Alignment.Center){Text("Local",fontSize=8.sp,color=muted)}
                 days.forEach{d->
                     Column(Modifier.width(colWidth).fillMaxHeight().clickable{onDay(d)},horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
@@ -332,23 +373,12 @@ class MainActivity:ComponentActivity(){
                 }
             }
             HorizontalDivider(color=slate)
-            Row(Modifier.weight(1f).fillMaxWidth().pointerInput(Unit){
-                awaitEachGesture{
-                    awaitFirstDown(requireUnconsumed=false)
-                    do{
-                        val event=awaitPointerEvent()
-                        if(event.changes.count{it.pressed}>=2){
-                            zoom=(zoom*event.calculateZoom()).coerceIn(.75f,2f)
-                            event.changes.forEach{if(it.pressed)it.consume()}
-                        }
-                    }while(event.changes.any{it.pressed})
-                }
-            }.verticalScroll(scroll)){
+            Row(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll,enabled=dragId==null)){
                 Box(Modifier.width(rail).height(hourHeight*hours)){
                     (firstHour until lastHour).forEach{hr->Text("%02d:00".format(hr),fontSize=9.sp,lineHeight=11.sp,color=muted,modifier=Modifier.offset(y=hourHeight*(hr-firstHour)).padding(top=2.dp,end=4.dp).align(Alignment.TopEnd))}
                 }
                 days.forEachIndexed{dayIndex,d->
-                    Box(Modifier.width(colWidth).height(hourHeight*hours).border(.5.dp,slate)){
+                    Box(Modifier.width(colWidth).height(hourHeight*hours).zIndex(if(dragDayIndex==dayIndex)1f else 0f).border(.5.dp,slate)){
                         Column{
                             repeat(hours*2){slot->
                                 val t=LocalTime.of(firstHour+slot/2,(slot%2)*30)
@@ -369,25 +399,19 @@ class MainActivity:ComponentActivity(){
                                 var dragging by remember(e.id){mutableStateOf(false)}
                                 val dragModifier=if(e.locked)Modifier else Modifier.pointerInput(e,days,hourPx,colPx){
                                     detectDragGesturesAfterLongPress(
-                                        onDragStart={dragX=0f;dragY=0f;dragging=true},
-                                        onDragCancel={dragX=0f;dragY=0f;dragging=false},
+                                        onDragStart={dragX=0f;dragY=0f;dragging=true;dragId=e.id;dragDayIndex=dayIndex;currentDragging(true)},
+                                        onDragCancel={dragX=0f;dragY=0f;dragging=false;dragId=null;dragDayIndex=-1;currentDragging(false)},
                                         onDragEnd={
-                                            val targetDay=(dayIndex+(dragX/colPx).roundToInt()).coerceIn(0,days.lastIndex)
-                                            val shift=((dragY/hourPx*60)/15).roundToInt()*15
-                                            val duration=e.end?.let{it.minutes()-start}
-                                            val latest=if(duration==null)1439 else 1439-duration
-                                            val newStart=(start+shift).coerceIn(0,latest.coerceAtLeast(0))
-                                            val newTime=LocalTime.of(newStart/60,newStart%60)
-                                            val candidate=e.copy(date=days[targetDay],start=newTime,end=duration?.let{newTime.plusMinutes(it.toLong())})
-                                            dragX=0f;dragY=0f;dragging=false
-                                            if(candidate!=e)currentMove(candidate)
+                                            val candidate=proposedDrag(e,days,dayIndex,dragX,dragY,colPx,hourPx,trip)
+                                            dragX=0f;dragY=0f;dragging=false;dragId=null;dragDayIndex=-1;currentDragging(false)
+                                            if(candidate!=null&&candidate!=e)currentMove(candidate)
                                         }
                                     ){change,amount->change.consume();dragX+=amount.x;dragY+=amount.y}
                                 }
-                                Box(Modifier.offset(y=hourHeight*((start-firstHour*60)/60f)).padding(horizontal=1.dp).width(colWidth-2.dp).height(cardHeight).then(dragModifier).clip(RoundedCornerShape(5.dp)).background(c.copy(alpha=if(dragging).45f else .25f)).border(.8.dp,c.copy(alpha=.75f),RoundedCornerShape(5.dp)).clickable{onEvent(e)}.padding(horizontal=4.dp,vertical=if(short)1.dp else 4.dp)){
+                                Box(Modifier.offset(y=hourHeight*((start-firstHour*60)/60f)).zIndex(if(dragging)2f else 0f).offset{IntOffset(if(dragging)dragX.roundToInt() else 0,if(dragging)dragY.roundToInt() else 0)}.padding(horizontal=1.dp).width(colWidth-2.dp).height(cardHeight).then(dragModifier).clip(RoundedCornerShape(5.dp)).background(c.copy(alpha=if(dragging).45f else .25f)).border(.8.dp,c.copy(alpha=.75f),RoundedCornerShape(5.dp)).clickable{onEvent(e)}.padding(horizontal=4.dp,vertical=if(short)1.dp else 4.dp)){
                                     Column{
                                         Text(e.title,fontSize=if(short)10.sp else 11.sp,lineHeight=if(short)11.sp else 13.sp,fontWeight=FontWeight.SemiBold,maxLines=if(short)1 else 3,overflow=TextOverflow.Ellipsis,color=Color(0xFFF1F5F9))
-                                        if(!short)Text(e.start.toString()+(e.end?.let{"–"+it}.orEmpty()),fontSize=9.sp,lineHeight=11.sp,color=Color(0xFFCBD5E1),maxLines=1,overflow=TextOverflow.Ellipsis)
+                                        if(!short)Text(if(dragging)(proposedDrag(e,days,dayIndex,dragX,dragY,colPx,hourPx,trip)?.start?:e.start).toString() else e.start.toString()+(e.end?.let{"–"+it}.orEmpty()),fontSize=9.sp,lineHeight=11.sp,color=Color(0xFFCBD5E1),maxLines=1,overflow=TextOverflow.Ellipsis)
                                         if(cardHeight>90.dp&&e.location.isNotBlank())Text(e.location,fontSize=10.sp,lineHeight=12.sp,color=Color(0xFFB6C3D7),maxLines=3,overflow=TextOverflow.Ellipsis,modifier=Modifier.padding(top=3.dp))
                                     }
                                 }
@@ -401,7 +425,8 @@ class MainActivity:ComponentActivity(){
 }
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable private fun EventEditor(e:Event,events:List<Event>,onClose:()->Unit,onSave:(Event)->Unit){
-    var title by remember(e.id){mutableStateOf(e.title)}
+    val context=LocalContext.current
+    var title by rememberSaveable(e.id){mutableStateOf(e.title)}
     var date by remember(e.id){mutableStateOf(e.date.toString())}
     var start by remember(e.id){mutableStateOf(e.start.toString())}
     var end by remember(e.id){mutableStateOf(e.end?.toString().orEmpty())}
@@ -412,14 +437,20 @@ class MainActivity:ComponentActivity(){
     val draft=runCatching{e.copy(title=title,date=LocalDate.parse(date),start=LocalTime.parse(start),end=end.takeIf{it.isNotBlank()}?.let{LocalTime.parse(it)},category=category,location=location,notes=notes)}.getOrNull()
     ModalBottomSheet(onDismissRequest=onClose){
         Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState()).navigationBarsPadding()){
-            Text("Event editor",fontSize=24.sp,fontWeight=FontWeight.Bold)
+            Text(if(e.title.isBlank())"New event" else "Edit event",fontSize=22.sp,fontWeight=FontWeight.Bold)
             OutlinedTextField(title,{title=it},label={Text("Title")},modifier=Modifier.fillMaxWidth())
-            OutlinedTextField(date,{date=it},label={Text("Date (YYYY-MM-DD)")},modifier=Modifier.fillMaxWidth())
-            Row{OutlinedTextField(start,{start=it},label={Text("Start")},modifier=Modifier.weight(1f));Spacer(Modifier.width(8.dp));OutlinedTextField(end,{end=it},label={Text("End (optional)")},modifier=Modifier.weight(1f))}
+            OutlinedButton(onClick={
+                val d=LocalDate.parse(date)
+                DatePickerDialog(context,{_,year,month,dayOfMonth->date=LocalDate.of(year,month+1,dayOfMonth).toString()},d.year,d.monthValue-1,d.dayOfMonth).show()
+            },modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.CalendarMonth,null);Spacer(Modifier.width(8.dp));Text(LocalDate.parse(date).format(DateTimeFormatter.ofPattern("EEE, MMM d, yyyy",Locale.getDefault())))}
+            Row(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
+                OutlinedButton(onClick={val t=LocalTime.parse(start);TimePickerDialog(context,{_,h,m->start=LocalTime.of(h,m).toString()},t.hour,t.minute,true).show()},modifier=Modifier.weight(1f)){Text("Start  "+start)}
+                OutlinedButton(onClick={val t=LocalTime.parse(end.ifBlank{start});TimePickerDialog(context,{_,h,m->end=LocalTime.of(h,m).toString()},t.hour,t.minute,true).show()},modifier=Modifier.weight(1f)){Text(if(end.isBlank())"Set end" else "End  "+end)}
+                if(end.isNotBlank())IconButton(onClick={end=""}){Icon(Icons.Default.Close,"Clear end time")}
+            }
             Row(Modifier.horizontalScroll(rememberScrollState())){Category.entries.forEach{c->FilterChip(category==c,{category=c},{Text(c.name)});Spacer(Modifier.width(4.dp))}}
             OutlinedTextField(location,{location=it},label={Text("Location")},modifier=Modifier.fillMaxWidth())
             OutlinedTextField(notes,{notes=it},label={Text("Notes")},modifier=Modifier.fillMaxWidth())
-            Text("Live preview",Modifier.padding(top=12.dp),color=muted);draft?.let{EventCard(it,Modifier.fillMaxWidth().height(80.dp)) {}}
             if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
             Button(onClick={if(draft==null)error="Check date and time formats." else{val problem=validate(draft,events);if(problem!=null)error=problem else onSave(draft)}},modifier=Modifier.fillMaxWidth().padding(top=12.dp)){Text("Save event")}
         }
