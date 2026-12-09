@@ -1,0 +1,109 @@
+package com.vuelty.travel
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.time.LocalDate
+
+enum class CalendarAction { MOVE, EDIT, DELETE, HISTORY, SAVE_STAY, DELETE_STAY }
+data class CalendarCompletion(val action:CalendarAction,val date:LocalDate?=null)
+data class CalendarUiState(
+    val workspace:CalendarWorkspace?=null,
+    val busy:Boolean=false,
+    val loadError:Boolean=false,
+    val canUndo:Boolean=false,
+    val canRedo:Boolean=false,
+    val notice:String?=null,
+    val completion:CalendarCompletion?=null
+)
+
+/** Lifecycle-owned calendar state. Only this owner may mutate its transaction store. */
+class CalendarViewModel(
+    private val tripId:String,
+    private val repository:CalendarWorkspaceRepository,
+    private val io:CoroutineDispatcher=Dispatchers.IO
+):ViewModel(){
+    private val mutableState=MutableStateFlow(CalendarUiState())
+    val state:StateFlow<CalendarUiState> = mutableState.asStateFlow()
+    private var store:CalendarStore?=null
+
+    fun load(){
+        if(state.value.busy)return
+        mutableState.value=state.value.copy(busy=true,loadError=false)
+        viewModelScope.launch {
+            try {
+                val fresh=withContext(io){repository.workspace(tripId)}
+                if(store?.snapshot!=fresh.calendar)store=newStore(fresh.calendar)
+                mutableState.value=state.value.copy(workspace=fresh,canUndo=store?.canUndo==true,canRedo=store?.canRedo==true)
+            }catch(e:CancellationException){throw e}
+            catch(e:Exception){mutableState.value=state.value.copy(loadError=true,notice="Could not open this trip.")}
+            finally{mutableState.value=state.value.copy(busy=false)}
+        }
+    }
+    private fun newStore(snapshot:CalendarSnapshot)=CalendarStore(snapshot,{next->repository.persist(tripId,next)})
+    fun consumeFeedback(){mutableState.value=state.value.copy(notice=null,completion=null)}
+
+    fun apply(change:CalendarChangeSet,action:CalendarAction,date:LocalDate?=null){
+        transact(action,date){current->current.apply(change)}
+    }
+    fun history(revision:Long,undo:Boolean){
+        transact(CalendarAction.HISTORY,null){current->if(undo)current.undo(revision,true)else current.redo(revision,true)}
+    }
+    private fun transact(action:CalendarAction,date:LocalDate?,operation:(CalendarStore)->CalendarResult){
+        val current=store?:return
+        val workspace=state.value.workspace?:return
+        if(state.value.busy||state.value.loadError)return
+        mutableState.value=state.value.copy(busy=true,notice=null,completion=null)
+        viewModelScope.launch {
+            try{
+                when(val result=withContext(io){operation(current)}){
+                    is CalendarResult.Applied->{
+                        mutableState.value=state.value.copy(workspace=workspace.copy(calendar=result.snapshot),canUndo=current.canUndo,canRedo=current.canRedo,notice="Saved on this device",completion=CalendarCompletion(action,date))
+                    }
+                    is CalendarResult.Rejected->{
+                        // An external writer may have advanced the revision. Never retry a stale proposal automatically.
+                        val fresh=withContext(io){repository.workspace(tripId)}
+                        if(fresh.calendar!=current.snapshot)store=newStore(fresh.calendar)
+                        mutableState.value=state.value.copy(workspace=fresh,canUndo=store?.canUndo==true,canRedo=store?.canRedo==true,notice=result.reason)
+                    }
+                }
+            }catch(e:CancellationException){throw e}
+            catch(e:Exception){mutableState.value=state.value.copy(notice="Could not save the change. Reload the trip before retrying.",loadError=true)}
+            finally{mutableState.value=state.value.copy(busy=false)}
+        }
+    }
+
+    fun saveStay(stay:Stay)=changeStay(CalendarAction.SAVE_STAY){repository.saveStay(tripId,stay)}
+    fun deleteStay(id:String)=changeStay(CalendarAction.DELETE_STAY){repository.deleteStay(tripId,id)}
+    private fun changeStay(action:CalendarAction,operation:()->Boolean){
+        if(state.value.busy||state.value.workspace==null||state.value.loadError)return
+        mutableState.value=state.value.copy(busy=true,notice=null,completion=null)
+        viewModelScope.launch{
+            try{
+                val (saved,fresh)=withContext(io){operation() to repository.workspace(tripId)}
+                if(store?.snapshot!=fresh.calendar)store=newStore(fresh.calendar)
+                mutableState.value=state.value.copy(workspace=fresh,canUndo=store?.canUndo==true,canRedo=store?.canRedo==true,notice=if(saved)"Stay saved" else "Could not change stay. Review trip dates and existing stays.",completion=if(saved)CalendarCompletion(action)else null)
+            }catch(e:CancellationException){throw e}
+            catch(e:Exception){mutableState.value=state.value.copy(notice="Could not verify the stay change. Reload the trip before retrying.",loadError=true)}
+            finally{mutableState.value=state.value.copy(busy=false)}
+        }
+    }
+
+    companion object{
+        fun factory(tripId:String,repository:CalendarWorkspaceRepository):ViewModelProvider.Factory=object:ViewModelProvider.Factory{
+            @Suppress("UNCHECKED_CAST")
+            override fun <T:ViewModel> create(modelClass:Class<T>):T{
+                require(modelClass==CalendarViewModel::class.java)
+                return CalendarViewModel(tripId,repository) as T
+            }
+        }
+    }
+}
