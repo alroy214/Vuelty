@@ -41,7 +41,7 @@ class TravelTimingPersistenceTest {
             db.execSQL("INSERT INTO metadata VALUES ('legacy-import','1')")
             db.version = 1
         }
-        open().use { db ->
+        withDatabase { db ->
             val dao = db.travelDao()
             val repo = TripRepository(dao)
             val workspace = repo.workspace("trip")
@@ -54,7 +54,7 @@ class TravelTimingPersistenceTest {
             assertNull(dao.event("trip", "event")!!.travelTiming)
             assertTrue(repo.saveTiming("trip", "event", 7, interval))
         }
-        open().use { db ->
+        withDatabase { db ->
             val repo = TripRepository(db.travelDao())
             assertEquals(TravelIntervalStorage.Read.Resolved(interval), repo.timing("trip", "event"))
             assertEquals(8L, repo.calendar("trip").revision)
@@ -62,7 +62,7 @@ class TravelTimingPersistenceTest {
     }
 
     @Test fun unrelatedEditsKeepTimingAndClockEditsInvalidateIt() {
-        open().use { db ->
+        withDatabase { db ->
             val repo = TripRepository(db.travelDao())
             val trip = Trip(title = "Trip", destinations = "Madrid", start = departureDate, end = departureDate.plusDays(2))
             val event = Event(title = "Flight", date = departureDate, start = LocalTime.of(10, 0),
@@ -85,7 +85,7 @@ class TravelTimingPersistenceTest {
     }
 
     @Test fun futureRecordSurvivesNonTimingEditsAndCannotBeSilentlyReplaced() {
-        open().use { db ->
+        withDatabase { db ->
             val dao = db.travelDao()
             val repo = TripRepository(dao)
             val trip = Trip(title = "Trip", destinations = "Madrid", start = departureDate, end = departureDate.plusDays(2))
@@ -102,6 +102,15 @@ class TravelTimingPersistenceTest {
             assertFalse(repo.persist(trip.id, CalendarSnapshot(3, listOf(updated.copy(end = LocalTime.of(14, 0))))))
             assertEquals(futureRecord, dao.event(trip.id, event.id)?.travelTiming)
             assertEquals(2L, repo.calendar(trip.id).revision)
+        }
+    }
+
+    private inline fun withDatabase(block: (TravelDatabase) -> Unit) {
+        val db = open()
+        try {
+            block(db)
+        } finally {
+            db.close()
         }
     }
 
