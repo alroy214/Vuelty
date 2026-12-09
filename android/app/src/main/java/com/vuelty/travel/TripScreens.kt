@@ -12,6 +12,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,7 +29,8 @@ import java.time.LocalDate
 import java.util.Locale
 
 @Composable
-fun TripHome(context: Context) {
+internal fun TripHome(context: Context, darkMode: Boolean, onDarkModeChange: (Boolean) -> Unit) {
+    var showAppearance by rememberSaveable { mutableStateOf(false) }
     val repository=remember(context){TripRepository(context)}
     val model:TripHomeViewModel=viewModel(factory=TripHomeViewModel.factory(context,repository))
     val ui by model.state.collectAsStateWithLifecycle()
@@ -53,8 +56,15 @@ fun TripHome(context: Context) {
                 verticalArrangement=Arrangement.spacedBy(14.dp)
             ){
                 item{
-                    VueltyWordmark()
-                    Text("Your travel workspace",style=MaterialTheme.typography.bodyMedium,color=VueltyColors.Secondary)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            VueltyWordmark()
+                            Text("Your travel workspace",style=MaterialTheme.typography.bodyMedium,color=VueltyColors.Secondary)
+                        }
+                        IconButton(onClick={showAppearance=true}) {
+                            Icon(Icons.Default.Settings, contentDescription="Appearance settings")
+                        }
+                    }
                 }
                 item{
                     Column(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large)
@@ -114,6 +124,24 @@ fun TripHome(context: Context) {
                 }
             }
         }
+    }
+    if(showAppearance) {
+        AlertDialog(
+            onDismissRequest={showAppearance=false},
+            title={Text("Appearance")},
+            text={
+                Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically,
+                    horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Dark mode", style=MaterialTheme.typography.titleMedium)
+                        Text("Use a dark theme in Vuelty", style=MaterialTheme.typography.bodyMedium)
+                    }
+                    Switch(checked=darkMode, onCheckedChange=onDarkModeChange,
+                        modifier=Modifier.semantics { contentDescription="Dark mode" })
+                }
+            },
+            confirmButton={TextButton(onClick={showAppearance=false}){Text("Done")}},
+        )
     }
     draft?.let{trip->
         TripEditor(trip,busy,onDismiss={model.dismissDraft()},onSave={model.save(it)},externalError=error)
