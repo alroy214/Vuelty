@@ -1,0 +1,124 @@
+package com.vuelty.travel
+
+import android.content.Context
+import androidx.room.*
+import java.time.LocalDate
+import java.time.LocalTime
+
+@Entity(tableName="trips")
+data class TripRow(@PrimaryKey val id:String,val title:String,val destinations:String,val start:String,val end:String,val travelers:Int,val budget:String,val currency:String,val interests:String,val pace:String,val demo:Boolean,val revision:Long=0)
+@Entity(tableName="events",primaryKeys=["tripId","id"],foreignKeys=[ForeignKey(entity=TripRow::class,parentColumns=["id"],childColumns=["tripId"],onDelete=ForeignKey.CASCADE)],indices=[Index("tripId")])
+data class EventRow(val tripId:String,val id:String,val title:String,val date:String,val start:String,val end:String?,val category:String,val location:String,val notes:String,val locked:Boolean)
+@Entity(tableName="stays",primaryKeys=["tripId","id"],foreignKeys=[ForeignKey(entity=TripRow::class,parentColumns=["id"],childColumns=["tripId"],onDelete=ForeignKey.CASCADE)],indices=[Index("tripId")])
+data class StayRow(val tripId:String,val id:String,val name:String,val checkIn:String,val checkOut:String,val address:String,val reference:String)
+@Entity(tableName="metadata")
+data class MetaRow(@PrimaryKey val key:String,val value:String)
+
+private fun Trip.row(revision:Long=0)=TripRow(id,title,destinations,start.toString(),end.toString(),travelers,budget,currency,interests,pace,demo,revision)
+private fun TripRow.model()=Trip(id,title,destinations,LocalDate.parse(start),LocalDate.parse(end),travelers,budget,currency,interests,pace,demo)
+private fun Event.row(tripId:String)=EventRow(tripId,id,title,date.toString(),start.toString(),end?.toString(),category.name,location,notes,locked)
+private fun EventRow.model()=Event(id,title,LocalDate.parse(date),LocalTime.parse(start),end?.let(LocalTime::parse),Category.valueOf(category),location,notes,locked)
+private fun Stay.row(tripId:String)=StayRow(tripId,id,name,checkIn.toString(),checkOut.toString(),address,reference)
+private fun StayRow.model()=Stay(id,name,LocalDate.parse(checkIn),LocalDate.parse(checkOut),address,reference)
+
+@Dao
+abstract class TravelDao {
+    @Query("SELECT * FROM trips ORDER BY start DESC, title") abstract fun trips():List<TripRow>
+    @Query("SELECT * FROM trips WHERE id=:id") abstract fun trip(id:String):TripRow?
+    @Query("SELECT * FROM events WHERE tripId=:id ORDER BY date, start, id") abstract fun events(id:String):List<EventRow>
+    @Query("SELECT * FROM stays WHERE tripId=:id ORDER BY checkIn") abstract fun stays(id:String):List<StayRow>
+    @Insert abstract fun insertTrip(row:TripRow)
+    @Update abstract fun updateTrip(row:TripRow):Int
+    @Upsert abstract fun upsertEvents(rows:List<EventRow>)
+    @Upsert abstract fun upsertStay(row:StayRow)
+    @Query("DELETE FROM events WHERE tripId=:tripId AND id IN (:ids)") abstract fun deleteEvents(tripId:String,ids:List<String>)
+    @Query("DELETE FROM trips WHERE id=:id") abstract fun deleteTrip(id:String):Int
+    @Query("DELETE FROM stays WHERE tripId=:tripId AND id=:id") abstract fun deleteStay(tripId:String,id:String):Int
+    @Query("UPDATE trips SET revision=:next WHERE id=:id AND revision=:expected") abstract fun advance(id:String,expected:Long,next:Long):Int
+    @Query("SELECT value FROM metadata WHERE `key`=:key") abstract fun meta(key:String):String?
+    @Upsert abstract fun putMeta(row:MetaRow)
+
+    @Transaction open fun create(row:TripRow,events:List<EventRow>,stays:List<StayRow>){
+        insertTrip(row)
+        if(events.isNotEmpty())upsertEvents(events)
+        stays.forEach{upsertStay(it)}
+    }
+    @Transaction open fun migrateLegacy(row:TripRow?,events:List<EventRow>){
+        if(meta("legacy-import")!=null)return
+        if(row!=null)create(row,events,emptyList())
+        putMeta(MetaRow("legacy-import","1"))
+    }
+    @Transaction open fun writeCalendar(tripId:String,next:CalendarSnapshot):Boolean{
+        val current=trip(tripId)?:return false
+        if(next.revision!=current.revision+1)return false
+        val start=LocalDate.parse(current.start);val end=LocalDate.parse(current.end)
+        if(next.events.any{it.date !in start..end})return false
+        val previous=events(tripId).associateBy{it.id}
+        val rows=next.events.map{it.row(tripId)}
+        val nextIds=rows.map{it.id}.toSet()
+        val removed=previous.keys.filter{it !in nextIds}
+        if(advance(tripId,current.revision,next.revision)!=1)return false
+        if(removed.isNotEmpty())deleteEvents(tripId,removed)
+        val changed=rows.filter{previous[it.id]!=it}
+        if(changed.isNotEmpty())upsertEvents(changed)
+        check(events(tripId).associateBy{it.id}==rows.associateBy{it.id})
+        return true
+    }
+    @Transaction open fun changeTrip(trip:Trip):Boolean{
+        val existing=trip(trip.id)?:return false
+        if(validateTrip(trip)!=null)return false
+        if(events(trip.id).any{LocalDate.parse(it.date) !in trip.start..trip.end})return false
+        if(stays(trip.id).any{LocalDate.parse(it.checkIn)<trip.start||LocalDate.parse(it.checkOut)>trip.end.plusDays(1)})return false
+        return updateTrip(trip.row(existing.revision))==1
+    }
+    @Transaction open fun saveStay(tripId:String,stay:Stay):Boolean{
+        val trip=trip(tripId)?.model()?:return false
+        if(validateStay(stay,trip,stays(tripId).map{it.model()})!=null)return false
+        upsertStay(stay.row(tripId))
+        return true
+    }
+}
+@Database(entities=[TripRow::class,EventRow::class,StayRow::class,MetaRow::class],version=1,exportSchema=true)
+abstract class TravelDatabase:RoomDatabase(){
+    abstract fun travelDao():TravelDao
+    companion object{
+        @Volatile private var instance:TravelDatabase?=null
+        fun get(context:Context):TravelDatabase=instance?:synchronized(this){
+            instance?:Room.databaseBuilder(context.applicationContext,TravelDatabase::class.java,"vuelty.db").build().also{instance=it}
+        }
+    }
+}
+
+/** Blocking DAO methods; callers must execute these on Dispatchers.IO. */
+class TripRepository(context:Context){
+    private val dao=TravelDatabase.get(context).travelDao()
+    fun trips()=dao.trips().map{it.model()}
+    fun calendar(id:String):CalendarSnapshot{
+        val trip=checkNotNull(dao.trip(id))
+        return CalendarSnapshot(trip.revision,dao.events(id).map{it.model()})
+    }
+    fun stays(id:String)=dao.stays(id).map{it.model()}
+    fun persist(id:String,snapshot:CalendarSnapshot)=dao.writeCalendar(id,snapshot)
+    fun create(trip:Trip):Boolean{
+        if(validateTrip(trip)!=null)return false
+        dao.create(trip.row(),emptyList(),emptyList());return true
+    }
+    fun edit(trip:Trip)=dao.changeTrip(trip)
+    fun delete(id:String)=dao.deleteTrip(id)==1
+    fun saveStay(id:String,stay:Stay)=dao.saveStay(id,stay)
+    fun deleteStay(id:String,stayId:String)=dao.deleteStay(id,stayId)==1
+    fun migrateLegacy(events:List<Event>?){
+        val trip=events?.let{
+            Trip(id="legacy-preview",title="Recovered preview trip",destinations="Prague / Berlin (preview)",start=it.minOfOrNull{e->e.date}?:referenceDate,end=it.maxOfOrNull{e->e.date}?:referenceDate.plusDays(3),demo=true)
+        }
+        dao.migrateLegacy(trip?.row(),events?.map{it.row("legacy-preview")}.orEmpty())
+    }
+    fun demo():Trip{
+        val trip=Trip(title="Prague → Berlin",destinations="Prague, Berlin",start=referenceDate,end=referenceDate.plusDays(3),demo=true)
+        dao.create(trip.row(),demoEvents().map{it.row(trip.id)},listOf(
+            Stay(name="Onefam Prague",checkIn=referenceDate,checkOut=referenceDate.plusDays(3)),
+            Stay(name="Berlin Hostel",checkIn=referenceDate.plusDays(3),checkOut=referenceDate.plusDays(4))
+        ).map{it.row(trip.id)})
+        return trip
+    }
+}
