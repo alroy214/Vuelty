@@ -116,6 +116,9 @@ class TripRepository internal constructor(private val dao:TravelDao):CalendarWor
     fun delete(id:String)=dao.deleteTrip(id)==1
     override fun saveStay(id:String,stay:Stay)=dao.saveStay(id,stay)
     override fun deleteStay(id:String,stayId:String)=dao.deleteStay(id,stayId)==1
+    fun migrateLegacyIfNeeded(read:()->List<Event>?){
+        if(dao.meta("legacy-import")==null)migrateLegacy(read())
+    }
     fun migrateLegacy(events:List<Event>?){
         val trip=events?.let{
             Trip(id="legacy-preview",title="Recovered preview trip",destinations="Prague / Berlin (preview)",start=it.minOfOrNull{e->e.date}?:referenceDate,end=it.maxOfOrNull{e->e.date}?:referenceDate.plusDays(3),demo=true)
