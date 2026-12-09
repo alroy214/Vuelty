@@ -7,7 +7,8 @@ data class CalendarWorkspace(val trip:Trip,val calendar:CalendarSnapshot,val sta
 interface CalendarWorkspaceRepository {
     fun workspace(id:String):CalendarWorkspace
     fun stays(id:String):List<Stay>
-    fun persist(id:String,snapshot:CalendarSnapshot):Boolean
+    /** Approval is for specific protected IDs in the prior revision, not for any later change. */
+    fun persist(id:String,snapshot:CalendarSnapshot,authorizedProtectedIds:Set<String> = emptySet()):Boolean
     fun saveStay(id:String,stay:Stay):Boolean
     fun deleteStay(id:String,stayId:String):Boolean
 }

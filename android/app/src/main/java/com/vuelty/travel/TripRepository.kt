@@ -61,14 +61,18 @@ abstract class TravelDao {
         val current=checkNotNull(trip(tripId))
         return CalendarWorkspace(current.model(),CalendarSnapshot(current.revision,events(tripId).map{it.model()}),stays(tripId).map{it.model()})
     }
-    @Transaction open fun writeCalendar(tripId:String,next:CalendarSnapshot):Boolean{
+    @Transaction open fun writeCalendar(tripId:String,next:CalendarSnapshot,authorizedProtectedIds:Set<String>):Boolean{
         val current=trip(tripId)?:return false
         if(next.revision!=current.revision+1)return false
         val start=LocalDate.parse(current.start);val end=LocalDate.parse(current.end)
         if(next.events.any{it.date !in start..end})return false
         if(next.events.map{it.id}.distinct().size!=next.events.size)return false
         val previous=events(tripId).associateBy{it.id}
-        if(next.events.any{event->previous[event.id]?.model()!=event&&validate(event,next.events)!=null})return false
+        val currentEvents=previous.mapValues{it.value.model()}
+        // Compare against the persisted rows in this same transaction, not a caller's old copy.
+        val protectedIds=changedProtectedIds(currentEvents.values,next.events.associateBy{it.id})
+        if(!authorizedProtectedIds.containsAll(protectedIds))return false
+        if(next.events.any{event->currentEvents[event.id]!=event&&validate(event,next.events)!=null})return false
         val rows=next.events.map{event->
             val row=event.row(tripId)
             val existing=previous[event.id]
@@ -102,6 +106,10 @@ abstract class TravelDao {
             timing.start.localTime.toLocalTime()!=LocalTime.parse(event.start)||
             (event.end!=null&&timing.end.localTime.toLocalTime()!=LocalTime.parse(event.end)))return false
         if(event.travelTiming==record)return true
+        // A protected booking can gain explicit timing only if both original clocks are known
+        // and unchanged. This path has no approval to replace an existing protected instant.
+        if(event.locked&&(event.travelTiming!=null||event.end==null||
+            timing.end.localTime.toLocalDate()!=LocalDate.parse(event.date)))return false
         // Older app code must not overwrite a format it can't interpret.
         if(TravelIntervalStorage.decode(event.travelTiming)==TravelIntervalStorage.Read.Invalid)return false
         if(advance(tripId,expectedRevision,expectedRevision+1)!=1)return false
@@ -153,7 +161,8 @@ class TripRepository internal constructor(private val dao:TravelDao):CalendarWor
         dao.writeTiming(tripId,eventId,expectedRevision,TravelIntervalStorage.encode(interval))
     override fun workspace(id:String)=dao.readWorkspace(id)
     override fun stays(id:String)=dao.stays(id).map{it.model()}
-    override fun persist(id:String,snapshot:CalendarSnapshot)=dao.writeCalendar(id,snapshot)
+    override fun persist(id:String,snapshot:CalendarSnapshot,authorizedProtectedIds:Set<String>)=
+        dao.writeCalendar(id,snapshot,authorizedProtectedIds)
     fun create(trip:Trip):Boolean{
         if(validateTrip(trip)!=null)return false
         dao.create(trip.row(),emptyList(),emptyList());return true

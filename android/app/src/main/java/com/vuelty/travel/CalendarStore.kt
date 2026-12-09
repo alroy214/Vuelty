@@ -7,8 +7,14 @@ sealed interface CalendarResult {
     data class Rejected(val reason: String): CalendarResult
 }
 
+/** Only existing protected events that are changed or removed require authorization. */
+internal fun changedProtectedIds(previous: Collection<Event>, next: Map<String, Event>): Set<String> =
+    previous.filter { it.locked && next[it.id] != it }.mapTo(mutableSetOf()) { it.id }
+
+private const val ProtectedChangeMessage = "Protected event requires explicit confirmation."
+
 /** Single-owner local transaction store, independent of Android UI and storage. */
-class CalendarStore(initial: CalendarSnapshot, private val persist: (CalendarSnapshot) -> Boolean, private val historyLimit: Int = 30) {
+class CalendarStore(initial: CalendarSnapshot, private val persist: (CalendarSnapshot, Set<String>) -> Boolean, private val historyLimit: Int = 30) {
     var snapshot = initial.copy(events = initial.events.toList())
         private set
     private val undoStack = ArrayDeque<List<Event>>()
@@ -27,12 +33,13 @@ class CalendarStore(initial: CalendarSnapshot, private val persist: (CalendarSna
         val next = snapshot.events.filterNot { it.id in change.deletes }.map { updates[it.id] ?: it } +
             change.upserts.filter { it.id !in current }
         if (next == snapshot.events) return CalendarResult.Applied(snapshot)
-        protectedError(next, change.authorizedProtectedIds)?.let { return reject(it) }
+        val protectedIds = changedProtectedIds(snapshot.events, next.associateBy { it.id })
+        if (!change.authorizedProtectedIds.containsAll(protectedIds)) return reject(ProtectedChangeMessage)
         for (event in change.upserts) {
             if (current[event.id] != event) validate(event, next)?.let { return reject(it) }
         }
         val previous = snapshot.events
-        val result = save(next)
+        val result = save(next, protectedIds)
         if (result is CalendarResult.Applied) { push(undoStack, previous); redoStack.clear() }
         return result
     }
@@ -45,20 +52,15 @@ class CalendarStore(initial: CalendarSnapshot, private val persist: (CalendarSna
         if (revision != snapshot.revision) return reject("Calendar changed. Review the latest schedule.")
         val next = source.lastOrNull() ?: return reject("Nothing to restore.")
         val previous = snapshot.events
-        val allowed = if (authorizeProtected) previous.filter { it.locked }.map { it.id }.toSet() else emptySet()
-        protectedError(next, allowed)?.let { return reject(it) }
-        val result = save(next)
+        val protectedIds = changedProtectedIds(previous, next.associateBy { it.id })
+        if (protectedIds.isNotEmpty() && !authorizeProtected) return reject(ProtectedChangeMessage)
+        val result = save(next, protectedIds)
         if (result is CalendarResult.Applied) { source.removeLast(); push(destination, previous) }
         return result
     }
-    private fun protectedError(next: List<Event>, allowed: Set<String>): String? {
-        val byId = next.associateBy { it.id }
-        return if (snapshot.events.any { it.locked && byId[it.id] != it && it.id !in allowed })
-            "Protected event requires explicit confirmation." else null
-    }
-    private fun save(next: List<Event>): CalendarResult {
+    private fun save(next: List<Event>, protectedIds: Set<String>): CalendarResult {
         val candidate = CalendarSnapshot(snapshot.revision + 1, next.toList())
-        if (!runCatching { persist(candidate) }.getOrDefault(false)) return reject("Local save failed; changes were not applied.")
+        if (!runCatching { persist(candidate, protectedIds) }.getOrDefault(false)) return reject("Local save failed; changes were not applied.")
         snapshot = candidate
         return CalendarResult.Applied(snapshot)
     }
