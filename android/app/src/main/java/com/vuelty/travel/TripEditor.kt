@@ -63,7 +63,7 @@ import androidx.compose.ui.platform.LocalContext
                 val candidate=runCatching{trip.copy(title=title.trim().ifBlank{destinations.trim()},destinations=destinations.trim(),start=LocalDate.parse(start),end=LocalDate.parse(end),travelers=travelers.toInt(),budget=budget.trim(),currency=currency.trim(),interests=interests.trim(),pace=pace)}.getOrNull()
                 if(candidate==null)error="Check the dates and number of travelers."
                 else {error=validateTrip(candidate).orEmpty();if(error.isEmpty())onSave(candidate)}
-            },modifier=Modifier.fillMaxWidth().height(50.dp)){Text(if(busy)"Saving…" else "Start planning")}
+            },modifier=Modifier.fillMaxWidth().height(50.dp)){Text(if(busy)"Saving…" else "Open calendar")}
         }
     }
 }
