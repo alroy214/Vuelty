@@ -68,7 +68,7 @@ class MainActivity:ComponentActivity(){
     var loadError by remember(trip.id){mutableStateOf(false)}
     var retry by remember(trip.id){mutableIntStateOf(0)}
     LaunchedEffect(trip.id,retry){
-        try{loaded=withContext(Dispatchers.IO){repository.calendar(trip.id) to repository.stays(trip.id)};loadError=false}
+        try{loaded=withContext(Dispatchers.IO){repository.workspace(trip.id).let{it.calendar to it.stays}};loadError=false}
         catch(e:Exception){loadError=true}
     }
     val initial=loaded
