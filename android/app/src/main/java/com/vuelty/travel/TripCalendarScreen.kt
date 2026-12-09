@@ -193,12 +193,12 @@ private enum class CalendarViewMode(val label: String) {
                         CalendarViewMode.Week->week.first()..week.last()
                     }
                     Row(Modifier.fillMaxWidth().heightIn(min=48.dp).padding(horizontal=4.dp),verticalAlignment=Alignment.CenterVertically){
-                        IconButton(onClick={page(-1)},enabled=dateRange.start>trip.start){Icon(Icons.Default.AutoMirrored.Filled.ArrowBack,"Previous dates",Modifier.size(20.dp))}
+                        IconButton(onClick={page(-1)},enabled=dateRange.start>trip.start){Icon(Icons.AutoMirrored.Filled.ArrowBack,"Previous dates",Modifier.size(20.dp))}
                         val dateFormat=DateTimeFormatter.ofPattern("MMM d",Locale.getDefault())
                         val dateLabel=if(dateRange.start==dateRange.endInclusive)dateRange.start.format(dateFormat)
                             else dateRange.start.format(dateFormat)+" – "+dateRange.endInclusive.format(dateFormat)
                         Text(dateLabel,fontSize=13.sp,fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f))
-                        IconButton(onClick={page(1)},enabled=dateRange.endInclusive<trip.end){Icon(Icons.Default.AutoMirrored.Filled.ArrowForward,"Next dates",Modifier.size(20.dp))}
+                        IconButton(onClick={page(1)},enabled=dateRange.endInclusive<trip.end){Icon(Icons.AutoMirrored.Filled.ArrowForward,"Next dates",Modifier.size(20.dp))}
                     }
                     if(mode!=CalendarViewMode.FourDays){
                         val agendaDays=if(mode==CalendarViewMode.Week)week else listOf(day)
