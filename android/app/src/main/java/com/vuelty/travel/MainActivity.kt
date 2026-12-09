@@ -6,6 +6,23 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.Role
+import androidx.compose.runtime.saveable.rememberSaveable
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlin.math.roundToInt
+import kotlin.math.abs
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -45,8 +62,10 @@ class MainActivity:ComponentActivity(){
 @Composable private fun Vuelty(ctx:Context){
     var events by remember{mutableStateOf(load(ctx))}
     var tab by remember{mutableIntStateOf(0)}
-    var timeline by remember{mutableStateOf(false)}
+    var timeline by rememberSaveable{mutableStateOf(false)}
     var day by remember{mutableStateOf(referenceDate)}
+    var firstDay by remember{mutableStateOf(referenceDate)}
+    var moveProposal by remember{mutableStateOf<Event?>(null)}
     var detail by remember{mutableStateOf<Event?>(null)}
     var edit by remember{mutableStateOf<Event?>(null)}
     var sheet by remember{mutableStateOf("")}
@@ -58,35 +77,70 @@ class MainActivity:ComponentActivity(){
         if(ctx.getSharedPreferences("vuelty",0).edit().putString("events",arr.toString()).commit()){undo=events;events=next;notice="Saved on this device"}else notice="Save failed"
     }
     fun newEvent(){edit=Event(title="",date=day,start=LocalTime.of(12,0),end=LocalTime.of(13,0),category=Category.SIGHTSEEING)}
-    val referenceDays=(0L..3L).map{referenceDate.plusDays(it)}
-    val days=(referenceDays+events.map{it.date}).distinct().sorted()
+    val visibleDays=(0L..3L).map{firstDay.plusDays(it)}
+    fun page(delta:Long){if(timeline){day=day.plusDays(delta);firstDay=day}else{firstDay=firstDay.plusDays(delta*4);day=firstDay}}
+    LaunchedEffect(notice){if(notice.isNotBlank()){android.widget.Toast.makeText(ctx,notice,android.widget.Toast.LENGTH_SHORT).show();notice=""}}
     Scaffold(containerColor=navy,bottomBar={
-        NavigationBar(containerColor=slate){
-            listOf("Schedule","Explore","Map","AI Import").forEachIndexed{i,label->
-                NavigationBarItem(selected=tab==i,onClick={tab=i},icon={Icon(when(i){0->Icons.Default.CalendarMonth;1->Icons.Default.Explore;2->Icons.Default.Map;else->Icons.Default.AutoAwesome},null)},label={Text(label,fontSize=11.sp)})
+        Surface(color=navy,shadowElevation=0.dp){
+            Row(Modifier.fillMaxWidth().navigationBarsPadding().height(54.dp),verticalAlignment=Alignment.CenterVertically){
+                listOf("Schedule","Explore","Map","AI Import").forEachIndexed{i,label->
+                    val selected=tab==i
+                    Column(Modifier.weight(1f).fillMaxHeight().clickable(role=Role.Tab){tab=i},horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
+                        Icon(when(i){0->Icons.Default.CalendarMonth;1->Icons.Default.Explore;2->Icons.Default.Map;else->Icons.Default.AutoAwesome},null,Modifier.size(21.dp),tint=if(selected)Color(0xFFA5B4FC)else muted)
+                        Text(label,fontSize=10.sp,lineHeight=12.sp,color=if(selected)Color(0xFFA5B4FC)else muted,fontWeight=if(selected)FontWeight.SemiBold else FontWeight.Normal)
+                    }
+                }
             }
         }
     }){padding->
-        Column(Modifier.fillMaxSize().padding(padding).padding(horizontal=12.dp)){
-            Row(Modifier.fillMaxWidth().padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
-                Box(Modifier.size(32.dp).background(Brush.linearGradient(listOf(Color(0xFF3B82F6),Color(0xFF8B5CF6))),RoundedCornerShape(10.dp)),contentAlignment=Alignment.Center){Text("V",fontSize=22.sp,fontWeight=FontWeight.Black,color=Color.White)}
-                Spacer(Modifier.width(8.dp));Text("vuelty.",fontSize=24.sp,fontWeight=FontWeight.Bold);Spacer(Modifier.weight(1f))
-                IconButton(onClick={sheet="Travel Wallet"}){Icon(Icons.Default.AccountBalanceWallet,"Travel Wallet")}
-                IconButton(onClick={sheet="Trip settings"}){Icon(Icons.Default.Settings,"Trip settings")}
+        Column(Modifier.fillMaxSize().padding(padding)){
+            if(tab!=0){
+                Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=4.dp),verticalAlignment=Alignment.CenterVertically){
+                    Text("vuelty.",fontSize=22.sp,fontWeight=FontWeight.Bold);Spacer(Modifier.weight(1f))
+                    IconButton(onClick={sheet="Travel Wallet"}){Icon(Icons.Default.AccountBalanceWallet,"Travel Wallet")}
+                    IconButton(onClick={sheet="Trip settings"}){Icon(Icons.Default.Settings,"Trip settings")}
+                }
             }
             when(tab){
                 0->{
-                    Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("Prague → Berlin",fontWeight=FontWeight.Bold,fontSize=20.sp);Text("Jun 5–8 · Reference itinerary",color=muted,fontSize=12.sp)};Button(onClick={newEvent()}){Text("+ Add")}}
-                    Row(Modifier.padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
-                        FilterChip(!timeline,{timeline=false},{Text("4-Day Grid")});Spacer(Modifier.width(6.dp));FilterChip(timeline,{timeline=true},{Text("Day Timeline")});Spacer(Modifier.weight(1f))
-                        IconButton(onClick={undo?.let{commit(it)}},enabled=undo!=null){Icon(Icons.Default.Undo,"Undo")}
+                    Row(Modifier.fillMaxWidth().height(50.dp).padding(start=14.dp,end=4.dp),verticalAlignment=Alignment.CenterVertically){
+                        Column(Modifier.weight(1f).clickable{sheet="Trip settings"}){
+                            Row(verticalAlignment=Alignment.CenterVertically){Text("Prague → Berlin",fontWeight=FontWeight.Bold,fontSize=18.sp,maxLines=1,overflow=TextOverflow.Ellipsis);Icon(Icons.Default.ArrowDropDown,"Trip settings",Modifier.size(18.dp),tint=muted)}
+                            Text("Reference itinerary · June 2023",color=muted,fontSize=10.sp,lineHeight=12.sp)
+                        }
+                        IconButton(onClick={sheet="Travel Wallet"},modifier=Modifier.size(44.dp)){Icon(Icons.Default.AccountBalanceWallet,"Travel Wallet",Modifier.size(21.dp))}
+                        FilledTonalIconButton(onClick={newEvent()},modifier=Modifier.size(40.dp)){Icon(Icons.Default.Add,"Add event")}
+                    }
+                    HorizontalDivider(color=slate)
+                    Row(Modifier.fillMaxWidth().height(42.dp).padding(horizontal=4.dp),verticalAlignment=Alignment.CenterVertically){
+                        IconButton(onClick={page(-1)},modifier=Modifier.size(36.dp)){Icon(Icons.Default.ChevronLeft,"Previous dates",Modifier.size(20.dp))}
+                        val dateFormat=DateTimeFormatter.ofPattern("MMM d",Locale.ENGLISH)
+                        Text(if(timeline)day.format(dateFormat) else firstDay.format(dateFormat)+" – "+visibleDays.last().format(dateFormat),fontSize=13.sp,fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f))
+                        IconButton(onClick={page(1)},modifier=Modifier.size(36.dp)){Icon(Icons.Default.ChevronRight,"Next dates",Modifier.size(20.dp))}
+                        TextButton(onClick={timeline=!timeline;if(!timeline)firstDay=day},contentPadding=PaddingValues(horizontal=8.dp,vertical=0.dp)){Text(if(timeline)"Day" else "4 days",fontSize=12.sp);Icon(Icons.Default.ArrowDropDown,null,Modifier.size(16.dp))}
+                        IconButton(onClick={undo?.let{commit(it)}},enabled=undo!=null,modifier=Modifier.size(36.dp)){Icon(Icons.Default.Undo,"Undo",Modifier.size(18.dp))}
                     }
                     if(timeline){
-                        Row(Modifier.horizontalScroll(rememberScrollState())){days.forEach{d->FilterChip(day==d,{day=d},{Text(d.toString())});Spacer(Modifier.width(4.dp))}}
-                        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())){events.filter{it.date==day}.sortedBy{it.start}.forEach{e->EventCard(e,Modifier.fillMaxWidth().padding(vertical=4.dp).heightIn(min=76.dp)){detail=e}}}
-                    }else{Box(Modifier.weight(1f)){CalendarGrid(referenceDays,events,{detail=it},{sheet=it})}}
-                    ElevatedCard(onClick={sheet="Co-Pilot"},modifier=Modifier.fillMaxWidth().padding(vertical=8.dp),colors=CardDefaults.elevatedCardColors(containerColor=slate)){
-                        Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically){Icon(Icons.Default.AutoAwesome,null,tint=Color(0xFFA78BFA));Spacer(Modifier.width(8.dp));Column{Text("3 smart route tips found",fontWeight=FontWeight.SemiBold);Text("Better train · Hostel event · Shorter walk",fontSize=11.sp,color=muted)}}
+                        Column(Modifier.weight(1f).padding(horizontal=10.dp).verticalScroll(rememberScrollState())){
+                            Text(day.format(DateTimeFormatter.ofPattern("EEEE, MMMM d",Locale.ENGLISH)),fontSize=14.sp,color=muted,modifier=Modifier.padding(vertical=10.dp))
+                            events.filter{it.date==day}.sortedBy{it.start}.forEach{e->EventCard(e,Modifier.fillMaxWidth().padding(vertical=4.dp).heightIn(min=64.dp)){detail=e}}
+                            if(events.none{it.date==day})Text("No events",color=muted)
+                        }
+                    }else{
+                        Box(Modifier.weight(1f)){
+                            CalendarGrid(visibleDays,events,{detail=it},{sheet=it},
+                                onDay={day=it;timeline=true},onSlot={d,t->day=d;edit=Event(title="",date=d,start=t,end=if(t==LocalTime.of(23,30))null else t.plusHours(1).takeIf{it>t},category=Category.SIGHTSEEING)},
+                                onPage={page(it)},onMove={candidate->
+                                    val problem=validate(candidate,events)
+                                    if(problem!=null)notice=problem else moveProposal=candidate
+                                })
+                        }
+                    }
+                    HorizontalDivider(color=slate)
+                    Row(Modifier.fillMaxWidth().height(36.dp).clickable{sheet="Co-Pilot"}.padding(horizontal=14.dp),verticalAlignment=Alignment.CenterVertically){
+                        Icon(Icons.Default.AutoAwesome,null,Modifier.size(17.dp),tint=Color(0xFFA78BFA));Spacer(Modifier.width(7.dp))
+                        Text("3 smart route tips",fontSize=12.sp,fontWeight=FontWeight.SemiBold,color=Color(0xFFD6CCFF));Spacer(Modifier.weight(1f))
+                        Text("Review",fontSize=11.sp,color=muted);Icon(Icons.Default.ChevronRight,null,Modifier.size(16.dp),tint=muted)
                     }
                 }
                 1->{
@@ -106,8 +160,11 @@ class MainActivity:ComponentActivity(){
                     Spacer(Modifier.height(16.dp));Text("Cloud Gemini Pro · not connected",color=muted)
                 }
             }
-            if(notice.isNotBlank())Text(notice,color=muted,fontSize=12.sp)
+
         }
+    }
+    moveProposal?.let{candidate->
+        AlertDialog(onDismissRequest={moveProposal=null},title={Text("Move event?")},text={Text(candidate.title+"\\n"+candidate.date+" · "+candidate.start)},confirmButton={TextButton(onClick={val problem=validate(candidate,events);if(problem==null)commit(events.map{if(it.id==candidate.id)candidate else it})else notice=problem;moveProposal=null}){Text("Move")}},dismissButton={TextButton(onClick={moveProposal=null}){Text("Cancel")}})
     }
     detail?.let{e->
         ModalBottomSheet(onDismissRequest={detail=null}){
@@ -122,7 +179,7 @@ class MainActivity:ComponentActivity(){
     }
     edit?.let{e->EventEditor(e,events,onClose={edit=null},onSave={changed->
         if(e.locked&&changed!=e){edit=null;detail=null;notice="Protected event: changes not applied."}
-        else{commit(events.filterNot{it.id==changed.id}+changed);day=changed.date;tab=0;timeline=changed.date !in referenceDays;edit=null}
+        else{commit(events.filterNot{it.id==changed.id}+changed);day=changed.date;tab=0;if(changed.date !in visibleDays)firstDay=changed.date;edit=null}
     })}
     if(sheet.isNotEmpty()){
         ModalBottomSheet(onDismissRequest={sheet=""}){
@@ -145,25 +202,112 @@ class MainActivity:ComponentActivity(){
         Column{Text(e.start.toString()+(e.end?.let{"–"+it}.orEmpty()),fontSize=10.sp,color=c,maxLines=1);Text(e.title,fontSize=12.sp,fontWeight=FontWeight.SemiBold,maxLines=3);if(e.location.isNotBlank())Text(e.location,color=muted,fontSize=10.sp,maxLines=1)}
     }
 }
-@Composable private fun CalendarGrid(days:List<LocalDate>,events:List<Event>,onEvent:(Event)->Unit,onStay:(String)->Unit){
-    val h=52.dp
-    Row(Modifier.fillMaxSize().horizontalScroll(rememberScrollState()).verticalScroll(rememberScrollState())){
-        Column(Modifier.width(44.dp)){Spacer(Modifier.height(86.dp));(10..22).forEach{Text(it.toString()+":00",fontSize=10.sp,color=muted,modifier=Modifier.height(h))}}
-        Column{
-            Row{days.forEach{d->Column(Modifier.width(88.dp).height(42.dp),horizontalAlignment=Alignment.CenterHorizontally){Text(d.dayOfWeek.name.take(3),color=muted,fontSize=11.sp);Text(d.dayOfMonth.toString(),fontWeight=FontWeight.Bold,fontSize=19.sp)}}}
-            Row(Modifier.height(44.dp)){
-                Box(Modifier.width(264.dp).padding(2.dp).background(Category.STAY.tint().copy(alpha=.25f),RoundedCornerShape(6.dp)).clickable{onStay("Onefam Prague")}.padding(8.dp)){Text("Onefam Prague",fontSize=12.sp)}
-                Box(Modifier.width(88.dp).padding(2.dp).background(Category.STAY.tint().copy(alpha=.25f),RoundedCornerShape(6.dp)).clickable{onStay("Berlin Hostel")}.padding(4.dp)){Text("Berlin Hostel",fontSize=11.sp)}
-            }
-            Row{
+@Composable private fun CalendarGrid(days:List<LocalDate>,events:List<Event>,onEvent:(Event)->Unit,onStay:(String)->Unit,onDay:(LocalDate)->Unit,onSlot:(LocalDate,LocalTime)->Unit,onPage:(Long)->Unit,onMove:(Event)->Unit){
+    val density=LocalDensity.current
+    var zoom by rememberSaveable{mutableFloatStateOf(1f)}
+    val shown=events.filter{it.date in days}
+    val firstHour=minOf(10,shown.minOfOrNull{it.start.hour}?:10)
+    val lastHour=maxOf(22,shown.maxOfOrNull{e->e.end?.let{it.hour+if(it.minute>0)1 else 0}?:minOf(24,e.start.hour+1)}?:22).coerceAtMost(24)
+    val hours=lastHour-firstHour
+    val rail=36.dp
+    val scroll=rememberScrollState()
+    val currentPage by rememberUpdatedState(onPage)
+    val currentMove by rememberUpdatedState(onMove)
+    BoxWithConstraints(Modifier.fillMaxSize()){
+        val colWidth=(maxWidth-rail)/4
+        val hourHeight=((maxHeight-80.dp)/hours).coerceIn(40.dp,64.dp)*zoom
+        val hourPx=with(density){hourHeight.toPx()}
+        val colPx=with(density){colWidth.toPx()}
+        Column(Modifier.fillMaxSize()){
+            Row(Modifier.fillMaxWidth().background(navy).height(44.dp).pointerInput(Unit){
+                var dx=0f
+                detectHorizontalDragGestures(onDragStart={dx=0f},onDragEnd={if(abs(dx)>60f)currentPage(if(dx<0)1L else -1L)}){change,amount->change.consume();dx+=amount}
+            },verticalAlignment=Alignment.CenterVertically){
+                Box(Modifier.width(rail),contentAlignment=Alignment.Center){Text("Local",fontSize=8.sp,color=muted)}
                 days.forEach{d->
-                    Box(Modifier.width(88.dp).height(h*12).border(1.dp,slate)){
-                        Column{repeat(12){HorizontalDivider(color=slate);Spacer(Modifier.height(h-1.dp))}}
-                        events.filter{it.date==d}.forEach{e->
-                            val start=e.start.minutes().coerceIn(600,1320)
-                            val end=(e.end?.minutes()?:start+30).coerceIn(start,1320)
-                            if(e.start.minutes()<1320&&end>600){
-                                EventCard(e,Modifier.offset(y=h*((start-600)/60f)).padding(horizontal=2.dp).width(84.dp).height((h*((end-start)/60f)).coerceAtLeast(24.dp))){onEvent(e)}
+                    Column(Modifier.width(colWidth).fillMaxHeight().clickable{onDay(d)},horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
+                        Text(d.dayOfWeek.name.take(3),color=muted,fontSize=10.sp,lineHeight=12.sp)
+                        Text(d.dayOfMonth.toString(),fontWeight=FontWeight.SemiBold,fontSize=18.sp,lineHeight=20.sp)
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth().height(30.dp).background(navy),verticalAlignment=Alignment.CenterVertically){
+                Box(Modifier.width(rail),contentAlignment=Alignment.Center){Icon(Icons.Default.Hotel,"Stays",Modifier.size(15.dp),tint=muted)}
+                var i=0
+                while(i<days.size){
+                    val d=days[i]
+                    val stay=when(d){referenceDate,referenceDate.plusDays(1),referenceDate.plusDays(2)->"Onefam Prague";referenceDate.plusDays(3)->"Berlin Hostel";else->null}
+                    var span=1
+                    if(stay=="Onefam Prague")while(i+span<days.size&&days[i+span] in referenceDate..referenceDate.plusDays(2))span++
+                    val label=stay
+                    Box(Modifier.width(colWidth*span).fillMaxHeight().padding(horizontal=1.dp,vertical=2.dp)){
+                        if(label!=null)Box(Modifier.fillMaxSize().clip(RoundedCornerShape(5.dp)).background(Color(0xFF403A80)).clickable{onStay(label)}.padding(horizontal=4.dp),contentAlignment=Alignment.Center){
+                            Text(label,fontSize=10.sp,lineHeight=12.sp,fontWeight=FontWeight.SemiBold,color=Color(0xFFE0E7FF),maxLines=1,overflow=TextOverflow.Ellipsis)
+                        }
+                    }
+                    i+=span
+                }
+            }
+            HorizontalDivider(color=slate)
+            Row(Modifier.weight(1f).fillMaxWidth().pointerInput(Unit){
+                awaitEachGesture{
+                    awaitFirstDown(requireUnconsumed=false)
+                    do{
+                        val event=awaitPointerEvent()
+                        if(event.changes.count{it.pressed}>=2){
+                            zoom=(zoom*event.calculateZoom()).coerceIn(.75f,2f)
+                            event.changes.forEach{if(it.pressed)it.consume()}
+                        }
+                    }while(event.changes.any{it.pressed})
+                }
+            }.verticalScroll(scroll)){
+                Box(Modifier.width(rail).height(hourHeight*hours)){
+                    (firstHour until lastHour).forEach{hr->Text("%02d:00".format(hr),fontSize=9.sp,lineHeight=11.sp,color=muted,modifier=Modifier.offset(y=hourHeight*(hr-firstHour)).padding(top=2.dp,end=4.dp).align(Alignment.TopEnd))}
+                }
+                days.forEachIndexed{dayIndex,d->
+                    Box(Modifier.width(colWidth).height(hourHeight*hours).border(.5.dp,slate)){
+                        Column{
+                            repeat(hours*2){slot->
+                                val t=LocalTime.of(firstHour+slot/2,(slot%2)*30)
+                                Box(Modifier.fillMaxWidth().height(hourHeight/2).clickable{onSlot(d,t)}.semantics{contentDescription="Add event at $d $t"}){
+                                    HorizontalDivider(color=if(slot%2==0)slate else slate.copy(alpha=.35f),thickness=.5.dp)
+                                }
+                            }
+                        }
+                        shown.filter{it.date==d}.forEach{e->
+                            val start=e.start.minutes()
+                            val end=e.end?.minutes()?:minOf(start+30,1440)
+                            if(end>start){
+                                val cardHeight=hourHeight*((end-start)/60f)
+                                val short=cardHeight<42.dp
+                                val c=e.category.tint()
+                                var dragX by remember(e.id){mutableFloatStateOf(0f)}
+                                var dragY by remember(e.id){mutableFloatStateOf(0f)}
+                                var dragging by remember(e.id){mutableStateOf(false)}
+                                val dragModifier=if(e.locked)Modifier else Modifier.pointerInput(e,days,hourPx,colPx){
+                                    detectDragGesturesAfterLongPress(
+                                        onDragStart={dragX=0f;dragY=0f;dragging=true},
+                                        onDragCancel={dragX=0f;dragY=0f;dragging=false},
+                                        onDragEnd={
+                                            val targetDay=(dayIndex+(dragX/colPx).roundToInt()).coerceIn(0,days.lastIndex)
+                                            val shift=((dragY/hourPx*60)/15).roundToInt()*15
+                                            val duration=e.end?.let{it.minutes()-start}
+                                            val latest=if(duration==null)1439 else 1439-duration
+                                            val newStart=(start+shift).coerceIn(0,latest.coerceAtLeast(0))
+                                            val newTime=LocalTime.of(newStart/60,newStart%60)
+                                            val candidate=e.copy(date=days[targetDay],start=newTime,end=duration?.let{newTime.plusMinutes(it.toLong())})
+                                            dragX=0f;dragY=0f;dragging=false
+                                            if(candidate!=e)currentMove(candidate)
+                                        }
+                                    ){change,amount->change.consume();dragX+=amount.x;dragY+=amount.y}
+                                }
+                                Box(Modifier.offset(y=hourHeight*((start-firstHour*60)/60f)).padding(horizontal=1.dp).width(colWidth-2.dp).height(cardHeight).then(dragModifier).clip(RoundedCornerShape(5.dp)).background(c.copy(alpha=if(dragging).45f else .25f)).border(.8.dp,c.copy(alpha=.75f),RoundedCornerShape(5.dp)).clickable{onEvent(e)}.padding(horizontal=4.dp,vertical=if(short)1.dp else 4.dp)){
+                                    Column{
+                                        Text(e.title,fontSize=if(short)10.sp else 11.sp,lineHeight=if(short)11.sp else 13.sp,fontWeight=FontWeight.SemiBold,maxLines=if(short)1 else 3,overflow=TextOverflow.Ellipsis,color=Color(0xFFF1F5F9))
+                                        if(!short)Text(e.start.toString()+(e.end?.let{"–"+it}.orEmpty()),fontSize=9.sp,lineHeight=11.sp,color=Color(0xFFCBD5E1),maxLines=1,overflow=TextOverflow.Ellipsis)
+                                        if(cardHeight>90.dp&&e.location.isNotBlank())Text(e.location,fontSize=10.sp,lineHeight=12.sp,color=Color(0xFFB6C3D7),maxLines=3,overflow=TextOverflow.Ellipsis,modifier=Modifier.padding(top=3.dp))
+                                    }
+                                }
                             }
                         }
                     }
