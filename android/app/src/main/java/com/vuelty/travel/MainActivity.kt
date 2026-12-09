@@ -2,9 +2,8 @@ package com.vuelty.travel
 
 import android.os.Bundle
 import android.content.Context
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.ComponentActivity
@@ -64,56 +63,38 @@ class MainActivity:ComponentActivity(){
 }
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable fun TripCalendar(ctx:Context,repository:TripRepository,trip:Trip,onTrips:()->Unit){
-    var loaded by remember(trip.id){mutableStateOf<Pair<CalendarSnapshot,List<Stay>>?>(null)}
-    var loadError by remember(trip.id){mutableStateOf(false)}
-    var retry by remember(trip.id){mutableIntStateOf(0)}
-    LaunchedEffect(trip.id,retry){
-        try{loaded=withContext(Dispatchers.IO){repository.workspace(trip.id).let{it.calendar to it.stays}};loadError=false}
-        catch(e:Exception){loadError=true}
-    }
-    val initial=loaded
-    if(initial==null){
+    val model:CalendarViewModel=viewModel(key="calendar:"+trip.id,factory=CalendarViewModel.factory(trip.id,repository))
+    val ui by model.state.collectAsStateWithLifecycle()
+    LaunchedEffect(model){model.load()}
+    val workspace=ui.workspace
+    if(workspace==null||ui.loadError){
         Column(Modifier.fillMaxSize().background(navy).systemBarsPadding().padding(24.dp)){
-            if(loadError){Text("Could not open this trip.",color=MaterialTheme.colorScheme.error);Button(onClick={retry++}){Text("Retry")}}
+            if(ui.loadError){Text(ui.notice?:"Could not open this trip.",color=MaterialTheme.colorScheme.error);Button(onClick={model.load()},enabled=!ui.busy){Text("Retry")}}
             else LinearProgressIndicator(Modifier.fillMaxWidth())
-            TextButton(onClick=onTrips){Text("Your trips")}
+            TextButton(onClick=onTrips,enabled=!ui.busy){Text("Your trips")}
         }
         return
     }
-    val store=remember(trip.id){CalendarStore(initial.first,{next->repository.persist(trip.id,next)})}
-    var snapshot by remember(trip.id){mutableStateOf(store.snapshot)}
-    var stays by remember(trip.id){mutableStateOf(initial.second)}
+    val snapshot=workspace.calendar
+    val stays=workspace.stays
     val events=snapshot.events
-    val scope=rememberCoroutineScope()
-    var busy by remember{mutableStateOf(false)}
+    val busy=ui.busy
     var stayDraft by remember{mutableStateOf<Stay?>(null)}
     var stayDelete by remember{mutableStateOf<Stay?>(null)}
-    var tab by remember{mutableIntStateOf(0)}
+    var tab by rememberSaveable(trip.id){mutableIntStateOf(0)}
     var timeline by rememberSaveable{mutableStateOf(false)}
-    var day by remember{mutableStateOf(trip.start)}
-    var firstDay by remember{mutableStateOf(trip.start)}
+    val dateSaver=remember{androidx.compose.runtime.saveable.Saver<LocalDate,Long>(save={it.toEpochDay()},restore={LocalDate.ofEpochDay(it)})}
+    var day by rememberSaveable(trip.id,stateSaver=dateSaver){mutableStateOf(trip.start)}
+    var firstDay by rememberSaveable(trip.id,stateSaver=dateSaver){mutableStateOf(trip.start)}
     var moveProposal by remember{mutableStateOf<Event?>(null)}
     var detail by remember{mutableStateOf<Event?>(null)}
     var edit by remember{mutableStateOf<Event?>(null)}
     var sheet by remember{mutableStateOf("")}
-    var input by remember{mutableStateOf("")}
+    var input by rememberSaveable(trip.id){mutableStateOf("")}
     var notice by remember{mutableStateOf("")}
-    fun perform(action:()->CalendarResult,onSuccess:()->Unit={}){
-        if(busy)return
-        busy=true
-        scope.launch{
-            try{
-                when(val result=withContext(Dispatchers.IO){action()}){
-                    is CalendarResult.Applied->{snapshot=result.snapshot;notice="Saved on this device";onSuccess()}
-                    is CalendarResult.Rejected->{notice=result.reason}
-                }
-            }catch(e:Exception){notice="Could not save the change."}
-            finally{busy=false}
-        }
-    }
-    fun commit(change:CalendarChangeSet,onSuccess:()->Unit={}){
-        if(change.upserts.any{it.date !in trip.start..trip.end}){notice="Choose a date inside your trip.";return}
-        perform({store.apply(change)},onSuccess)
+    fun commit(change:CalendarChangeSet,action:CalendarAction,date:LocalDate?=null){
+        if(change.upserts.any{it.date !in workspace.trip.start..workspace.trip.end}){notice="Choose a date inside your trip.";return}
+        model.apply(change,action,date)
     }
     fun newEvent(date:LocalDate=day,time:LocalTime=LocalTime.of(12,0)){
         if(date !in trip.start..trip.end){notice="Choose a date inside your trip.";return}
@@ -124,19 +105,24 @@ class MainActivity:ComponentActivity(){
         if(timeline){day=day.plusDays(delta).coerceIn(trip.start,trip.end);firstDay=day}
         else{firstDay=firstDay.plusDays(delta*4).coerceIn(trip.start,trip.end);day=firstDay}
     }
-    fun changeStay(draft:Stay){
-        if(busy)return
-        busy=true
-        scope.launch{
-            try{
-                val updated=withContext(Dispatchers.IO){if(repository.saveStay(trip.id,draft))repository.stays(trip.id)else null}
-                if(updated!=null){stays=updated;stayDraft=null;notice="Stay saved"}else notice="Stay conflicts with trip dates or other stays."
-            }catch(e:Exception){notice="Could not save stay."}finally{busy=false}
-        }
-    }
     fun openMap(location:String){
         try{ctx.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("geo:0,0?q="+Uri.encode(location))))}
         catch(e:Exception){notice="No navigation application is available."}
+    }
+    LaunchedEffect(ui.completion,ui.notice,ui.busy){
+        if(!ui.busy){
+            ui.completion?.let{completed->
+                when(completed.action){
+                    CalendarAction.MOVE->moveProposal=null
+                    CalendarAction.EDIT->{completed.date?.let{day=it;tab=0;if(it !in visibleDays)firstDay=it};edit=null}
+                    CalendarAction.DELETE,CalendarAction.HISTORY->sheet=""
+                    CalendarAction.SAVE_STAY->stayDraft=null
+                    CalendarAction.DELETE_STAY->stayDelete=null
+                }
+            }
+            ui.notice?.let{notice=it}
+            if(ui.notice!=null||ui.completion!=null)model.consumeFeedback()
+        }
     }
     LaunchedEffect(notice){if(notice.isNotBlank()){android.widget.Toast.makeText(ctx,notice,android.widget.Toast.LENGTH_SHORT).show();notice=""}}
     Scaffold(containerColor=navy,bottomBar={
@@ -175,8 +161,8 @@ class MainActivity:ComponentActivity(){
                         Text(if(timeline)day.format(dateFormat) else firstDay.format(dateFormat)+" – "+visibleDays.last().format(dateFormat),fontSize=13.sp,fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f))
                         IconButton(onClick={page(1)},modifier=Modifier.size(36.dp)){Icon(Icons.Default.ChevronRight,"Next dates",Modifier.size(20.dp))}
                         TextButton(onClick={timeline=!timeline;if(!timeline)firstDay=day},contentPadding=PaddingValues(horizontal=8.dp,vertical=0.dp)){Text(if(timeline)"Day" else "4 days",fontSize=12.sp);Icon(Icons.Default.ArrowDropDown,null,Modifier.size(16.dp))}
-                        IconButton(onClick={sheet="History:undo"},enabled=store.canUndo,modifier=Modifier.size(36.dp)){Icon(Icons.Default.Undo,"Undo",Modifier.size(18.dp))}
-                        IconButton(onClick={sheet="History:redo"},enabled=store.canRedo,modifier=Modifier.size(36.dp)){Icon(Icons.Default.Redo,"Redo",Modifier.size(18.dp))}
+                        IconButton(onClick={sheet="History:undo"},enabled=ui.canUndo&&!busy,modifier=Modifier.size(36.dp)){Icon(Icons.Default.Undo,"Undo",Modifier.size(18.dp))}
+                        IconButton(onClick={sheet="History:redo"},enabled=ui.canRedo&&!busy,modifier=Modifier.size(36.dp)){Icon(Icons.Default.Redo,"Redo",Modifier.size(18.dp))}
                     }
                     if(timeline){
                         Column(Modifier.weight(1f).padding(horizontal=10.dp).verticalScroll(rememberScrollState())){
@@ -238,7 +224,7 @@ class MainActivity:ComponentActivity(){
     }
     moveProposal?.let{candidate->
         val revision=remember(candidate){snapshot.revision}
-        AlertDialog(onDismissRequest={moveProposal=null},title={Text("Move event?")},text={Text(candidate.title+"\n"+candidate.date+" · "+candidate.start)},confirmButton={TextButton(onClick={commit(CalendarChangeSet(revision,upserts=listOf(candidate))){moveProposal=null}}){Text("Move")}},dismissButton={TextButton(onClick={moveProposal=null}){Text("Cancel")}})
+        AlertDialog(onDismissRequest={moveProposal=null},title={Text("Move event?")},text={Text(candidate.title+"\n"+candidate.date+" · "+candidate.start)},confirmButton={TextButton(onClick={commit(CalendarChangeSet(revision,upserts=listOf(candidate)),CalendarAction.MOVE)}){Text("Move")}},dismissButton={TextButton(onClick={moveProposal=null}){Text("Cancel")}})
     }
     detail?.let{e->
         ModalBottomSheet(onDismissRequest={detail=null}){
@@ -255,27 +241,24 @@ class MainActivity:ComponentActivity(){
         val revision=remember(e.id){snapshot.revision}
         EventEditor(e,events,onClose={edit=null},onSave={changed->
         if(e.locked&&changed!=e){edit=null;detail=null;notice="Protected event: changes not applied."}
-        else commit(CalendarChangeSet(revision,upserts=listOf(changed))){day=changed.date;tab=0;if(changed.date !in visibleDays)firstDay=changed.date;edit=null}
+        else commit(CalendarChangeSet(revision,upserts=listOf(changed)),CalendarAction.EDIT,changed.date)
     })}
     if(sheet.isNotEmpty()){
         val revision=remember(sheet){snapshot.revision}
         ModalBottomSheet(onDismissRequest={sheet=""}){
             Column(Modifier.fillMaxWidth().padding(20.dp).navigationBarsPadding()){
                 when{
-                    sheet.startsWith("Delete:")->{val id=sheet.substringAfter(":");Text("Delete calendar event?",fontSize=22.sp);Text("This does not cancel any external reservation.");if(events.any{it.id==id&&it.locked})Text("This event is protected. Confirm to remove it from your local calendar.");Button(onClick={commit(CalendarChangeSet(revision,deletes=setOf(id),authorizedProtectedIds=setOf(id))){sheet=""}}){Text("Confirm deletion")}}
-                    sheet.startsWith("History:")->{val isUndo=sheet.endsWith("undo");Text(if(isUndo)"Undo last change?" else "Redo last change?",fontSize=22.sp);Text("This may restore or remove previously changed protected events. No external reservations are changed.");Button(onClick={perform({if(isUndo)store.undo(revision,true)else store.redo(revision,true)}){sheet=""}}){Text(if(isUndo)"Undo" else "Redo")}}
+                    sheet.startsWith("Delete:")->{val id=sheet.substringAfter(":");Text("Delete calendar event?",fontSize=22.sp);Text("This does not cancel any external reservation.");if(events.any{it.id==id&&it.locked})Text("This event is protected. Confirm to remove it from your local calendar.");Button(onClick={commit(CalendarChangeSet(revision,deletes=setOf(id),authorizedProtectedIds=setOf(id)),CalendarAction.DELETE)}){Text("Confirm deletion")}}
+                    sheet.startsWith("History:")->{val isUndo=sheet.endsWith("undo");Text(if(isUndo)"Undo last change?" else "Redo last change?",fontSize=22.sp);Text("This may restore or remove previously changed protected events. No external reservations are changed.");Button(onClick={model.history(revision,isUndo)}){Text(if(isUndo)"Undo" else "Redo")}}
                     else->Text("Calendar action")
                 }
                 TextButton(onClick={sheet=""}){Text("Close")}
             }
         }
     }
-    stayDraft?.let{stay->StayEditor(stay,trip,stays,busy,onDismiss={if(!busy)stayDraft=null},onSave={changeStay(it)})}
+    stayDraft?.let{stay->StayEditor(stay,trip,stays,busy,onDismiss={if(!busy)stayDraft=null},onSave={model.saveStay(it)})}
     stayDelete?.let{stay->AlertDialog(onDismissRequest={if(!busy)stayDelete=null},title={Text("Remove "+stay.name+"?")},text={Text("Only the local stay is removed. Your reservation is not cancelled.")},confirmButton={TextButton(enabled=!busy,onClick={
-        if(!busy){busy=true;scope.launch{
-            try{val updated=withContext(Dispatchers.IO){check(repository.deleteStay(trip.id,stay.id));repository.stays(trip.id)};stays=updated;stayDelete=null}
-            catch(e:Exception){notice="Could not remove stay."}finally{busy=false}
-        }}
+        model.deleteStay(stay.id)
     }){Text("Remove")}},dismissButton={TextButton(enabled=!busy,onClick={stayDelete=null}){Text("Cancel")}})}
 
 }
