@@ -60,7 +60,7 @@ import androidx.compose.ui.unit.IntOffset
     val firstHour=0
     val lastHour=24
     val hours=24
-    val rail=36.dp
+    val rail=42.dp
     val scroll=rememberScrollState()
     val currentMove by rememberUpdatedState(onMove)
     val currentDragging by rememberUpdatedState(onDragging)
@@ -68,18 +68,18 @@ import androidx.compose.ui.unit.IntOffset
     var dragDayIndex by remember{mutableIntStateOf(-1)}
     BoxWithConstraints(Modifier.fillMaxSize()){
         val colWidth=(maxWidth-rail)/4
-        val hourHeight=48.dp*zoom
+        val hourHeight=52.dp*zoom
         val hourPx=with(density){hourHeight.toPx()}
         val colPx=with(density){colWidth.toPx()}
         var positioned by rememberSaveable{mutableStateOf(false)}
         LaunchedEffect(Unit){if(!positioned){scroll.scrollTo((hourPx*minOf(8,shown.minOfOrNull{it.start.hour}?:8)).roundToInt());positioned=true}}
         Column(Modifier.fillMaxSize()){
             Row(Modifier.fillMaxWidth().background(navy).height(44.dp),verticalAlignment=Alignment.CenterVertically){
-                Box(Modifier.width(rail),contentAlignment=Alignment.Center){Text("Local",fontSize=8.sp,color=muted)}
+                Box(Modifier.width(rail),contentAlignment=Alignment.Center){Text("Local",fontSize=10.sp,color=muted)}
                 days.forEach{d->
                     Column(Modifier.width(colWidth).fillMaxHeight().clickable(enabled=d in trip.start..trip.end){onDay(d)},horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
-                        Text(d.dayOfWeek.name.take(3),color=muted,fontSize=10.sp,lineHeight=12.sp)
-                        Text(d.dayOfMonth.toString(),fontWeight=FontWeight.SemiBold,fontSize=18.sp,lineHeight=20.sp)
+                        Text(d.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT,Locale.getDefault()),color=muted,fontSize=10.sp,lineHeight=12.sp)
+                        Text(d.dayOfMonth.toString(),style=MaterialTheme.typography.titleLarge,color=if(d in trip.start..trip.end)VueltyColors.Text else muted.copy(alpha=.45f))
                     }
                 }
             }
@@ -93,8 +93,8 @@ import androidx.compose.ui.unit.IntOffset
                     if(stay!=null)while(i+span<days.size&&days[i+span]>=stay.checkIn&&days[i+span]<stay.checkOut)span++
                     val label=stay
                     Box(Modifier.width(colWidth*span).fillMaxHeight().padding(horizontal=1.dp,vertical=2.dp)){
-                        if(label!=null)Box(Modifier.fillMaxSize().clip(RoundedCornerShape(5.dp)).background(Color(0xFF403A80)).clickable{onStay(label)}.padding(horizontal=4.dp),contentAlignment=Alignment.Center){
-                            Text(label.name,fontSize=10.sp,lineHeight=12.sp,fontWeight=FontWeight.SemiBold,color=Color(0xFFE0E7FF),maxLines=1,overflow=TextOverflow.Ellipsis)
+                        if(label!=null)Box(Modifier.fillMaxSize().clip(RoundedCornerShape(5.dp)).background(VueltyColors.Selection).clickable{onStay(label)}.padding(horizontal=4.dp),contentAlignment=Alignment.Center){
+                            Text(label.name,fontSize=10.sp,lineHeight=12.sp,fontWeight=FontWeight.SemiBold,color=VueltyColors.Text,maxLines=1,overflow=TextOverflow.Ellipsis)
                         }
                     }
                     i+=span
@@ -103,7 +103,7 @@ import androidx.compose.ui.unit.IntOffset
             HorizontalDivider(color=slate)
             Row(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll,enabled=dragId==null)){
                 Box(Modifier.width(rail).height(hourHeight*hours)){
-                    (firstHour until lastHour).forEach{hr->Text("%02d:00".format(hr),fontSize=9.sp,lineHeight=11.sp,color=muted,modifier=Modifier.offset(y=hourHeight*(hr-firstHour)).padding(top=2.dp,end=4.dp).align(Alignment.TopEnd))}
+                    (firstHour until lastHour).forEach{hr->Text("%02d:00".format(hr),fontSize=10.sp,lineHeight=12.sp,color=muted,modifier=Modifier.offset(y=hourHeight*(hr-firstHour)).padding(top=2.dp,end=4.dp).align(Alignment.TopEnd))}
                 }
                 days.forEachIndexed{dayIndex,d->
                     Box(Modifier.width(colWidth).height(hourHeight*hours).zIndex(if(dragDayIndex==dayIndex)1f else 0f).border(.5.dp,slate)){
@@ -111,7 +111,7 @@ import androidx.compose.ui.unit.IntOffset
                             repeat(hours*2){slot->
                                 val t=LocalTime.of(firstHour+slot/2,(slot%2)*30)
                                 Box(Modifier.fillMaxWidth().height(hourHeight/2).clickable(enabled=d in trip.start..trip.end){onSlot(d,t)}.semantics{contentDescription="Add event at $d $t"}){
-                                    HorizontalDivider(color=if(slot%2==0)slate else slate.copy(alpha=.35f),thickness=.5.dp)
+                                    HorizontalDivider(color=if(slot%2==0)slate.copy(alpha=.65f) else slate.copy(alpha=.24f),thickness=.5.dp)
                                 }
                             }
                         }
@@ -136,11 +136,14 @@ import androidx.compose.ui.unit.IntOffset
                                         }
                                     ){change,amount->change.consume();dragX+=amount.x;dragY+=amount.y}
                                 }
-                                Box(Modifier.offset(y=hourHeight*((start-firstHour*60)/60f)).zIndex(if(dragging)2f else 0f).offset{IntOffset(if(dragging)dragX.roundToInt() else 0,if(dragging)dragY.roundToInt() else 0)}.padding(horizontal=1.dp).width(colWidth-2.dp).height(cardHeight).then(dragModifier).clip(RoundedCornerShape(5.dp)).background(c.copy(alpha=if(dragging).45f else .25f)).border(.8.dp,c.copy(alpha=.75f),RoundedCornerShape(5.dp)).clickable{onEvent(e)}.padding(horizontal=4.dp,vertical=if(short)1.dp else 4.dp)){
-                                    Column{
-                                        Text(e.title,fontSize=if(short)10.sp else 11.sp,lineHeight=if(short)11.sp else 13.sp,fontWeight=FontWeight.SemiBold,maxLines=if(short)1 else 3,overflow=TextOverflow.Ellipsis,color=Color(0xFFF1F5F9))
-                                        if(!short)Text(if(dragging)(proposedDrag(e,days,dayIndex,dragX,dragY,colPx,hourPx,trip)?.start?:e.start).toString() else e.start.toString()+(e.end?.let{"–"+it}.orEmpty()),fontSize=9.sp,lineHeight=11.sp,color=Color(0xFFCBD5E1),maxLines=1,overflow=TextOverflow.Ellipsis)
-                                        if(cardHeight>90.dp&&e.location.isNotBlank())Text(e.location,fontSize=10.sp,lineHeight=12.sp,color=Color(0xFFB6C3D7),maxLines=3,overflow=TextOverflow.Ellipsis,modifier=Modifier.padding(top=3.dp))
+                                Box(Modifier.offset(y=hourHeight*((start-firstHour*60)/60f)).zIndex(if(dragging)2f else 0f).offset{IntOffset(if(dragging)dragX.roundToInt() else 0,if(dragging)dragY.roundToInt() else 0)}.padding(horizontal=1.dp).width(colWidth-2.dp).height(cardHeight).then(dragModifier).clip(RoundedCornerShape(7.dp)).background(c.copy(alpha=if(dragging).27f else .13f)).border(.8.dp,c.copy(alpha=.35f),RoundedCornerShape(7.dp)).clickable{onEvent(e)}){
+                                    Row(Modifier.fillMaxSize()){
+                                        Box(Modifier.width(3.dp).fillMaxHeight().background(c))
+                                        Column(Modifier.weight(1f).padding(horizontal=4.dp,vertical=if(short)1.dp else 4.dp)){
+                                        Text(e.title,fontSize=if(short)10.sp else 11.sp,lineHeight=if(short)11.sp else 13.sp,fontWeight=FontWeight.SemiBold,maxLines=if(short)1 else 3,overflow=TextOverflow.Ellipsis,color=VueltyColors.Text)
+                                        if(!short)Text(if(dragging)(proposedDrag(e,days,dayIndex,dragX,dragY,colPx,hourPx,trip)?.start?:e.start).toString() else e.start.toString()+(e.end?.let{"–"+it}.orEmpty()),fontSize=9.sp,lineHeight=11.sp,color=VueltyColors.Secondary,maxLines=1,overflow=TextOverflow.Ellipsis)
+                                        if(cardHeight>90.dp&&e.location.isNotBlank())Text(e.location,fontSize=10.sp,lineHeight=12.sp,color=VueltyColors.Secondary,maxLines=3,overflow=TextOverflow.Ellipsis,modifier=Modifier.padding(top=3.dp))
+                                        }
                                     }
                                 }
                             }
@@ -153,7 +156,7 @@ import androidx.compose.ui.unit.IntOffset
 }
 @Composable internal fun EventCard(e:Event,modifier:Modifier,onClick:()->Unit){
     val c=e.category.tint()
-    Box(modifier.background(c.copy(alpha=.23f),RoundedCornerShape(7.dp)).border(1.dp,c.copy(alpha=.65f),RoundedCornerShape(7.dp)).clickable(onClick=onClick).padding(5.dp)){
+    Box(modifier.clip(RoundedCornerShape(10.dp)).background(c.copy(alpha=.13f)).border(1.dp,c.copy(alpha=.35f),RoundedCornerShape(10.dp)).clickable(onClick=onClick).padding(10.dp)){
         Column{Text(e.start.toString()+(e.end?.let{"–"+it}.orEmpty()),fontSize=10.sp,color=c,maxLines=1);Text(e.title,fontSize=12.sp,fontWeight=FontWeight.SemiBold,maxLines=3);if(e.location.isNotBlank())Text(e.location,color=muted,fontSize=10.sp,maxLines=1)}
     }
 }
