@@ -67,7 +67,7 @@ import androidx.compose.ui.unit.IntOffset
     var dragId by remember{mutableStateOf<String?>(null)}
     var dragDayIndex by remember{mutableIntStateOf(-1)}
     BoxWithConstraints(Modifier.fillMaxSize()){
-        val colWidth=(maxWidth-rail)/4
+        val colWidth=(maxWidth-rail)/days.size
         val hourHeight=52.dp*zoom
         val hourPx=with(density){hourHeight.toPx()}
         val colPx=with(density){colWidth.toPx()}
@@ -79,7 +79,7 @@ import androidx.compose.ui.unit.IntOffset
                 days.forEach{d->
                     Column(Modifier.width(colWidth).fillMaxHeight().clickable(enabled=d in trip.start..trip.end){onDay(d)},horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
                         Text(d.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT,Locale.getDefault()),color=muted,fontSize=10.sp,lineHeight=12.sp)
-                        Text(d.dayOfMonth.toString(),style=MaterialTheme.typography.titleLarge,color=if(d in trip.start..trip.end)VueltyColors.Text else muted.copy(alpha=.45f))
+                        Text(d.dayOfMonth.toString(),style=MaterialTheme.typography.titleLarge,color=if(d in trip.start..trip.end)VueltyColors.Text else muted.copy(alpha=.65f))
                     }
                 }
             }
@@ -120,7 +120,7 @@ import androidx.compose.ui.unit.IntOffset
                             val end=e.end?.minutes()?:minOf(start+30,1440)
                             if(end>start){
                                 val cardHeight=hourHeight*((end-start)/60f)
-                                val short=cardHeight<42.dp
+                                val short=cardHeight<42.dp||colWidth<54.dp
                                 val c=e.category.tint()
                                 var dragX by remember(e.id){mutableFloatStateOf(0f)}
                                 var dragY by remember(e.id){mutableFloatStateOf(0f)}
