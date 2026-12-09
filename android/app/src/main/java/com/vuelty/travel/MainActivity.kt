@@ -11,6 +11,6 @@ import androidx.compose.ui.graphics.Color
 class MainActivity:ComponentActivity(){
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState);enableEdgeToEdge()
-        setContent{MaterialTheme(colorScheme=darkColorScheme(primary=Color(0xFF818CF8),background=navy,surface=slate,onSurface=Color.White)){TripHome(this)}}
+        setContent{VueltyTheme{TripHome(this)}}
     }
 }
