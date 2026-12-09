@@ -48,7 +48,9 @@ class CalendarViewModel(
             finally{mutableState.value=state.value.copy(busy=false)}
         }
     }
-    private fun newStore(snapshot:CalendarSnapshot)=CalendarStore(snapshot,{next->repository.persist(tripId,next)})
+    private fun newStore(snapshot:CalendarSnapshot)=CalendarStore(snapshot,{next,protectedIds->
+        repository.persist(tripId,next,protectedIds)
+    })
     fun consumeFeedback(){mutableState.value=state.value.copy(notice=null,completion=null)}
 
     fun apply(change:CalendarChangeSet,action:CalendarAction,date:LocalDate?=null){

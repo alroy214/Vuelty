@@ -62,6 +62,23 @@ class CalendarPersistenceTest {
         assertFalse(repo.persist(t.id,CalendarSnapshot(2,listOf(e.copy(title="")))))
         assertEquals(CalendarSnapshot(1,listOf(e)),repo.workspace(t.id).calendar)
     }
+    @Test fun directWritesCannotAlterOrRemoveProtectedBookingWithoutApproval(){
+        val t=trip()
+        val booking=event().copy(locked=true)
+        val unrelated=event().copy(title="Lunch",start=LocalTime.NOON,end=LocalTime.of(13,0))
+        assertTrue(repo.create(t))
+        val original=CalendarSnapshot(1,listOf(booking,unrelated))
+        assertTrue(repo.persist(t.id,original))
+        val changed=booking.copy(locked=false,notes="Changed by planner")
+        assertFalse(repo.persist(t.id,CalendarSnapshot(2,listOf(changed,unrelated))))
+        assertFalse(repo.persist(t.id,CalendarSnapshot(2,listOf(unrelated)),setOf(unrelated.id)))
+        assertEquals(original,repo.workspace(t.id).calendar)
+        assertTrue(repo.persist(t.id,CalendarSnapshot(2,listOf(booking,unrelated.copy(notes="Updated")))))
+        assertFalse(repo.persist(t.id,CalendarSnapshot(2,listOf(changed)),setOf(booking.id)))
+        assertTrue(repo.persist(t.id,CalendarSnapshot(3,listOf(unrelated)),setOf(booking.id)))
+        db.close();open()
+        assertEquals(CalendarSnapshot(3,listOf(unrelated)),repo.workspace(t.id).calendar)
+    }
     @Test fun competingWritesFromSameRevisionOnlyOneWins(){
         val t=trip();assertTrue(repo.create(t))
         val pool=Executors.newFixedThreadPool(2)

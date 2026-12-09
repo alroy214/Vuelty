@@ -105,6 +105,47 @@ class TravelTimingPersistenceTest {
         }
     }
 
+    @Test fun protectedTimingCannotBeReplacedWithoutAnApprovedCalendarChange() {
+        withDatabase { db ->
+            val repo = TripRepository(db.travelDao())
+            val trip = Trip(title = "Trip", destinations = "Madrid", start = departureDate, end = departureDate.plusDays(2))
+            val booking = Event(title = "Flight", date = departureDate, start = LocalTime.of(10, 0),
+                end = LocalTime.of(13, 0), category = Category.SIGHTSEEING, locked = true)
+            assertTrue(repo.create(trip))
+            assertTrue(repo.persist(trip.id, CalendarSnapshot(1, listOf(booking))))
+            val movedToNextDay = TravelInterval(interval.start,
+                interval.end.copy(localTime = interval.end.localTime.plusDays(1)))
+            assertFalse(repo.saveTiming(trip.id, booking.id, 1, movedToNextDay))
+            assertTrue(repo.saveTiming(trip.id, booking.id, 1, interval))
+            assertTrue(repo.saveTiming(trip.id, booking.id, 2, interval))
+            val differentInstant = TravelInterval(
+                TravelEndpoint.resolve(interval.start.localTime, ZoneId.of("Europe/London")),
+                interval.end
+            )
+            assertFalse(repo.saveTiming(trip.id, booking.id, 2, differentInstant))
+            val clockChanged = booking.copy(end = LocalTime.of(14, 0))
+            assertFalse(repo.persist(trip.id, CalendarSnapshot(3, listOf(clockChanged)), emptySet()))
+            assertEquals(TravelIntervalStorage.Read.Resolved(interval), repo.timing(trip.id, booking.id))
+            assertEquals(2L, repo.calendar(trip.id).revision)
+            assertTrue(repo.persist(trip.id, CalendarSnapshot(3, listOf(clockChanged)), setOf(booking.id)))
+            assertEquals(TravelIntervalStorage.Read.Legacy, repo.timing(trip.id, booking.id))
+        }
+    }
+
+    @Test fun missingProtectedEndClockCannotBeSilentlyFilledByTimingEnrichment() {
+        withDatabase { db ->
+            val repo = TripRepository(db.travelDao())
+            val trip = Trip(title = "Trip", destinations = "Madrid", start = departureDate, end = departureDate.plusDays(2))
+            val booking = Event(title = "Flight", date = departureDate, start = LocalTime.of(10, 0),
+                end = null, category = Category.SIGHTSEEING, locked = true)
+            assertTrue(repo.create(trip))
+            assertTrue(repo.persist(trip.id, CalendarSnapshot(1, listOf(booking))))
+            assertFalse(repo.saveTiming(trip.id, booking.id, 1, interval))
+            assertEquals(TravelIntervalStorage.Read.Legacy, repo.timing(trip.id, booking.id))
+            assertEquals(1L, repo.calendar(trip.id).revision)
+        }
+    }
+
     private inline fun withDatabase(block: (TravelDatabase) -> Unit) {
         val db = open()
         try {
