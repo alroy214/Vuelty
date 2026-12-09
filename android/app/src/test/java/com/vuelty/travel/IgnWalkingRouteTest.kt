@@ -48,7 +48,6 @@ class IgnWalkingRouteTest {
             body().replace("\"duration\":2510", "\"duration\":-1"),
             body("[[48.84932,2.337325],[48.85278,2.367842]]"),
             body("[[2.367842,48.85278],[2.337325,48.84932]]"),
-            body("[[2.3,48.84932],[2.367842,48.85278]]"),
             body("[[2.337325,48.84932],[3.0,48.85],[2.367842,48.85278]]"),
             body("[[2.337325,48.84932]]"),
             "not json",
@@ -59,6 +58,28 @@ class IgnWalkingRouteTest {
                 IgnRouteHttpResponse(200, it)
             }.route(start, end))
         }
+    }
+
+    @Test
+    fun disconnectedGraphReturnsGapRatherThanPlannerDuration() {
+        val museum = IgnRoutePoint(2.314255, 48.866069)
+        val gate = IgnRoutePoint(2.322398, 48.865085)
+        val result = adapter {
+            IgnRouteHttpResponse(200, body("[[2.313824,48.866092],[2.322385,48.865067]]"))
+        }.route(museum, gate) as IgnWalkingRouteResult.EndpointGap
+        assertTrue(result.startMeters in 30.0..35.0)
+        assertTrue(result.endMeters in 0.0..3.0)
+
+        val farEnd = adapter {
+            IgnRouteHttpResponse(200, body("[[2.314255,48.866069],[2.3221,48.865085]]"))
+        }.route(museum, gate) as IgnWalkingRouteResult.EndpointGap
+        assertEquals(0.0, farEnd.startMeters, 0.0)
+        assertTrue(farEnd.endMeters > 10.0)
+
+        val near = adapter {
+            IgnRouteHttpResponse(200, body("[[2.314255,48.866039],[2.322385,48.865067]]"))
+        }.route(museum, gate)
+        assertTrue(near is IgnWalkingRouteResult.Available)
     }
 
     @Test

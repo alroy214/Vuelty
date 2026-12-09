@@ -35,6 +35,12 @@ internal sealed interface IgnWalkingRouteResult {
         val retrievedAt: Instant
     ) : IgnWalkingRouteResult
 
+    /**
+     * A geometrically valid provider leg leaves an unverified endpoint gap. No
+     * duration or geometry is exposed as planner evidence for this result.
+     */
+    data class EndpointGap(val startMeters: Double, val endMeters: Double) : IgnWalkingRouteResult
+
     data class Deferred(val retryAt: Instant, val providerRateLimited: Boolean) : IgnWalkingRouteResult
     data object OutsidePilot : IgnWalkingRouteResult
     data object Unavailable : IgnWalkingRouteResult
@@ -107,7 +113,7 @@ internal class IgnWalkingRouteAdapter(
         start: IgnRoutePoint,
         end: IgnRoutePoint,
         received: Instant
-    ): IgnWalkingRouteResult.Available {
+    ): IgnWalkingRouteResult {
         require(data.getString("resource") == resource && data.getString("profile") == "pedestrian")
         require(data.getString("crs") == "EPSG:4326")
         require(data.getString("distanceUnit") == "meter" && data.getString("timeUnit") == "second")
@@ -128,8 +134,13 @@ internal class IgnWalkingRouteAdapter(
         // The road graph may snap an endpoint. Never treat a disconnected or reversed route as valid.
         val startMiss = distanceMeters(start, first)
         val endMiss = distanceMeters(end, last)
-        require(startMiss <= 60 && endMiss <= 60 && first != last)
+        require(first != last)
         require(startMiss + endMiss < distanceMeters(start, last) + distanceMeters(end, first))
+        // Distance is a coarse coverage guard, not proof of step-free access, a legal
+        // crossing, or the same sidewalk. Never synthesize the missing connector.
+        if (startMiss > maximumPilotSnapMeters || endMiss > maximumPilotSnapMeters) {
+            return IgnWalkingRouteResult.EndpointGap(startMiss, endMiss)
+        }
         return IgnWalkingRouteResult.Available(
             distance, duration, points, documentation, "IGN Géoplateforme · BD TOPO®", version, received
         )
@@ -163,6 +174,7 @@ internal class IgnWalkingRouteAdapter(
 }
 
 private val sharedIgnRouteGate = IgnRouteRequestGate()
+private const val maximumPilotSnapMeters = 10.0
 private const val maximumBodyBytes = 512_000
 
 private fun distanceMeters(a: IgnRoutePoint, b: IgnRoutePoint): Double {
