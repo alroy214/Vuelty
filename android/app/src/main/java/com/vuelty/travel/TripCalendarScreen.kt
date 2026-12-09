@@ -132,19 +132,7 @@ import androidx.compose.ui.unit.IntOffset
         }
     }
     LaunchedEffect(notice){if(notice.isNotBlank()){android.widget.Toast.makeText(ctx,notice,android.widget.Toast.LENGTH_SHORT).show();notice=""}}
-    Scaffold(containerColor=navy,bottomBar={
-        Surface(color=navy,shadowElevation=0.dp){
-            Row(Modifier.fillMaxWidth().navigationBarsPadding().height(54.dp),verticalAlignment=Alignment.CenterVertically){
-                listOf("Schedule","Stays","Places","Import").forEachIndexed{i,label->
-                    val selected=tab==i
-                    Column(Modifier.weight(1f).fillMaxHeight().clickable(role=Role.Tab){tab=i},horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
-                        Icon(when(i){0->Icons.Default.CalendarMonth;1->Icons.Default.Hotel;2->Icons.Default.Map;else->Icons.Default.AutoAwesome},null,Modifier.size(21.dp),tint=if(selected)Color(0xFFA5B4FC)else muted)
-                        Text(label,fontSize=10.sp,lineHeight=12.sp,color=if(selected)Color(0xFFA5B4FC)else muted,fontWeight=if(selected)FontWeight.SemiBold else FontWeight.Normal)
-                    }
-                }
-            }
-        }
-    }){padding->
+    Scaffold(containerColor=navy,bottomBar={VueltyNavigation(tab){tab=it}}){padding->
         Column(Modifier.fillMaxSize().padding(padding)){
             if(tab!=0){
                 Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=4.dp),verticalAlignment=Alignment.CenterVertically){
@@ -153,23 +141,24 @@ import androidx.compose.ui.unit.IntOffset
             }
             when(tab){
                 0->{
-                    Row(Modifier.fillMaxWidth().height(50.dp).padding(start=14.dp,end=4.dp),verticalAlignment=Alignment.CenterVertically){
+                    Row(Modifier.fillMaxWidth().heightIn(min=64.dp).padding(start=6.dp,end=12.dp,top=6.dp,bottom=6.dp),verticalAlignment=Alignment.CenterVertically){
+                        IconButton(onClick=onTrips,enabled=!busy){Icon(Icons.Default.ArrowBack,"Your trips")}
                         Column(Modifier.weight(1f).clickable(enabled=!busy,onClick=onTrips)){
-                            Row(verticalAlignment=Alignment.CenterVertically){Text(trip.title,fontWeight=FontWeight.Bold,fontSize=18.sp,maxLines=1,overflow=TextOverflow.Ellipsis);Icon(Icons.Default.ArrowDropDown,"Trip settings",Modifier.size(18.dp),tint=muted)}
-                            Text(if(trip.demo)"Sample itinerary" else trip.start.toString()+" – "+trip.end,color=muted,fontSize=10.sp,lineHeight=12.sp)
+                            Row(verticalAlignment=Alignment.CenterVertically){Text(trip.title,style=MaterialTheme.typography.titleLarge,maxLines=1,overflow=TextOverflow.Ellipsis)}
+                            Text(if(trip.demo)"Sample itinerary" else trip.start.format(DateTimeFormatter.ofPattern("MMM d",Locale.getDefault()))+" – "+trip.end.format(DateTimeFormatter.ofPattern("MMM d, yyyy",Locale.getDefault())),color=muted,style=MaterialTheme.typography.labelMedium)
                         }
-                        IconButton(onClick={tab=1},modifier=Modifier.size(44.dp)){Icon(Icons.Default.Hotel,"Accommodation",Modifier.size(21.dp))}
-                        FilledTonalIconButton(onClick={newEvent()},modifier=Modifier.size(40.dp)){Icon(Icons.Default.Add,"Add event")}
+                        
+                        FilledIconButton(onClick={newEvent()},enabled=!busy,modifier=Modifier.size(48.dp)){Icon(Icons.Default.Add,"Add event")}
                     }
                     HorizontalDivider(color=slate)
-                    Row(Modifier.fillMaxWidth().height(42.dp).padding(horizontal=4.dp),verticalAlignment=Alignment.CenterVertically){
-                        IconButton(onClick={page(-1)},modifier=Modifier.size(36.dp)){Icon(Icons.Default.ChevronLeft,"Previous dates",Modifier.size(20.dp))}
+                    Row(Modifier.fillMaxWidth().heightIn(min=48.dp).padding(horizontal=4.dp),verticalAlignment=Alignment.CenterVertically){
+                        IconButton(onClick={page(-1)},modifier=Modifier.size(42.dp)){Icon(Icons.Default.ChevronLeft,"Previous dates",Modifier.size(20.dp))}
                         val dateFormat=DateTimeFormatter.ofPattern("MMM d",Locale.ENGLISH)
                         Text(if(timeline)day.format(dateFormat) else firstDay.format(dateFormat)+" – "+visibleDays.last().coerceAtMost(trip.end).format(dateFormat),fontSize=13.sp,fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f))
-                        IconButton(onClick={page(1)},modifier=Modifier.size(36.dp)){Icon(Icons.Default.ChevronRight,"Next dates",Modifier.size(20.dp))}
-                        TextButton(onClick={toggleTimeline()},contentPadding=PaddingValues(horizontal=8.dp,vertical=0.dp)){Text(if(timeline)"Day" else "4 days",fontSize=12.sp);Icon(Icons.Default.ArrowDropDown,null,Modifier.size(16.dp))}
-                        IconButton(onClick={sheet="History:undo"},enabled=ui.canUndo&&!busy,modifier=Modifier.size(36.dp)){Icon(Icons.Default.Undo,"Undo",Modifier.size(18.dp))}
-                        IconButton(onClick={sheet="History:redo"},enabled=ui.canRedo&&!busy,modifier=Modifier.size(36.dp)){Icon(Icons.Default.Redo,"Redo",Modifier.size(18.dp))}
+                        IconButton(onClick={page(1)},modifier=Modifier.size(42.dp)){Icon(Icons.Default.ChevronRight,"Next dates",Modifier.size(20.dp))}
+                        TextButton(onClick={toggleTimeline()},contentPadding=PaddingValues(horizontal=8.dp,vertical=0.dp)){Text(if(timeline)"Day" else "4 days",style=MaterialTheme.typography.labelMedium);Icon(Icons.Default.ArrowDropDown,null,Modifier.size(16.dp))}
+                        IconButton(onClick={sheet="History:undo"},enabled=ui.canUndo&&!busy,modifier=Modifier.size(42.dp)){Icon(Icons.Default.Undo,"Undo",Modifier.size(18.dp))}
+                        IconButton(onClick={sheet="History:redo"},enabled=ui.canRedo&&!busy,modifier=Modifier.size(42.dp)){Icon(Icons.Default.Redo,"Redo",Modifier.size(18.dp))}
                     }
                     if(timeline){
                         Column(Modifier.weight(1f).padding(horizontal=10.dp).verticalScroll(rememberScrollState())){
@@ -235,7 +224,7 @@ import androidx.compose.ui.unit.IntOffset
                     }
                 }
                 2->{
-                    Text("Trip places",fontSize=24.sp,fontWeight=FontWeight.Bold,modifier=Modifier.padding(horizontal=12.dp));Text("Your saved accommodation and activities",color=muted,modifier=Modifier.padding(horizontal=12.dp))
+                    Text("Trip places",style=MaterialTheme.typography.headlineMedium,modifier=Modifier.padding(horizontal=16.dp));Text("Your saved accommodation and activities",color=muted,modifier=Modifier.padding(horizontal=12.dp))
                     Column(Modifier.verticalScroll(rememberScrollState())){
                         stays.filter{it.address.isNotBlank()}.forEach{stay->ListItem(headlineContent={Text(stay.name)},supportingContent={Text(stay.address)},leadingContent={Icon(Icons.Default.Hotel,null)},trailingContent={IconButton(onClick={openMap(stay.address)}){Icon(Icons.Default.Directions,"Directions")}})}
                         events.sortedWith(compareBy({it.date},{it.start})).filter{it.location.isNotBlank()}.forEach{e->ListItem(headlineContent={Text(e.title)},supportingContent={Text(e.location)},leadingContent={Icon(Icons.Default.LocationOn,null,tint=e.category.tint())},trailingContent={IconButton(onClick={openMap(e.location)}){Icon(Icons.Default.Directions,"Directions")}},modifier=Modifier.clickable{detail=e})}
