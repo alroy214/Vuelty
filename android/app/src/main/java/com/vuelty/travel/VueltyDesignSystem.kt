@@ -20,27 +20,28 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** Shared semantic tokens. Dark theme first; light theme requires auditing every calendar state. */
+/** Shared semantic tokens. Bright, coastal palette; semantic colors shared by the native UI. */
 internal object VueltyColors {
-    val Background=Color(0xFF101522)
-    val Surface=Color(0xFF191F30)
-    val Raised=Color(0xFF222A3D)
-    val Line=Color(0xFF343E53)
-    val Text=Color(0xFFF2F4FA)
-    val Secondary=Color(0xFFA9B5CA)
-    val Accent=Color(0xFFB2AEFF)
-    val OnAccent=Color(0xFF212044)
-    val Selection=Color(0xFF39355F)
+    val Background=Color(0xFFF7FAF9)
+    val Surface=Color(0xFFFFFFFF)
+    val Raised=Color(0xFFEDF5F4)
+    val Line=Color(0xFFD9E5E4)
+    val Text=Color(0xFF203C40)
+    val Secondary=Color(0xFF526D70)
+    val Accent=Color(0xFF007D83)
+    val OnAccent=Color(0xFFFFFFFF)
+    val Selection=Color(0xFFD6F0ED)
 }
-private val vueltyScheme=darkColorScheme(
+private val vueltyScheme=lightColorScheme(
     primary=VueltyColors.Accent,onPrimary=VueltyColors.OnAccent,
     primaryContainer=VueltyColors.Selection,onPrimaryContainer=VueltyColors.Text,
+    surfaceContainer=VueltyColors.Raised,surfaceContainerHigh=VueltyColors.Raised,surfaceContainerHighest=VueltyColors.Raised,
     background=VueltyColors.Background,onBackground=VueltyColors.Text,
     surface=VueltyColors.Surface,onSurface=VueltyColors.Text,
     surfaceVariant=VueltyColors.Raised,onSurfaceVariant=VueltyColors.Secondary,
     outline=VueltyColors.Line,outlineVariant=VueltyColors.Line,
-    secondary=Color(0xFF84D9CC),onSecondary=Color(0xFF143E39),
-    error=Color(0xFFFFB4AB)
+    secondary=Color(0xFFB45F32),onSecondary=Color(0xFFFFFFFF),
+    error=Color(0xFFB3261E)
 )
 private val vueltyType=Typography(
     headlineLarge=TextStyle(fontSize=32.sp,lineHeight=38.sp,fontWeight=FontWeight.SemiBold,letterSpacing=(-.8).sp),
