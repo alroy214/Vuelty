@@ -8,6 +8,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -20,28 +22,40 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** Shared semantic tokens. Bright, coastal palette; semantic colors shared by the native UI. */
+/** Semantic roles used by custom gradients, calendar cells, and other Compose surfaces. */
 internal object VueltyColors {
-    val Background=Color(0xFFF7FAF9)
-    val Surface=Color(0xFFFFFFFF)
-    val Raised=Color(0xFFEDF5F4)
-    val Line=Color(0xFFD9E5E4)
-    val Text=Color(0xFF203C40)
-    val Secondary=Color(0xFF526D70)
-    val Accent=Color(0xFF007D83)
-    val OnAccent=Color(0xFFFFFFFF)
-    val Selection=Color(0xFFD6F0ED)
+    val Background: Color @Composable get() = MaterialTheme.colorScheme.background
+    val Surface: Color @Composable get() = MaterialTheme.colorScheme.surface
+    val Raised: Color @Composable get() = MaterialTheme.colorScheme.surfaceContainer
+    val Line: Color @Composable get() = MaterialTheme.colorScheme.outlineVariant
+    val Text: Color @Composable get() = MaterialTheme.colorScheme.onSurface
+    val Secondary: Color @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
+    val Accent: Color @Composable get() = MaterialTheme.colorScheme.primary
+    val Selection: Color @Composable get() = MaterialTheme.colorScheme.primaryContainer
 }
-private val vueltyScheme=lightColorScheme(
-    primary=VueltyColors.Accent,onPrimary=VueltyColors.OnAccent,
-    primaryContainer=VueltyColors.Selection,onPrimaryContainer=VueltyColors.Text,
-    surfaceContainer=VueltyColors.Raised,surfaceContainerHigh=VueltyColors.Raised,surfaceContainerHighest=VueltyColors.Raised,
-    background=VueltyColors.Background,onBackground=VueltyColors.Text,
-    surface=VueltyColors.Surface,onSurface=VueltyColors.Text,
-    surfaceVariant=VueltyColors.Raised,onSurfaceVariant=VueltyColors.Secondary,
-    outline=VueltyColors.Line,outlineVariant=VueltyColors.Line,
-    secondary=Color(0xFFB45F32),onSecondary=Color(0xFFFFFFFF),
+internal val LocalVueltyDark = staticCompositionLocalOf { false }
+
+internal val vueltyLightScheme=lightColorScheme(
+    primary=Color(0xFF006F74),onPrimary=Color.White,
+    primaryContainer=Color(0xFFD6F0ED),onPrimaryContainer=Color(0xFF203C40),
+    surfaceContainer=Color(0xFFEDF5F4),surfaceContainerHigh=Color(0xFFEDF5F4),surfaceContainerHighest=Color(0xFFEDF5F4),
+    background=Color(0xFFF7FAF9),onBackground=Color(0xFF203C40),
+    surface=Color.White,onSurface=Color(0xFF203C40),
+    surfaceVariant=Color(0xFFEDF5F4),onSurfaceVariant=Color(0xFF4B6669),
+    outline=Color(0xFF6E8587),outlineVariant=Color(0xFFD9E5E4),
+    secondary=Color(0xFF984C25),onSecondary=Color.White,
     error=Color(0xFFB3261E)
+)
+internal val vueltyDarkScheme=darkColorScheme(
+    primary=Color(0xFF79DAD2),onPrimary=Color(0xFF003733),
+    primaryContainer=Color(0xFF214443),onPrimaryContainer=Color(0xFFE0F7F3),
+    surfaceContainer=Color(0xFF1C2B2D),surfaceContainerHigh=Color(0xFF253538),surfaceContainerHighest=Color(0xFF2F4042),
+    background=Color(0xFF101B1D),onBackground=Color(0xFFE1EFEE),
+    surface=Color(0xFF142224),onSurface=Color(0xFFE1EFEE),
+    surfaceVariant=Color(0xFF233637),onSurfaceVariant=Color(0xFFB3C8C9),
+    outline=Color(0xFF80999B),outlineVariant=Color(0xFF35494A),
+    secondary=Color(0xFFFFB78D),onSecondary=Color(0xFF502509),
+    error=Color(0xFFFFB4AB)
 )
 private val vueltyType=Typography(
     headlineLarge=TextStyle(fontSize=32.sp,lineHeight=38.sp,fontWeight=FontWeight.SemiBold,letterSpacing=(-.8).sp),
@@ -55,9 +69,11 @@ private val vueltyType=Typography(
     labelMedium=TextStyle(fontSize=12.sp,lineHeight=16.sp,fontWeight=FontWeight.Medium),
     labelSmall=TextStyle(fontSize=11.sp,lineHeight=14.sp,fontWeight=FontWeight.Medium)
 )
-@Composable internal fun VueltyTheme(content:@Composable ()->Unit){
-    MaterialTheme(colorScheme=vueltyScheme,typography=vueltyType,
-        shapes=Shapes(small=RoundedCornerShape(10.dp),medium=RoundedCornerShape(16.dp),large=RoundedCornerShape(24.dp)),content=content)
+@Composable internal fun VueltyTheme(dark: Boolean, content: @Composable ()->Unit) {
+    CompositionLocalProvider(LocalVueltyDark provides dark) {
+        MaterialTheme(colorScheme=if(dark) vueltyDarkScheme else vueltyLightScheme,typography=vueltyType,
+            shapes=Shapes(small=RoundedCornerShape(10.dp),medium=RoundedCornerShape(16.dp),large=RoundedCornerShape(24.dp)),content=content)
+    }
 }
 
 @Composable internal fun VueltyWordmark(){
