@@ -7,7 +7,13 @@ import java.time.ZoneId
 
 internal data class ProposalAnchor(val placeId: String, val at: Instant)
 
-internal data class ProposalFixedBooking(val booking: FixedBookingWindow, val placeId: String)
+internal data class ProposalFixedBooking(
+    val booking: FixedBookingWindow,
+    val placeId: String,
+    val departurePlaceId: String = placeId
+)
+
+internal enum class ProposalAdmission { AVAILABILITY_VERIFIED, WALK_IN_NOT_GUARANTEED }
 
 internal data class ProposalActivity(
     val occurrenceId: String,
@@ -16,7 +22,9 @@ internal data class ProposalActivity(
     val sourceRef: String,
     val openingHours: CandidateOpeningHours,
     /** Null means unverified; an empty list means no availability. */
-    val availableWindows: List<ItineraryTimeWindow>?
+    val availableWindows: List<ItineraryTimeWindow>?,
+    /** Walk-in windows mean ordinary entry is allowed, not that a place is reserved. */
+    val admission: ProposalAdmission = ProposalAdmission.AVAILABILITY_VERIFIED
 )
 
 internal data class ProposalRouteEvidence(
@@ -62,7 +70,7 @@ internal fun proposeFeasibleDay(
 
     val horizon = ItineraryTimeWindow(start.at, end.at)
     val protected = fixed.filter { it.booking.window.overlaps(horizon) }.sortedBy { it.booking.window.start }
-    if (protected.any { it.placeId.isBlank() || !horizon.contains(it.booking.window) } ||
+    if (protected.any { it.placeId.isBlank() || it.departurePlaceId.isBlank() || !horizon.contains(it.booking.window) } ||
         protected.map { it.booking.eventId }.distinct().size != protected.size ||
         protected.zipWithNext().any { (earlier, later) ->
             earlier.booking.window.overlaps(later.booking.window)
@@ -119,7 +127,7 @@ internal fun proposeFeasibleDay(
         if (!proposeBefore(ProposalAnchor(fixedBooking.placeId, window.start))) {
             return FeasibleDayProposal.UnverifiedConnection
         }
-        current = ProposalAnchor(fixedBooking.placeId, window.endExclusive)
+        current = ProposalAnchor(fixedBooking.departurePlaceId, window.endExclusive)
     }
     if (!proposeBefore(end)) return FeasibleDayProposal.UnverifiedConnection
     return if (selected.isEmpty()) FeasibleDayProposal.NoFeasibleActivities
