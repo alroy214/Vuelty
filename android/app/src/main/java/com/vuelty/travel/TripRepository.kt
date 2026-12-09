@@ -48,12 +48,22 @@ abstract class TravelDao {
         if(row!=null)create(row,events,emptyList())
         putMeta(MetaRow("legacy-import","1"))
     }
+    @Transaction open fun readCalendar(tripId:String):CalendarSnapshot {
+        val current=checkNotNull(trip(tripId))
+        return CalendarSnapshot(current.revision,events(tripId).map{it.model()})
+    }
+    @Transaction open fun readWorkspace(tripId:String):CalendarWorkspace {
+        val current=checkNotNull(trip(tripId))
+        return CalendarWorkspace(current.model(),CalendarSnapshot(current.revision,events(tripId).map{it.model()}),stays(tripId).map{it.model()})
+    }
     @Transaction open fun writeCalendar(tripId:String,next:CalendarSnapshot):Boolean{
         val current=trip(tripId)?:return false
         if(next.revision!=current.revision+1)return false
         val start=LocalDate.parse(current.start);val end=LocalDate.parse(current.end)
         if(next.events.any{it.date !in start..end})return false
+        if(next.events.map{it.id}.distinct().size!=next.events.size)return false
         val previous=events(tripId).associateBy{it.id}
+        if(next.events.any{event->previous[event.id]?.model()!=event&&validate(event,next.events)!=null})return false
         val rows=next.events.map{it.row(tripId)}
         val nextIds=rows.map{it.id}.toSet()
         val removed=previous.keys.filter{it !in nextIds}
@@ -69,7 +79,8 @@ abstract class TravelDao {
         if(validateTrip(trip)!=null)return false
         if(events(trip.id).any{LocalDate.parse(it.date) !in trip.start..trip.end})return false
         if(stays(trip.id).any{LocalDate.parse(it.checkIn)<trip.start||LocalDate.parse(it.checkOut)>trip.end.plusDays(1)})return false
-        return updateTrip(trip.row(existing.revision))==1
+        if(trip==existing.model())return true
+        return updateTrip(trip.row(existing.revision+1))==1
     }
     @Transaction open fun saveStay(tripId:String,stay:Stay):Boolean{
         val trip=trip(tripId)?.model()?:return false
@@ -90,23 +101,21 @@ abstract class TravelDatabase:RoomDatabase(){
 }
 
 /** Blocking DAO methods; callers must execute these on Dispatchers.IO. */
-class TripRepository(context:Context){
-    private val dao=TravelDatabase.get(context).travelDao()
+class TripRepository internal constructor(private val dao:TravelDao):CalendarWorkspaceRepository {
+    constructor(context:Context):this(TravelDatabase.get(context).travelDao())
     fun trips()=dao.trips().map{it.model()}
-    fun calendar(id:String):CalendarSnapshot{
-        val trip=checkNotNull(dao.trip(id))
-        return CalendarSnapshot(trip.revision,dao.events(id).map{it.model()})
-    }
-    fun stays(id:String)=dao.stays(id).map{it.model()}
-    fun persist(id:String,snapshot:CalendarSnapshot)=dao.writeCalendar(id,snapshot)
+    fun calendar(id:String)=dao.readCalendar(id)
+    override fun workspace(id:String)=dao.readWorkspace(id)
+    override fun stays(id:String)=dao.stays(id).map{it.model()}
+    override fun persist(id:String,snapshot:CalendarSnapshot)=dao.writeCalendar(id,snapshot)
     fun create(trip:Trip):Boolean{
         if(validateTrip(trip)!=null)return false
         dao.create(trip.row(),emptyList(),emptyList());return true
     }
     fun edit(trip:Trip)=dao.changeTrip(trip)
     fun delete(id:String)=dao.deleteTrip(id)==1
-    fun saveStay(id:String,stay:Stay)=dao.saveStay(id,stay)
-    fun deleteStay(id:String,stayId:String)=dao.deleteStay(id,stayId)==1
+    override fun saveStay(id:String,stay:Stay)=dao.saveStay(id,stay)
+    override fun deleteStay(id:String,stayId:String)=dao.deleteStay(id,stayId)==1
     fun migrateLegacy(events:List<Event>?){
         val trip=events?.let{
             Trip(id="legacy-preview",title="Recovered preview trip",destinations="Prague / Berlin (preview)",start=it.minOfOrNull{e->e.date}?:referenceDate,end=it.maxOfOrNull{e->e.date}?:referenceDate.plusDays(3),demo=true)
