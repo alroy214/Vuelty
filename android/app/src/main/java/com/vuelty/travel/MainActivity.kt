@@ -47,11 +47,11 @@ private val muted=Color(0xFF94A3B8)
 private fun Category.tint()=when(this){Category.STAY->Color(0xFF6366F1);Category.TRANSIT->Color(0xFF3B82F6);Category.SIGHTSEEING->Color(0xFF14B8A6);Category.FOOD->Color(0xFFD97706);Category.SOCIAL->Color(0xFFC026D3);Category.OTHER->muted}
 private fun LocalTime.minutes()=hour*60+minute
 private fun Event.json()=JSONObject().put("id",id).put("title",title).put("date",date.toString()).put("start",start.toString()).put("end",end?.toString()?:"").put("category",category.name).put("location",location).put("notes",notes).put("locked",locked)
-private fun load(ctx:Context):List<Event> = runCatching {
+private fun load(ctx:Context):List<Event> {
     val raw=ctx.getSharedPreferences("vuelty",0).getString("events",null)?:return demoEvents()
     val arr=JSONArray(raw)
-    (0 until arr.length()).map { val o=arr.getJSONObject(it); Event(o.getString("id"),o.getString("title"),LocalDate.parse(o.getString("date")),LocalTime.parse(o.getString("start")),o.getString("end").takeIf{it.isNotBlank()}?.let{LocalTime.parse(it)},Category.valueOf(o.getString("category")),o.getString("location"),o.getString("notes"),o.getBoolean("locked")) }
-}.getOrElse{demoEvents()}
+    return (0 until arr.length()).map { val o=arr.getJSONObject(it); Event(o.getString("id"),o.getString("title"),LocalDate.parse(o.getString("date")),LocalTime.parse(o.getString("start")),o.getString("end").takeIf{it.isNotBlank()}?.let{LocalTime.parse(it)},Category.valueOf(o.getString("category")),o.getString("location"),o.getString("notes"),o.getBoolean("locked")) }
+}
 class MainActivity:ComponentActivity(){
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState);enableEdgeToEdge()
@@ -60,7 +60,23 @@ class MainActivity:ComponentActivity(){
 }
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable private fun Vuelty(ctx:Context){
-    var events by remember{mutableStateOf(load(ctx))}
+    val prefs=remember(ctx){ctx.getSharedPreferences("vuelty",0)}
+    val loaded=remember(ctx){runCatching{CalendarStore(CalendarSnapshot(prefs.getLong("revision",0),load(ctx)),{next->
+        val arr=JSONArray();next.events.forEach{arr.put(it.json())}
+        val encoded=arr.toString()
+        prefs.edit().putString("events",encoded).putLong("revision",next.revision).commit() &&
+            prefs.getString("events",null)==encoded && prefs.getLong("revision",-1)==next.revision
+    })}}
+    if(loaded.isFailure){
+        Column(Modifier.fillMaxSize().background(navy).systemBarsPadding().padding(24.dp)){
+            Text("Calendar could not be loaded",fontSize=22.sp,fontWeight=FontWeight.Bold)
+            Text("Your saved data has not been overwritten.",color=muted)
+        }
+        return
+    }
+    val store=loaded.getOrThrow()
+    var snapshot by remember{mutableStateOf(store.snapshot)}
+    val events=snapshot.events
     var tab by remember{mutableIntStateOf(0)}
     var timeline by rememberSaveable{mutableStateOf(false)}
     var day by remember{mutableStateOf(referenceDate)}
@@ -71,11 +87,11 @@ class MainActivity:ComponentActivity(){
     var sheet by remember{mutableStateOf("")}
     var input by remember{mutableStateOf("")}
     var notice by remember{mutableStateOf("")}
-    var undo by remember{mutableStateOf<List<Event>?>(null)}
-    fun commit(next:List<Event>){
-        val arr=JSONArray();next.forEach{arr.put(it.json())}
-        if(ctx.getSharedPreferences("vuelty",0).edit().putString("events",arr.toString()).commit()){undo=events;events=next;notice="Saved on this device"}else notice="Save failed"
+    fun report(result:CalendarResult):Boolean = when(result){
+        is CalendarResult.Applied->{snapshot=result.snapshot;notice="Saved on this device";true}
+        is CalendarResult.Rejected->{notice=result.reason;false}
     }
+    fun commit(change:CalendarChangeSet)=report(store.apply(change))
     fun newEvent(){edit=Event(title="",date=day,start=LocalTime.of(12,0),end=LocalTime.of(13,0),category=Category.SIGHTSEEING)}
     val visibleDays=(0L..3L).map{firstDay.plusDays(it)}
     fun page(delta:Long){if(timeline){day=day.plusDays(delta);firstDay=day}else{firstDay=firstDay.plusDays(delta*4);day=firstDay}}
@@ -118,7 +134,8 @@ class MainActivity:ComponentActivity(){
                         Text(if(timeline)day.format(dateFormat) else firstDay.format(dateFormat)+" – "+visibleDays.last().format(dateFormat),fontSize=13.sp,fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f))
                         IconButton(onClick={page(1)},modifier=Modifier.size(36.dp)){Icon(Icons.Default.ChevronRight,"Next dates",Modifier.size(20.dp))}
                         TextButton(onClick={timeline=!timeline;if(!timeline)firstDay=day},contentPadding=PaddingValues(horizontal=8.dp,vertical=0.dp)){Text(if(timeline)"Day" else "4 days",fontSize=12.sp);Icon(Icons.Default.ArrowDropDown,null,Modifier.size(16.dp))}
-                        IconButton(onClick={undo?.let{commit(it)}},enabled=undo!=null,modifier=Modifier.size(36.dp)){Icon(Icons.Default.Undo,"Undo",Modifier.size(18.dp))}
+                        IconButton(onClick={sheet="History:undo"},enabled=store.canUndo,modifier=Modifier.size(36.dp)){Icon(Icons.Default.Undo,"Undo",Modifier.size(18.dp))}
+                        IconButton(onClick={sheet="History:redo"},enabled=store.canRedo,modifier=Modifier.size(36.dp)){Icon(Icons.Default.Redo,"Redo",Modifier.size(18.dp))}
                     }
                     if(timeline){
                         Column(Modifier.weight(1f).padding(horizontal=10.dp).verticalScroll(rememberScrollState())){
@@ -164,7 +181,8 @@ class MainActivity:ComponentActivity(){
         }
     }
     moveProposal?.let{candidate->
-        AlertDialog(onDismissRequest={moveProposal=null},title={Text("Move event?")},text={Text(candidate.title+"\\n"+candidate.date+" · "+candidate.start)},confirmButton={TextButton(onClick={val problem=validate(candidate,events);if(problem==null)commit(events.map{if(it.id==candidate.id)candidate else it})else notice=problem;moveProposal=null}){Text("Move")}},dismissButton={TextButton(onClick={moveProposal=null}){Text("Cancel")}})
+        val revision=remember(candidate){snapshot.revision}
+        AlertDialog(onDismissRequest={moveProposal=null},title={Text("Move event?")},text={Text(candidate.title+"\\n"+candidate.date+" · "+candidate.start)},confirmButton={TextButton(onClick={if(commit(CalendarChangeSet(revision,upserts=listOf(candidate))))moveProposal=null}){Text("Move")}},dismissButton={TextButton(onClick={moveProposal=null}){Text("Cancel")}})
     }
     detail?.let{e->
         ModalBottomSheet(onDismissRequest={detail=null}){
@@ -177,15 +195,19 @@ class MainActivity:ComponentActivity(){
             }
         }
     }
-    edit?.let{e->EventEditor(e,events,onClose={edit=null},onSave={changed->
+    edit?.let{e->
+        val revision=remember(e.id){snapshot.revision}
+        EventEditor(e,events,onClose={edit=null},onSave={changed->
         if(e.locked&&changed!=e){edit=null;detail=null;notice="Protected event: changes not applied."}
-        else{commit(events.filterNot{it.id==changed.id}+changed);day=changed.date;tab=0;if(changed.date !in visibleDays)firstDay=changed.date;edit=null}
+        else if(commit(CalendarChangeSet(revision,upserts=listOf(changed)))){day=changed.date;tab=0;if(changed.date !in visibleDays)firstDay=changed.date;edit=null}
     })}
     if(sheet.isNotEmpty()){
+        val revision=remember(sheet){snapshot.revision}
         ModalBottomSheet(onDismissRequest={sheet=""}){
             Column(Modifier.fillMaxWidth().padding(20.dp).navigationBarsPadding()){
                 when{
-                    sheet.startsWith("Delete:")->{val id=sheet.substringAfter(":");Text("Delete calendar event?",fontSize=22.sp);Text("This does not cancel any external reservation.");Button(onClick={commit(events.filterNot{it.id==id});sheet=""}){Text("Confirm deletion")}}
+                    sheet.startsWith("Delete:")->{val id=sheet.substringAfter(":");Text("Delete calendar event?",fontSize=22.sp);Text("This does not cancel any external reservation.");if(events.any{it.id==id&&it.locked})Text("This event is protected. Confirm to remove it from your local calendar.");Button(onClick={if(commit(CalendarChangeSet(revision,deletes=setOf(id),authorizedProtectedIds=setOf(id))))sheet=""}){Text("Confirm deletion")}}
+                    sheet.startsWith("History:")->{val isUndo=sheet.endsWith("undo");Text(if(isUndo)"Undo last change?" else "Redo last change?",fontSize=22.sp);Text("This may restore or remove previously changed protected events. No external reservations are changed.");Button(onClick={if(report(if(isUndo)store.undo(revision,true)else store.redo(revision,true)))sheet=""}){Text(if(isUndo)"Undo" else "Redo")}}
                     sheet=="Travel Wallet"->{Text("Travel Wallet",fontSize=24.sp,fontWeight=FontWeight.Bold);Text("Available offline · demo trip");Text("Onefam Prague · Jun 5–7\nBerlin Hostel · Jun 8",Modifier.padding(vertical=16.dp));Text("No verified addresses or booking codes imported.",color=muted)}
                     sheet=="Co-Pilot"->{Text("Smart Co-Pilot",fontSize=24.sp,fontWeight=FontWeight.Bold);Text("On-Device AI · Free & Offline",color=Color(0xFF5EEAD4));Text("Better train\nCompare departures before changing protected bookings.\n\nHostel event\nAdd a sample social event.\n\nShorter walk\nLive route data required.",Modifier.padding(vertical=14.dp));Button(onClick={sheet="";edit=Event(title="Hostel social event",date=referenceDate.plusDays(2),start=LocalTime.of(16,0),end=LocalTime.of(17,0),category=Category.SOCIAL)}){Text("Preview hostel event")}}
                     sheet=="Trip settings"->{Text("Trip settings",fontSize=24.sp);Text("Local-only prototype · reference dates June 2023\nNo live bookings or cloud sync.")}
