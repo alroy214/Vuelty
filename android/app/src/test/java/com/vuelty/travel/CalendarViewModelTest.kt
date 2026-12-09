@@ -24,10 +24,12 @@ class CalendarViewModelTest {
         var snapshot=CalendarSnapshot(0,emptyList())
         var fail=false
         var writes=0
+        var authorizedIds=emptySet<String>()
         override fun workspace(id:String)=CalendarWorkspace(trip,snapshot,emptyList())
         override fun stays(id:String)=emptyList<Stay>()
-        override fun persist(id:String,snapshot:CalendarSnapshot):Boolean{
+        override fun persist(id:String,snapshot:CalendarSnapshot,authorizedProtectedIds:Set<String>):Boolean{
             writes++
+            authorizedIds=authorizedProtectedIds
             if(fail||snapshot.revision!=this.snapshot.revision+1)return false
             this.snapshot=snapshot
             return true
@@ -50,6 +52,20 @@ class CalendarViewModelTest {
         model.history(1,true);advanceUntilIdle()
         assertTrue(model.state.value.workspace!!.calendar.events.isEmpty())
         assertTrue(model.state.value.canRedo)
+    }
+    @Test fun explicitProtectionApprovalReachesRepository()=runTest(dispatcher){
+        val booking=event.copy(locked=true)
+        val repo=Fake(trip).apply{snapshot=CalendarSnapshot(1,listOf(booking))}
+        val model=CalendarViewModel(trip.id,repo,dispatcher)
+        model.load();advanceUntilIdle()
+        model.apply(CalendarChangeSet(1,deletes=setOf(booking.id)),CalendarAction.DELETE)
+        advanceUntilIdle()
+        assertEquals(0,repo.writes)
+        model.apply(CalendarChangeSet(1,deletes=setOf(booking.id),authorizedProtectedIds=setOf(booking.id)),CalendarAction.DELETE)
+        advanceUntilIdle()
+        assertEquals(1,repo.writes)
+        assertEquals(setOf(booking.id),repo.authorizedIds)
+        assertEquals(CalendarSnapshot(2,emptyList()),repo.snapshot)
     }
     @Test fun failedWriteNeverPublishesSuccess()=runTest(dispatcher){
         val repo=Fake(trip);val model=CalendarViewModel(trip.id,repo,dispatcher)
