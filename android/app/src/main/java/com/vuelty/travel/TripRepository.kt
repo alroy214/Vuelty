@@ -2,17 +2,34 @@ package com.vuelty.travel
 
 import android.content.Context
 import androidx.room.*
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import java.time.LocalDate
 import java.time.LocalTime
 
 @Entity(tableName="trips")
 data class TripRow(@PrimaryKey val id:String,val title:String,val destinations:String,val start:String,val end:String,val travelers:Int,val budget:String,val currency:String,val interests:String,val pace:String,val demo:Boolean,val revision:Long=0)
 @Entity(tableName="events",primaryKeys=["tripId","id"],foreignKeys=[ForeignKey(entity=TripRow::class,parentColumns=["id"],childColumns=["tripId"],onDelete=ForeignKey.CASCADE)],indices=[Index("tripId")])
-data class EventRow(val tripId:String,val id:String,val title:String,val date:String,val start:String,val end:String?,val category:String,val location:String,val notes:String,val locked:Boolean)
+data class EventRow(val tripId:String,val id:String,val title:String,val date:String,val start:String,val end:String?,val category:String,val location:String,val notes:String,val locked:Boolean,val travelTiming:String?=null)
 @Entity(tableName="stays",primaryKeys=["tripId","id"],foreignKeys=[ForeignKey(entity=TripRow::class,parentColumns=["id"],childColumns=["tripId"],onDelete=ForeignKey.CASCADE)],indices=[Index("tripId")])
 data class StayRow(val tripId:String,val id:String,val name:String,val checkIn:String,val checkOut:String,val address:String,val reference:String)
 @Entity(tableName="metadata")
 data class MetaRow(@PrimaryKey val key:String,val value:String)
+
+/** Detached Room data read under one transaction; the repository decodes it after the read. */
+data class TripTimelineRows(val trip:TripRow,val events:List<EventRow>)
+
+private fun EventRow.matchesLocalTiming(interval:TravelInterval):Boolean =
+    interval.start.localTime.toLocalDate()==LocalDate.parse(date)&&
+        interval.start.localTime.toLocalTime()==LocalTime.parse(start)&&
+        (end==null||interval.end.localTime.toLocalTime()==LocalTime.parse(end))
+
+private fun EventRow.decodedTiming():TravelIntervalStorage.Read =
+    when(val timing=TravelIntervalStorage.decode(travelTiming)){
+        is TravelIntervalStorage.Read.Resolved ->
+            if(matchesLocalTiming(timing.interval)) timing else TravelIntervalStorage.Read.Invalid
+        else -> timing
+    }
 
 private fun Trip.row(revision:Long=0)=TripRow(id,title,destinations,start.toString(),end.toString(),travelers,budget,currency,interests,pace,demo,revision)
 private fun TripRow.model()=Trip(id,title,destinations,LocalDate.parse(start),LocalDate.parse(end),travelers,budget,currency,interests,pace,demo)
@@ -26,6 +43,9 @@ abstract class TravelDao {
     @Query("SELECT * FROM trips ORDER BY start DESC, title") abstract fun trips():List<TripRow>
     @Query("SELECT * FROM trips WHERE id=:id") abstract fun trip(id:String):TripRow?
     @Query("SELECT * FROM events WHERE tripId=:id ORDER BY date, start, id") abstract fun events(id:String):List<EventRow>
+    @Query("SELECT * FROM events WHERE tripId=:tripId AND id=:eventId") abstract fun event(tripId:String,eventId:String):EventRow?
+    @Query("UPDATE events SET travelTiming=:record WHERE tripId=:tripId AND id=:eventId")
+    protected abstract fun updateTiming(tripId:String,eventId:String,record:String):Int
     @Query("SELECT * FROM stays WHERE tripId=:id ORDER BY checkIn") abstract fun stays(id:String):List<StayRow>
     @Insert abstract fun insertTrip(row:TripRow)
     @Update abstract fun updateTrip(row:TripRow):Int
@@ -52,19 +72,40 @@ abstract class TravelDao {
         val current=checkNotNull(trip(tripId))
         return CalendarSnapshot(current.revision,events(tripId).map{it.model()})
     }
+    @Transaction open fun readTimelineRows(tripId:String):TripTimelineRows?{
+        val current=trip(tripId)?:return null
+        return TripTimelineRows(current,events(tripId))
+    }
     @Transaction open fun readWorkspace(tripId:String):CalendarWorkspace {
         val current=checkNotNull(trip(tripId))
         return CalendarWorkspace(current.model(),CalendarSnapshot(current.revision,events(tripId).map{it.model()}),stays(tripId).map{it.model()})
     }
-    @Transaction open fun writeCalendar(tripId:String,next:CalendarSnapshot):Boolean{
+    @Transaction open fun writeCalendar(tripId:String,next:CalendarSnapshot,authorizedProtectedIds:Set<String>):Boolean{
         val current=trip(tripId)?:return false
         if(next.revision!=current.revision+1)return false
         val start=LocalDate.parse(current.start);val end=LocalDate.parse(current.end)
         if(next.events.any{it.date !in start..end})return false
         if(next.events.map{it.id}.distinct().size!=next.events.size)return false
         val previous=events(tripId).associateBy{it.id}
-        if(next.events.any{event->previous[event.id]?.model()!=event&&validate(event,next.events)!=null})return false
-        val rows=next.events.map{it.row(tripId)}
+        val currentEvents=previous.mapValues{it.value.model()}
+        // Compare against the persisted rows in this same transaction, not a caller's old copy.
+        val protectedIds=changedProtectedIds(currentEvents.values,next.events.associateBy{it.id})
+        if(!authorizedProtectedIds.containsAll(protectedIds))return false
+        if(next.events.any{event->currentEvents[event.id]!=event&&validate(event,next.events)!=null})return false
+        val rows=next.events.map{event->
+            val row=event.row(tripId)
+            val existing=previous[event.id]
+            // Retain both valid and unrecognized records on edits unrelated to timing.
+            if(existing!=null&&LocalDate.parse(existing.date)==event.date&&
+                LocalTime.parse(existing.start)==event.start&&existing.end?.let(LocalTime::parse)==event.end){
+                row.copy(travelTiming=existing.travelTiming)
+            }else row
+        }
+        if(rows.any{row->
+            val existing=previous[row.id]
+            existing?.travelTiming!=null&&row.travelTiming==null&&
+                TravelIntervalStorage.decode(existing.travelTiming)==TravelIntervalStorage.Read.Invalid
+        })return false
         val nextIds=rows.map{it.id}.toSet()
         val removed=previous.keys.filter{it !in nextIds}
         if(advance(tripId,current.revision,next.revision)!=1)return false
@@ -72,6 +113,24 @@ abstract class TravelDao {
         val changed=rows.filter{previous[it.id]!=it}
         if(changed.isNotEmpty())upsertEvents(changed)
         check(events(tripId).associateBy{it.id}==rows.associateBy{it.id})
+        return true
+    }
+    @Transaction open fun writeTiming(tripId:String,eventId:String,expectedRevision:Long,record:String):Boolean{
+        val current=trip(tripId)?:return false
+        if(current.revision!=expectedRevision)return false
+        val event=event(tripId,eventId)?:return false
+        val timing=(TravelIntervalStorage.decode(record) as? TravelIntervalStorage.Read.Resolved)?.interval?:return false
+        // This enriches an existing event; editing its visible local clocks is a separate operation.
+        if(!event.matchesLocalTiming(timing))return false
+        if(event.travelTiming==record)return true
+        // A protected booking can gain explicit timing only if both original clocks are known
+        // and unchanged. This path has no approval to replace an existing protected instant.
+        if(event.locked&&(event.travelTiming!=null||event.end==null||
+            timing.end.localTime.toLocalDate()!=LocalDate.parse(event.date)))return false
+        // Do not overwrite a record needing explicit repair or a newer format.
+        if(event.decodedTiming()==TravelIntervalStorage.Read.Invalid)return false
+        if(advance(tripId,expectedRevision,expectedRevision+1)!=1)return false
+        check(updateTiming(tripId,eventId,record)==1)
         return true
     }
     @Transaction open fun changeTrip(trip:Trip):Boolean{
@@ -89,13 +148,20 @@ abstract class TravelDao {
         return true
     }
 }
-@Database(entities=[TripRow::class,EventRow::class,StayRow::class,MetaRow::class],version=1,exportSchema=true)
+@Database(entities=[TripRow::class,EventRow::class,StayRow::class,MetaRow::class],version=2,exportSchema=true)
 abstract class TravelDatabase:RoomDatabase(){
     abstract fun travelDao():TravelDao
     companion object{
+        internal val MIGRATION_1_2=object:Migration(1,2){
+            override fun migrate(db:SupportSQLiteDatabase){
+                // Existing civil times do not identify a zone; leave them exactly as stored.
+                db.execSQL("ALTER TABLE events ADD COLUMN travelTiming TEXT")
+            }
+        }
         @Volatile private var instance:TravelDatabase?=null
         fun get(context:Context):TravelDatabase=instance?:synchronized(this){
-            instance?:Room.databaseBuilder(context.applicationContext,TravelDatabase::class.java,"vuelty.db").build().also{instance=it}
+            instance?:Room.databaseBuilder(context.applicationContext,TravelDatabase::class.java,"vuelty.db")
+                .addMigrations(MIGRATION_1_2).build().also{instance=it}
         }
     }
 }
@@ -105,9 +171,20 @@ class TripRepository internal constructor(private val dao:TravelDao):CalendarWor
     constructor(context:Context):this(TravelDatabase.get(context).travelDao())
     fun trips()=dao.trips().map{it.model()}
     fun calendar(id:String)=dao.readCalendar(id)
+    // Null means the event itself does not exist, distinct from a legacy event without timing.
+    internal fun timing(tripId:String,eventId:String):TravelIntervalStorage.Read? =
+        dao.event(tripId,eventId)?.decodedTiming()
+    internal fun timeline(tripId:String):TripTimelineSnapshot? =
+        dao.readTimelineRows(tripId)?.let{rows->
+            TripTimelineSnapshot(rows.trip.model(),rows.trip.revision,
+                rows.events.map{TripTimelineEntry(it.model(),it.decodedTiming())})
+        }
+    internal fun saveTiming(tripId:String,eventId:String,expectedRevision:Long,interval:TravelInterval):Boolean =
+        dao.writeTiming(tripId,eventId,expectedRevision,TravelIntervalStorage.encode(interval))
     override fun workspace(id:String)=dao.readWorkspace(id)
     override fun stays(id:String)=dao.stays(id).map{it.model()}
-    override fun persist(id:String,snapshot:CalendarSnapshot)=dao.writeCalendar(id,snapshot)
+    override fun persist(id:String,snapshot:CalendarSnapshot,authorizedProtectedIds:Set<String>)=
+        dao.writeCalendar(id,snapshot,authorizedProtectedIds)
     fun create(trip:Trip):Boolean{
         if(validateTrip(trip)!=null)return false
         dao.create(trip.row(),emptyList(),emptyList());return true

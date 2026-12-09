@@ -21,7 +21,8 @@ internal data class DayPreviewActivity(
     val placeId: String,
     val sourceRef: String,
     val startsAt: ZonedDateTime,
-    val endsAt: ZonedDateTime
+    val endsAt: ZonedDateTime,
+    val admission: ProposalAdmission
 )
 
 internal sealed interface DayPreviewState {
@@ -88,7 +89,8 @@ internal class RevisionBoundDayPreview private constructor(
                         activity.placeId,
                         activity.sourceRef,
                         activity.window.start.atZone(context.zone),
-                        activity.window.endExclusive.atZone(context.zone)
+                        activity.window.endExclusive.atZone(context.zone),
+                        activity.admission
                     )
                 },
                 proposal.connections.toList()
