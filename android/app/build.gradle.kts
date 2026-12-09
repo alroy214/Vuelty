@@ -2,7 +2,7 @@ plugins { id("com.android.application"); id("org.jetbrains.kotlin.android"); id(
 android {
     namespace = "com.vuelty.travel"
     compileSdk = 35
-    defaultConfig { applicationId = "com.vuelty.travel"; minSdk = 26; targetSdk = 35; versionCode = 3; versionName = "0.3.0-preview" }
+    defaultConfig { applicationId = "com.vuelty.travel"; minSdk = 26; targetSdk = 35; versionCode = 3; versionName = "0.3.0-preview"; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
     buildFeatures { compose = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
@@ -21,4 +21,6 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview")
     debugImplementation("androidx.compose.ui:ui-tooling")
     testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
 }
