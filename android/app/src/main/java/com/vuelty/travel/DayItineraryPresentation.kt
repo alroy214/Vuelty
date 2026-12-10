@@ -28,6 +28,7 @@ internal sealed interface ItineraryPresentation {
 
     enum class Reason {
         CURRENT_DAY_MISSING, EVIDENCE_MISSING, UNSUPPORTED_DAY, BOOKING_TIME_UNKNOWN,
+        DAY_ZONE_MISSING, LOCAL_READ_FAILED,
         BOOKING_PLACE_UNKNOWN, ROUTE_UNKNOWN, NO_VERIFIED_ACTIVITIES
     }
 }

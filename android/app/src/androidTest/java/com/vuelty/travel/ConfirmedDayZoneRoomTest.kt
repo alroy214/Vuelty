@@ -60,6 +60,20 @@ class ConfirmedDayZoneRoomTest {
     }
 
     @Test
+    fun reviewReadsTheZoneAndTimelineAtOneRevision() = withRepo { repo ->
+        assertTrue(repo.create(trip))
+        assertEquals(SelectedDayReviewData.ZoneMissing, repo.selectedDayReviewData(trip.id, day, 0))
+        assertTrue(repo.setConfirmedDayZone(trip.id, day, 0, "Europe/Paris"))
+        assertEquals(SelectedDayReviewData.Stale, repo.selectedDayReviewData(trip.id, day, 0))
+        val current = repo.selectedDayReviewData(trip.id, day, 1) as SelectedDayReviewData.Current
+        assertEquals(ZoneId.of("Europe/Paris"), current.zone)
+        assertEquals(1L, current.timeline.revision)
+        assertEquals(trip, current.timeline.trip)
+        assertEquals(SelectedDayReviewData.ZoneMissing,
+            repo.selectedDayReviewData(trip.id, day.plusDays(1), 1))
+    }
+
+    @Test
     fun neverAssignsZonesToARecoveredDemoTrip() = withRepo { repo ->
         val demo = trip.copy(demo = true)
         assertTrue(repo.create(demo))

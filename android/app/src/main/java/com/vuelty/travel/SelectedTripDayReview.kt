@@ -6,6 +6,33 @@ import java.time.ZoneId
 
 internal data class SelectedTripDay(val tripTitle: String, val date: LocalDate)
 
+internal sealed interface SelectedDayReviewData {
+    data object Loading : SelectedDayReviewData
+    data object Stale : SelectedDayReviewData
+    data object Unavailable : SelectedDayReviewData
+    data object ZoneMissing : SelectedDayReviewData
+    data class Current(val timeline: TripTimelineSnapshot, val zone: ZoneId) : SelectedDayReviewData
+}
+
+internal fun renderStoredDayReview(
+    selectedTripId: String, workspace: CalendarWorkspace, date: LocalDate, data: SelectedDayReviewData,
+): SelectedTripDayReview {
+    val selection = selectedTripDayReview(selectedTripId, workspace, date)
+    if (selection.day == null) return selection
+    val state = when (data) {
+        SelectedDayReviewData.Loading -> ItineraryPresentation.Loading
+        SelectedDayReviewData.Stale -> ItineraryPresentation.Stale
+        SelectedDayReviewData.Unavailable ->
+            ItineraryPresentation.Unavailable(ItineraryPresentation.Reason.LOCAL_READ_FAILED)
+        SelectedDayReviewData.ZoneMissing ->
+            ItineraryPresentation.Unavailable(ItineraryPresentation.Reason.DAY_ZONE_MISSING)
+        is SelectedDayReviewData.Current -> if (
+            data.timeline.trip != workspace.trip || data.timeline.revision != workspace.calendar.revision
+        ) ItineraryPresentation.Stale else return selectedTripDayReview(selectedTripId, workspace, date, data.zone)
+    }
+    return selection.copy(presentation = state)
+}
+
 internal data class SelectedTripDayReview(
     val day: SelectedTripDay?,
     val presentation: ItineraryPresentation,

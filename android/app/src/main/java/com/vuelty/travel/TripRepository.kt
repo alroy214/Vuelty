@@ -80,6 +80,14 @@ abstract class TravelDao {
         val current=trip(tripId)?:return null
         return TripTimelineRows(current,events(tripId))
     }
+    @Transaction open fun readSelectedDayRows(
+        tripId: String, date: LocalDate, expectedRevision: Long,
+    ): Pair<TripTimelineRows, ZoneId?>? {
+        val current = trip(tripId) ?: return null
+        if (current.revision != expectedRevision || !current.supportsConfirmedZone(date)) return null
+        val zone = meta(ConfirmedDayZone.key(tripId, date))?.let(ConfirmedDayZone::parse)
+        return TripTimelineRows(current, events(tripId)) to zone
+    }
     @Transaction open fun readConfirmedDayZone(
         tripId: String, date: LocalDate, expectedRevision: Long
     ): ZoneId? {
@@ -216,15 +224,23 @@ class TripRepository internal constructor(private val dao:TravelDao):CalendarWor
     // Null means the event itself does not exist, distinct from a legacy event without timing.
     internal fun timing(tripId:String,eventId:String):TravelIntervalStorage.Read? =
         dao.event(tripId,eventId)?.decodedTiming()
-    internal fun timeline(tripId:String):TripTimelineSnapshot? =
-        dao.readTimelineRows(tripId)?.let{rows->
-            TripTimelineSnapshot(rows.trip.model(),rows.trip.revision,
-                rows.events.map{TripTimelineEntry(it.model(),it.decodedTiming())})
-        }
+    internal fun timeline(tripId: String): TripTimelineSnapshot? = dao.readTimelineRows(tripId)?.snapshot()
+
+    private fun TripTimelineRows.snapshot() = TripTimelineSnapshot(
+        trip.model(), trip.revision, events.map { TripTimelineEntry(it.model(), it.decodedTiming()) },
+    )
     internal fun saveTiming(tripId:String,eventId:String,expectedRevision:Long,interval:TravelInterval):Boolean =
         dao.writeTiming(tripId,eventId,expectedRevision,TravelIntervalStorage.encode(interval))
     internal fun confirmedDayZone(tripId: String, date: LocalDate, expectedRevision: Long): ZoneId? =
         dao.readConfirmedDayZone(tripId, date, expectedRevision)
+    internal fun selectedDayReviewData(
+        tripId: String, date: LocalDate, revision: Long
+    ): SelectedDayReviewData {
+        val (rows, zone) = dao.readSelectedDayRows(tripId, date, revision)
+            ?: return SelectedDayReviewData.Stale
+        return if (zone == null) SelectedDayReviewData.ZoneMissing
+        else SelectedDayReviewData.Current(rows.snapshot(), zone)
+    }
     /** Call only in response to explicit confirmation (or explicit clearing) of this day. */
     internal fun setConfirmedDayZone(tripId: String, date: LocalDate, expectedRevision: Long, zoneId: String?): Boolean =
         dao.writeConfirmedDayZone(tripId, date, expectedRevision, zoneId)
