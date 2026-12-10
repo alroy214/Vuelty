@@ -6,6 +6,7 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.ZoneId
 
 @Entity(tableName="trips")
 data class TripRow(@PrimaryKey val id:String,val title:String,val destinations:String,val start:String,val end:String,val travelers:Int,val budget:String,val currency:String,val interests:String,val pace:String,val demo:Boolean,val revision:Long=0)
@@ -52,11 +53,14 @@ abstract class TravelDao {
     @Upsert abstract fun upsertEvents(rows:List<EventRow>)
     @Upsert abstract fun upsertStay(row:StayRow)
     @Query("DELETE FROM events WHERE tripId=:tripId AND id IN (:ids)") abstract fun deleteEvents(tripId:String,ids:List<String>)
-    @Query("DELETE FROM trips WHERE id=:id") abstract fun deleteTrip(id:String):Int
+    @Query("DELETE FROM trips WHERE id=:id") protected abstract fun deleteTripRow(id:String):Int
     @Query("DELETE FROM stays WHERE tripId=:tripId AND id=:id") abstract fun deleteStay(tripId:String,id:String):Int
     @Query("UPDATE trips SET revision=:next WHERE id=:id AND revision=:expected") abstract fun advance(id:String,expected:Long,next:Long):Int
     @Query("SELECT value FROM metadata WHERE `key`=:key") abstract fun meta(key:String):String?
     @Upsert abstract fun putMeta(row:MetaRow)
+    @Query("DELETE FROM metadata WHERE `key`=:key") protected abstract fun deleteMeta(key:String):Int
+    @Query("DELETE FROM metadata WHERE SUBSTR(`key`,1,LENGTH(:prefix))=:prefix")
+    protected abstract fun deleteMetaPrefix(prefix:String):Int
 
     @Transaction open fun create(row:TripRow,events:List<EventRow>,stays:List<StayRow>){
         insertTrip(row)
@@ -76,6 +80,38 @@ abstract class TravelDao {
         val current=trip(tripId)?:return null
         return TripTimelineRows(current,events(tripId))
     }
+    @Transaction open fun readConfirmedDayZone(
+        tripId: String, date: LocalDate, expectedRevision: Long
+    ): ZoneId? {
+        val current = trip(tripId) ?: return null
+        if (current.revision != expectedRevision || !current.supportsConfirmedZone(date)) return null
+        return meta(ConfirmedDayZone.key(tripId, date))?.let(ConfirmedDayZone::parse)
+    }
+
+    /** This changes selected-day interpretation only, not stored event or booking clocks. */
+    @Transaction open fun writeConfirmedDayZone(
+        tripId: String, date: LocalDate, expectedRevision: Long, zoneId: String?
+    ): Boolean {
+        val current = trip(tripId) ?: return false
+        if (current.revision != expectedRevision || !current.supportsConfirmedZone(date)) return false
+        val verifiedId = if (zoneId == null) null else ConfirmedDayZone.parse(zoneId)?.id ?: return false
+        val key = ConfirmedDayZone.key(tripId, date)
+        if (meta(key) == verifiedId) return true
+        if (expectedRevision == Long.MAX_VALUE || advance(tripId, expectedRevision, expectedRevision + 1) != 1) {
+            return false
+        }
+        if (verifiedId == null) deleteMeta(key) else putMeta(MetaRow(key, verifiedId))
+        return true
+    }
+
+    @Transaction open fun deleteTrip(id:String):Int {
+        val deleted = deleteTripRow(id)
+        if (deleted == 1) deleteMetaPrefix(ConfirmedDayZone.tripPrefix(id))
+        return deleted
+    }
+
+    private fun TripRow.supportsConfirmedZone(date: LocalDate): Boolean =
+        id.isNotBlank() && !demo && revision >= 0 && date in LocalDate.parse(start)..LocalDate.parse(end)
     @Transaction open fun readWorkspace(tripId:String):CalendarWorkspace {
         val current=checkNotNull(trip(tripId))
         return CalendarWorkspace(current.model(),CalendarSnapshot(current.revision,events(tripId).map{it.model()}),stays(tripId).map{it.model()})
@@ -139,7 +175,13 @@ abstract class TravelDao {
         if(events(trip.id).any{LocalDate.parse(it.date) !in trip.start..trip.end})return false
         if(stays(trip.id).any{LocalDate.parse(it.checkIn)<trip.start||LocalDate.parse(it.checkOut)>trip.end.plusDays(1)})return false
         if(trip==existing.model())return true
-        return updateTrip(trip.row(existing.revision+1))==1
+        if (updateTrip(trip.row(existing.revision + 1)) != 1) return false
+        if (trip.destinations != existing.destinations ||
+            trip.start.toString() != existing.start || trip.end.toString() != existing.end || trip.demo != existing.demo
+        ) {
+            deleteMetaPrefix(ConfirmedDayZone.tripPrefix(trip.id))
+        }
+        return true
     }
     @Transaction open fun saveStay(tripId:String,stay:Stay):Boolean{
         val trip=trip(tripId)?.model()?:return false
@@ -181,6 +223,11 @@ class TripRepository internal constructor(private val dao:TravelDao):CalendarWor
         }
     internal fun saveTiming(tripId:String,eventId:String,expectedRevision:Long,interval:TravelInterval):Boolean =
         dao.writeTiming(tripId,eventId,expectedRevision,TravelIntervalStorage.encode(interval))
+    internal fun confirmedDayZone(tripId: String, date: LocalDate, expectedRevision: Long): ZoneId? =
+        dao.readConfirmedDayZone(tripId, date, expectedRevision)
+    /** Call only in response to explicit confirmation (or explicit clearing) of this day. */
+    internal fun setConfirmedDayZone(tripId: String, date: LocalDate, expectedRevision: Long, zoneId: String?): Boolean =
+        dao.writeConfirmedDayZone(tripId, date, expectedRevision, zoneId)
     override fun workspace(id:String)=dao.readWorkspace(id)
     override fun stays(id:String)=dao.stays(id).map{it.model()}
     override fun persist(id:String,snapshot:CalendarSnapshot,authorizedProtectedIds:Set<String>)=
