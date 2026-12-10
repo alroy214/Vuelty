@@ -37,6 +37,17 @@ internal data class ParisWalkEvidence(
 internal data class ParisPlannerWalk(val input: ProposalRouteEvidence, val provenance: ParisWalkEvidence)
 internal data class ParisPlannerVisit(val input: ProposalActivity, val provenance: ParisVisitEvidence)
 
+/** Zero transfer only at the exact same place, within known public entry and freshness. */
+internal fun ParisPlannerVisit.reviewedStay(now: Instant): ProposalRouteEvidence? {
+    val entry = provenance.walkIn ?: return null
+    val freshUntil = provenance.checkedAt.freshUntil(now) ?: return null
+    val start = maxOf(now, entry.start)
+    val end = minOf(entry.endExclusive, freshUntil)
+    if (start >= end) return null
+    return ProposalRouteEvidence(input.placeId, input.placeId, Duration.ZERO,
+        ItineraryTimeWindow(start, end), input.sourceRef)
+}
+
 /** Converts only already reviewed evidence; no network calls or calendar writes. */
 internal fun ParisVisitEvidence.plannerVisit(
     context: DayPreviewContext,

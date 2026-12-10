@@ -107,6 +107,89 @@ class ParisPlannerEvidenceTest {
             presentDayItinerary(context, present(supplied.copy(routes = listOf(sameStart, sameEnd)))))
     }
 
+    @Test
+    fun callerBatchUsesOnlyReviewedCurrentEvidenceAndNeverInventsAConnection() {
+        val (snapshot, batch) = callerFixture()
+        fun result(evidence: ReviewedParisEvidenceBatch?) =
+            presentDayItinerary(context, reviewParisDayRequest(snapshot, context, evidence, now))
+        val ready = result(batch) as ItineraryPresentation.Ready
+        assertEquals(listOf("Jardin Nelson Mandela", "Tuileries"), ready.stops.map { it.name })
+        assertEquals(List(2) { ProposalAdmission.WALK_IN_NOT_GUARANTEED }, ready.stops.map { it.activity.admission })
+        assertEquals(ItineraryPresentation.Unavailable(ItineraryPresentation.Reason.EVIDENCE_MISSING), result(null))
+        assertEquals(ItineraryPresentation.Unavailable(ItineraryPresentation.Reason.ROUTE_UNKNOWN),
+            result(batch.copy(walks = emptyList())))
+    }
+
+    @Test
+    fun callerBatchRejectsStaleDaysDuplicateVisitsAndUnreviewedRouteEndpoints() {
+        val (snapshot, batch) = callerFixture()
+        assertNull(reviewParisDayRequest(snapshot.copy(revision = 3), context, batch, now))
+        assertNull(reviewParisDayRequest(snapshot, context.copy(date = context.date.plusDays(1)), batch, now))
+        assertNull(reviewParisDayRequest(snapshot, context, batch, now.plusSeconds(86_400)))
+        assertNull(reviewParisDayRequest(snapshot, context, batch.copy(visits = batch.visits + batch.visits.first()), now))
+        val gap = recordedWalk().copy(endpointContinuityVerified = false)
+        assertNull(reviewParisDayRequest(snapshot, context, batch.copy(walks = listOf(gap)), now))
+    }
+
+    @Test
+    fun callerBatchDoesNotDismissAnExistingBookingWithoutResolvedTiming() {
+        val (snapshot, batch) = callerFixture()
+        val booking = Event(
+            id = "fixed-train", title = "Train", date = context.date, start = java.time.LocalTime.of(10, 15),
+            end = java.time.LocalTime.of(10, 35), category = Category.TRANSIT, locked = true
+        )
+        val current = snapshot.copy(entries = listOf(TripTimelineEntry(booking, TravelIntervalStorage.Read.Legacy)))
+        val reviewed = checkNotNull(reviewParisDayRequest(current, context, batch, now))
+        assertEquals(TripDayProposal.ExistingTimingUnverified(listOf(booking.id)), reviewed.proposal)
+        assertEquals(listOf(booking), current.entries.map { it.event })
+    }
+
+    @Test
+    fun selectedDayReviewJoinsRecordedEvidenceOnlyToMatchingRoomSelection() {
+        val (snapshot, batch) = callerFixture()
+        val workspace = CalendarWorkspace(
+            snapshot.trip, CalendarSnapshot(snapshot.revision, emptyList()), emptyList()
+        )
+        fun review(
+            data: CalendarWorkspace = workspace,
+            timeline: TripTimelineSnapshot? = snapshot,
+            zone: ZoneId? = context.zone,
+            selectedTripId: String = snapshot.trip.id,
+            date: LocalDate = context.date,
+        ) = selectedTripParisDayReview(selectedTripId, data, date, zone, timeline, batch, now)
+
+        val ready = review()
+        assertEquals(SelectedTripDay(snapshot.trip.title, context.date), ready.day)
+        assertEquals(listOf("Jardin Nelson Mandela", "Tuileries"),
+            (ready.presentation as ItineraryPresentation.Ready).stops.map { it.name })
+
+        val missing = ItineraryPresentation.Unavailable(ItineraryPresentation.Reason.EVIDENCE_MISSING)
+        assertEquals(missing, review(zone = null).presentation)
+        assertEquals(missing, review(zone = ZoneOffset.UTC).presentation)
+        assertEquals(missing, review(timeline = null).presentation)
+        assertEquals(missing, review(timeline = snapshot.copy(revision = snapshot.revision + 1)).presentation)
+        assertEquals(missing, review(timeline = snapshot.copy(trip = snapshot.trip.copy(title = "Other"))).presentation)
+        assertEquals(ItineraryPresentation.Unavailable(ItineraryPresentation.Reason.CURRENT_DAY_MISSING),
+            review(selectedTripId = "other-trip").presentation)
+        assertEquals(ItineraryPresentation.Unavailable(ItineraryPresentation.Reason.UNSUPPORTED_DAY),
+            review(date = context.date.plusDays(1)).presentation)
+    }
+
+    private fun callerFixture(): Pair<TripTimelineSnapshot, ReviewedParisEvidenceBatch> {
+        val first = ParisVisitEvidence(context.date, "nelson:walk-in", nelson.placeId,
+            interval("08:00", "18:00"), interval("08:00", "18:00"),
+            URI("https://www.paris.fr/lieux/jardin-nelson-mandela-1765"), collected)
+        val day = TripTimelineSnapshot(Trip(context.tripId, "Paris", "Paris", context.date, context.date),
+            context.revision, emptyList())
+        return day to ReviewedParisEvidenceBatch(
+            context, ProposalAnchor(nelson.placeId, interval("09:00", "10:00").start),
+            ProposalAnchor(tuileries.placeId, interval("12:00", "13:00").start), emptyMap(),
+            listOf(ReviewedParisVisit(first, interval("09:00", "10:00"), "Jardin Nelson Mandela"),
+                ReviewedParisVisit(visit, interval("11:00", "12:00"), "Tuileries")),
+            listOf(recordedWalk())
+        )
+    }
+
     private fun recordedWalk(): ParisWalkEvidence {
         val adapter = IgnWalkingRouteAdapter(Clock.fixed(collected, ZoneOffset.UTC), IgnRouteRequestGate()) {
             assertEquals(request, it)

@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="itinerary_preview_open">Preview an itinerary for this day</string>
+    <string name="itinerary_preview_back_to_schedule">Back to schedule</string>
+    <string name="itinerary_preview_selected_day">%1$s · %2$s</string>
     <string name="itinerary_preview_title">Itinerary preview</string>
     <string name="itinerary_preview_read_only">Suggestions only. Nothing has been added to your calendar or booked.</string>
     <string name="itinerary_preview_loading">Checking available planning information…</string>

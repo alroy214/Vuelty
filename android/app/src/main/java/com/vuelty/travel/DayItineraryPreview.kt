@@ -1,16 +1,20 @@
 package com.vuelty.travel
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Card
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -20,7 +24,24 @@ import androidx.compose.ui.unit.dp
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
-/** Read-only surface. No saved state, application entry point, or refresh/write callback. */
+@Composable
+internal fun SelectedTripDayReviewScreen(selection: SelectedTripDayReview, onBack: () -> Unit) {
+    BackHandler(onBack = onBack)
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 12.dp)) {
+            TextButton(onClick = onBack) {
+                Text(stringResource(R.string.itinerary_preview_back_to_schedule))
+            }
+            DayItineraryPreview(
+                state = selection.presentation,
+                selectedTripDay = selection.day,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+/** Read-only surface. No saved state or refresh/write callback. */
 @Composable
 internal fun DayItineraryPreview(
     current: DayPreviewContext?,
@@ -28,7 +49,15 @@ internal fun DayItineraryPreview(
     modifier: Modifier = Modifier,
 ) {
     // Deliberately recheck current context at render, rather than retaining old ready content.
-    val state = presentDayItinerary(current, request)
+    DayItineraryPreview(state = presentDayItinerary(current, request), modifier = modifier)
+}
+
+@Composable
+internal fun DayItineraryPreview(
+    state: ItineraryPresentation,
+    selectedTripDay: SelectedTripDay? = null,
+    modifier: Modifier = Modifier,
+) {
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp),
@@ -37,6 +66,13 @@ internal fun DayItineraryPreview(
         item {
             Text(stringResource(R.string.itinerary_preview_title), Modifier.semantics { heading() },
                 style = MaterialTheme.typography.headlineSmall)
+            selectedTripDay?.let { selected ->
+                val date = selected.date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL))
+                Text(
+                    stringResource(R.string.itinerary_preview_selected_day, selected.tripTitle, date),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
             Text(stringResource(R.string.itinerary_preview_read_only), style = MaterialTheme.typography.bodyMedium)
         }
         when (state) {

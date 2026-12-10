@@ -19,6 +19,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.Role
@@ -67,6 +68,7 @@ class MainActivity:ComponentActivity(){
     val ui by model.state.collectAsStateWithLifecycle()
     LaunchedEffect(model){model.load()}
     val workspace=ui.workspace
+    var showDayReview by rememberSaveable(trip.id) { mutableStateOf(false) }
     if(workspace==null||ui.loadError){
         Column(Modifier.fillMaxSize().background(navy).systemBarsPadding().padding(24.dp)){
             if(ui.loadError){Text(ui.notice?:"Could not open this trip.",color=MaterialTheme.colorScheme.error);Button(onClick={model.load()},enabled=!ui.busy){Text("Retry")}}
@@ -125,6 +127,13 @@ class MainActivity:ComponentActivity(){
         }
     }
     LaunchedEffect(notice){if(notice.isNotBlank()){android.widget.Toast.makeText(ctx,notice,android.widget.Toast.LENGTH_SHORT).show();notice=""}}
+    if (showDayReview) {
+        SelectedTripDayReviewScreen(
+            selection = selectedTripDayReview(trip.id, workspace, day),
+            onBack = { showDayReview = false },
+        )
+        return
+    }
     Scaffold(containerColor=navy,bottomBar={
         Surface(color=navy,shadowElevation=0.dp){
             Row(Modifier.fillMaxWidth().navigationBarsPadding().height(54.dp),verticalAlignment=Alignment.CenterVertically){
@@ -167,6 +176,11 @@ class MainActivity:ComponentActivity(){
                     if(timeline){
                         Column(Modifier.weight(1f).padding(horizontal=10.dp).verticalScroll(rememberScrollState())){
                             Text(day.format(DateTimeFormatter.ofPattern("EEEE, MMMM d",Locale.ENGLISH)),fontSize=14.sp,color=muted,modifier=Modifier.padding(vertical=10.dp))
+                            if (!workspace.trip.demo && day in workspace.trip.start..workspace.trip.end) {
+                                OutlinedButton(onClick = { showDayReview = true }, enabled = !busy) {
+                                    Text(stringResource(R.string.itinerary_preview_open))
+                                }
+                            }
                             events.filter{it.date==day}.sortedBy{it.start}.forEach{e->EventCard(e,Modifier.fillMaxWidth().padding(vertical=4.dp).heightIn(min=64.dp)){detail=e}}
                             if(events.none{it.date==day})Text("No events",color=muted)
                         }
