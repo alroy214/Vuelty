@@ -23,7 +23,8 @@ class SelectedTripDayRoomTest {
     @Test
     fun reviewedDayStopsWhenRoomChangesOrABookingIsNotFullyVerified() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        Room.inMemoryDatabaseBuilder(context, TravelDatabase::class.java).build().use { db ->
+        val db = Room.inMemoryDatabaseBuilder(context, TravelDatabase::class.java).build()
+        try {
             val repo = TripRepository(db.travelDao())
             val trip = Trip("reviewed-day", "Paris", "Paris", date, date)
             assertTrue(repo.create(trip))
@@ -56,6 +57,8 @@ class SelectedTripDayRoomTest {
                 review(repo, resolved, evidence(trip.id, 2)))
             assertEquals(CalendarSnapshot(2, listOf(booking)), repo.calendar(trip.id))
             assertEquals(TravelIntervalStorage.Read.Resolved(interval), repo.timing(trip.id, booking.id))
+        } finally {
+            db.close()
         }
     }
 
