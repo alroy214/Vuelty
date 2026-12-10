@@ -124,6 +124,8 @@ private fun PreviewStop(index: Int, stop: ItineraryPresentation.Stop) {
 private fun ItineraryPresentation.Reason.message(): Int = when (this) {
     ItineraryPresentation.Reason.CURRENT_DAY_MISSING -> R.string.itinerary_preview_day_missing
     ItineraryPresentation.Reason.EVIDENCE_MISSING -> R.string.itinerary_preview_evidence_missing
+    ItineraryPresentation.Reason.DAY_ZONE_MISSING -> R.string.itinerary_preview_zone_missing
+    ItineraryPresentation.Reason.LOCAL_READ_FAILED -> R.string.itinerary_preview_local_read_failed
     ItineraryPresentation.Reason.UNSUPPORTED_DAY -> R.string.itinerary_preview_unsupported
     ItineraryPresentation.Reason.BOOKING_TIME_UNKNOWN -> R.string.itinerary_preview_booking_time
     ItineraryPresentation.Reason.BOOKING_PLACE_UNKNOWN -> R.string.itinerary_preview_booking_place

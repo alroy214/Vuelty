@@ -20,4 +20,6 @@
     <string name="itinerary_preview_booking_place">An existing booking has an unverified location. No preview is shown.</string>
     <string name="itinerary_preview_route_unknown">A required connection could not be verified.</string>
     <string name="itinerary_preview_no_verified">No activities could be verified for this day. Other options may still be available.</string>
+    <string name="itinerary_preview_zone_missing">No time zone has been confirmed for this day. Vuelty will not guess one from your device or bookings.</string>
+    <string name="itinerary_preview_local_read_failed">Could not check this day on your device. Return to the schedule and try again.</string>
 </resources>

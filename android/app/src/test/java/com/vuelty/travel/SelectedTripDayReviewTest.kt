@@ -65,6 +65,23 @@ class SelectedTripDayReviewTest {
             selectedTripDayReview(trip.id, workspace, day, zone, request).presentation)
     }
 
+    @Test fun storedDayReportsMissingZoneRatherThanMissingProviderEvidence() {
+        val missing = renderStoredDayReview(trip.id, workspace, day, SelectedDayReviewData.ZoneMissing)
+        assertEquals(SelectedTripDay(trip.title, day), missing.day)
+        assertEquals(unavailable(ItineraryPresentation.Reason.DAY_ZONE_MISSING), missing.presentation)
+        val current = SelectedDayReviewData.Current(TripTimelineSnapshot(trip, 8, emptyList()), zone)
+        assertEquals(unavailable(ItineraryPresentation.Reason.EVIDENCE_MISSING),
+            renderStoredDayReview(trip.id, workspace, day, current).presentation)
+    }
+
+    @Test fun storedDayRejectsAnotherRevisionAndShowsLocalReadFailuresHonestly() {
+        val old = SelectedDayReviewData.Current(TripTimelineSnapshot(trip, 7, emptyList()), zone)
+        assertEquals(ItineraryPresentation.Stale,
+            renderStoredDayReview(trip.id, workspace, day, old).presentation)
+        assertEquals(unavailable(ItineraryPresentation.Reason.LOCAL_READ_FAILED),
+            renderStoredDayReview(trip.id, workspace, day, SelectedDayReviewData.Unavailable).presentation)
+    }
+
     private fun unavailable(reason: ItineraryPresentation.Reason) =
         ItineraryPresentation.Unavailable(reason)
 }

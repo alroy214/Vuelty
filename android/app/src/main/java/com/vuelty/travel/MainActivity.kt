@@ -128,10 +128,23 @@ class MainActivity:ComponentActivity(){
     }
     LaunchedEffect(notice){if(notice.isNotBlank()){android.widget.Toast.makeText(ctx,notice,android.widget.Toast.LENGTH_SHORT).show();notice=""}}
     if (showDayReview) {
-        SelectedTripDayReviewScreen(
-            selection = selectedTripDayReview(trip.id, workspace, day),
-            onBack = { showDayReview = false },
-        )
+        key(repository, trip.id, day, snapshot.revision) {
+            val data by produceState<SelectedDayReviewData>(SelectedDayReviewData.Loading) {
+                value = try {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        repository.selectedDayReviewData(trip.id, day, snapshot.revision)
+                    }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    SelectedDayReviewData.Unavailable
+                }
+            }
+            SelectedTripDayReviewScreen(
+                selection = renderStoredDayReview(trip.id, workspace, day, data),
+                onBack = { showDayReview = false },
+            )
+        }
         return
     }
     Scaffold(containerColor=navy,bottomBar={
