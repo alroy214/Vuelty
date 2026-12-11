@@ -1,5 +1,5 @@
 <resources>
-    <string name="booking_text_title">Preview a booking from text</string>
+    <string name="booking_text_title">Import a booking</string>
     <string name="booking_text_privacy">On this device only. Text stays in the preview. Nothing is added unless you confirm.</string>
     <string name="booking_text_sample_trip">Open one of your saved trips to preview booking text.</string>
     <string name="booking_text_template">Paste one booking in this format:\nTitle: Museum visit\nDate: %1$s\nStart: 14:00\nEnd: 15:00\nZone: Europe/Paris</string>
@@ -32,6 +32,6 @@
     <string name="booking_ics_reading">Reading one calendar event on this device…</string>
     <string name="booking_ics_unsupported">Can’t preview this file. Choose one non-repeating event with same-day, minute-precision start and end in UTC or the same supported named zone. Attached files and embedded zone rules aren’t supported.</string>
     <string name="booking_ics_source">Source: .ics file you chose · unverified</string>
-    <string name="booking_ics_preview_only">Preview only. Named zones use the time rules on this device. Nothing from this file is added to your calendar.</string>
+    <string name="booking_ics_review_copy">Review before adding as an unverified plan. Named zones use the time rules on this device.</string>
     <string name="booking_ics_back">Back to import options</string>
 </resources>

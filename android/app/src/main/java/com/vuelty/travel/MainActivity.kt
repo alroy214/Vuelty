@@ -298,7 +298,7 @@ class MainActivity:ComponentActivity(){
                 }
                 else->{
                     BookingTextPreview(workspace, busy) { approval ->
-                        model.applyPastedBooking(approval, repository::appendPastedBooking)
+                        model.applyImportedBooking(approval, repository::appendImportedBooking)
                     }
                 }
             }

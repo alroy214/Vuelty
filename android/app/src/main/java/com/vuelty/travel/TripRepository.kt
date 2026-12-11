@@ -203,15 +203,15 @@ abstract class TravelDao {
     }
 
     /** Add one explicitly confirmed local plan; never upsert or alter a previously stored event. */
-    @Transaction open fun appendPastedBooking(
-        expectedTrip: Trip, expectedRevision: Long, candidate: EventRow,
+    @Transaction open fun appendImportedBooking(
+        expectedTrip: Trip, expectedRevision: Long, candidate: EventRow, source: UnverifiedBookingSource,
     ): ReviewedVisitWrite {
         val current = trip(expectedTrip.id) ?: return ReviewedVisitWrite.STALE
         if (current.model() != expectedTrip || current.demo || current.revision != expectedRevision ||
             current.revision < 0 || current.revision == Long.MAX_VALUE
         ) return ReviewedVisitWrite.STALE
         if (candidate.tripId != current.id || !isCanonicalBookingId(candidate.id) ||
-            candidate.locked || candidate.notes != PASTED_BOOKING_NOTES ||
+            candidate.locked || candidate.notes != source.notes ||
             candidate.category != Category.OTHER.name || candidate.location.isNotEmpty() || candidate.end == null
         ) return ReviewedVisitWrite.CONFLICT
         val timing = (candidate.decodedTiming() as? TravelIntervalStorage.Read.Resolved)?.interval
@@ -468,14 +468,14 @@ class TripRepository internal constructor(private val dao:TravelDao):CalendarWor
     fun trips()=dao.trips().map{it.model()}
     fun calendar(id:String)=dao.readCalendar(id)
     // Null means the event itself does not exist, distinct from a legacy event without timing.
-    internal fun appendPastedBooking(approval: ApprovedBookingText): ReviewedVisitWrite {
+    internal fun appendImportedBooking(approval: ApprovedBookingImport): ReviewedVisitWrite {
         val draft = approval.draft
         val record = Event(
             id = approval.eventId, title = draft.title, date = draft.date,
             start = draft.timing.start.localTime.toLocalTime(), end = draft.timing.end.localTime.toLocalTime(),
-            category = Category.OTHER, notes = PASTED_BOOKING_NOTES,
+            category = Category.OTHER, notes = approval.source.notes,
         ).row(approval.trip.id).copy(travelTiming = TravelIntervalStorage.encode(draft.timing))
-        return dao.appendPastedBooking(approval.trip, approval.revision, record)
+        return dao.appendImportedBooking(approval.trip, approval.revision, record, approval.source)
     }
 
     internal fun appendReviewedGardenVisit(approval: ReviewedGardenVisit, now: Instant): ReviewedVisitWrite =

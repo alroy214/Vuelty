@@ -28,13 +28,21 @@ internal fun isCanonicalBookingId(value: String): Boolean =
     runCatching { UUID.fromString(value).toString() == value }.getOrDefault(false)
 
 internal const val PASTED_BOOKING_NOTES = "Source: user-pasted text (unverified)."
+internal const val ICS_BOOKING_NOTES = "Source: user-selected local calendar file (unverified)."
 
-internal class ApprovedBookingText private constructor(
+enum class UnverifiedBookingSource(internal val notes: String) {
+    PASTED_TEXT(PASTED_BOOKING_NOTES),
+    LOCAL_ICS(ICS_BOOKING_NOTES),
+}
+
+internal class ApprovedBookingImport private constructor(
     val trip: Trip, val revision: Long, val draft: BookingTextDraft, val eventId: String,
+    val source: UnverifiedBookingSource,
 ) {
     companion object {
-        fun freeze(workspace: CalendarWorkspace, draft: BookingTextDraft): ApprovedBookingText =
-            ApprovedBookingText(workspace.trip, workspace.calendar.revision, draft, UUID.randomUUID().toString())
+        fun freeze(workspace: CalendarWorkspace, draft: BookingTextDraft,
+            source: UnverifiedBookingSource): ApprovedBookingImport =
+            ApprovedBookingImport(workspace.trip, workspace.calendar.revision, draft, UUID.randomUUID().toString(), source)
     }
 }
 

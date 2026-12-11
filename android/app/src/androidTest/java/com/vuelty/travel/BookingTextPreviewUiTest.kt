@@ -172,18 +172,21 @@ class BookingTextPreviewUiTest {
         }
     }
 
-    @Test fun explicitIcsPickerResultUsesTheFilePreviewWithoutSavingOrReusingTextApproval() {
+    @Test fun explicitlyConfirmedIcsPlanKeepsFileProvenanceAfterOfflineReopen() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val day = LocalDate.of(2026, 12, 11)
         val trip = Trip("ics-preview", "Disposable .ics itinerary", "Paris, France", day, day)
         val row = EventRow(trip.id, "protected", "Calendar event", day.toString(),
-            "10:00", "11:00", Category.TRANSIT.name, "Keep", "", true)
+            "10:00", "11:00", Category.TRANSIT.name, "Keep", "", true,
+            "1|${day}T10:00|UTC|Z|${day}T11:00|UTC|Z")
         val resolver = context.contentResolver
         val picked = checkNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, "vuelty-ics-test-${UUID.randomUUID()}.ics")
             put(MediaStore.Downloads.MIME_TYPE, "text/calendar")
         }))
-        val database = Room.inMemoryDatabaseBuilder(context, TravelDatabase::class.java).build()
+        val filename = "confirm-ics-${UUID.randomUUID()}.db"
+        fun open() = Room.databaseBuilder(context, TravelDatabase::class.java, filename).build()
+        val database = open()
         try {
             val content = listOf(
                 "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Disposable Vuelty test//EN",
@@ -235,21 +238,65 @@ class BookingTextPreviewUiTest {
                 }
                 label(R.string.booking_ics_source).performScrollTo().assertIsDisplayed()
                 label(R.string.booking_text_duplicate).performScrollTo().assertIsDisplayed()
-                compose.onNodeWithTag("booking-draft-title").performScrollTo().performTextReplacement("Edited preview")
-                label(R.string.booking_ics_preview_only).performScrollTo().assertIsDisplayed()
                 label(R.string.booking_text_review_add).assertDoesNotExist()
+                compose.onNodeWithTag("booking-draft-title").performScrollTo().performTextReplacement("Edited preview")
+                compose.onNodeWithTag("booking-draft-start").performScrollTo().performTextReplacement("13:15")
+                compose.onNodeWithTag("booking-draft-end").performScrollTo().performTextReplacement("14:00")
+                label(R.string.booking_ics_review_copy).performScrollTo().assertIsDisplayed()
                 compose.onNodeWithText("unused-private-contact").assertDoesNotExist()
                 compose.onNodeWithText("unused-private-details").assertDoesNotExist()
-                label(R.string.booking_text_discard).performScrollTo().performClick()
-                label(R.string.booking_ics_source).assertDoesNotExist()
+                label(R.string.booking_text_review_add).performScrollTo().performClick()
+                val exact = context.getString(R.string.booking_text_confirm_details, trip.title,
+                    "Edited preview", day.toString(), "13:15", "14:00", "UTC")
+                compose.onNodeWithText(exact).assertIsDisplayed()
+                label(R.string.booking_text_confirm_cancel).performClick()
                 assertEquals(listOf(row), dao.events(trip.id))
                 assertEquals(0L, dao.trip(trip.id)?.revision)
+                label(R.string.booking_text_review_add).performScrollTo().performClick()
+                compose.onNodeWithText(exact).assertIsDisplayed()
+                label(R.string.booking_text_confirm_add).performClick()
+                compose.waitUntil(timeoutMillis = 12_000) {
+                    compose.onAllNodesWithText(context.getString(R.string.itinerary_preview_open))
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
+                assertEquals(1L, dao.trip(trip.id)?.revision)
+                assertEquals(row, dao.event(trip.id, row.id))
                 assertTrue(resolver.persistedUriPermissions.none { it.uri == picked })
+
+                // A new pick with recurrence fails before any approval action.
+                checkNotNull(resolver.openOutputStream(picked, "wt")).use {
+                    it.write(content.replace("SUMMARY:Calendar event", "RRULE:FREQ=DAILY\r\nSUMMARY:Calendar event").toByteArray())
+                }
+                compose.onNodeWithText("Import").performClick()
+                label(R.string.booking_ics_pick).performScrollTo().performClick()
+                compose.waitUntil(timeoutMillis = 12_000) {
+                    compose.onAllNodesWithText(context.getString(R.string.booking_ics_unsupported))
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
+                label(R.string.booking_text_review_add).assertDoesNotExist()
+                assertEquals(1L, dao.trip(trip.id)?.revision)
             } finally {
                 scenario.close()
             }
-        } finally {
             database.close()
+            val reopened = open()
+            try {
+                val dao = reopened.travelDao()
+                val saved = dao.events(trip.id).single { it.id != row.id }
+                assertEquals("Edited preview", saved.title)
+                assertEquals(day.toString(), saved.date)
+                assertEquals("13:15", saved.start)
+                assertEquals("14:00", saved.end)
+                assertEquals(ICS_BOOKING_NOTES, saved.notes)
+                assertFalse(saved.locked)
+                assertTrue(saved.travelTiming?.contains("UTC") == true)
+                assertEquals(row, dao.event(trip.id, row.id))
+            } finally {
+                reopened.close()
+            }
+        } finally {
+            if (database.isOpen) database.close()
+            context.deleteDatabase(filename)
             resolver.delete(picked, null, null)
         }
     }
