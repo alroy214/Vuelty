@@ -55,4 +55,19 @@ class IcsBookingPreviewTest {
         )
         for (input in inputs) assertNull(parseSingleIcsPreview(input.toByteArray()))
     }
+
+    @Test fun distinguishesWhatTheUserCanRetryWithoutBroadeningTheAcceptedProfile() {
+        fun rejectsAs(input: String, problem: IcsPreviewProblem) {
+            assertEquals(IcsPreviewRead.Rejected(problem), parseSingleIcsPreviewResult(input.toByteArray()))
+        }
+        rejectsAs(calendar("RRULE:FREQ=DAILY\r\n"), IcsPreviewProblem.RECURRENCE_OR_MULTIPLE)
+        rejectsAs(calendar().replace("END:VCALENDAR", calendar().substringAfter("BEGIN:VEVENT").let {
+            "BEGIN:VEVENT$it".trimEnd()
+        }), IcsPreviewProblem.RECURRENCE_OR_MULTIPLE)
+        rejectsAs(calendar(start = "DTSTART:20261211T100000"), IcsPreviewProblem.EVENT_TIME)
+        rejectsAs(calendar().trimEnd(), IcsPreviewProblem.CALENDAR_SHAPE)
+        val large = ByteArray(MAX_ICS_PREVIEW_BYTES + 1)
+        assertEquals(IcsPreviewRead.Rejected(IcsPreviewProblem.SIZE),
+            readSingleIcsPreviewResult(ByteArrayInputStream(large)))
+    }
 }

@@ -1,6 +1,7 @@
 package com.vuelty.travel
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -47,30 +48,37 @@ internal fun BookingTextPreview(
     val scope = rememberCoroutineScope()
     var source by remember(trip.id) { mutableStateOf(UnverifiedBookingSource.PASTED_TEXT) }
     var readingIcs by remember(trip.id) { mutableStateOf(false) }
-    var invalidIcs by remember(trip.id) { mutableStateOf(false) }
+    var icsProblem by remember(trip.id) { mutableStateOf<IcsPreviewProblem?>(null) }
     val pickIcs = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        val uri = result.data?.data
-        if (result.resultCode == Activity.RESULT_OK && uri?.scheme == "content" && !readingIcs && !trip.demo) {
-            readingIcs = true
-            invalidIcs = false
-            scope.launch {
-                val imported = try {
-                    withContext(Dispatchers.IO) {
-                        context.contentResolver.openInputStream(uri)?.use(::readSingleIcsPreview)
+        if (result.resultCode == Activity.RESULT_OK && !readingIcs && !trip.demo) {
+            val uri = result.data?.data
+            if (uri == null || uri.scheme != "content") {
+                icsProblem = IcsPreviewProblem.UNREADABLE
+            } else {
+                readingIcs = true
+                icsProblem = null
+                scope.launch {
+                    val imported = try {
+                        withContext(Dispatchers.IO) {
+                            context.contentResolver.openInputStream(uri)?.use(::readSingleIcsPreviewResult)
+                                ?: IcsPreviewRead.Rejected(IcsPreviewProblem.UNREADABLE)
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        IcsPreviewRead.Rejected(IcsPreviewProblem.UNREADABLE)
+                    } finally {
+                        readingIcs = false
                     }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    null
-                } finally {
-                    readingIcs = false
-                }
-                if (imported == null) invalidIcs = true
-                else {
-                    pasted = ""
-                    badFormat = false
-                    fields = imported
-                    source = UnverifiedBookingSource.LOCAL_ICS
+                    when (imported) {
+                        is IcsPreviewRead.Rejected -> icsProblem = imported.problem
+                        is IcsPreviewRead.Ready -> {
+                            pasted = ""
+                            badFormat = false
+                            fields = imported.fields
+                            source = UnverifiedBookingSource.LOCAL_ICS
+                        }
+                    }
                 }
             }
         }
@@ -89,11 +97,20 @@ internal fun BookingTextPreview(
         if (draftFields == null) {
             TextButton(enabled = !saving && !readingIcs, onClick = {
                 keyboard?.hide()
-                pickIcs.launch(Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE)
-                    .setType("*/*").putExtra(Intent.EXTRA_LOCAL_ONLY, true))
-            }) { Text(stringResource(R.string.booking_ics_pick)) }
+                icsProblem = null
+                try {
+                    pickIcs.launch(Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE)
+                        .setType("*/*").putExtra(Intent.EXTRA_LOCAL_ONLY, true))
+                } catch (_: ActivityNotFoundException) {
+                    icsProblem = IcsPreviewProblem.NO_PICKER
+                } catch (_: SecurityException) {
+                    icsProblem = IcsPreviewProblem.NO_PICKER
+                }
+            }) { Text(stringResource(if (icsProblem == null) R.string.booking_ics_pick else R.string.booking_ics_retry)) }
             if (readingIcs) Text(stringResource(R.string.booking_ics_reading))
-            if (invalidIcs) Text(stringResource(R.string.booking_ics_unsupported), color = MaterialTheme.colorScheme.error)
+            icsProblem?.let { problem ->
+                Text(stringResource(problem.message()), color = MaterialTheme.colorScheme.error)
+            }
             Text(stringResource(R.string.booking_text_template, trip.start.toString()),
                 style = MaterialTheme.typography.bodySmall)
             OutlinedTextField(
@@ -161,7 +178,7 @@ internal fun BookingTextPreview(
             pasted = ""
             badFormat = false
             source = UnverifiedBookingSource.PASTED_TEXT
-            invalidIcs = false
+            icsProblem = null
         }) { Text(stringResource(R.string.booking_text_discard)) }
     }
     pending?.let { approval ->
@@ -214,4 +231,13 @@ private fun BookingTextIssue.message(): Int = when (this) {
 private fun UnverifiedBookingSource.label(): Int = when (this) {
     UnverifiedBookingSource.PASTED_TEXT -> R.string.booking_text_source
     UnverifiedBookingSource.LOCAL_ICS -> R.string.booking_ics_source
+}
+
+private fun IcsPreviewProblem.message(): Int = when (this) {
+    IcsPreviewProblem.SIZE -> R.string.booking_ics_size
+    IcsPreviewProblem.CALENDAR_SHAPE -> R.string.booking_ics_unsupported
+    IcsPreviewProblem.RECURRENCE_OR_MULTIPLE -> R.string.booking_ics_recurring
+    IcsPreviewProblem.EVENT_TIME -> R.string.booking_ics_event_time
+    IcsPreviewProblem.UNREADABLE -> R.string.booking_ics_unreadable
+    IcsPreviewProblem.NO_PICKER -> R.string.booking_ics_no_picker
 }

@@ -24,43 +24,60 @@ private val clock = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT)
 private val endpointSyntax = Regex("""(?:;VALUE=DATE-TIME)?(?:;TZID=([A-Za-z0-9_+./-]{1,100}))?""")
 private val allowedStartOrEnd = Regex("""[0-9]{8}T[0-9]{6}Z?""")
 
-internal fun readSingleIcsPreview(stream: InputStream): BookingTextFields? {
+internal enum class IcsPreviewProblem { SIZE, CALENDAR_SHAPE, RECURRENCE_OR_MULTIPLE, EVENT_TIME, UNREADABLE, NO_PICKER }
+
+internal sealed interface IcsPreviewRead {
+    data class Ready(val fields: BookingTextFields) : IcsPreviewRead
+    data class Rejected(val problem: IcsPreviewProblem) : IcsPreviewRead
+}
+
+internal fun readSingleIcsPreview(stream: InputStream): BookingTextFields? =
+    (readSingleIcsPreviewResult(stream) as? IcsPreviewRead.Ready)?.fields
+
+internal fun readSingleIcsPreviewResult(stream: InputStream): IcsPreviewRead {
     val buffer = ByteArrayOutputStream()
     val block = ByteArray(4096)
     while (true) {
         val limit = minOf(block.size, MAX_ICS_PREVIEW_BYTES + 1 - buffer.size())
         val count = stream.read(block, 0, limit)
         if (count < 0) break
-        if (count == 0 || buffer.size() + count > MAX_ICS_PREVIEW_BYTES) return null
+        if (count == 0) return IcsPreviewRead.Rejected(IcsPreviewProblem.UNREADABLE)
+        if (buffer.size() + count > MAX_ICS_PREVIEW_BYTES) return IcsPreviewRead.Rejected(IcsPreviewProblem.SIZE)
         buffer.write(block, 0, count)
     }
-    return parseSingleIcsPreview(buffer.toByteArray())
+    return parseSingleIcsPreviewResult(buffer.toByteArray())
 }
 
 /** Bounded preview profile based on RFC 5545 §§3.1, 3.2.19, 3.3.5 and 3.6.1, not a full calendar reader. */
-internal fun parseSingleIcsPreview(bytes: ByteArray): BookingTextFields? {
-    if (bytes.size !in 1..MAX_ICS_PREVIEW_BYTES || bytes.last() != 10.toByte()) return null
-    val lines = unfoldUtf8(bytes) ?: return null
+internal fun parseSingleIcsPreview(bytes: ByteArray): BookingTextFields? =
+    (parseSingleIcsPreviewResult(bytes) as? IcsPreviewRead.Ready)?.fields
+
+internal fun parseSingleIcsPreviewResult(bytes: ByteArray): IcsPreviewRead {
+    fun invalid(problem: IcsPreviewProblem = IcsPreviewProblem.CALENDAR_SHAPE) = IcsPreviewRead.Rejected(problem)
+    if (bytes.size > MAX_ICS_PREVIEW_BYTES) return invalid(IcsPreviewProblem.SIZE)
+    if (bytes.isEmpty() || bytes.last() != 10.toByte()) return invalid()
+    val lines = unfoldUtf8(bytes) ?: return invalid()
     if (lines.size < 8 || !lines.first().equals("BEGIN:VCALENDAR", true) ||
-        !lines.last().equals("END:VCALENDAR", true)) return null
+        !lines.last().equals("END:VCALENDAR", true)) return invalid()
     val headers = mutableMapOf<String, String>()
     var insideEvent = false
     var eventComplete = false
     val fields = mutableMapOf<String, Pair<String, String>>()
     for (line in lines.subList(1, lines.lastIndex)) {
         if (line.equals("BEGIN:VEVENT", true)) {
-            if (insideEvent || eventComplete) return null
+            if (insideEvent) return invalid()
+            if (eventComplete) return invalid(IcsPreviewProblem.RECURRENCE_OR_MULTIPLE)
             insideEvent = true
             continue
         }
         if (line.equals("END:VEVENT", true)) {
-            if (!insideEvent || eventComplete) return null
+            if (!insideEvent || eventComplete) return invalid()
             insideEvent = false
             eventComplete = true
             continue
         }
         val separator = line.indexOf(':')
-        if (separator <= 0 || separator == line.lastIndex) return null
+        if (separator <= 0 || separator == line.lastIndex) return invalid()
         val key = line.substring(0, separator)
         val name = key.substringBefore(';').uppercase(Locale.ROOT)
         val parameters = key.drop(name.length)
@@ -68,35 +85,37 @@ internal fun parseSingleIcsPreview(bytes: ByteArray): BookingTextFields? {
         if (insideEvent) {
             when (name) {
                 "SUMMARY", "UID", "DTSTAMP", "DTSTART", "DTEND", "STATUS" ->
-                    if (fields.put(name, parameters to value) != null) return null
+                    if (fields.put(name, parameters to value) != null) return invalid()
+                "RRULE", "RDATE", "EXRULE", "EXDATE", "RECURRENCE-ID" ->
+                    return invalid(IcsPreviewProblem.RECURRENCE_OR_MULTIPLE)
                 in eventMetadata -> Unit // Never exposed, copied, dereferenced or interpreted.
-                else -> return null // Includes recurrence, custom components, attachments, and unknown semantics.
+                else -> return invalid() // Includes custom components, attachments, and unknown semantics.
             }
         } else {
             if (eventComplete || parameters.isNotEmpty() || name !in calendarHeaders ||
-                headers.put(name, value) != null) return null
+                headers.put(name, value) != null) return invalid()
         }
     }
     if (!eventComplete || headers["VERSION"] != "2.0" || headers["PRODID"].isNullOrBlank() ||
         headers["CALSCALE"]?.equals("GREGORIAN", true) == false ||
-        headers["METHOD"]?.equals("PUBLISH", true) == false) return null
-    val uid = fields["UID"] ?: return null
-    val stamp = fields["DTSTAMP"] ?: return null
+        headers["METHOD"]?.equals("PUBLISH", true) == false) return invalid()
+    val uid = fields["UID"] ?: return invalid()
+    val stamp = fields["DTSTAMP"] ?: return invalid()
     if (uid.first.isNotEmpty() || uid.second.isBlank() || stamp.first.isNotEmpty() || !stamp.second.endsWith('Z') ||
-        parseIcsEndpoint(stamp) == null) return null
+        parseIcsEndpoint(stamp) == null) return invalid()
     fields["STATUS"]?.let { (parameters, value) ->
-        if (parameters.isNotEmpty() || value.uppercase(Locale.ROOT) !in setOf("TENTATIVE", "CONFIRMED")) return null
+        if (parameters.isNotEmpty() || value.uppercase(Locale.ROOT) !in setOf("TENTATIVE", "CONFIRMED")) return invalid()
     }
-    val summary = fields["SUMMARY"] ?: return null
-    if (summary.first.isNotEmpty()) return null
-    val title = unescapeIcsTitle(summary.second) ?: return null
-    val start = parseIcsEndpoint(fields["DTSTART"] ?: return null) ?: return null
-    val end = parseIcsEndpoint(fields["DTEND"] ?: return null) ?: return null
+    val summary = fields["SUMMARY"] ?: return invalid()
+    if (summary.first.isNotEmpty()) return invalid()
+    val title = unescapeIcsTitle(summary.second) ?: return invalid()
+    val start = fields["DTSTART"]?.let(::parseIcsEndpoint) ?: return invalid(IcsPreviewProblem.EVENT_TIME)
+    val end = fields["DTEND"]?.let(::parseIcsEndpoint) ?: return invalid(IcsPreviewProblem.EVENT_TIME)
     if (start.zone != end.zone || start.localTime.toLocalDate() != end.localTime.toLocalDate() ||
         start.localTime >= end.localTime || start.instant >= end.instant ||
-        start.localTime.second != 0 || end.localTime.second != 0) return null
-    return BookingTextFields(title, start.localTime.toLocalDate().toString(),
-        start.localTime.format(clock), end.localTime.format(clock), start.zone.id)
+        start.localTime.second != 0 || end.localTime.second != 0) return invalid(IcsPreviewProblem.EVENT_TIME)
+    return IcsPreviewRead.Ready(BookingTextFields(title, start.localTime.toLocalDate().toString(),
+        start.localTime.format(clock), end.localTime.format(clock), start.zone.id))
 }
 
 private fun parseIcsEndpoint(property: Pair<String, String>): TravelEndpoint? {
