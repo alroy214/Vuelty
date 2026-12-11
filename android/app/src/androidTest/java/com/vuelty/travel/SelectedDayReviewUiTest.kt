@@ -465,7 +465,7 @@ class SelectedDayReviewUiTest {
     }
 
     @Test
-    fun parcMonceauIsAnExplicitReadOnlyAlternativeOnTheActualSelectedDay() {
+    fun parcMonceauSavesOnlyAfterConfirmationAndReopensWithItsOwnSource() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val name = "calendar-monceau-${UUID.randomUUID()}.db"
         val requests = AtomicInteger(0)
@@ -492,6 +492,36 @@ class SelectedDayReviewUiTest {
                     assertTrue(compose.onAllNodesWithText(
                         context.getString(R.string.itinerary_approve_review)).fetchSemanticsNodes().isEmpty())
                     assertUnchanged(dao)
+                    await(R.string.itinerary_monceau_review).performScrollTo().performClick()
+                    await(R.string.itinerary_approve_title).assertIsDisplayed()
+                    awaitText(context.getString(R.string.itinerary_approve_details,
+                        "Parc Monceau", trip.title, day.toString(), "10:05", "10:35")).assertIsDisplayed()
+                    assertUnchanged(dao)
+                    await(R.string.itinerary_approve_cancel).performClick()
+                    assertUnchanged(dao)
+                    await(R.string.itinerary_monceau_review).performScrollTo().performClick()
+                    await(R.string.itinerary_approve_confirm).performClick()
+                    await(R.string.itinerary_preview_open).assertIsDisplayed()
+                    assertEquals(1L, dao.trip(trip.id)?.revision)
+                    val saved = checkNotNull(dao.event(trip.id, ReviewedParisVenue.MONCEAU.eventId(day)))
+                    assertEquals("10:35", saved.end)
+                    assertTrue(saved.notes.contains(parisMonceauSource.toString()))
+                    assertTrue(saved.travelTiming != null)
+                    assertNull(dao.event(trip.id, reviewedGardenEventId(day)))
+                    assertEquals(booking, dao.event(trip.id, booking.id))
+                }
+            }
+            withDatabase(context, name) { database ->
+                withCalendar(database, ParisGardenReviewRuntime(clock::instant) {
+                    error("Offline reopening must not fetch")
+                }, monceauReader = { error("Offline reopening must not fetch Monceau") }) {
+                    openDay()
+                    awaitText("Parc Monceau").performClick()
+                    await(R.string.itinerary_saved_visit_source_heading).assertIsDisplayed()
+                    compose.onNodeWithText(parisMonceauSource.toString(), substring = true).assertIsDisplayed()
+                    assertEquals(1, requests.get())
+                    assertEquals(1L, database.travelDao().trip(trip.id)?.revision)
+                    assertEquals(booking, database.travelDao().event(trip.id, booking.id))
                 }
             }
         } finally {
@@ -511,7 +541,7 @@ class SelectedDayReviewUiTest {
                 </li></ul></div></div>"""
         }
         val options = dates.mapIndexed { i, range ->
-            """<li role="option" aria-selected="${i == 0}" data-index="$i" data-regular-schedules-target="option">$range</li>"""
+            """<li role="option" aria-selected="${i == 0}" data-index="$i" data-regular-schedules-target="option" data-action="click->regular-schedules#selectPeriod keydown.enter->regular-schedules#selectPeriod">$range</li>"""
         }.joinToString("")
         return """<link rel="canonical" href="https://www.paris.fr/lieux/parc-monceau-1804">
             <h1 class="title" id="parc-monceau">Parc Monceau</h1>$exception

@@ -335,15 +335,21 @@ class MainActivity:ComponentActivity(){
                 Text(e.category.name,color=e.category.tint());Text(e.title,fontSize=26.sp,fontWeight=FontWeight.Bold)
                 Text(e.date.toString()+" · "+e.start+" – "+(e.end?:"End unknown"));Text(e.location)
                 if(e.locked)Text("Protected calendar event",color=muted)
-                if (e.id == reviewedGardenEventId(e.date) && e.notes.isNotBlank()) {
+                if (reviewedVenueForEventId(e.id)?.eventId(e.date) == e.id && e.notes.isNotBlank()) {
                     Text(stringResource(R.string.itinerary_saved_visit_source_heading), fontWeight = FontWeight.SemiBold)
                     Text(e.notes, Modifier.heightIn(max = 160.dp).verticalScroll(rememberScrollState()))
                 }
                 Text("No authentic ticket attached",Modifier.padding(vertical=14.dp),color=muted)
-                Row{Button(onClick={
-                    detail=null
-                    if (isReviewedGardenEventId(e.id) && !e.locked) reviewedVisitEdit = e else edit=e
-                }){Text("Edit")};Spacer(Modifier.width(8.dp));OutlinedButton(onClick={detail=null;sheet="Delete:"+e.id}){Text("Delete")}}
+                Row {
+                    if (reviewedVenueForEventId(e.id) != ReviewedParisVenue.MONCEAU) {
+                        Button(onClick = {
+                            detail = null
+                            if (isReviewedGardenEventId(e.id) && !e.locked) reviewedVisitEdit = e else edit = e
+                        }) { Text("Edit") }
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    OutlinedButton(onClick = { detail = null; sheet = "Delete:" + e.id }) { Text("Delete") }
+                }
             }
         }
     }
@@ -471,7 +477,7 @@ class MainActivity:ComponentActivity(){
                                 var dragX by remember(e.id){mutableFloatStateOf(0f)}
                                 var dragY by remember(e.id){mutableFloatStateOf(0f)}
                                 var dragging by remember(e.id){mutableStateOf(false)}
-                                val dragModifier=if(e.locked || isReviewedGardenEventId(e.id))Modifier else Modifier.pointerInput(e,days,hourPx,colPx){
+                                val dragModifier=if(e.locked || reviewedVenueForEventId(e.id) != null)Modifier else Modifier.pointerInput(e,days,hourPx,colPx){
                                     detectDragGesturesAfterLongPress(
                                         onDragStart={dragX=0f;dragY=0f;dragging=true},
                                         onDragCancel={dragX=0f;dragY=0f;dragging=false},

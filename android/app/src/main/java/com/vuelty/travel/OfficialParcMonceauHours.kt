@@ -13,15 +13,15 @@ import java.time.temporal.ChronoUnit
 import java.util.Locale
 
 internal val parisMonceauSource = URI("https://www.paris.fr/lieux/parc-monceau-1804")
-private const val monceauPlace = "paris:parc-monceau:ordinary-public-visit"
-private const val monceauOccurrence = "city-parc-monceau"
+internal const val monceauPlace = "paris:parc-monceau:ordinary-public-visit"
+internal const val monceauOccurrence = "city-parc-monceau"
 private val monceauDate = DateTimeFormatter.ofPattern("dd/MM/uuuu", Locale.ROOT).withResolverStyle(ResolverStyle.STRICT)
 private val monceauPeriod = Regex("""du (\d{2}/\d{2}/\d{4}) au (\d{2}/\d{2}/\d{4})""")
 private val monceauDays = "lundi mardi mercredi jeudi vendredi samedi dimanche".split(" ")
 private val monceauHours = Regex("""(\d{2})\s*h\s*(\d{2})\s*[-–—]\s*(\d{2})\s*h\s*(\d{2})""")
 private val tags = Regex("""(?is)<!--.*?-->|<(script|style)\b[^>]*>.*?</\1\s*>|<(?:[^"'<>]++|"[^"]*"|'[^']*')*+>""")
 private val tagsForCanonical = Regex("""(?is)<link\b[^>]*\brel=["']canonical["'][^>]*>""")
-private val option = Regex("""(?is)<li\b([^>]*\bdata-regular-schedules-target=["']option["'][^>]*)>(.*?)</li>""")
+private val option = Regex("""(?is)<li\b((?:[^"'<>]++|"[^"]*"|'[^']*')*+)>(.*?)</li>""")
 private val tab = Regex("""(?is)<div\b([^>]*\bdata-regular-schedules-target=["']tab["'][^>]*)>""")
 private val markupRow = Regex("""(?is)<div\b[^>]*\bclass=["']places--schedules-regular-content-row(?:[\s][^"']*)?["'][^>]*>""")
 private val exceptionText = Regex("""\b(ferme(?:e|s|es|ture)?|horaires exceptionnels|acces suspendu|parc inaccessible|parc interdit)\b""")
@@ -68,7 +68,8 @@ internal fun parseParcMonceauHours(html: String, date: LocalDate, checkedAt: Ins
         Regex("""(?is)\bclass=["'][^"']*places--schedules-exceptional""").containsMatchIn(section) ||
         Regex("""(?is)\brole=["']alert["']""").containsMatchIn(section)
     ) return null
-    val options = option.findAll(section).toList()
+    val options = option.findAll(section)
+        .filter { attr(it.groupValues[1], "data-regular-schedules-target") == "option" }.toList()
     val tabs = tab.findAll(section).toList()
     if (options.size !in 1..12 || options.size != tabs.size ||
         options.map { attr(it.groupValues[1], "data-index")?.toIntOrNull() } != options.indices.toList() ||

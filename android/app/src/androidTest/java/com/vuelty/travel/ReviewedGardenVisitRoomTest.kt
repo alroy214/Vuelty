@@ -102,6 +102,23 @@ class ReviewedGardenVisitRoomTest {
         assertEquals(stored.revision, dao.trip(trip.id)?.revision)
     }
 
+    @Test
+    fun monceauUsesPinnedSourceAndCannotBypassStaleOrOverlapGates() = withDao { dao ->
+        val venue = ReviewedParisVenue.MONCEAU
+        val monceau = visit.copy(id = venue.eventId(day), title = venue.title,
+            location = venue.location, notes = venue.notes(checked))
+        val overlap = booking.copy(start = "10:15", end = "10:45",
+            travelTiming = timing("10:15", "10:45"))
+        prepare(dao, overlap)
+        assertEquals(ReviewedVisitWrite.CONFLICT,
+            dao.appendReviewedGardenVisit(monceau.copy(notes = reviewedGardenNotes(checked)), 0, checked, now))
+        assertEquals(ReviewedVisitWrite.CONFLICT, dao.appendReviewedGardenVisit(monceau, 0, checked, now))
+        assertEquals(ReviewedVisitWrite.STALE, dao.appendReviewedGardenVisit(monceau, 1, checked, now))
+        assertEquals(ReviewedVisitWrite.STALE, dao.appendReviewedGardenVisit(monceau, 0, checked, checked.plusSeconds(301)))
+        assertEquals(listOf(overlap), dao.events(trip.id))
+        assertEquals(0L, dao.trip(trip.id)?.revision)
+    }
+
     private fun prepare(dao: TravelDao, existing: EventRow) {
         dao.create(TripRow(existing.tripId, trip.title, trip.destinations, day.toString(), day.toString(),
             trip.travelers, trip.budget, trip.currency, trip.interests, trip.pace, false), listOf(existing), emptyList())
