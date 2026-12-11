@@ -17,7 +17,7 @@ class ReviewedGardenVisitRoomTest {
     private val day = LocalDate.of(2026, 12, 11)
     private val checked = Instant.parse("2026-12-11T09:00:00Z")
     private val now = checked.plusSeconds(10)
-    private val trip = Trip("review-append", "Selected trip", "Paris", day, day)
+    private val trip = Trip("review-append", "Selected trip", "Paris, France", day, day)
     private val visit = EventRow(
         trip.id, reviewedGardenEventId(day), "Jardin Nelson Mandela: public paths", day.toString(),
         "10:05", "10:35", Category.SIGHTSEEING.name, "Jardin Nelson Mandela, Paris",
@@ -90,6 +90,16 @@ class ReviewedGardenVisitRoomTest {
         assertEquals(ReviewedVisitWrite.CONFLICT, dao.appendReviewedGardenVisit(visit, 0, checked, now))
         assertEquals(listOf(overlapping), dao.events(trip.id))
         assertEquals(0L, dao.trip(trip.id)?.revision)
+    }
+
+    @Test
+    fun refusesAnOldConfirmationAfterDestinationChangesAtSameRevision() = withDao { dao ->
+        prepare(dao, booking)
+        val stored = checkNotNull(dao.trip(trip.id))
+        assertEquals(1, dao.updateTrip(stored.copy(destinations = "Paris, Texas")))
+        assertEquals(ReviewedVisitWrite.STALE, dao.appendReviewedGardenVisit(visit, stored.revision, checked, now))
+        assertEquals(listOf(booking), dao.events(trip.id))
+        assertEquals(stored.revision, dao.trip(trip.id)?.revision)
     }
 
     private fun prepare(dao: TravelDao, existing: EventRow) {

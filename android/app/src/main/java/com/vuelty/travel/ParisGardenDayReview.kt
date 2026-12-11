@@ -174,7 +174,9 @@ private fun readGardenReview(
     val current = repository.selectedDayReviewData(
         workspace.trip.id, day, workspace.calendar.revision, parisReviewZone,
     ) as? SelectedDayReviewData.Current ?: return GardenCheck.Unsupported
-    if (current.zone != parisReviewZone || current.timeline.trip != workspace.trip || workspace.trip.demo) {
+    if (current.zone != parisReviewZone || current.timeline.trip != workspace.trip ||
+        parisTripEvidenceScope(current.timeline.trip, day, runtime.now()) != ParisTripEvidenceScope.ELIGIBLE
+    ) {
         return GardenCheck.Unsupported
     }
     val official = runtime.readHours(day) ?: return GardenCheck.Unsupported

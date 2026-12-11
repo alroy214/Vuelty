@@ -20,6 +20,20 @@ private const val maxPageBytes = 768_000
 internal const val parisGardenPlaceId = "paris:jardin-nelson-mandela:paths"
 internal const val parisGardenOccurrenceId = "city-garden-paths"
 
+/** Explicit saved destination only. Never infer a city from a substring, zone, or title. */
+internal fun isExplicitParisFranceDestination(destination: String): Boolean =
+    destination.trim().lowercase(Locale.ROOT) in setOf("paris, france", "paris france")
+
+internal enum class ParisTripEvidenceScope { ELIGIBLE, UNSUPPORTED_DESTINATION, UNSUPPORTED_DAY }
+
+internal fun parisTripEvidenceScope(trip: Trip, date: LocalDate, now: Instant): ParisTripEvidenceScope = when {
+    trip.demo || !isExplicitParisFranceDestination(trip.destinations) ->
+        ParisTripEvidenceScope.UNSUPPORTED_DESTINATION
+    date !in trip.start..trip.end || date != now.atZone(parisReviewZone).toLocalDate() ->
+        ParisTripEvidenceScope.UNSUPPORTED_DAY
+    else -> ParisTripEvidenceScope.ELIGIBLE
+}
+
 internal enum class ParisGardenVisitLength(val minutes: Long) {
     SHORT(15), STANDARD(30), EXTENDED(45);
 

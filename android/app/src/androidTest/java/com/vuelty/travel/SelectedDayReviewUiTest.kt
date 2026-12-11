@@ -10,6 +10,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -42,7 +43,7 @@ class SelectedDayReviewUiTest {
     private val day = LocalDate.of(2026, 12, 11)
     private val now = Instant.parse("2026-12-11T09:00:00Z")
     private val clock = Clock.fixed(now, ZoneOffset.UTC)
-    private val trip = Trip("review-ui-test", "Disposable Paris UI trip", "Paris", day, day.plusDays(1))
+    private val trip = Trip("review-ui-test", "Disposable Paris UI trip", "Paris, France", day, day.plusDays(1))
     private val bookingDate = day.plusDays(1)
     private val start = "11:00"
     private val end = "11:30"
@@ -82,6 +83,13 @@ class SelectedDayReviewUiTest {
                     assertEquals(0, requests.get())
                     assertUnchanged(dao)
                     openDay()
+                    compose.onNodeWithContentDescription("Next dates").performClick()
+                    await(R.string.itinerary_preview_open).performClick()
+                    await(R.string.itinerary_paris_unsupported_day).assertIsDisplayed()
+                    assertTrue(compose.onAllNodesWithText(
+                        context.getString(R.string.itinerary_garden_check)).fetchSemanticsNodes().isEmpty())
+                    await(R.string.itinerary_preview_back_to_schedule).performClick()
+                    compose.onNodeWithContentDescription("Previous dates").performClick()
                     await(R.string.itinerary_preview_open).performClick()
                     await(R.string.itinerary_preview_title).assertIsDisplayed()
                     assertEquals(0, requests.get())
@@ -168,6 +176,38 @@ class SelectedDayReviewUiTest {
         }
     }
 
+    @Test
+    fun unrelatedAndAmbiguousDestinationsNeverShowParisProviderControls() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        for (destination in listOf("Madrid, Spain", "Paris, Texas", "Paris")) {
+            val databaseName = "selected-day-scope-${UUID.randomUUID()}.db"
+            try {
+                withDatabase(context, databaseName) { database ->
+                    val out = trip.copy(destinations = destination)
+                    database.travelDao().create(
+                        TripRow(out.id, out.title, out.destinations, day.toString(), bookingDate.toString(),
+                            out.travelers, out.budget, out.currency, out.interests, out.pace, false),
+                        listOf(booking), emptyList(),
+                    )
+                    val requests = AtomicInteger(0)
+                    withCalendar(database, ParisGardenReviewRuntime(clock::instant) {
+                        requests.incrementAndGet()
+                        error("No provider call is permitted for this destination")
+                    }, out) {
+                        await(R.string.itinerary_preview_open).performClick()
+                        await(R.string.itinerary_paris_unsupported_destination).assertIsDisplayed()
+                        assertTrue(compose.onAllNodesWithText(context.getString(R.string.itinerary_garden_check)).fetchSemanticsNodes().isEmpty())
+                        assertTrue(compose.onAllNodesWithText(context.getString(R.string.itinerary_walk_check)).fetchSemanticsNodes().isEmpty())
+                        assertEquals(0, requests.get())
+                        assertUnchanged(database.travelDao())
+                    }
+                }
+            } finally {
+                context.deleteDatabase(databaseName)
+            }
+        }
+    }
+
     private fun chooseReview(context: Context) {
         compose.onNodeWithTag("selected-day-review-list").performScrollToNode(
             hasText(context.getString(R.string.itinerary_approve_review))
@@ -203,6 +243,7 @@ class SelectedDayReviewUiTest {
     private fun withCalendar(
         database: TravelDatabase,
         runtime: ParisGardenReviewRuntime,
+        selectedTrip: Trip = trip,
         block: () -> Unit,
     ) {
         val repository = TripRepository(database.travelDao())
@@ -212,7 +253,7 @@ class SelectedDayReviewUiTest {
                 activity.setContent {
                     MaterialTheme(colorScheme = darkColorScheme()) {
                         CompositionLocalProvider(LocalParisGardenReviewRuntime provides runtime) {
-                            TripCalendar(activity, repository, trip, onTrips = {})
+                            TripCalendar(activity, repository, selectedTrip, onTrips = {})
                         }
                     }
                 }
