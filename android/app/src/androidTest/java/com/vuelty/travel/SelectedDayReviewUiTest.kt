@@ -29,12 +29,15 @@ import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -898,6 +901,58 @@ class SelectedDayReviewUiTest {
                     assertEquals(2, reads.get())
                     assertEquals(before, dao.events(trip.id))
                     assertEquals(1L, dao.trip(trip.id)?.revision)
+                }
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
+    @Test
+    fun liveOfficialGardenGapUsesTheInstalledDefaultMunicipalReader() {
+        assumeTrue("Live municipal smoke must be explicitly enabled",
+            InstrumentationRegistry.getArguments().getString("liveOfficialGarden") == "true")
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "live-garden-gap-${UUID.randomUUID()}.db"
+        val start = Instant.now().atZone(parisReviewZone).plusMinutes(15).truncatedTo(ChronoUnit.MINUTES)
+        val end = start.plusMinutes(30)
+        val liveDay = start.toLocalDate()
+        check(Instant.now().atZone(parisReviewZone).toLocalDate() == liveDay && end.toLocalDate() == liveDay &&
+            end.toLocalTime().isBefore(java.time.LocalTime.of(23, 59))) {
+            "No 30-minute smoke-test window safely inside today's Paris provider scope"
+        }
+        val liveTrip = Trip("live-garden-gap", "Disposable live-read smoke", "Paris, France", liveDay, liveDay)
+        val inputTime = start.format(DateTimeFormatter.ofPattern("HH:mm"))
+        val outputClock = DateTimeFormatter.ofPattern("HH:mm XXX")
+        val expected = context.getString(R.string.itinerary_ask_gap_garden_fit,
+            start.format(outputClock), end.format(outputClock))
+        try {
+            withDatabase(context, name) { database ->
+                val dao = database.travelDao()
+                dao.create(TripRow(liveTrip.id, liveTrip.title, liveTrip.destinations, liveDay.toString(), liveDay.toString(),
+                    liveTrip.travelers, liveTrip.budget, liveTrip.currency, liveTrip.interests, liveTrip.pace, false),
+                    emptyList(), emptyList())
+                assertTrue(dao.writeConfirmedDayZone(liveTrip.id, liveDay, 0, "Europe/Paris"))
+                // The production clock and fixed HTTPS reader, without fake responses or proxy overrides.
+                withCalendar(database, ParisGardenReviewRuntime(), selectedTrip = liveTrip) {
+                    await(R.string.itinerary_preview_open).performClick()
+                    await(R.string.itinerary_ask_open).performScrollTo().performClick()
+                    val input = compose.onNodeWithTag("saved-day-question-input")
+                    input.performScrollTo().performTextReplacement("Do I have 30 minutes free after $inputTime?")
+                    input.performImeAction()
+                    await(R.string.itinerary_ask_gap_garden).performScrollTo().performClick()
+                    val unavailable = context.getString(R.string.itinerary_ask_gap_garden_unavailable)
+                    compose.waitUntil(timeoutMillis = 25_000) {
+                        compose.onAllNodesWithText(expected).fetchSemanticsNodes().isNotEmpty() ||
+                            compose.onAllNodesWithText(unavailable).fetchSemanticsNodes().isNotEmpty()
+                    }
+                    check(compose.onAllNodesWithText(unavailable).fetchSemanticsNodes().isEmpty()) {
+                        "Installed native review could not verify current municipal hours; no live proof"
+                    }
+                    compose.onNodeWithText(expected).assertExists()
+                    assertEquals(emptyList<EventRow>(), dao.events(liveTrip.id))
+                    assertEquals(1L, dao.trip(liveTrip.id)?.revision)
+                    android.util.Log.i("VueltyLiveGarden", "Real fixed City of Paris reader produced the expected dated in-window result; Room unchanged")
                 }
             }
         } finally {
