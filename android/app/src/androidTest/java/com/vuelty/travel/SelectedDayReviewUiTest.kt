@@ -636,17 +636,35 @@ class SelectedDayReviewUiTest {
                 travelTiming = "1|${day}T${times.first}|Europe/Paris|+01:00|${day}T${times.second}|Europe/Paris|+01:00")
             val cityReader = OfficialParcMonceauHours(clock) { cityRequests.incrementAndGet(); monceauPage() }
             val garden = OfficialParisGardenHours(clock) { officialPageFixture() }
+            val tuileriesRequests = AtomicInteger(0)
+            val tuileriesHours = AtomicInteger(0)
             val directions = ParisWalkReviewSources(route = { from, to ->
                 assertEquals(IgnRoutePoint(2.342577, 48.862258), from)
-                assertEquals(IgnRoutePoint(2.309907, 48.878181), to)
-                ignRequests.incrementAndGet()
-                // Fixture preserves independently checked entry segments; no installed live-call claim.
-                IgnWalkingRouteResult.Available(3286.1, 3276.6, listOf(
-                    IgnRoutePoint(2.342493, 48.862278), IgnRoutePoint(2.342607, 48.862486),
-                    IgnRoutePoint(2.334, 48.867), IgnRoutePoint(2.320, 48.874),
-                    IgnRoutePoint(2.310037, 48.87793), IgnRoutePoint(2.30991, 48.878182),
-                ), java.net.URI("https://cartes.gouv.fr"), "IGN BD TOPO", day.minusDays(1).toString(), now)
-            }, hours = { _, _ -> error("This was not the Tuileries option") })
+                if (to == IgnRoutePoint(2.330183, 48.864231)) {
+                    tuileriesRequests.incrementAndGet()
+                    IgnWalkingRouteResult.Available(1081.1, 1075.3, listOf(
+                        IgnRoutePoint(2.342493, 48.862278), IgnRoutePoint(2.342488, 48.862269),
+                        IgnRoutePoint(2.339812, 48.86194), IgnRoutePoint(2.334812, 48.86325),
+                        IgnRoutePoint(2.330249, 48.864192), IgnRoutePoint(2.330172, 48.864217),
+                    ), java.net.URI("https://cartes.gouv.fr"), "IGN BD TOPO", day.minusDays(1).toString(), now)
+                } else {
+                    assertEquals(IgnRoutePoint(2.309907, 48.878181), to)
+                    ignRequests.incrementAndGet()
+                    // Fixtures preserve independently checked endpoints; these are not installed live calls.
+                    IgnWalkingRouteResult.Available(3286.1, 3276.6, listOf(
+                        IgnRoutePoint(2.342493, 48.862278), IgnRoutePoint(2.342607, 48.862486),
+                        IgnRoutePoint(2.334, 48.867), IgnRoutePoint(2.320, 48.874),
+                        IgnRoutePoint(2.310037, 48.87793), IgnRoutePoint(2.30991, 48.878182),
+                    ), java.net.URI("https://cartes.gouv.fr"), "IGN BD TOPO", day.minusDays(1).toString(), now)
+                }
+            }, hours = { selected, time ->
+                assertEquals(day, selected)
+                tuileriesHours.incrementAndGet()
+                TuileriesSeasonalHours(day, time(), ItineraryTimeWindow(
+                    day.atTime(7, 30).atZone(parisReviewZone).toInstant(),
+                    day.atTime(19, 0).atZone(parisReviewZone).toInstant(),
+                ))
+            })
             try {
                 withDatabase(context, name) { database ->
                     val dao = database.travelDao()
@@ -685,12 +703,40 @@ class SelectedDayReviewUiTest {
                         assertEquals(1, ignRequests.get())
                         assertEquals(listOf(existing), dao.events(trip.id))
                         assertEquals(0L, dao.trip(trip.id)?.revision)
+                        if (times?.first == "11:00") {
+                            awaitText(context.getString(R.string.itinerary_walk_budget_minutes, 45))
+                                .performScrollTo().performClick()
+                            await(R.string.itinerary_compare_tuileries_check).performScrollTo().performClick()
+                            await(R.string.itinerary_walk_two_stop_unavailable).assertExists()
+                            compose.onNodeWithText(context.getString(
+                                R.string.itinerary_compare_tuileries_preview_only)).assertDoesNotExist()
+                            assertEquals(1, tuileriesRequests.get())
+                            assertEquals(1, tuileriesHours.get())
+                            assertEquals(listOf(existing), dao.events(trip.id))
+                            assertEquals(0L, dao.trip(trip.id)?.revision)
+                        }
                         if (times == null) {
                             awaitText(context.getString(R.string.itinerary_walk_budget_minutes, 45))
                                 .performScrollTo().performClick()
                             awaitText(context.getString(R.string.itinerary_walk_budget_exceeded, 55, 45)).assertExists()
                             compose.onNodeWithText(context.getString(R.string.itinerary_walk_review_add)).assertDoesNotExist()
                             map.assertDoesNotExist()
+                            assertEquals(0, tuileriesRequests.get())
+                            assertEquals(0, tuileriesHours.get())
+                            await(R.string.itinerary_compare_tuileries_check).performScrollTo().performClick()
+                            awaitText(context.getString(R.string.itinerary_walk_sequence_leg, 18))
+                            awaitText(context.getString(R.string.itinerary_walk_sequence_last, "10:53", "11:23"))
+                            await(R.string.itinerary_compare_tuileries_preview_only)
+                            assertEquals(1, tuileriesRequests.get())
+                            assertEquals(1, tuileriesHours.get())
+                            assertEquals(listOf(existing), dao.events(trip.id))
+                            assertEquals(0L, dao.trip(trip.id)?.revision)
+                            compose.onNodeWithText(context.getString(R.string.itinerary_walk_review_add)).assertDoesNotExist()
+                            // Reopening a fresh comparison does not re-query either provider.
+                            await(R.string.itinerary_compare_tuileries_check).performScrollTo().performClick()
+                            await(R.string.itinerary_compare_tuileries_preview_only)
+                            assertEquals(1, tuileriesRequests.get())
+                            assertEquals(1, tuileriesHours.get())
                             awaitText(context.getString(R.string.itinerary_walk_budget_minutes, 60))
                                 .performScrollTo().performClick()
                             await(R.string.itinerary_walk_review_add).performScrollTo().performClick()

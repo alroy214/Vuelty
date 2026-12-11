@@ -109,9 +109,12 @@
     <string name="itinerary_walk_remove_title">Remove the whole walking plan?</string>
     <string name="itinerary_walk_remove_details">Both visits and the walk will be removed from this trip. Other events and bookings won’t change.</string>
     <string name="itinerary_walk_remove_confirm">Remove both visits and the walk</string>
-    <string name="itinerary_walk_budget_prompt">Maximum walking time for this route</string>
+    <string name="itinerary_walk_budget_prompt">Maximum walking time for these routes</string>
     <string name="itinerary_walk_budget_unlimited">No limit</string>
     <string name="itinerary_walk_budget_minutes">%1$d min max</string>
     <string name="itinerary_walk_budget_exceeded">This checked walk takes %1$d minutes, above your %2$d-minute limit. The plan won’t be offered with this limit.</string>
     <string name="itinerary_walk_budget_summary">Walking limit: %1$s</string>
+    <string name="itinerary_compare_tuileries_check">Check the Tuileries alternative</string>
+    <string name="itinerary_compare_tuileries_no_first">The Tuileries option needs an available checked garden slot. It can’t use the shifted Monceau schedule.</string>
+    <string name="itinerary_compare_tuileries_preview_only">Comparison only. Tuileries hours are seasonal; this plan can’t be added to the calendar.</string>
 </resources>

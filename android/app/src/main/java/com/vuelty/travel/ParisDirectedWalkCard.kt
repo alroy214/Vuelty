@@ -1,9 +1,12 @@
 package com.vuelty.travel
 
 import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -16,6 +19,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -51,6 +55,7 @@ private sealed interface WalkCheck {
     ) : WalkCheck
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ParisDirectedWalkCard(
     repository: TripRepository, workspace: CalendarWorkspace, day: LocalDate, first: ReviewedGardenVisit?,
@@ -59,6 +64,11 @@ internal fun ParisDirectedWalkCard(
     nelsonLength: ParisGardenVisitLength = ParisGardenVisitLength.STANDARD,
     saving: Boolean = false,
     onPairApproved: ((ReviewedParisWalkPair) -> Unit)? = null,
+    budget: ParisWalkBudget = ParisWalkBudget.NO_LIMIT,
+    onBudgetChange: ((ParisWalkBudget) -> Unit)? = null,
+    onCompareTuileries: (() -> Unit)? = null,
+    comparisonRequested: Boolean = false,
+    onComparisonConsumed: () -> Unit = {},
 ) {
     val selected = DayPreviewContext(workspace.trip.id, workspace.calendar.revision, day, parisReviewZone)
     val job = rememberCoroutineScope()
@@ -68,8 +78,6 @@ internal fun ParisDirectedWalkCard(
     val needsBoth = target == ParisWalkTarget.MONCEAU
     val city = LocalMonceauHoursReader.current
     var result by remember(selected, target, nelsonHours, nelsonLength) { mutableStateOf<WalkCheck>(WalkCheck.NotRequested) }
-    // This is a choice for this trip and date, not a permanent constraint or a fallback search.
-    var budget by remember(selected.tripId, selected.date, target) { mutableStateOf(ParisWalkBudget.NO_LIMIT) }
     var pending by remember(selected, target, nelsonHours, nelsonLength, result, budget) { mutableStateOf(false) }
     LaunchedEffect(result, selected) {
         val ready = result as? WalkCheck.Ready ?: return@LaunchedEffect
@@ -83,11 +91,56 @@ internal fun ParisDirectedWalkCard(
         delay(Duration.between(now(), end).toMillis().coerceAtLeast(0))
         result = WalkCheck.NotRequested
     }
-    Column {
+
+    val destination = remember(selected, target) { BringIntoViewRequester() }
+    val canCheck = !saving && result != WalkCheck.Loading &&
+        (!needsBoth || nelsonHours?.isFreshForPair(selected, now()) == true)
+    fun runCheck() {
+        if (!canCheck || result == WalkCheck.Loading) return
+        result = WalkCheck.Loading
+        job.launch {
+            result = try {
+                withContext(Dispatchers.IO) {
+                    if (needsBoth) {
+                        if (nelsonHours == null) WalkCheck.Unavailable else
+                            readSelectedMonceauPair(repository, workspace, selected, nelsonHours, nelsonLength,
+                                now, city, sources.route)
+                                ?: WalkCheck.Unavailable
+                    } else {
+                        val evidence = readSelectedWalk(repository, workspace, selected, now) { context, clock ->
+                            readParisDirectedWalk(context, clock, route = sources.route)
+                        }
+                        if (evidence == null) WalkCheck.Unavailable else {
+                            WalkCheck.Ready(evidence, first, first?.let {
+                                readSelectedTwoStop(repository, workspace, selected, it, evidence, now, sources.hours)
+                            })
+                        }
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                WalkCheck.Unavailable
+            }
+        }
+    }
+    LaunchedEffect(comparisonRequested) {
+        if (!comparisonRequested || needsBoth) return@LaunchedEffect
+        // Consume the tap once. The card can reuse a still-current comparison without another read.
+        onComparisonConsumed()
+        val current = result as? WalkCheck.Ready
+        val alreadyChecked = current != null && current.evidence.visibleAt(selected, now()) &&
+            current.twoStop?.let { now() < it.expiresAt } == true &&
+            sameFirstVisit(current.first, first)
+        if (!alreadyChecked && first?.isFresh(now()) == true) runCheck()
+        job.launch { destination.bringIntoView() }
+    }
+
+    Column(Modifier.bringIntoViewRequester(destination)) {
         Text(stringResource(if (needsBoth) R.string.itinerary_monceau_walk_title else R.string.itinerary_walk_title),
             style = MaterialTheme.typography.titleSmall)
         Text(stringResource(if (needsBoth) R.string.itinerary_monceau_walk_endpoints else R.string.itinerary_walk_endpoints))
-        if (needsBoth) {
+        if (needsBoth && onBudgetChange != null) {
             Text(stringResource(R.string.itinerary_walk_budget_prompt))
             ParisWalkBudget.entries.chunked(2).forEach { choices ->
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -95,7 +148,7 @@ internal fun ParisDirectedWalkCard(
                         FilterChip(
                             selected = budget == choice,
                             enabled = !saving,
-                            onClick = { budget = choice },
+                            onClick = { onBudgetChange(choice) },
                             label = { Text(walkingBudgetLabel(choice)) },
                         )
                     }
@@ -104,35 +157,8 @@ internal fun ParisDirectedWalkCard(
         }
         if (needsBoth && nelsonHours == null) Text(stringResource(R.string.itinerary_monceau_walk_first_needed))
         TextButton(
-            enabled = !saving && result != WalkCheck.Loading && (!needsBoth || nelsonHours?.isFreshForPair(selected, now()) == true),
-            onClick = {
-                result = WalkCheck.Loading
-                job.launch {
-                    result = try {
-                        withContext(Dispatchers.IO) {
-                            if (needsBoth) {
-                                if (nelsonHours == null) WalkCheck.Unavailable else
-                                    readSelectedMonceauPair(repository, workspace, selected, nelsonHours, nelsonLength,
-                                        now, city, sources.route)
-                                        ?: WalkCheck.Unavailable
-                            } else {
-                                val evidence = readSelectedWalk(repository, workspace, selected, now) { context, clock ->
-                                    readParisDirectedWalk(context, clock, route = sources.route)
-                                }
-                                if (evidence == null) WalkCheck.Unavailable else {
-                                    WalkCheck.Ready(evidence, first, first?.let {
-                                        readSelectedTwoStop(repository, workspace, selected, it, evidence, now, sources.hours)
-                                    })
-                                }
-                            }
-                        }
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        WalkCheck.Unavailable
-                    }
-                }
-            },
+            enabled = canCheck,
+            onClick = ::runCheck,
         ) { Text(stringResource(if (needsBoth) R.string.itinerary_monceau_walk_check else R.string.itinerary_walk_check)) }
 
         when (val current = result) {
@@ -148,8 +174,17 @@ internal fun ParisDirectedWalkCard(
                 val appliedBudget = budget
                 val max = appliedBudget.maxMinutes
                 val estimate = appliedBudget.estimateMinutes(evidence.durationSeconds)
-                if (needsBoth && max != null && estimate != null && !appliedBudget.permits(evidence.durationSeconds)) {
+                if (max != null && estimate != null && !appliedBudget.permits(evidence.durationSeconds)) {
                     Text(stringResource(R.string.itinerary_walk_budget_exceeded, estimate, max))
+                    if (needsBoth && onCompareTuileries != null) {
+                        if (first?.isFresh(now()) == true) {
+                            TextButton(enabled = !saving, onClick = onCompareTuileries) {
+                                Text(stringResource(R.string.itinerary_compare_tuileries_check))
+                            }
+                        } else {
+                            Text(stringResource(R.string.itinerary_compare_tuileries_no_first))
+                        }
+                    }
                 } else {
                     Text(stringResource(R.string.itinerary_walk_estimate, evidence.distanceMeters.roundToInt(),
                         ceil(evidence.durationSeconds / 60).toInt(), evidence.graphDate.toString()))
@@ -172,6 +207,7 @@ internal fun ParisDirectedWalkCard(
                         }
                         Text(stringResource(if (needsBoth) R.string.itinerary_monceau_walk_limits
                             else R.string.itinerary_walk_two_stop_limits))
+                        if (!needsBoth) Text(stringResource(R.string.itinerary_compare_tuileries_preview_only))
                         val approval = current.approval?.restrictedTo(appliedBudget)
                         if (approval != null && onPairApproved != null &&
                             workspace.calendar.events.none { it.id in reviewedParisWalkPairIds(day) }
