@@ -28,4 +28,13 @@
     <string name="itinerary_garden_source">Open the official City of Paris page</string>
     <string name="itinerary_garden_published_hours">Published city hours, not live access, capacity, or an accessibility guarantee.</string>
     <string name="itinerary_garden_unavailable">Could not confirm published hours for this selected day. No visit was added or proposed.</string>
+    <string name="itinerary_walk_title">Walking route evidence</string>
+    <string name="itinerary_walk_endpoints">Jardin Nelson Mandela, rue Sauval → Tuileries, rue de Rivoli opposite rue du 29 Juillet</string>
+    <string name="itinerary_walk_check">Check this direction for today with IGN</string>
+    <string name="itinerary_walk_loading">Checking the directed walking route…</string>
+    <string name="itinerary_walk_unavailable">A current route with both reviewed approaches could not be confirmed.</string>
+    <string name="itinerary_walk_estimate">IGN BD TOPO: %1$d m, about %2$d min between snapped network points (graph %3$s).</string>
+    <string name="itinerary_walk_limits">Not turn-by-turn directions or a guarantee that gates are open, the route is accessible, or disruptions are absent. Nothing was scheduled.</string>
+    <string name="itinerary_walk_ign_source">Open exact official IGN route evidence</string>
+    <string name="itinerary_walk_louvre_source">Check Louvre gate information</string>
 </resources>
