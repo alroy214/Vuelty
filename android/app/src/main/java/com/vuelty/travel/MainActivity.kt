@@ -96,7 +96,6 @@ class MainActivity:ComponentActivity(){
     var edit by remember{mutableStateOf<Event?>(null)}
     var reviewedVisitEdit by remember { mutableStateOf<Event?>(null) }
     var sheet by remember{mutableStateOf("")}
-    var input by rememberSaveable(trip.id){mutableStateOf("")}
     var notice by remember{mutableStateOf("")}
     fun commit(change:CalendarChangeSet,action:CalendarAction,date:LocalDate?=null){
         if(change.upserts.any{it.date !in workspace.trip.start..workspace.trip.end}){notice="Choose a date inside your trip.";return}
@@ -298,12 +297,7 @@ class MainActivity:ComponentActivity(){
                     }
                 }
                 else->{
-                    Text("Import travel text",fontSize=24.sp,fontWeight=FontWeight.Bold);Text("Offline text parser",color=Color(0xFF5EEAD4));Spacer(Modifier.height(12.dp))
-                    OutlinedTextField(input,{input=it},label={Text("Paste booking text")},placeholder={Text("Train to Vienna tomorrow at 14:00")},modifier=Modifier.fillMaxWidth(),minLines=3)
-                    val parsed=remember(input,day){parseText(input,day)}
-                    if(parsed!=null){Text("Review proposed event",Modifier.padding(vertical=12.dp));EventCard(parsed,Modifier.fillMaxWidth().height(90.dp)){edit=parsed};Text("Arrival not supplied. Review before saving.",color=muted,fontSize=12.sp);Button(onClick={edit=parsed}){Text("Review & add")}}
-                    else Text("Enter a title, explicit date or today/tomorrow, and HH:mm.",color=muted)
-                    Text("Relative dates use the selected trip day: "+day,color=muted,fontSize=12.sp)
+                    BookingTextPreview(workspace.trip, events)
                 }
             }
 
