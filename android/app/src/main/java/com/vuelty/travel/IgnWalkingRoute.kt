@@ -1,12 +1,12 @@
 package com.vuelty.travel
 
 import java.io.IOException
-import java.net.HttpURLConnection
 import java.net.URI
 import java.time.Clock
 import java.time.Instant
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
+import javax.net.ssl.HttpsURLConnection
 import kotlin.math.asin
 import kotlin.math.cos
 import kotlin.math.sin
@@ -83,11 +83,7 @@ internal class IgnWalkingRouteAdapter(
         if (start == end) return IgnWalkingRouteResult.Unavailable
         gate.reserve(clock.instant())?.let { return it }
         val response = try {
-            get(URI(
-                "$endpoint?resource=$resource&start=${start.longitude},${start.latitude}" +
-                    "&end=${end.longitude},${end.latitude}&profile=pedestrian&optimization=fastest" +
-                    "&geometryFormat=geojson&getSteps=false&crs=EPSG:4326&distanceUnit=meter&timeUnit=second"
-            ))
+            get(ignPedestrianRequest(start, end))
         } catch (_: IOException) {
             return IgnWalkingRouteResult.Unavailable
         }
@@ -165,13 +161,19 @@ internal class IgnWalkingRouteAdapter(
     }
 
     private companion object {
-        const val endpoint = "https://data.geopf.fr/navigation/itineraire"
         const val resource = "bdtopo-osrm"
         val documentation = URI(
             "https://cartes.gouv.fr/aide/fr/guides-utilisateur/utiliser-les-services-de-la-geoplateforme/calcul-itineraire/"
         )
     }
 }
+
+internal fun ignPedestrianRequest(start: IgnRoutePoint, end: IgnRoutePoint): URI = URI(
+    "https://data.geopf.fr/navigation/itineraire?resource=bdtopo-osrm" +
+        "&start=${start.longitude},${start.latitude}&end=${end.longitude},${end.latitude}" +
+        "&profile=pedestrian&optimization=fastest&geometryFormat=geojson&getSteps=false" +
+        "&crs=EPSG:4326&distanceUnit=meter&timeUnit=second"
+)
 
 private val sharedIgnRouteGate = IgnRouteRequestGate()
 private const val maximumPilotSnapMeters = 10.0
@@ -187,7 +189,7 @@ private fun distanceMeters(a: IgnRoutePoint, b: IgnRoutePoint): Double {
 }
 
 private fun readIgnWalkingRoute(url: URI): IgnRouteHttpResponse {
-    val connection = url.toURL().openConnection() as HttpURLConnection
+    val connection = url.toURL().openConnection() as HttpsURLConnection
     try {
         connection.instanceFollowRedirects = false
         connection.useCaches = false // In particular, never share the upstream private route response.
@@ -196,6 +198,9 @@ private fun readIgnWalkingRoute(url: URI): IgnRouteHttpResponse {
         connection.setRequestProperty("Accept", "application/json")
         val code = connection.responseCode
         if (code != 200) return IgnRouteHttpResponse(code, retryAfter = connection.getHeaderField("Retry-After"))
+        if (connection.contentType?.substringBefore(';')?.trim() != "application/json") {
+            throw IOException("Unexpected IGN route response type")
+        }
         if (connection.contentLength > maximumBodyBytes) throw IOException("IGN route response is too large")
         val body = connection.inputStream.use { input ->
             val output = java.io.ByteArrayOutputStream()

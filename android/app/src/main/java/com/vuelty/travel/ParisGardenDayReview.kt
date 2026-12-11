@@ -82,6 +82,7 @@ internal fun ParisGardenDayReview(
                 GardenCheck.Unsupported -> Text(stringResource(R.string.itinerary_garden_unavailable))
                 else -> Unit
             }
+            ParisDirectedWalkCard(repository, workspace, day)
         }
     }
 }
