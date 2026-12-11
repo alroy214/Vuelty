@@ -74,4 +74,11 @@
     <string name="calendar_resize_details">%1$s · %2$s\nKeep the start at %3$s and end at %4$s?</string>
     <string name="calendar_resize_stale">The calendar changed. Close this and review the event again.</string>
     <string name="calendar_resize_confirm">Change end</string>
+    <string name="itinerary_monceau_title">Alternative single visit: Parc Monceau</string>
+    <string name="itinerary_monceau_scope">Separate 30-minute alternative, only if you will already be at Parc Monceau before and after. It is not connected to the Nelson Mandela–Tuileries walk. Some paths may close; no gate, path, accessibility or admission guarantee. Nothing will be scheduled.</string>
+    <string name="itinerary_monceau_check">I’ll be at Parc Monceau. Check City hours</string>
+    <string name="itinerary_monceau_unavailable">No Parc Monceau alternative fits the verified hours and this selected day.</string>
+    <string name="itinerary_monceau_times">Suggested visit · %1$s–%2$s Paris local time</string>
+    <string name="itinerary_monceau_hours">City’s published ordinary hours · %1$s–%2$s</string>
+    <string name="itinerary_monceau_source">Open the official Parc Monceau page</string>
 </resources>

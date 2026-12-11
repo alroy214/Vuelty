@@ -464,6 +464,65 @@ class SelectedDayReviewUiTest {
         }
     }
 
+    @Test
+    fun parcMonceauIsAnExplicitReadOnlyAlternativeOnTheActualSelectedDay() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "calendar-monceau-${UUID.randomUUID()}.db"
+        val requests = AtomicInteger(0)
+        val reader = OfficialParcMonceauHours(clock) {
+            requests.incrementAndGet()
+            monceauPage()
+        }
+        try {
+            withDatabase(context, name) { database ->
+                val dao = database.travelDao()
+                dao.create(TripRow(trip.id, trip.title, trip.destinations, day.toString(), bookingDate.toString(),
+                    trip.travelers, trip.budget, trip.currency, trip.interests, trip.pace, false),
+                    listOf(booking), emptyList())
+                withCalendar(database, ParisGardenReviewRuntime(clock::instant) {
+                    error("The Nelson Mandela read is independent")
+                }, monceauReader = reader::read) {
+                    await(R.string.itinerary_preview_open).performClick()
+                    await(R.string.itinerary_monceau_title)
+                    assertEquals(0, requests.get())
+                    await(R.string.itinerary_monceau_check).performScrollTo().performClick()
+                    awaitText(context.getString(R.string.itinerary_monceau_times, "10:05", "10:35"))
+                    awaitText(context.getString(R.string.itinerary_monceau_hours, "07:00", "20:00"))
+                    assertEquals(1, requests.get())
+                    assertTrue(compose.onAllNodesWithText(
+                        context.getString(R.string.itinerary_approve_review)).fetchSemanticsNodes().isEmpty())
+                    assertUnchanged(dao)
+                }
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
+    private fun monceauPage(exception: String = "", winterFriday: String = "07&nbsp;h&nbsp;00 – 20&nbsp;h&nbsp;00"): String {
+        val dates = listOf("Du 25/10/2026 au 28/02/2027", "Du 01/03/2027 au 27/03/2027")
+        val dayNames = "Lundi Mardi Mercredi Jeudi Vendredi Samedi Dimanche".split(" ")
+        val rows = dayNames.joinToString("") {
+            val hours = if (it == "Vendredi") winterFriday else "07&nbsp;h&nbsp;00 – 20&nbsp;h&nbsp;00"
+            """<div class="places--schedules-regular-content-row highlight">
+                <div class="places--schedules-regular-content-weekday">$it</div>
+                <div class="places--schedules-regular-content-timerange"><ul><li>
+                <div class="places--schedules-regular-content-exceptional-sub">$hours<br /></div>
+                </li></ul></div></div>"""
+        }
+        val options = dates.mapIndexed { i, range ->
+            """<li role="option" aria-selected="${i == 0}" data-index="$i" data-regular-schedules-target="option">$range</li>"""
+        }.joinToString("")
+        return """<link rel="canonical" href="https://www.paris.fr/lieux/parc-monceau-1804">
+            <h1 class="title" id="parc-monceau">Parc Monceau</h1>$exception
+            <div class="disclosure" id="horaires">
+            <div data-regular-schedules-target="mainTitle">${dates.first()}</div><ul>$options</ul>
+            <div data-regular-schedules-target="tab" data-index="0">$rows</div>
+            <div data-regular-schedules-target="tab" data-index="1">$rows</div>
+            <a href="/lieux/parcs-jardins-et-bois/tous-les-horaires">Tableau des horaires</a></div>
+            <div class="disclosure" id="sur-place">Partial paths may close.</div>"""
+    }
+
     private fun chooseReview(context: Context) {
         compose.onNodeWithTag("selected-day-review-list").performScrollToNode(
             hasText(context.getString(R.string.itinerary_approve_review))
@@ -501,6 +560,7 @@ class SelectedDayReviewUiTest {
         runtime: ParisGardenReviewRuntime,
         selectedTrip: Trip = trip,
         walkSources: ParisWalkReviewSources = ParisWalkReviewSources(),
+        monceauReader: (LocalDate) -> PublishedMonceauHours? = { null },
         block: () -> Unit,
     ) {
         val repository = TripRepository(database.travelDao())
@@ -512,6 +572,7 @@ class SelectedDayReviewUiTest {
                         CompositionLocalProvider(
                             LocalParisGardenReviewRuntime provides runtime,
                             LocalParisWalkReviewSources provides walkSources,
+                            LocalMonceauHoursReader provides monceauReader,
                         ) {
                             TripCalendar(activity, repository, selectedTrip, onTrips = {})
                         }

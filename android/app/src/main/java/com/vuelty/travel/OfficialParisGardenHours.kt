@@ -141,8 +141,11 @@ internal fun parisGardenEvidence(
     )
 }
 
-private fun readParisGarden(): String? {
-    val connection = parisGardenSource.toURL().openConnection() as HttpsURLConnection
+private fun readParisGarden(): String? = readOfficialParisVenueHtml(parisGardenSource)
+
+internal fun readOfficialParisVenueHtml(source: URI): String? {
+    if (source != parisGardenSource && source != parisMonceauSource) return null
+    val connection = source.toURL().openConnection() as HttpsURLConnection
     return try {
         connection.instanceFollowRedirects = false
         connection.useCaches = false
