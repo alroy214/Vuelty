@@ -1,0 +1,46 @@
+name: One-off live municipal garden smoke
+on:
+  pull_request:
+    types: [opened, synchronize]
+    branches: [review/checked-garden-inside-saved-gap]
+permissions:
+  contents: read
+concurrency:
+  group: live-garden-smoke-${{ github.head_ref }}
+  cancel-in-progress: true
+jobs:
+  live:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'qa/live-municipal-garden-gap'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Enable hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: |
+            gradle -p android --no-daemon connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.vuelty.travel.SelectedDayReviewUiTest#liveOfficialGardenGapUsesTheInstalledDefaultMunicipalReader -Pandroid.testInstrumentationRunnerArguments.liveOfficialGarden=true
+            adb logcat -d -s VueltyLiveGarden:I '*:S'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-municipal-garden-evidence
+          path: android/app/build/outputs/androidTest-results/
+          if-no-files-found: ignore
