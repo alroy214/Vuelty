@@ -1,6 +1,16 @@
 package com.vuelty.travel
 
+import android.app.Activity
+import android.content.ContentValues
+import android.content.Intent
+import android.provider.MediaStore
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.core.app.ActivityOptionsCompat
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
@@ -159,6 +169,88 @@ class BookingTextPreviewUiTest {
             }
         } finally {
             context.deleteDatabase(filename)
+        }
+    }
+
+    @Test fun explicitIcsPickerResultUsesTheFilePreviewWithoutSavingOrReusingTextApproval() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val day = LocalDate.of(2026, 12, 11)
+        val trip = Trip("ics-preview", "Disposable .ics itinerary", "Paris, France", day, day)
+        val row = EventRow(trip.id, "protected", "Calendar event", day.toString(),
+            "10:00", "11:00", Category.TRANSIT.name, "Keep", "", true)
+        val resolver = context.contentResolver
+        val picked = checkNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, "vuelty-ics-test-${UUID.randomUUID()}.ics")
+            put(MediaStore.Downloads.MIME_TYPE, "text/calendar")
+        }))
+        val database = Room.inMemoryDatabaseBuilder(context, TravelDatabase::class.java).build()
+        try {
+            val content = listOf(
+                "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Disposable Vuelty test//EN",
+                "BEGIN:VEVENT", "UID:unused-private-test-uid", "DTSTAMP:20261201T120000Z",
+                "DTSTART:20261211T100000Z", "DTEND:20261211T110000Z", "SUMMARY:Calendar event",
+                "CONTACT:unused-private-contact", "DESCRIPTION:unused-private-details",
+                "END:VEVENT", "END:VCALENDAR",
+            ).joinToString("\r\n", postfix = "\r\n")
+            checkNotNull(resolver.openOutputStream(picked)).use { it.write(content.toByteArray()) }
+            val dao = database.travelDao()
+            dao.create(TripRow(trip.id, trip.title, trip.destinations, day.toString(), day.toString(),
+                trip.travelers, trip.budget, trip.currency, trip.interests, trip.pace, false),
+                listOf(row), emptyList())
+            val owner = object : ActivityResultRegistryOwner {
+                override val activityResultRegistry = object : ActivityResultRegistry() {
+                    override fun <I, O> onLaunch(
+                        requestCode: Int, contract: ActivityResultContract<I, O>, input: I,
+                        options: ActivityOptionsCompat?,
+                    ) {
+                        val request = contract.createIntent(context, input)
+                        check(request.action == Intent.ACTION_GET_CONTENT)
+                        check(request.hasCategory(Intent.CATEGORY_OPENABLE))
+                        check(request.getBooleanExtra(Intent.EXTRA_LOCAL_ONLY, false))
+                        dispatchResult(requestCode, Activity.RESULT_OK, Intent().setData(picked))
+                    }
+                }
+            }
+            val scenario = ActivityScenario.launch(ComponentActivity::class.java)
+            try {
+                val repository = TripRepository(dao)
+                scenario.onActivity { activity ->
+                    activity.setContent {
+                        MaterialTheme(colorScheme = darkColorScheme()) {
+                            CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
+                                TripCalendar(activity, repository, trip, onTrips = {})
+                            }
+                        }
+                    }
+                }
+                fun label(id: Int) = compose.onNodeWithText(context.getString(id))
+                compose.waitUntil(timeoutMillis = 12_000) {
+                    compose.onAllNodesWithText("Import").fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithText("Import").performClick()
+                label(R.string.booking_ics_pick).performScrollTo().performClick()
+                compose.waitUntil(timeoutMillis = 12_000) {
+                    compose.onAllNodesWithText(context.getString(R.string.booking_ics_source))
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
+                label(R.string.booking_ics_source).performScrollTo().assertIsDisplayed()
+                label(R.string.booking_text_duplicate).performScrollTo().assertIsDisplayed()
+                compose.onNodeWithTag("booking-draft-title").performScrollTo().performTextReplacement("Edited preview")
+                label(R.string.booking_ics_preview_only).performScrollTo().assertIsDisplayed()
+                label(R.string.booking_text_review_add).assertDoesNotExist()
+                compose.onNodeWithText("unused-private-contact").assertDoesNotExist()
+                compose.onNodeWithText("unused-private-details").assertDoesNotExist()
+                label(R.string.booking_text_discard).performScrollTo().performClick()
+                label(R.string.booking_ics_source).assertDoesNotExist()
+                assertEquals(listOf(row), dao.events(trip.id))
+                assertEquals(0L, dao.trip(trip.id)?.revision)
+                assertTrue(resolver.persistedUriPermissions.none { it.uri == picked })
+            } finally {
+                scenario.close()
+            }
+        } finally {
+            database.close()
+            resolver.delete(picked, null, null)
         }
     }
 }
