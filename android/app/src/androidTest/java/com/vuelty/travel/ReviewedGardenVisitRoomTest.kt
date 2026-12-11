@@ -119,6 +119,76 @@ class ReviewedGardenVisitRoomTest {
         assertEquals(0L, dao.trip(trip.id)?.revision)
     }
 
+    @Test
+    fun savesAllThreeWalkRowsOnceAndReopensOfflineWithoutChangingBooking() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "reviewed-pair-" + java.util.UUID.randomUUID() + ".db"
+        fun open() = Room.databaseBuilder(context, TravelDatabase::class.java, name).build()
+        try {
+            withDb(open()) { database ->
+                val dao = database.travelDao()
+                val laterBooking = booking.copy(start = "14:00", end = "15:00", travelTiming = timing("14:00", "15:00"))
+                prepare(dao, laterBooking)
+                val repo = TripRepository(dao)
+                val approval = reviewedPair(repo)
+                // The read and derived review do not write or reserve anything.
+                assertEquals(listOf(laterBooking), dao.events(trip.id))
+                assertEquals(ReviewedVisitWrite.SAVED, repo.appendReviewedParisWalkPair(approval, now))
+                assertEquals(ReviewedVisitWrite.ALREADY_SAVED, repo.appendReviewedParisWalkPair(approval, now))
+                assertEquals(1L, dao.trip(trip.id)?.revision)
+                assertEquals(laterBooking, dao.event(trip.id, booking.id))
+                assertEquals(ReviewedVisitWrite.CONFLICT, dao.appendReviewedGardenVisit(visit, 1, checked, now))
+                assertEquals(false, dao.writeCalendar(trip.id, CalendarSnapshot(2, listOf(
+                    repo.calendar(trip.id).events.single { it.id == booking.id },
+                )), emptySet()))
+            }
+            withDb(open()) { database ->
+                val repo = TripRepository(database.travelDao())
+                val rows = repo.calendar(trip.id).events.filter { isReviewedParisWalkPairEvent(it.id) }
+                assertEquals(listOf("10:05", "10:35", "11:30"), rows.map { it.start.toString() })
+                assertEquals(listOf("10:35", "11:30", "12:00"), rows.map { it.end.toString() })
+                assertTrue(rows.all { !it.locked && repo.timing(trip.id, it.id) is TravelIntervalStorage.Read.Resolved })
+                assertTrue(rows[0].notes.contains(parisGardenSource.toString()))
+                assertTrue(rows[1].notes.contains("https://data.geopf.fr/"))
+                assertTrue(rows[2].notes.contains(parisMonceauSource.toString()))
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
+    @Test
+    fun rejectsChangedWalkOverlapAndPartialCollisionWithoutWritingTheOtherRows() = withDao { dao ->
+        val laterBooking = booking.copy(start = "14:00", end = "15:00", travelTiming = timing("14:00", "15:00"))
+        prepare(dao, laterBooking)
+        val repo = TripRepository(dao)
+        val approval = reviewedPair(repo)
+        val duringWalk = booking.copy(start = "10:45", end = "11:00", travelTiming = timing("10:45", "11:00"))
+        // Simulate out-of-band change with no revision bump; the transaction still checks occupation.
+        dao.upsertEvents(listOf(duringWalk))
+        assertEquals(ReviewedVisitWrite.CONFLICT, repo.appendReviewedParisWalkPair(approval, now))
+        assertEquals(listOf(duringWalk), dao.events(trip.id))
+        dao.upsertEvents(listOf(laterBooking))
+        val collision = laterBooking.copy(id = reviewedParisWalkPairIds(day).first())
+        dao.upsertEvents(listOf(collision))
+        assertEquals(ReviewedVisitWrite.CONFLICT, repo.appendReviewedParisWalkPair(approval, now))
+        assertEquals(setOf(laterBooking, collision), dao.events(trip.id).toSet())
+        assertEquals(0L, dao.trip(trip.id)?.revision)
+    }
+
+    private fun reviewedPair(repo: TripRepository): ReviewedParisWalkPair {
+        val selected = DayPreviewContext(trip.id, 0, day, parisReviewZone)
+        fun hour(value: Int) = day.atTime(value, 0).atZone(parisReviewZone).toInstant()
+        val nelson = PublishedParisGardenHours(day, checked, ItineraryTimeWindow(hour(0), hour(0).plusSeconds(86_400)))
+        val monceau = PublishedMonceauHours(day, checked, ItineraryTimeWindow(hour(7), hour(20)))
+        val route = ParisDirectedWalkReview(selected, checked, 3286.1, 3276.6, day,
+            ignPedestrianRequest(IgnRoutePoint(2.342577, 48.862258), IgnRoutePoint(2.309907, 48.878181)),
+            listOf(IgnRoutePoint(2.342493, 48.862278), IgnRoutePoint(2.342607, 48.862486),
+                IgnRoutePoint(2.310037, 48.87793), IgnRoutePoint(2.30991, 48.878182)), ParisWalkTarget.MONCEAU)
+        return checkNotNull(ReviewedParisWalkPair.from(selected, checkNotNull(repo.timeline(trip.id)),
+            nelson, ParisGardenVisitLength.STANDARD, route, monceau, now))
+    }
+
     private fun prepare(dao: TravelDao, existing: EventRow) {
         dao.create(TripRow(existing.tripId, trip.title, trip.destinations, day.toString(), day.toString(),
             trip.travelers, trip.budget, trip.currency, trip.interests, trip.pace, false), listOf(existing), emptyList())
