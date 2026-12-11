@@ -21,9 +21,16 @@ class ReviewedParisWalkPair private constructor(
     private val route: ParisDirectedWalkReview,
     private val monceau: PublishedMonceauHours,
     internal val shown: ParisTwoStopFeasibility,
+    private val budget: ParisWalkBudget,
 ) {
+    internal fun restrictedTo(preference: ParisWalkBudget): ReviewedParisWalkPair? =
+        if (preference.permits(route.durationSeconds)) {
+            ReviewedParisWalkPair(day, nelson, length, route, monceau, shown, preference)
+        } else null
+
     internal fun stillMatches(timeline: TripTimelineSnapshot, now: Instant): Boolean =
-        now < shown.expiresAt && monceauTwoStopFeasibility(day, timeline, nelson, length, route, monceau, now) == shown
+        now < shown.expiresAt && budget.permits(route.durationSeconds) &&
+            monceauTwoStopFeasibility(day, timeline, nelson, length, route, monceau, now) == shown
 
     internal fun members(): List<Pair<Event, TravelInterval>> {
         val windows = listOf(shown.firstVisit, shown.walk, shown.secondVisit)
@@ -73,7 +80,10 @@ class ReviewedParisWalkPair private constructor(
                 parisTripEvidenceScope(timeline.trip, day.date, now) != ParisTripEvidenceScope.ELIGIBLE
             ) return null
             val shown = monceauTwoStopFeasibility(day, timeline, nelson, length, route, monceau, now) ?: return null
-            return ReviewedParisWalkPair(day, nelson, length, route.copy(geometry = route.geometry.toList()), monceau, shown)
+            return ReviewedParisWalkPair(
+                day, nelson, length, route.copy(geometry = route.geometry.toList()), monceau, shown,
+                ParisWalkBudget.NO_LIMIT,
+            )
         }
     }
 }
