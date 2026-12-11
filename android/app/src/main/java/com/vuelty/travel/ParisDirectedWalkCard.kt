@@ -49,6 +49,7 @@ private sealed interface WalkCheck {
 internal fun ParisDirectedWalkCard(
     repository: TripRepository, workspace: CalendarWorkspace, day: LocalDate, first: ReviewedGardenVisit?,
     target: ParisWalkTarget = ParisWalkTarget.TUILERIES,
+    nelsonOpening: ItineraryTimeWindow? = null,
 ) {
     val selected = DayPreviewContext(workspace.trip.id, workspace.calendar.revision, day, parisReviewZone)
     val job = rememberCoroutineScope()
@@ -58,7 +59,7 @@ internal fun ParisDirectedWalkCard(
     val needsBoth = target == ParisWalkTarget.MONCEAU
     val city = LocalMonceauHoursReader.current
     val firstForKey = first?.timing?.takeIf { needsBoth }
-    var result by remember(selected, target, firstForKey) { mutableStateOf<WalkCheck>(WalkCheck.NotRequested) }
+    var result by remember(selected, target, firstForKey, nelsonOpening) { mutableStateOf<WalkCheck>(WalkCheck.NotRequested) }
     LaunchedEffect(result, selected) {
         val ready = result as? WalkCheck.Ready ?: return@LaunchedEffect
         val read = ready.evidence
@@ -84,8 +85,9 @@ internal fun ParisDirectedWalkCard(
                     result = try {
                         withContext(Dispatchers.IO) {
                             if (needsBoth) {
-                                if (first == null) WalkCheck.Unavailable else
-                                    readSelectedMonceauPair(repository, workspace, selected, first, now, city, sources.route)
+                                if (first == null || nelsonOpening == null) WalkCheck.Unavailable else
+                                    readSelectedMonceauPair(repository, workspace, selected, first, nelsonOpening, now,
+                                        city, sources.route)
                                         ?: WalkCheck.Unavailable
                             } else {
                                 val evidence = readSelectedWalk(repository, workspace, selected, now) { context, clock ->
@@ -206,6 +208,7 @@ private fun readSelectedMonceauPair(
     workspace: CalendarWorkspace,
     selected: DayPreviewContext,
     first: ReviewedGardenVisit,
+    nelsonOpening: ItineraryTimeWindow,
     now: () -> Instant,
     readHours: (LocalDate) -> PublishedMonceauHours?,
     readRoute: (IgnRoutePoint, IgnRoutePoint) -> IgnWalkingRouteResult,
@@ -227,6 +230,6 @@ private fun readSelectedMonceauPair(
     ) return null
     val route = readParisDirectedWalk(selected, now, ParisWalkTarget.MONCEAU, readRoute) ?: return null
     if (readDay() != before) return null
-    val fit = monceauTwoStopFeasibility(selected, before.timeline, first, route, hours, now()) ?: return null
+    val fit = monceauTwoStopFeasibility(selected, before.timeline, first, route, hours, nelsonOpening, now()) ?: return null
     return WalkCheck.Ready(route, first, fit, hours)
 }
