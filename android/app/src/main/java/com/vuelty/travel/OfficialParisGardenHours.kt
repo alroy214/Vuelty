@@ -17,7 +17,8 @@ import javax.net.ssl.HttpsURLConnection
 internal val parisReviewZone: ZoneId = ZoneId.of("Europe/Paris")
 internal val parisGardenSource = URI("https://www.paris.fr/lieux/jardin-nelson-mandela-1765")
 private const val maxPageBytes = 768_000
-private const val gardenPlaceId = "paris:jardin-nelson-mandela:paths"
+internal const val parisGardenPlaceId = "paris:jardin-nelson-mandela:paths"
+internal const val parisGardenOccurrenceId = "city-garden-paths"
 
 internal data class PublishedParisGardenHours(
     val date: LocalDate,
@@ -104,16 +105,16 @@ internal fun parisGardenEvidence(
     if (scope.date != source.date || scope.zone != parisReviewZone || source.checkedAt > now ||
         Duration.between(source.checkedAt, now) > Duration.ofMinutes(10)
     ) return null
-    val start = maxOf(now, source.opening.start).plusSeconds(59).truncatedTo(java.time.temporal.ChronoUnit.MINUTES)
+    val start = maxOf(now, source.opening.start).plusSeconds(359).truncatedTo(java.time.temporal.ChronoUnit.MINUTES)
     val end = start.plus(Duration.ofMinutes(30))
     if (end >= source.opening.endExclusive) return null
     val window = ItineraryTimeWindow(start, end)
     val evidence = ParisVisitEvidence(
-        scope.date, "city-garden-paths", gardenPlaceId, source.opening, source.opening,
+        scope.date, parisGardenOccurrenceId, parisGardenPlaceId, source.opening, source.opening,
         parisGardenSource, source.checkedAt,
     )
     return ReviewedParisEvidenceBatch(
-        scope, ProposalAnchor(gardenPlaceId, start), ProposalAnchor(gardenPlaceId, end), emptyMap(),
+        scope, ProposalAnchor(parisGardenPlaceId, start), ProposalAnchor(parisGardenPlaceId, end), emptyMap(),
         listOf(ReviewedParisVisit(evidence, window, displayName)), emptyList(),
     )
 }
