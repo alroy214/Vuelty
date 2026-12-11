@@ -1,0 +1,86 @@
+package com.vuelty.travel
+
+import java.time.Clock
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class OfficialParisGardenHoursTest {
+    private val day = LocalDate.of(2026, 12, 11)
+    private val now = Instant.parse("2026-12-11T09:00:00Z")
+    private val clock = Clock.fixed(now, ZoneOffset.UTC)
+    private val rows = "Lundi Mardi Mercredi Jeudi Vendredi Samedi Dimanche".split(" ")
+        .joinToString("") { "<dt>$it</dt><dd>24/24&nbsp;h</dd>" }
+    private fun page(
+        alerts: String = "",
+        periods: String = "<option>Du 25/10/2026 au 28/02/2027</option>",
+        schedule: String = rows,
+    ) = "<h1>Jardin Nelson Mandela</h1><p>$alerts</p><h2>Horaires</h2>" +
+        "<div>Du 25/10/2026 au 28/02/2027</div><select>$periods</select>" +
+        "<dl>$schedule</dl><a>Tableau des horaires des parcs, jardins et bois</a>"
+
+    @Test fun datedHoursForExactDayPassAndDocumentScopedPartialNoticeDoesNotHidePaths() {
+        val result = OfficialParisGardenHours(clock) {
+            page("L’aire de jeux des petits sera fermée pour travaux du 14 au 18 décembre inclus.")
+        }.read(day)
+        assertNotNull(result)
+        assertEquals("2026-12-10T23:00:00Z", result!!.opening.start.toString())
+    }
+
+    @Test fun wholeGardenOrAmbiguousClosureDoesNotBecomeEvidence() {
+        for (notice in listOf("Jardin fermé le 11 décembre", "Travaux exceptionnels", "Accès suspendu")) {
+            assertNull(OfficialParisGardenHours(clock) { page(notice) }.read(day))
+        }
+    }
+
+    @Test fun partialOrChangedOpeningTableAndConflictingPeriodsAreRejected() {
+        assertNull(OfficialParisGardenHours(clock) { page(schedule = rows.replaceFirst("24/24", "9h-18h")) }.read(day))
+        assertNull(OfficialParisGardenHours(clock) { page(
+            periods = "<option>Du 01/12/2026 au 31/12/2026</option>", schedule = rows + rows,
+        ) }.read(day))
+        assertNull(OfficialParisGardenHours(clock) { page(schedule = rows + "<dl>extra hours</dl>") }.read(day))
+    }
+
+    @Test fun futureOrPastDaysDoNotContactTheProvider() {
+        val client = OfficialParisGardenHours(clock) { error("must not request") }
+        assertNull(client.read(day.plusDays(1)))
+        assertNull(client.read(day.minusDays(1)))
+    }
+
+    @Test fun actualSelectedRevisionUsesOnlySamePlaceWithoutInventingATransfer() {
+        val hours = OfficialParisGardenHours(clock) { page() }.read(day)!!
+        val trip = Trip("selected", "Paris visit", "Paris", day, day)
+        val snapshot = TripTimelineSnapshot(trip, 4, emptyList())
+        val context = DayPreviewContext(trip.id, 4, day, parisReviewZone)
+        val batch = parisGardenEvidence(hours, context, now, "Garden paths")!!
+        assertTrue(batch.walks.isEmpty())
+        assertEquals(batch.start.placeId, batch.end.placeId)
+        val workspace = CalendarWorkspace(trip, CalendarSnapshot(4, emptyList()), emptyList())
+        val actual = selectedTripParisDayReview(trip.id, workspace, day, parisReviewZone, snapshot, batch, now)
+        assertTrue(actual.presentation is ItineraryPresentation.Ready)
+        val blocked = selectedTripParisDayReview(
+            trip.id, workspace.copy(calendar = CalendarSnapshot(5, emptyList())),
+            day, parisReviewZone, snapshot, batch, now,
+        )
+        assertTrue(blocked.presentation !is ItineraryPresentation.Ready)
+        assertNull(parisGardenEvidence(hours, context, now.plusSeconds(601), "Garden paths"))
+    }
+
+    @Test fun unknownCalendarTimingStillBlocksProposal() {
+        val hours = OfficialParisGardenHours(clock) { page() }.read(day)!!
+        val trip = Trip("selected", "Paris visit", "Paris", day, day)
+        val event = Event(title = "Existing plan", date = day, start = java.time.LocalTime.NOON,
+            end = null, category = Category.OTHER, locked = true)
+        val snapshot = TripTimelineSnapshot(trip, 4, listOf(TripTimelineEntry(event, TravelIntervalStorage.Read.Legacy)))
+        val context = DayPreviewContext(trip.id, 4, day, parisReviewZone)
+        val batch = parisGardenEvidence(hours, context, now, "Garden paths")!!
+        val workspace = CalendarWorkspace(trip, CalendarSnapshot(4, listOf(event)), emptyList())
+        val actual = selectedTripParisDayReview(trip.id, workspace, day, parisReviewZone, snapshot, batch, now)
+        assertEquals(ItineraryPresentation.Unavailable(ItineraryPresentation.Reason.BOOKING_TIME_UNKNOWN), actual.presentation)
+    }
+}

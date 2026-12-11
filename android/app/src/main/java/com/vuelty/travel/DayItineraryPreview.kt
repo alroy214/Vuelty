@@ -25,7 +25,11 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
 @Composable
-internal fun SelectedTripDayReviewScreen(selection: SelectedTripDayReview, onBack: () -> Unit) {
+internal fun SelectedTripDayReviewScreen(
+    selection: SelectedTripDayReview,
+    onBack: () -> Unit,
+    sourceContent: (@Composable () -> Unit)? = null,
+) {
     BackHandler(onBack = onBack)
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 12.dp)) {
@@ -36,6 +40,7 @@ internal fun SelectedTripDayReviewScreen(selection: SelectedTripDayReview, onBac
                 state = selection.presentation,
                 selectedTripDay = selection.day,
                 modifier = Modifier.weight(1f),
+                sourceContent = sourceContent,
             )
         }
     }
@@ -57,6 +62,7 @@ internal fun DayItineraryPreview(
     state: ItineraryPresentation,
     selectedTripDay: SelectedTripDay? = null,
     modifier: Modifier = Modifier,
+    sourceContent: (@Composable () -> Unit)? = null,
 ) {
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -75,6 +81,7 @@ internal fun DayItineraryPreview(
             }
             Text(stringResource(R.string.itinerary_preview_read_only), style = MaterialTheme.typography.bodyMedium)
         }
+        if (sourceContent != null) item { sourceContent() }
         when (state) {
             ItineraryPresentation.Loading -> item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

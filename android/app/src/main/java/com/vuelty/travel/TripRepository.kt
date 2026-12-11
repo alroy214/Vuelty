@@ -234,12 +234,12 @@ class TripRepository internal constructor(private val dao:TravelDao):CalendarWor
     internal fun confirmedDayZone(tripId: String, date: LocalDate, expectedRevision: Long): ZoneId? =
         dao.readConfirmedDayZone(tripId, date, expectedRevision)
     internal fun selectedDayReviewData(
-        tripId: String, date: LocalDate, revision: Long
+        tripId: String, date: LocalDate, revision: Long, sessionZone: ZoneId? = null,
     ): SelectedDayReviewData {
-        val (rows, zone) = dao.readSelectedDayRows(tripId, date, revision)
+        val (rows, storedZone) = dao.readSelectedDayRows(tripId, date, revision)
             ?: return SelectedDayReviewData.Stale
-        return if (zone == null) SelectedDayReviewData.ZoneMissing
-        else SelectedDayReviewData.Current(rows.snapshot(), zone)
+        val zone = storedZone ?: sessionZone ?: return SelectedDayReviewData.ZoneMissing
+        return SelectedDayReviewData.Current(rows.snapshot(), zone)
     }
     /** Call only in response to explicit confirmation (or explicit clearing) of this day. */
     internal fun setConfirmedDayZone(tripId: String, date: LocalDate, expectedRevision: Long, zoneId: String?): Boolean =
