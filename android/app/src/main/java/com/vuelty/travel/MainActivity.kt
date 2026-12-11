@@ -122,10 +122,10 @@ class MainActivity:ComponentActivity(){
                     CalendarAction.MOVE->moveProposal=null
                     CalendarAction.RESIZE->resizeProposal=null
                     CalendarAction.EDIT->{completed.date?.let{day=it;tab=0};edit=null}
-                    CalendarAction.DELETE,CalendarAction.HISTORY->sheet=""
+                    CalendarAction.DELETE,CalendarAction.HISTORY,CalendarAction.REVIEWED_WALK_REMOVE->sheet=""
                     CalendarAction.SAVE_STAY->stayDraft=null
                     CalendarAction.DELETE_STAY->stayDelete=null
-                    CalendarAction.REVIEWED_VISIT->{
+                    CalendarAction.REVIEWED_VISIT,CalendarAction.REVIEWED_WALK_ADD->{
                         completed.date?.let{day=it;tab=0}
                         showDayReview=false
                     }
@@ -160,6 +160,11 @@ class MainActivity:ComponentActivity(){
                     onApproved = { approval ->
                         model.applyReviewedGardenVisit(approval) {
                             repository.appendReviewedGardenVisit(it, gardenRuntime.now())
+                        }
+                    },
+                    onPairApproved = { approval ->
+                        model.applyReviewedWalkPair(approval) {
+                            repository.appendReviewedParisWalkPair(approval, gardenRuntime.now())
                         }
                     },
                     onBack = { showDayReview = false },
@@ -335,12 +340,18 @@ class MainActivity:ComponentActivity(){
                 Text(e.category.name,color=e.category.tint());Text(e.title,fontSize=26.sp,fontWeight=FontWeight.Bold)
                 Text(e.date.toString()+" · "+e.start+" – "+(e.end?:"End unknown"));Text(e.location)
                 if(e.locked)Text("Protected calendar event",color=muted)
-                if (reviewedVenueForEventId(e.id)?.eventId(e.date) == e.id && e.notes.isNotBlank()) {
+                val paired = e.id in reviewedParisWalkPairIds(e.date)
+                if ((paired || reviewedVenueForEventId(e.id)?.eventId(e.date) == e.id) && e.notes.isNotBlank()) {
                     Text(stringResource(R.string.itinerary_saved_visit_source_heading), fontWeight = FontWeight.SemiBold)
                     Text(e.notes, Modifier.heightIn(max = 160.dp).verticalScroll(rememberScrollState()))
                 }
                 Text("No authentic ticket attached",Modifier.padding(vertical=14.dp),color=muted)
-                Row {
+                if (paired) {
+                    Text(stringResource(R.string.itinerary_walk_saved_group))
+                    OutlinedButton(enabled = !busy, onClick = { detail = null; sheet = "DeleteWalk:${e.date}" }) {
+                        Text(stringResource(R.string.itinerary_walk_remove_open))
+                    }
+                } else Row {
                     Button(onClick = {
                         detail = null
                         if (reviewedVenueForEventId(e.id) != null && !e.locked) reviewedVisitEdit = e else edit = e
@@ -370,6 +381,16 @@ class MainActivity:ComponentActivity(){
         ModalBottomSheet(onDismissRequest={sheet=""}){
             Column(Modifier.fillMaxWidth().padding(20.dp).navigationBarsPadding()){
                 when{
+                    sheet.startsWith("DeleteWalk:") -> {
+                        val savedDay = LocalDate.parse(sheet.substringAfter(":"))
+                        Text(stringResource(R.string.itinerary_walk_remove_title), fontSize = 22.sp)
+                        Text(stringResource(R.string.itinerary_walk_remove_details))
+                        Button(enabled = !busy, onClick = {
+                            model.removeReviewedWalkPair(savedDay, revision) {
+                                repository.removeReviewedParisWalkPair(trip.id, savedDay, revision)
+                            }
+                        }) { Text(stringResource(R.string.itinerary_walk_remove_confirm)) }
+                    }
                     sheet.startsWith("Delete:")->{val id=sheet.substringAfter(":");Text("Delete calendar event?",fontSize=22.sp);Text("This does not cancel any external reservation.");if(events.any{it.id==id&&it.locked})Text("This event is protected. Confirm to remove it from your local calendar.");Button(onClick={commit(CalendarChangeSet(revision,deletes=setOf(id),authorizedProtectedIds=setOf(id)),CalendarAction.DELETE)}){Text("Confirm deletion")}}
                     sheet.startsWith("History:")->{val isUndo=sheet.endsWith("undo");Text(if(isUndo)"Undo last change?" else "Redo last change?",fontSize=22.sp);Text("This may restore or remove previously changed protected events. No external reservations are changed.");Button(onClick={model.history(revision,isUndo)}){Text(if(isUndo)"Undo" else "Redo")}}
                     else->Text("Calendar action")
@@ -475,7 +496,7 @@ class MainActivity:ComponentActivity(){
                                 var dragX by remember(e.id){mutableFloatStateOf(0f)}
                                 var dragY by remember(e.id){mutableFloatStateOf(0f)}
                                 var dragging by remember(e.id){mutableStateOf(false)}
-                                val dragModifier=if(e.locked || reviewedVenueForEventId(e.id) != null)Modifier else Modifier.pointerInput(e,days,hourPx,colPx){
+                                val dragModifier=if(e.locked || isReviewedParisWalkPairEvent(e.id) || reviewedVenueForEventId(e.id) != null)Modifier else Modifier.pointerInput(e,days,hourPx,colPx){
                                     detectDragGesturesAfterLongPress(
                                         onDragStart={dragX=0f;dragY=0f;dragging=true},
                                         onDragCancel={dragX=0f;dragY=0f;dragging=false},

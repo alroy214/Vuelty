@@ -685,6 +685,23 @@ class SelectedDayReviewUiTest {
                         assertEquals(1, ignRequests.get())
                         assertEquals(listOf(existing), dao.events(trip.id))
                         assertEquals(0L, dao.trip(trip.id)?.revision)
+                        if (times == null) {
+                            await(R.string.itinerary_walk_review_add).performScrollTo().performClick()
+                            await(R.string.itinerary_walk_add_title).assertIsDisplayed()
+                            val details = context.getString(R.string.itinerary_walk_add_details, trip.title,
+                                day.toString(), "10:05", "10:35", "10:35", "11:30", "11:30", "12:00")
+                            awaitText(details).assertIsDisplayed()
+                            await(R.string.itinerary_approve_cancel).performClick()
+                            assertEquals(listOf(existing), dao.events(trip.id))
+                            assertEquals(0L, dao.trip(trip.id)?.revision)
+                            await(R.string.itinerary_walk_review_add).performScrollTo().performClick()
+                            await(R.string.itinerary_walk_add_confirm).performClick()
+                            await(R.string.itinerary_preview_open).assertIsDisplayed()
+                            val after = dao.events(trip.id)
+                            assertEquals(reviewedParisWalkPairIds(day), after.filter { it.id != existing.id }.map { it.id }.toSet())
+                            assertEquals(existing, dao.event(trip.id, existing.id))
+                            assertEquals(1L, dao.trip(trip.id)?.revision)
+                        }
                     }
                 }
             } finally {

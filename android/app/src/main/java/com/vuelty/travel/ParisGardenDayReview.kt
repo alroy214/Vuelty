@@ -54,6 +54,7 @@ internal fun ParisGardenDayReview(
     data: SelectedDayReviewData,
     saving: Boolean,
     onApproved: (ReviewedGardenVisit) -> Unit,
+    onPairApproved: (ReviewedParisWalkPair) -> Unit,
     onBack: () -> Unit,
 ) {
     val runtime = LocalParisGardenReviewRuntime.current
@@ -139,7 +140,7 @@ internal fun ParisGardenDayReview(
             ParisPalaisRoyalAlternativeCard(repository, workspace, day, saving)
             ParisDirectedWalkCard(repository, workspace, day, approval)
             ParisDirectedWalkCard(repository, workspace, day, approval, ParisWalkTarget.MONCEAU,
-                reviewed?.published, length)
+                reviewed?.published, length, saving, onPairApproved)
         }
     }
     pending?.let { approvedVisit ->
