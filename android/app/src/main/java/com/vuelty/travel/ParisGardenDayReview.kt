@@ -87,7 +87,7 @@ internal fun ParisGardenDayReview(
         selection, { if (!saving) onBack() },
         calendarQuestion = {
             SavedDayQuestionCard(repository, workspace, day, runtime.now) { slot ->
-                ParisGardenFreeWindowCard(repository, workspace, day, slot, runtime)
+                ParisGardenFreeWindowCard(repository, workspace, day, slot, runtime, saving) { pending = it }
             }
         },
     ) {

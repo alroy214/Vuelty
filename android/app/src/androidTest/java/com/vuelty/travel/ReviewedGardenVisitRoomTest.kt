@@ -74,6 +74,27 @@ class ReviewedGardenVisitRoomTest {
     }
 
     @Test
+    fun boundedGapRequiresStoredZoneAndRechecksWindowFreshnessRevisionAndOverlap() = withDao { dao ->
+        val exact = visit.copy(start = "10:15", end = "10:45", travelTiming = timing("10:15", "10:45"))
+        val gapStart = checked.plusSeconds(900)
+        val gapEnd = checked.plusSeconds(2700)
+        prepare(dao, booking)
+        assertEquals(ReviewedVisitWrite.STALE, dao.appendReviewedGardenVisit(exact, 0, checked, now, gapStart, gapEnd))
+        assertTrue(dao.writeConfirmedDayZone(trip.id, day, 0, "Europe/Paris"))
+        assertEquals(ReviewedVisitWrite.STALE, dao.appendReviewedGardenVisit(exact, 0, checked, now, gapStart, gapEnd))
+        assertEquals(ReviewedVisitWrite.STALE,
+            dao.appendReviewedGardenVisit(exact, 1, checked, now, gapStart, gapEnd.minusSeconds(1)))
+        assertEquals(ReviewedVisitWrite.STALE,
+            dao.appendReviewedGardenVisit(exact, 1, checked, checked.plusSeconds(600), gapStart, gapEnd))
+        val overlap = booking.copy(start = "10:30", end = "10:40", travelTiming = timing("10:30", "10:40"))
+        dao.upsertEvents(listOf(overlap))
+        assertEquals(ReviewedVisitWrite.CONFLICT, dao.appendReviewedGardenVisit(exact, 1, checked, now, gapStart, gapEnd))
+        assertEquals(listOf(overlap), dao.events(trip.id))
+        assertEquals(1L, dao.trip(trip.id)?.revision)
+        assertNull(dao.event(trip.id, exact.id))
+    }
+
+    @Test
     fun deterministicIdCollisionCannotReplaceAnExistingRecord() = withDao { dao ->
         val occupiedId = booking.copy(id = visit.id)
         prepare(dao, occupiedId)

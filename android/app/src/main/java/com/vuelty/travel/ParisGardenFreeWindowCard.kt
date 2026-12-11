@@ -28,13 +28,14 @@ private sealed interface GardenGapCheck {
     data object Waiting : GardenGapCheck
     data object Loading : GardenGapCheck
     data object Unavailable : GardenGapCheck
-    data class Fit(val visit: DayPreviewActivity, val checkedAt: Instant) : GardenGapCheck
+    data class Fit(val visit: DayPreviewActivity, val checkedAt: Instant, val approval: ReviewedGardenVisit?) : GardenGapCheck
 }
 
 @Composable
 internal fun ParisGardenFreeWindowCard(
     repository: TripRepository, workspace: CalendarWorkspace, day: LocalDate,
-    slot: SavedDayAvailability.Slot, runtime: ParisGardenReviewRuntime,
+    slot: SavedDayAvailability.Slot, runtime: ParisGardenReviewRuntime, saving: Boolean,
+    onReview: (ReviewedGardenVisit) -> Unit,
 ) {
     val length = ParisGardenVisitLength.STANDARD
     if (slot.minutes.toLong() < length.minutes || slot.start.zone != parisReviewZone ||
@@ -52,7 +53,7 @@ internal fun ParisGardenFreeWindowCard(
         check = GardenGapCheck.Waiting
     }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        TextButton(enabled = check != GardenGapCheck.Loading, onClick = {
+        TextButton(enabled = !saving && check != GardenGapCheck.Loading, onClick = {
             check = GardenGapCheck.Loading
             scope.launch {
                 check = try {
@@ -75,6 +76,11 @@ internal fun ParisGardenFreeWindowCard(
                     R.string.itinerary_ask_gap_garden_fit,
                     result.visit.startsAt.format(clock), result.visit.endsAt.format(clock),
                 ))
+                result.approval?.takeIf { it.isFresh(runtime.now()) }?.let { approval ->
+                    TextButton(enabled = !saving, onClick = { onReview(approval) }) {
+                        Text(stringResource(R.string.itinerary_ask_gap_garden_review))
+                    }
+                }
             }
         }
     }
@@ -101,11 +107,12 @@ private fun checkGardenGap(
     val now = runtime.now()
     if (parisTripEvidenceScope(trip, day, now) != ParisTripEvidenceScope.ELIGIBLE) return GardenGapCheck.Unavailable
     val context = DayPreviewContext(trip.id, revision, day, parisReviewZone)
-    val batch = parisGardenEvidence(official, context, now, title, within = ItineraryTimeWindow(start, end))
+    val gap = ItineraryTimeWindow(start, end)
+    val batch = parisGardenEvidence(official, context, now, title, within = gap)
         ?: return GardenGapCheck.Unavailable
     val reviewed = selectedTripParisDayReview(trip.id, workspace, day, parisReviewZone, before.timeline, batch, now)
-    val activity = (reviewed.presentation as? ItineraryPresentation.Ready)?.stops?.singleOrNull()?.activity
-        ?: return GardenGapCheck.Unavailable
+    val ready = reviewed.presentation as? ItineraryPresentation.Ready ?: return GardenGapCheck.Unavailable
+    val activity = ready.stops.singleOrNull()?.activity ?: return GardenGapCheck.Unavailable
     if (activity.startsAt.toInstant() < start || activity.endsAt.toInstant() > end) return GardenGapCheck.Unavailable
-    return GardenGapCheck.Fit(activity, official.checkedAt)
+    return GardenGapCheck.Fit(activity, official.checkedAt, ReviewedGardenVisit.fromConfirmedGap(ready, official, gap, now))
 }

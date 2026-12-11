@@ -205,6 +205,7 @@ abstract class TravelDao {
     /** Insert a single explicitly accepted visit and its resolved timing in one Room transaction. */
     @Transaction open fun appendReviewedGardenVisit(
         candidate: EventRow, expectedRevision: Long, checkedAt: Instant, now: Instant,
+        confirmedGapStart: Instant? = null, confirmedGapEnd: Instant? = null,
     ): ReviewedVisitWrite {
         val current = trip(candidate.tripId) ?: return ReviewedVisitWrite.STALE
         val date = runCatching { LocalDate.parse(candidate.date) }.getOrNull() ?: return ReviewedVisitWrite.CONFLICT
@@ -212,7 +213,14 @@ abstract class TravelDao {
             !isExplicitParisFranceDestination(current.destinations)
         ) return ReviewedVisitWrite.STALE
         val zoneRecord = meta(ConfirmedDayZone.key(current.id, date))
-        if (zoneRecord != null && ConfirmedDayZone.parse(zoneRecord) != parisReviewZone) return ReviewedVisitWrite.STALE
+        val zone = zoneRecord?.let(ConfirmedDayZone::parse)
+        val confirmedGap = if (confirmedGapStart == null && confirmedGapEnd == null) null else {
+            if (confirmedGapStart == null || confirmedGapEnd == null || confirmedGapStart >= confirmedGapEnd) {
+                return ReviewedVisitWrite.CONFLICT
+            }
+            ItineraryTimeWindow(confirmedGapStart, confirmedGapEnd)
+        }
+        if ((zoneRecord != null || confirmedGap != null) && zone != parisReviewZone) return ReviewedVisitWrite.STALE
         val timing = runCatching { (candidate.decodedTiming() as? TravelIntervalStorage.Read.Resolved)?.interval }
             .getOrNull() ?: return ReviewedVisitWrite.CONFLICT
         // Retain the persisted-booking protection: this path has no update/delete primitive.
@@ -228,7 +236,7 @@ abstract class TravelDao {
             return if (candidate == saved) ReviewedVisitWrite.ALREADY_SAVED else ReviewedVisitWrite.CONFLICT
         }
         if (expectedRevision != current.revision || current.revision == Long.MAX_VALUE ||
-            !reviewedGardenTimingIsFresh(date, checkedAt, timing, now, venue)
+            !reviewedGardenTimingIsFresh(date, checkedAt, timing, now, venue, confirmedGap)
         ) return ReviewedVisitWrite.STALE
         if (validate(candidate.model(), previous.map { it.model() }) != null) return ReviewedVisitWrite.CONFLICT
         for (existing in previous) {
@@ -422,7 +430,7 @@ class TripRepository internal constructor(private val dao:TravelDao):CalendarWor
     internal fun appendReviewedGardenVisit(approval: ReviewedGardenVisit, now: Instant): ReviewedVisitWrite =
         dao.appendReviewedGardenVisit(
             approval.event.row(approval.day.tripId).copy(travelTiming = TravelIntervalStorage.encode(approval.timing)),
-            approval.day.revision, approval.checkedAt, now,
+            approval.day.revision, approval.checkedAt, now, approval.confirmedGap?.start, approval.confirmedGap?.endExclusive,
         )
 
     internal fun appendReviewedParisWalkPair(approval: ReviewedParisWalkPair, now: Instant): ReviewedVisitWrite =
