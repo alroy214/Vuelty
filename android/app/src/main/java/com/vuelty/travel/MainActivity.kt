@@ -36,6 +36,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -88,7 +89,6 @@ class MainActivity:ComponentActivity(){
     var timeline by rememberSaveable{mutableStateOf(false)}
     val dateSaver=remember{androidx.compose.runtime.saveable.Saver<LocalDate,Long>(save={it.toEpochDay()},restore={LocalDate.ofEpochDay(it)})}
     var day by rememberSaveable(trip.id,stateSaver=dateSaver){mutableStateOf(trip.start)}
-    var firstDay by rememberSaveable(trip.id,stateSaver=dateSaver){mutableStateOf(trip.start)}
     var moveProposal by remember{mutableStateOf<Event?>(null)}
     var detail by remember{mutableStateOf<Event?>(null)}
     var edit by remember{mutableStateOf<Event?>(null)}
@@ -104,10 +104,10 @@ class MainActivity:ComponentActivity(){
         if(date !in trip.start..trip.end){notice="Choose a date inside your trip.";return}
         edit=Event(title="",date=date,start=time,end=time.plusHours(1).takeIf{it>time},category=Category.SIGHTSEEING)
     }
-    val visibleDays=(0L..3L).map{firstDay.plusDays(it)}
-    fun page(delta:Long){
-        if(timeline){day=day.plusDays(delta).coerceIn(trip.start,trip.end);firstDay=day}
-        else{firstDay=firstDay.plusDays(delta*4).coerceIn(trip.start,trip.end);day=firstDay}
+    val visibleDays = calendarGridDays(trip.start, trip.end, day)
+    fun page(delta: Long) {
+        day = if (timeline) day.plusDays(delta).coerceIn(trip.start, trip.end)
+        else stepCalendarGridDate(trip.start, trip.end, day, delta)
     }
     fun openMap(location:String){
         try{ctx.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("geo:0,0?q="+Uri.encode(location))))}
@@ -118,12 +118,12 @@ class MainActivity:ComponentActivity(){
             ui.completion?.let{completed->
                 when(completed.action){
                     CalendarAction.MOVE->moveProposal=null
-                    CalendarAction.EDIT->{completed.date?.let{day=it;tab=0;if(it !in visibleDays)firstDay=it};edit=null}
+                    CalendarAction.EDIT->{completed.date?.let{day=it;tab=0};edit=null}
                     CalendarAction.DELETE,CalendarAction.HISTORY->sheet=""
                     CalendarAction.SAVE_STAY->stayDraft=null
                     CalendarAction.DELETE_STAY->stayDelete=null
                     CalendarAction.REVIEWED_VISIT->{
-                        completed.date?.let{day=it;tab=0;if(it !in visibleDays)firstDay=it}
+                        completed.date?.let{day=it;tab=0}
                         showDayReview=false
                     }
                     CalendarAction.REVIEWED_VISIT_EDIT -> reviewedVisitEdit = null
@@ -214,9 +214,9 @@ class MainActivity:ComponentActivity(){
                     Row(Modifier.fillMaxWidth().height(42.dp).padding(horizontal=4.dp),verticalAlignment=Alignment.CenterVertically){
                         IconButton(onClick={page(-1)},modifier=Modifier.size(36.dp)){Icon(Icons.Default.ChevronLeft,"Previous dates",Modifier.size(20.dp))}
                         val dateFormat=DateTimeFormatter.ofPattern("MMM d",Locale.ENGLISH)
-                        Text(if(timeline)day.format(dateFormat) else firstDay.format(dateFormat)+" – "+visibleDays.last().format(dateFormat),fontSize=13.sp,fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f))
+                        Text(if(timeline)day.format(dateFormat) else visibleDays.first().format(dateFormat)+" – "+visibleDays.last().format(dateFormat),fontSize=13.sp,fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f))
                         IconButton(onClick={page(1)},modifier=Modifier.size(36.dp)){Icon(Icons.Default.ChevronRight,"Next dates",Modifier.size(20.dp))}
-                        TextButton(onClick={timeline=!timeline;if(!timeline)firstDay=day},contentPadding=PaddingValues(horizontal=8.dp,vertical=0.dp)){Text(if(timeline)"Day" else "4 days",fontSize=12.sp);Icon(Icons.Default.ArrowDropDown,null,Modifier.size(16.dp))}
+                        TextButton(onClick={timeline=!timeline},contentPadding=PaddingValues(horizontal=8.dp,vertical=0.dp)){Text(if(timeline)"Day" else "4 days",fontSize=12.sp);Icon(Icons.Default.ArrowDropDown,null,Modifier.size(16.dp))}
                         IconButton(onClick={sheet="History:undo"},enabled=ui.canUndo&&!busy,modifier=Modifier.size(36.dp)){Icon(Icons.Default.Undo,"Undo",Modifier.size(18.dp))}
                         IconButton(onClick={sheet="History:redo"},enabled=ui.canRedo&&!busy,modifier=Modifier.size(36.dp)){Icon(Icons.Default.Redo,"Redo",Modifier.size(18.dp))}
                     }
@@ -372,7 +372,7 @@ class MainActivity:ComponentActivity(){
         val hourPx=with(density){hourHeight.toPx()}
         val colPx=with(density){colWidth.toPx()}
         Column(Modifier.fillMaxSize()){
-            Row(Modifier.fillMaxWidth().background(navy).height(44.dp).pointerInput(Unit){
+            Row(Modifier.fillMaxWidth().background(navy).height(44.dp).testTag("calendar-grid-dates").pointerInput(Unit){
                 var dx=0f
                 detectHorizontalDragGestures(onDragStart={dx=0f},onDragEnd={if(abs(dx)>60f)currentPage(if(dx<0)1L else -1L)}){change,amount->change.consume();dx+=amount}
             },verticalAlignment=Alignment.CenterVertically){

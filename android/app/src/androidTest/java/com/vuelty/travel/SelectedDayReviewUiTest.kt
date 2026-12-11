@@ -17,6 +17,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeRight
 import androidx.room.Room
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -205,6 +207,47 @@ class SelectedDayReviewUiTest {
             } finally {
                 context.deleteDatabase(databaseName)
             }
+        }
+    }
+
+    @Test
+    fun partialLastPageKeepsSelectedDayAndSwipesBackToOriginalBlock() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "calendar-grid-pages-${UUID.randomUUID()}.db"
+        val sixDays = trip.copy(end = day.plusDays(5))
+        val requests = AtomicInteger(0)
+        try {
+            withDatabase(context, name) { database ->
+                val dao = database.travelDao()
+                dao.create(
+                    TripRow(sixDays.id, sixDays.title, sixDays.destinations, day.toString(), sixDays.end.toString(),
+                        sixDays.travelers, sixDays.budget, sixDays.currency, sixDays.interests, sixDays.pace, false),
+                    listOf(booking), emptyList(),
+                )
+                withCalendar(database, ParisGardenReviewRuntime(clock::instant) {
+                    requests.incrementAndGet()
+                    error("Paging must not contact any provider")
+                }, sixDays) {
+                    awaitText("Dec 11 – Dec 14").assertIsDisplayed()
+                    compose.onNodeWithContentDescription("Next dates").performClick()
+                    awaitText("Dec 15 – Dec 16").assertIsDisplayed()
+                    awaitText("Tue, Dec 15").assertIsDisplayed()
+                    awaitText("16").performClick()
+                    awaitText("Wed, Dec 16").assertIsDisplayed()
+                    awaitText("Day").performClick()
+                    awaitText("Dec 15 – Dec 16").assertIsDisplayed()
+                    compose.onNodeWithContentDescription("Next dates").performClick()
+                    awaitText("Wed, Dec 16").assertIsDisplayed()
+                    assertTrue(compose.onAllNodesWithText("17").fetchSemanticsNodes().isEmpty())
+                    compose.onNodeWithTag("calendar-grid-dates").performTouchInput { swipeRight() }
+                    awaitText("Dec 11 – Dec 14").assertIsDisplayed()
+                    awaitText("Fri, Dec 11").assertIsDisplayed()
+                    assertEquals(0, requests.get())
+                    assertUnchanged(dao)
+                }
+            }
+        } finally {
+            context.deleteDatabase(name)
         }
     }
 
