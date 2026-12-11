@@ -41,49 +41,61 @@ private sealed interface WalkCheck {
         val evidence: ParisDirectedWalkReview,
         val first: ReviewedGardenVisit?,
         val twoStop: ParisTwoStopFeasibility?,
+        val monceauHours: PublishedMonceauHours? = null,
     ) : WalkCheck
 }
 
 @Composable
 internal fun ParisDirectedWalkCard(
     repository: TripRepository, workspace: CalendarWorkspace, day: LocalDate, first: ReviewedGardenVisit?,
+    target: ParisWalkTarget = ParisWalkTarget.TUILERIES,
 ) {
     val selected = DayPreviewContext(workspace.trip.id, workspace.calendar.revision, day, parisReviewZone)
     val job = rememberCoroutineScope()
     val uri = LocalUriHandler.current
     val now = LocalParisGardenReviewRuntime.current.now
     val sources = LocalParisWalkReviewSources.current
-    var result by remember(selected) { mutableStateOf<WalkCheck>(WalkCheck.NotRequested) }
+    val needsBoth = target == ParisWalkTarget.MONCEAU
+    val city = LocalMonceauHoursReader.current
+    val firstForKey = first?.timing?.takeIf { needsBoth }
+    var result by remember(selected, target, firstForKey) { mutableStateOf<WalkCheck>(WalkCheck.NotRequested) }
     LaunchedEffect(result, selected) {
         val ready = result as? WalkCheck.Ready ?: return@LaunchedEffect
         val read = ready.evidence
         val end = minOf(read.checkedAt.plusSeconds(600), day.plusDays(1).atStartOfDay(parisReviewZone).toInstant())
         ready.twoStop?.expiresAt?.takeIf { it < end }?.let {
             delay(Duration.between(now(), it).toMillis().coerceAtLeast(0))
-            result = ready.copy(twoStop = null)
+            result = if (needsBoth) WalkCheck.NotRequested else ready.copy(twoStop = null)
             return@LaunchedEffect
         }
         delay(Duration.between(now(), end).toMillis().coerceAtLeast(0))
         result = WalkCheck.NotRequested
     }
     Column {
-        Text(stringResource(R.string.itinerary_walk_title), style = MaterialTheme.typography.titleSmall)
-        Text(stringResource(R.string.itinerary_walk_endpoints))
+        Text(stringResource(if (needsBoth) R.string.itinerary_monceau_walk_title else R.string.itinerary_walk_title),
+            style = MaterialTheme.typography.titleSmall)
+        Text(stringResource(if (needsBoth) R.string.itinerary_monceau_walk_endpoints else R.string.itinerary_walk_endpoints))
+        if (needsBoth && first == null) Text(stringResource(R.string.itinerary_monceau_walk_first_needed))
         TextButton(
-            enabled = result != WalkCheck.Loading,
+            enabled = result != WalkCheck.Loading && (!needsBoth || first?.isFresh(now()) == true),
             onClick = {
                 result = WalkCheck.Loading
                 job.launch {
                     result = try {
                         withContext(Dispatchers.IO) {
-                            val evidence = readSelectedWalk(repository, workspace, selected, now) { context, clock ->
-                                readParisDirectedWalk(context, clock, sources.route)
-                            }
-                            if (evidence == null) WalkCheck.Unavailable else {
-                                WalkCheck.Ready(evidence, first,
-                                    first?.let {
+                            if (needsBoth) {
+                                if (first == null) WalkCheck.Unavailable else
+                                    readSelectedMonceauPair(repository, workspace, selected, first, now, city, sources.route)
+                                        ?: WalkCheck.Unavailable
+                            } else {
+                                val evidence = readSelectedWalk(repository, workspace, selected, now) { context, clock ->
+                                    readParisDirectedWalk(context, clock, route = sources.route)
+                                }
+                                if (evidence == null) WalkCheck.Unavailable else {
+                                    WalkCheck.Ready(evidence, first, first?.let {
                                         readSelectedTwoStop(repository, workspace, selected, it, evidence, now, sources.hours)
                                     })
+                                }
                             }
                         }
                     } catch (cancelled: CancellationException) {
@@ -93,17 +105,21 @@ internal fun ParisDirectedWalkCard(
                     }
                 }
             },
-        ) { Text(stringResource(R.string.itinerary_walk_check)) }
+        ) { Text(stringResource(if (needsBoth) R.string.itinerary_monceau_walk_check else R.string.itinerary_walk_check)) }
 
         when (val current = result) {
             WalkCheck.NotRequested -> Unit
             WalkCheck.Loading -> Text(stringResource(R.string.itinerary_walk_loading))
-            WalkCheck.Unavailable -> Text(stringResource(R.string.itinerary_walk_unavailable))
-            is WalkCheck.Ready -> if (current.evidence.visibleAt(selected, now())) {
+            WalkCheck.Unavailable -> Text(stringResource(if (needsBoth)
+                R.string.itinerary_monceau_walk_unavailable else R.string.itinerary_walk_unavailable))
+            is WalkCheck.Ready -> if (current.evidence.visibleAt(selected, now()) &&
+                (!needsBoth || (sameFirstVisit(current.first, first) &&
+                    current.twoStop?.let { now() < it.expiresAt } == true))
+            ) {
                 val evidence = current.evidence
                 Text(stringResource(R.string.itinerary_walk_estimate, evidence.distanceMeters.roundToInt(),
                     ceil(evidence.durationSeconds / 60).toInt(), evidence.graphDate.toString()))
-                DirectedWalkSchematic(evidence.geometry)
+                DirectedWalkSchematic(evidence.geometry, target)
                 Text(stringResource(R.string.itinerary_walk_limits))
                 val twoStop = current.twoStop
                 if (twoStop != null && sameFirstVisit(current.first, first) && now() < twoStop.expiresAt) {
@@ -113,9 +129,15 @@ internal fun ParisDirectedWalkCard(
                     Text(stringResource(R.string.itinerary_walk_sequence_first,
                         time.format(twoStop.firstVisit.start), time.format(twoStop.firstVisit.endExclusive)))
                     Text(stringResource(R.string.itinerary_walk_sequence_leg, ceil(evidence.durationSeconds / 60).toInt()))
-                    Text(stringResource(R.string.itinerary_walk_sequence_last,
+                    Text(stringResource(if (needsBoth) R.string.itinerary_monceau_walk_sequence_last
+                        else R.string.itinerary_walk_sequence_last,
                         time.format(twoStop.secondVisit.start), time.format(twoStop.secondVisit.endExclusive)))
-                    Text(stringResource(R.string.itinerary_walk_two_stop_limits))
+                    current.monceauHours?.let { hours ->
+                        Text(stringResource(R.string.itinerary_monceau_walk_hours, time.format(hours.opening.start),
+                            time.format(hours.opening.endExclusive), time.format(hours.opening.endExclusive.minusSeconds(900))))
+                    }
+                    Text(stringResource(if (needsBoth) R.string.itinerary_monceau_walk_limits
+                        else R.string.itinerary_walk_two_stop_limits))
                 } else if (current.first != null && sameFirstVisit(current.first, first)) {
                     Text(stringResource(R.string.itinerary_walk_two_stop_unavailable))
                 } else if (first != null) {
@@ -125,8 +147,9 @@ internal fun ParisDirectedWalkCard(
                     Text(stringResource(R.string.itinerary_walk_ign_source))
                 }
                 TextButton(onClick = {
-                    runCatching { uri.openUri(tuileriesSeasonalSource.toString()) }
-                }) { Text(stringResource(R.string.itinerary_walk_louvre_source)) }
+                    runCatching { uri.openUri((if (needsBoth) parisMonceauSource else tuileriesSeasonalSource).toString()) }
+                }) { Text(stringResource(if (needsBoth) R.string.itinerary_monceau_walk_city_source
+                    else R.string.itinerary_walk_louvre_source)) }
             }
         }
     }
@@ -176,4 +199,34 @@ private fun readSelectedTwoStop(
     val hours = readHours(selected.date, now) ?: return null
     if (readDay() != before) return null
     return provisionalTwoStopFeasibility(selected, before.timeline, first, route, hours, now())
+}
+
+private fun readSelectedMonceauPair(
+    repository: TripRepository,
+    workspace: CalendarWorkspace,
+    selected: DayPreviewContext,
+    first: ReviewedGardenVisit,
+    now: () -> Instant,
+    readHours: (LocalDate) -> PublishedMonceauHours?,
+    readRoute: (IgnRoutePoint, IgnRoutePoint) -> IgnWalkingRouteResult,
+): WalkCheck.Ready? {
+    fun readDay() = repository.selectedDayReviewData(
+        selected.tripId, selected.date, selected.revision, parisReviewZone,
+    )
+    val before = readDay() as? SelectedDayReviewData.Current ?: return null
+    if (before.zone != parisReviewZone || before.timeline.trip != workspace.trip ||
+        selected != first.day || first.venue != ReviewedParisVenue.NELSON || !first.isFresh(now()) ||
+        parisTripEvidenceScope(before.timeline.trip, selected.date, now()) != ParisTripEvidenceScope.ELIGIBLE
+    ) return null
+    val hours = readHours(selected.date) ?: return null
+    val clock = now()
+    if (readDay() != before || !first.isFresh(clock) || hours.date != selected.date ||
+        hours.checkedAt.atZone(parisReviewZone).toLocalDate() != selected.date ||
+        hours.checkedAt > clock || clock >= hours.checkedAt.plusSeconds(600) ||
+        first.timing.end.instant.plusSeconds(30 * 60L) >= hours.opening.endExclusive.minusSeconds(900)
+    ) return null
+    val route = readParisDirectedWalk(selected, now, ParisWalkTarget.MONCEAU, readRoute) ?: return null
+    if (readDay() != before) return null
+    val fit = monceauTwoStopFeasibility(selected, before.timeline, first, route, hours, now()) ?: return null
+    return WalkCheck.Ready(route, first, fit, hours)
 }

@@ -31,14 +31,38 @@ internal fun provisionalTwoStopFeasibility(
     route: ParisDirectedWalkReview,
     hours: TuileriesSeasonalHours,
     now: Instant,
+): ParisTwoStopFeasibility? =
+    fitDirectedTwoStop(selected, timeline, first, route, ParisWalkTarget.TUILERIES,
+        hours.date, hours.checkedAt, hours.groundsWindow, now)
+
+/** City published closing is the last gate. Require the visit to end before possible evacuation. */
+internal fun monceauTwoStopFeasibility(
+    selected: DayPreviewContext,
+    timeline: TripTimelineSnapshot,
+    first: ReviewedGardenVisit,
+    route: ParisDirectedWalkReview,
+    hours: PublishedMonceauHours,
+    now: Instant,
+): ParisTwoStopFeasibility? {
+    val cutoff = hours.opening.endExclusive.minusSeconds(15 * 60L)
+    if (cutoff <= hours.opening.start) return null
+    return fitDirectedTwoStop(selected, timeline, first, route, ParisWalkTarget.MONCEAU,
+        hours.date, hours.checkedAt, ItineraryTimeWindow(hours.opening.start, cutoff), now)
+}
+
+private fun fitDirectedTwoStop(
+    selected: DayPreviewContext, timeline: TripTimelineSnapshot, first: ReviewedGardenVisit,
+    route: ParisDirectedWalkReview, target: ParisWalkTarget, hoursDate: LocalDate, checkedAt: Instant,
+    permittedWindow: ItineraryTimeWindow, now: Instant,
 ): ParisTwoStopFeasibility? {
     if (selected != first.day || selected.zone != parisReviewZone || timeline.trip.demo ||
+        first.venue != ReviewedParisVenue.NELSON || route.target != target ||
         selected.tripId != timeline.trip.id || selected.revision != timeline.revision ||
         selected.date !in timeline.trip.start..timeline.trip.end ||
-        selected.date != hours.date || hours.checkedAt.atZone(selected.zone).toLocalDate() != selected.date ||
-        hours.checkedAt > now || now >= hours.checkedAt.plusSeconds(600) ||
+        selected.date != hoursDate || checkedAt.atZone(selected.zone).toLocalDate() != selected.date ||
+        checkedAt > now || now >= checkedAt.plusSeconds(600) ||
         !first.isFresh(now) || !route.visibleAt(selected, now) ||
-        route.durationSeconds !in 1.0..2700.0
+        route.durationSeconds !in 1.0..target.maxSeconds
     ) return null
     val start = first.timing.start.instant
     val leave = first.timing.end.instant
@@ -46,7 +70,7 @@ internal fun provisionalTwoStopFeasibility(
     val departSecond = arrive.plus(Duration.ofMinutes(30))
     val dayEnd = selected.date.plusDays(1).atStartOfDay(selected.zone).toInstant()
     val second = ItineraryTimeWindow(arrive, departSecond)
-    if (departSecond >= dayEnd || !hours.groundsWindow.contains(second)) return null
+    if (departSecond >= dayEnd || !permittedWindow.contains(second)) return null
     val occupied = ItineraryTimeWindow(start, departSecond)
     if (timeline.entries.any { (event, timing) ->
             when (timing) {
@@ -61,7 +85,7 @@ internal fun provisionalTwoStopFeasibility(
     return ParisTwoStopFeasibility(
         ItineraryTimeWindow(start, leave), ItineraryTimeWindow(leave, arrive), second,
         minOf(first.checkedAt.plusSeconds(600), route.checkedAt.plusSeconds(600),
-            hours.checkedAt.plusSeconds(600), start, dayEnd),
+            checkedAt.plusSeconds(600), start, dayEnd),
     )
 }
 

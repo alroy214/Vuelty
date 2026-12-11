@@ -89,4 +89,15 @@
     <string name="itinerary_palais_times">Suggested Palais-Royal visit · %1$s–%2$s Paris local time</string>
     <string name="itinerary_palais_hours">Palais-Royal published ordinary hours · %1$s–%2$s</string>
     <string name="itinerary_palais_source">Open the official Palais-Royal page</string>
+    <string name="itinerary_monceau_walk_title">Walk alternative · Parc Monceau</string>
+    <string name="itinerary_monceau_walk_endpoints">Jardin Nelson Mandela, rue Sauval → Parc Monceau, avenue Van Dyck approach</string>
+    <string name="itinerary_monceau_walk_check">Check the Parc Monceau pair and IGN walk</string>
+    <string name="itinerary_monceau_walk_first_needed">Check the Jardin Nelson Mandela visit first to compare this pair.</string>
+    <string name="itinerary_monceau_walk_unavailable">No Parc Monceau pair could be confirmed for this selected day. The route, hours or calendar timing may not fit.</string>
+    <string name="itinerary_monceau_walk_schematic_description">Directed route from rue Sauval to the avenue Van Dyck approach, drawn from IGN coordinates.</string>
+    <string name="itinerary_monceau_walk_schematic_finish">Finish · ring: avenue Van Dyck approach, not verified gate entry</string>
+    <string name="itinerary_monceau_walk_sequence_last">3. Parc Monceau · %1$s–%2$s, provisional</string>
+    <string name="itinerary_monceau_walk_hours">City’s published ordinary hours · %1$s–%2$s · plan to leave by %3$s</string>
+    <string name="itinerary_monceau_walk_limits">Some park paths can close. Gates may start closing 15 minutes before posted close; the first gate opening does not establish Van Dyck entry. No route to your other plans, gate access, or accessibility is verified. Nothing is scheduled.</string>
+    <string name="itinerary_monceau_walk_city_source">Open the official Parc Monceau hours</string>
 </resources>

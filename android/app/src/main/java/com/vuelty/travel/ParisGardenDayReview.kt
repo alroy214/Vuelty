@@ -134,6 +134,7 @@ internal fun ParisGardenDayReview(
             ParisMonceauAlternativeCard(repository, workspace, day, saving) { pending = it }
             ParisPalaisRoyalAlternativeCard(repository, workspace, day, saving)
             ParisDirectedWalkCard(repository, workspace, day, approval)
+            ParisDirectedWalkCard(repository, workspace, day, approval, ParisWalkTarget.MONCEAU)
         }
     }
     pending?.let { approvedVisit ->
