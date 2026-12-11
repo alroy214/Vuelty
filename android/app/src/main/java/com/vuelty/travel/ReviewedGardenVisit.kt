@@ -28,13 +28,24 @@ internal class ReviewedGardenVisit private constructor(
     val timing: TravelInterval,
     val checkedAt: Instant,
     val venue: ReviewedParisVenue,
+    val confirmedGap: ItineraryTimeWindow?,
 ) {
     fun isFresh(now: Instant): Boolean =
-        reviewedGardenTimingIsFresh(day.date, checkedAt, timing, now, venue)
+        reviewedGardenTimingIsFresh(day.date, checkedAt, timing, now, venue, confirmedGap)
 
     companion object {
         fun from(ready: ItineraryPresentation.Ready, checkedAt: Instant, now: Instant): ReviewedGardenVisit? =
             fromVenue(ready, checkedAt, now, ReviewedParisVenue.NELSON)
+
+        fun fromConfirmedGap(
+            ready: ItineraryPresentation.Ready, source: PublishedParisGardenHours,
+            gap: ItineraryTimeWindow, now: Instant,
+        ): ReviewedGardenVisit? {
+            if (source.date != ready.day.date) return null
+            val approval = fromVenue(ready, source.checkedAt, now, ReviewedParisVenue.NELSON, gap) ?: return null
+            val visit = ItineraryTimeWindow(approval.timing.start.instant, approval.timing.end.instant)
+            return approval.takeIf { source.opening.contains(visit) }
+        }
 
         fun fromMonceau(
             ready: ItineraryPresentation.Ready, hours: PublishedMonceauHours, now: Instant,
@@ -48,6 +59,7 @@ internal class ReviewedGardenVisit private constructor(
 
         private fun fromVenue(
             ready: ItineraryPresentation.Ready, checkedAt: Instant, now: Instant, venue: ReviewedParisVenue,
+            confirmedGap: ItineraryTimeWindow? = null,
         ): ReviewedGardenVisit? {
             val day = ready.day
             val stop = ready.stops.singleOrNull()?.activity ?: return null
@@ -61,7 +73,7 @@ internal class ReviewedGardenVisit private constructor(
                     TravelEndpoint.resolve(stop.endsAt.toLocalDateTime(), stop.endsAt.zone, stop.endsAt.offset),
                 )
             }.getOrNull() ?: return null
-            if (!reviewedGardenTimingIsFresh(day.date, checkedAt, timing, now, venue)) return null
+            if (!reviewedGardenTimingIsFresh(day.date, checkedAt, timing, now, venue, confirmedGap)) return null
             val event = Event(
                 id = venue.eventId(day.date),
                 title = venue.title,
@@ -73,7 +85,7 @@ internal class ReviewedGardenVisit private constructor(
                 notes = venue.notes(checkedAt),
                 locked = false,
             )
-            return ReviewedGardenVisit(day, event, timing, checkedAt, venue)
+            return ReviewedGardenVisit(day, event, timing, checkedAt, venue, confirmedGap)
         }
     }
 }
@@ -90,13 +102,22 @@ internal fun reviewedVenueForEventId(id: String): ReviewedParisVenue? = Reviewed
 internal fun reviewedGardenTimingIsFresh(
     date: LocalDate, checkedAt: Instant, timing: TravelInterval, now: Instant,
     venue: ReviewedParisVenue = ReviewedParisVenue.NELSON,
+    confirmedGap: ItineraryTimeWindow? = null,
 ): Boolean =
     timing.start.zone == parisReviewZone && timing.end.zone == parisReviewZone &&
         timing.start.localTime.toLocalDate() == date && timing.end.localTime.toLocalDate() == date &&
         venue.allowsDuration(timing.duration) &&
         checkedAt.atZone(parisReviewZone).toLocalDate() == date &&
         checkedAt <= now && Duration.between(checkedAt, now) < Duration.ofMinutes(10) &&
-        now < timing.start.instant && timing.start.instant <= checkedAt.plus(Duration.ofMinutes(10))
+        now < timing.start.instant && if (confirmedGap == null) {
+            timing.start.instant <= checkedAt.plus(Duration.ofMinutes(10))
+        } else {
+            // Today's explicitly checked gap uses the published day scope, not the immediate-visit heuristic.
+            venue == ReviewedParisVenue.NELSON && timing.duration == ParisGardenVisitLength.STANDARD.duration &&
+                confirmedGap.start.atZone(parisReviewZone).toLocalDate() == date &&
+                confirmedGap.endExclusive <= date.plusDays(1).atStartOfDay(parisReviewZone).toInstant() &&
+                confirmedGap.contains(ItineraryTimeWindow(timing.start.instant, timing.end.instant))
+        }
 
 /** A reserved ID prevents generic drag/history from accidentally rewriting source-bearing rows. */
 internal fun isReviewedGardenEventId(id: String): Boolean {

@@ -859,7 +859,7 @@ class SelectedDayReviewUiTest {
     }
 
     @Test
-    fun explicitGardenCheckUsesThatGapAndDoesNotWriteToTheCalendar() {
+    fun explicitGardenGapReviewCancelsOrSavesOnlyTheFrozenVisit() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val name = "question-garden-gap-${UUID.randomUUID()}.db"
         val reads = AtomicInteger()
@@ -890,6 +890,14 @@ class SelectedDayReviewUiTest {
                     awaitText(context.getString(R.string.itinerary_ask_gap_garden_fit,
                         "10:15 +01:00", "10:45 +01:00")).assertExists()
                     assertEquals(1, reads.get())
+                    await(R.string.itinerary_ask_gap_garden_review).performScrollTo().performClick()
+                    val details = context.getString(R.string.itinerary_approve_details,
+                        "Jardin Nelson Mandela: public paths", trip.title, day.toString(), "10:15", "10:45")
+                    awaitText(details).assertExists()
+                    assertEquals(before, dao.events(trip.id))
+                    await(R.string.itinerary_approve_cancel).performClick()
+                    assertEquals(before, dao.events(trip.id))
+                    assertEquals(1L, dao.trip(trip.id)?.revision)
                     ask("10:00")
                     await(R.string.itinerary_ask_gap_garden).performScrollTo()
                     assertEquals(1, reads.get())
@@ -898,7 +906,26 @@ class SelectedDayReviewUiTest {
                     assertEquals(2, reads.get())
                     assertEquals(before, dao.events(trip.id))
                     assertEquals(1L, dao.trip(trip.id)?.revision)
+                    ask("10:15")
+                    await(R.string.itinerary_ask_gap_garden).performScrollTo().performClick()
+                    await(R.string.itinerary_ask_gap_garden_review).performScrollTo().performClick()
+                    awaitText(details).assertExists()
+                    await(R.string.itinerary_approve_confirm).performClick()
+                    await(R.string.itinerary_preview_open).assertExists()
+                    assertEquals(3, reads.get())
+                    val saved = checkNotNull(dao.event(trip.id, reviewedGardenEventId(day)))
+                    assertEquals("10:15", saved.start)
+                    assertEquals("10:45", saved.end)
+                    assertEquals(before, dao.events(trip.id).filterNot { it.id == saved.id })
+                    assertEquals(2L, dao.trip(trip.id)?.revision)
                 }
+            }
+            withDatabase(context, name) { database ->
+                val repository = TripRepository(database.travelDao())
+                val saved = repository.calendar(trip.id).events.single { it.id == reviewedGardenEventId(day) }
+                assertTrue(saved.notes.contains(parisGardenSource.toString()))
+                assertTrue(repository.timing(trip.id, saved.id) is TravelIntervalStorage.Read.Resolved)
+                assertEquals(booking, database.travelDao().event(trip.id, booking.id))
             }
         } finally {
             context.deleteDatabase(name)

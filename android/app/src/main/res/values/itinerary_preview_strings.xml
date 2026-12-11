@@ -149,4 +149,5 @@
     <string name="itinerary_ask_gap_garden_scope">Uses City of Paris hours for the paths at Jardin Nelson Mandela. Assumes you’re already at the garden; travel and entry aren’t guaranteed.</string>
     <string name="itinerary_ask_gap_garden_fit">Published garden hours fit %1$s to %2$s inside your gap. Nothing was added.</string>
     <string name="itinerary_ask_gap_garden_unavailable">Couldn’t confirm a 30-minute garden visit within this gap. Nothing was added.</string>
+    <string name="itinerary_ask_gap_garden_review">Review this visit before adding</string>
 </resources>
