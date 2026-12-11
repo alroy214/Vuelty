@@ -826,6 +826,39 @@ class SelectedDayReviewUiTest {
     }
 
     @Test
+    fun offlineQuestionFindsGapAroundSavedBookingWithoutWritesOrNetwork() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "question-free-${UUID.randomUUID()}.db"
+        val localClock = { Instant.parse("2026-12-11T07:00:00Z") }
+        val protected = booking.copy(id = "kept-booking", title = "Booked ferry",
+            date = day.toString(), start = "09:00", end = "11:30",
+            travelTiming = "1|${day}T09:00|Europe/Paris|+01:00|${day}T11:30|Europe/Paris|+01:00")
+        try {
+            withDatabase(context, name) { database ->
+                val dao = database.travelDao()
+                dao.create(TripRow(trip.id, trip.title, trip.destinations, day.toString(), bookingDate.toString(),
+                    trip.travelers, trip.budget, trip.currency, trip.interests, trip.pace, false),
+                    listOf(protected), emptyList())
+                assertTrue(dao.writeConfirmedDayZone(trip.id, day, 0, "Europe/Paris"))
+                val before = dao.events(trip.id)
+                withCalendar(database, ParisGardenReviewRuntime(localClock) { error("Offline gap cannot use providers") }) {
+                    await(R.string.itinerary_preview_open).performClick()
+                    await(R.string.itinerary_ask_open).performScrollTo().performClick()
+                    val field = compose.onNodeWithTag("saved-day-question-input")
+                    field.performScrollTo().performTextReplacement("Do I have 30 minutes free after 09:00?")
+                    field.performImeAction()
+                    awaitText(context.getString(R.string.itinerary_ask_free_slot, 30,
+                        "$day 11:30 +01:00", "$day 12:00 +01:00", "Europe/Paris")).assertExists()
+                    assertEquals(before, dao.events(trip.id))
+                    assertEquals(1L, dao.trip(trip.id)?.revision)
+                }
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
+    @Test
     fun offlineQuestionDistinguishesMissingZoneAndAnEmptySelectedDate() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val name = "question-empty-${UUID.randomUUID()}.db"

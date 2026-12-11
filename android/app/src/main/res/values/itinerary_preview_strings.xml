@@ -119,11 +119,11 @@
     <string name="itinerary_compare_tuileries_preview_only">Comparison only. Tuileries hours are seasonal; this plan can’t be added to the calendar.</string>
     <string name="itinerary_ask_open">Ask about your saved calendar</string>
     <string name="itinerary_ask_hide">Hide calendar question</string>
-    <string name="itinerary_ask_examples">Try “What is planned on the selected day?” or “What is planned today?”</string>
+    <string name="itinerary_ask_examples">Try “What is planned on the selected day?” or “Do I have 30 minutes free after 09:00?”</string>
     <string name="itinerary_ask_label">Calendar question</string>
     <string name="itinerary_ask_submit">Ask calendar</string>
     <string name="itinerary_ask_reading">Reading this trip on your device…</string>
-    <string name="itinerary_ask_unsupported">I can only answer what is planned today, on the selected day, or on its exact date (YYYY-MM-DD). Nothing changed.</string>
+    <string name="itinerary_ask_unsupported">Ask what is planned today or on the selected day, or look for 5–180 minutes free after a time (HH:mm). Nothing changed.</string>
     <string name="itinerary_ask_outside_selected">That date is not the selected day. Select it in the calendar and ask again.</string>
     <string name="itinerary_ask_needs_zone">Today needs a confirmed time zone for this trip day. Ask about the selected day instead to see entries saved on its date.</string>
     <string name="itinerary_ask_today_elsewhere">Today is %1$s in %2$s, not the day you selected. Select that date in the calendar and ask again.</string>
@@ -139,4 +139,10 @@
     <string name="itinerary_ask_start_only">Saved start: %1$s · end or exact timing unknown</string>
     <string name="itinerary_ask_saved_clocks">Saved clocks: %1$s–%2$s · exact timing not verified for this day</string>
     <string name="itinerary_ask_truncated">Showing %1$d of %2$d entries. See the calendar for the full list.</string>
+    <string name="itinerary_ask_free_needs_zone">Confirm the time zone for the selected day to check for a gap.</string>
+    <string name="itinerary_ask_free_ambiguous_start">That clock time is skipped or repeated on this day. Try a different time.</string>
+    <string name="itinerary_ask_free_past_start">That start time has already passed on the selected day. Try a later time or choose another day.</string>
+    <string name="itinerary_ask_free_unknown_timing">A saved event might overlap, but its timing isn’t confirmed. I can’t verify a gap.</string>
+    <string name="itinerary_ask_free_no_slot">No %1$d-minute gap after that time before the selected day ends.</string>
+    <string name="itinerary_ask_free_slot">Earliest %1$d-minute gap in this calendar: %2$s to %3$s (%4$s). Travel time and live availability are not checked.</string>
 </resources>
