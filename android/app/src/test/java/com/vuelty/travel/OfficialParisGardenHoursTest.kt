@@ -114,4 +114,20 @@ class OfficialParisGardenHoursTest {
         val clipped = hours.copy(opening = ItineraryTimeWindow(hours.opening.start, interval.start.instant))
         assertNull(parisGardenEvidence(clipped, context, now, "Garden paths", ParisGardenVisitLength.EXTENDED))
     }
+
+    @Test fun signedOffPilotScopeRequiresExplicitFranceAndMatchingDay() {
+        val trip = Trip("selected", "Paris in title alone is not sufficient", "Paris, France", day, day.plusDays(1))
+        assertEquals(ParisTripEvidenceScope.ELIGIBLE, parisTripEvidenceScope(trip, day, now))
+        assertEquals(ParisTripEvidenceScope.ELIGIBLE,
+            parisTripEvidenceScope(trip.copy(destinations = "  PARIS FRANCE "), day, now))
+        for (destination in listOf("Paris", "Paris, Texas", "Madrid", "London / Paris, France", "")) {
+            assertEquals(ParisTripEvidenceScope.UNSUPPORTED_DESTINATION,
+                parisTripEvidenceScope(trip.copy(destinations = destination), day, now))
+        }
+        assertEquals(ParisTripEvidenceScope.UNSUPPORTED_DESTINATION,
+            parisTripEvidenceScope(trip.copy(demo = true), day, now))
+        assertEquals(ParisTripEvidenceScope.UNSUPPORTED_DAY, parisTripEvidenceScope(trip, day.plusDays(1), now))
+        assertEquals(ParisTripEvidenceScope.UNSUPPORTED_DAY,
+            parisTripEvidenceScope(trip.copy(start = day.plusDays(1)), day, now))
+    }
 }

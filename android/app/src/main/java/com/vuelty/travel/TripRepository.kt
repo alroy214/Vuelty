@@ -179,7 +179,9 @@ abstract class TravelDao {
     ): ReviewedVisitWrite {
         val current = trip(candidate.tripId) ?: return ReviewedVisitWrite.STALE
         val date = runCatching { LocalDate.parse(candidate.date) }.getOrNull() ?: return ReviewedVisitWrite.CONFLICT
-        if (!current.supportsConfirmedZone(date)) return ReviewedVisitWrite.STALE
+        if (!current.supportsConfirmedZone(date) ||
+            !isExplicitParisFranceDestination(current.destinations)
+        ) return ReviewedVisitWrite.STALE
         val zoneRecord = meta(ConfirmedDayZone.key(current.id, date))
         if (zoneRecord != null && ConfirmedDayZone.parse(zoneRecord) != parisReviewZone) return ReviewedVisitWrite.STALE
         val timing = runCatching { (candidate.decodedTiming() as? TravelIntervalStorage.Read.Resolved)?.interval }

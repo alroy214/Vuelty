@@ -128,7 +128,7 @@ internal fun readSelectedWalk(
     )
     val before = readDay() as? SelectedDayReviewData.Current ?: return null
     if (before.zone != parisReviewZone || before.timeline.trip != workspace.trip ||
-        before.timeline.trip.demo
+        parisTripEvidenceScope(before.timeline.trip, selected.date, now()) != ParisTripEvidenceScope.ELIGIBLE
     ) return null
     val review = source(selected, now) ?: return null
     if (readDay() != before) return null
@@ -152,6 +152,7 @@ private fun readSelectedTwoStop(
     )
     val before = readDay() as? SelectedDayReviewData.Current ?: return null
     if (before.zone != parisReviewZone || before.timeline.trip != workspace.trip ||
+        parisTripEvidenceScope(before.timeline.trip, selected.date, now()) != ParisTripEvidenceScope.ELIGIBLE ||
         !first.isFresh(now()) || !route.visibleAt(selected, now())
     ) return null
     val hours = readTuileriesSeasonalHours(selected.date, now) ?: return null

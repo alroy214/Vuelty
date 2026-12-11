@@ -147,7 +147,8 @@ class MainActivity:ComponentActivity(){
                     SelectedDayReviewData.Unavailable
                 }
             }
-            if (parisDaySourceEnabled && day == gardenRuntime.now().atZone(parisReviewZone).toLocalDate() &&
+            val evidenceScope = parisTripEvidenceScope(workspace.trip, day, gardenRuntime.now())
+            if (parisDaySourceEnabled && evidenceScope == ParisTripEvidenceScope.ELIGIBLE &&
                 (data == SelectedDayReviewData.ZoneMissing ||
                     (data as? SelectedDayReviewData.Current)?.zone == parisReviewZone)
             ) {
@@ -164,6 +165,17 @@ class MainActivity:ComponentActivity(){
                 SelectedTripDayReviewScreen(
                     selection = renderStoredDayReview(trip.id, workspace, day, data),
                     onBack = { showDayReview = false },
+                    sourceContent = if (!parisDaySourceEnabled) null else {
+                        {
+                            when (evidenceScope) {
+                                ParisTripEvidenceScope.UNSUPPORTED_DESTINATION ->
+                                    Text(stringResource(R.string.itinerary_paris_unsupported_destination))
+                                ParisTripEvidenceScope.UNSUPPORTED_DAY ->
+                                    Text(stringResource(R.string.itinerary_paris_unsupported_day))
+                                ParisTripEvidenceScope.ELIGIBLE -> Unit
+                            }
+                        }
+                    },
                 )
             }
         }
