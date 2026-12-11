@@ -465,7 +465,7 @@ class SelectedDayReviewUiTest {
     }
 
     @Test
-    fun parcMonceauSavesOnlyAfterConfirmationAndReopensWithItsOwnSource() {
+    fun parcMonceauSavesAndTimeEditPreservesItsOriginalSourceOffline() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val name = "calendar-monceau-${UUID.randomUUID()}.db"
         val requests = AtomicInteger(0)
@@ -519,9 +519,43 @@ class SelectedDayReviewUiTest {
                     awaitText("Parc Monceau").performClick()
                     await(R.string.itinerary_saved_visit_source_heading).assertIsDisplayed()
                     compose.onNodeWithText(parisMonceauSource.toString(), substring = true).assertIsDisplayed()
+                    val dao = database.travelDao()
                     assertEquals(1, requests.get())
-                    assertEquals(1L, database.travelDao().trip(trip.id)?.revision)
-                    assertEquals(booking, database.travelDao().event(trip.id, booking.id))
+                    assertEquals(1L, dao.trip(trip.id)?.revision)
+                    assertEquals(booking, dao.event(trip.id, booking.id))
+                    awaitText("Edit").performClick()
+                    await(R.string.itinerary_edit_saved_visit).assertIsDisplayed()
+                    compose.onNodeWithTag("reviewed-visit-start").performTextReplacement("10:50")
+                    compose.onNodeWithTag("reviewed-visit-end").performTextReplacement("11:20")
+                    await(R.string.itinerary_approve_cancel).performScrollTo().performClick()
+                    assertEquals(1L, dao.trip(trip.id)?.revision)
+                    assertEquals("10:35", dao.event(trip.id, ReviewedParisVenue.MONCEAU.eventId(day))?.end)
+                    awaitText("Parc Monceau").performClick()
+                    awaitText("Edit").performClick()
+                    compose.onNodeWithTag("reviewed-visit-start").performTextReplacement("10:50")
+                    compose.onNodeWithTag("reviewed-visit-end").performTextReplacement("11:20")
+                    await(R.string.itinerary_edit_saved_visit_save).performScrollTo().performClick()
+                    awaitText("10:50–11:20").assertIsDisplayed()
+                    assertEquals(2L, dao.trip(trip.id)?.revision)
+                    assertEquals(booking, dao.event(trip.id, booking.id))
+                }
+            }
+            withDatabase(context, name) { database ->
+                withCalendar(database, ParisGardenReviewRuntime(clock::instant) {
+                    error("Edited offline visit must not fetch")
+                }, monceauReader = { error("Edited offline visit must not fetch Monceau") }) {
+                    openDay()
+                    awaitText("10:50–11:20").assertIsDisplayed()
+                    awaitText("Parc Monceau").performClick()
+                    await(R.string.itinerary_saved_visit_source_heading).assertIsDisplayed()
+                    compose.onNodeWithText(parisMonceauSource.toString(), substring = true).assertIsDisplayed()
+                    compose.onNodeWithText("10:05–10:35", substring = true).assertExists()
+                    compose.onNodeWithText("The original source does not verify the edited time.", substring = true)
+                        .assertExists()
+                    assertEquals(1, requests.get())
+                    val dao = database.travelDao()
+                    assertEquals(2L, dao.trip(trip.id)?.revision)
+                    assertEquals(booking, dao.event(trip.id, booking.id))
                 }
             }
         } finally {

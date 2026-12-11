@@ -341,13 +341,11 @@ class MainActivity:ComponentActivity(){
                 }
                 Text("No authentic ticket attached",Modifier.padding(vertical=14.dp),color=muted)
                 Row {
-                    if (reviewedVenueForEventId(e.id) != ReviewedParisVenue.MONCEAU) {
-                        Button(onClick = {
-                            detail = null
-                            if (isReviewedGardenEventId(e.id) && !e.locked) reviewedVisitEdit = e else edit = e
-                        }) { Text("Edit") }
-                        Spacer(Modifier.width(8.dp))
-                    }
+                    Button(onClick = {
+                        detail = null
+                        if (reviewedVenueForEventId(e.id) != null && !e.locked) reviewedVisitEdit = e else edit = e
+                    }) { Text("Edit") }
+                    Spacer(Modifier.width(8.dp))
                     OutlinedButton(onClick = { detail = null; sheet = "Delete:" + e.id }) { Text("Delete") }
                 }
             }

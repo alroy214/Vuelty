@@ -108,12 +108,13 @@ internal fun isReviewedGardenEventId(id: String): Boolean {
 private const val editedGardenMarker = "\n\nOriginal reviewed slot: "
 
 internal fun historicalReviewedGardenNotes(event: Event): String? {
-    if (event.id != reviewedGardenEventId(event.date) || event.locked || event.end == null) return null
+    val venue = reviewedVenueForEventId(event.id) ?: return null
+    if (event.id != venue.eventId(event.date) || event.locked || event.end == null) return null
     val base = event.notes.substringBefore(editedGardenMarker)
     val checked = runCatching {
-        Instant.parse(base.substringAfter("Published hours checked ", "").substringBefore(". Garden paths only."))
+        Instant.parse(base.substringAfter("Published hours checked ", "").substringBefore(". "))
     }.getOrNull() ?: return null
-    if (checked.atZone(parisReviewZone).toLocalDate() != event.date || base != reviewedGardenNotes(checked)) return null
+    if (checked.atZone(parisReviewZone).toLocalDate() != event.date || base != venue.notes(checked)) return null
     if (event.notes != base) {
         return event.notes.takeIf { it.startsWith(base + editedGardenMarker) &&
             it.endsWith("The original source does not verify the edited time.") }

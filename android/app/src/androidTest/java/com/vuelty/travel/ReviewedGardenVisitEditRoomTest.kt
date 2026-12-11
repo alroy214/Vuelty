@@ -16,7 +16,7 @@ import org.junit.runner.RunWith
 class ReviewedGardenVisitEditRoomTest {
     private val day = LocalDate.of(2026, 12, 11)
     private val checked = Instant.parse("2026-12-11T09:00:00Z")
-    private val trip = TripRow("edit-fixture", "Paris fixture", "Paris", day.toString(), day.plusDays(1).toString(),
+    private val trip = TripRow("edit-fixture", "Paris fixture", "Paris, France", day.toString(), day.plusDays(1).toString(),
         1, "", "EUR", "", "", false)
     private val visit = EventRow(
         trip.id, reviewedGardenEventId(day), "Jardin Nelson Mandela: public paths", day.toString(),
@@ -59,6 +59,33 @@ class ReviewedGardenVisitEditRoomTest {
         assertFalse(dao.writeCalendar(trip.id, CalendarSnapshot(1, edited), emptySet()))
         assertEquals(listOf(visit, booking), dao.events(trip.id))
         assertEquals(0L, dao.trip(trip.id)?.revision)
+    }
+
+    @Test
+    fun monceauEditingRetainsItsOriginalSourceAndCannotOverwriteAnotherAppointment() = withDao { dao ->
+        val venue = ReviewedParisVenue.MONCEAU
+        val monceau = visit.copy(id = venue.eventId(day), title = venue.title, location = venue.location,
+            start = "11:00", end = "11:30", notes = venue.notes(checked), travelTiming = timing("11:00", "11:30"))
+        dao.upsertEvents(listOf(monceau))
+        fun editMonceau(start: String, end: String, revision: Long = 0) =
+            dao.editReviewedGardenVisit(trip.id, monceau.id, revision, day, LocalTime.parse(start), LocalTime.parse(end))
+        assertEquals(ReviewedVisitWrite.STALE, editMonceau("11:10", "11:40", 5))
+        assertEquals(ReviewedVisitWrite.CONFLICT, editMonceau("12:10", "12:40"))
+        val snapshot = dao.readCalendar(trip.id)
+        val forged = snapshot.events.map { if (it.id == monceau.id) it.copy(end = LocalTime.of(11, 40)) else it }
+        assertFalse(dao.writeCalendar(trip.id, CalendarSnapshot(1, forged), emptySet()))
+        assertEquals(monceau, dao.event(trip.id, monceau.id))
+        assertEquals(0L, dao.trip(trip.id)?.revision)
+        assertEquals(ReviewedVisitWrite.SAVED, editMonceau("11:10", "11:40"))
+        val updated = checkNotNull(dao.event(trip.id, monceau.id))
+        assertEquals(timing("11:10", "11:40"), updated.travelTiming)
+        assertTrue(updated.notes.startsWith(monceau.notes))
+        assertTrue(updated.notes.contains("11:00–11:30"))
+        assertTrue(updated.notes.endsWith("The original source does not verify the edited time."))
+        assertEquals(ReviewedVisitWrite.SAVED, editMonceau("11:15", "11:45", 1))
+        assertEquals(updated.notes, dao.event(trip.id, monceau.id)?.notes)
+        assertEquals(booking, dao.event(trip.id, booking.id))
+        assertEquals(visit, dao.event(trip.id, visit.id))
     }
 
     private fun edit(
