@@ -32,61 +32,103 @@ internal fun provisionalTwoStopFeasibility(
     hours: TuileriesSeasonalHours,
     now: Instant,
 ): ParisTwoStopFeasibility? =
-    fitDirectedTwoStop(selected, timeline, first, route, ParisWalkTarget.TUILERIES,
-        hours.date, hours.checkedAt, hours.groundsWindow, now)
+    if (selected != first.day || first.venue != ReviewedParisVenue.NELSON || !first.isFresh(now)) null
+    else fitDirectedTwoStop(selected, timeline, first.timing.start.instant, first.timing.duration, first.checkedAt,
+        route, ParisWalkTarget.TUILERIES, hours.date, hours.checkedAt, hours.groundsWindow, now)
 
 /** City published closing is the last gate. Require the visit to end before possible evacuation. */
 internal fun monceauTwoStopFeasibility(
     selected: DayPreviewContext,
     timeline: TripTimelineSnapshot,
-    first: ReviewedGardenVisit,
+    nelson: PublishedParisGardenHours,
+    length: ParisGardenVisitLength,
     route: ParisDirectedWalkReview,
     hours: PublishedMonceauHours,
     now: Instant,
 ): ParisTwoStopFeasibility? {
     val cutoff = hours.opening.endExclusive.minusSeconds(15 * 60L)
-    if (cutoff <= hours.opening.start) return null
-    return fitDirectedTwoStop(selected, timeline, first, route, ParisWalkTarget.MONCEAU,
-        hours.date, hours.checkedAt, ItineraryTimeWindow(hours.opening.start, cutoff), now)
+    if (cutoff <= hours.opening.start || !nelson.isFreshForPair(selected, now)) return null
+    val anchor = maxOf(nelson.checkedAt, nelson.opening.start).plusSeconds(359)
+        .truncatedTo(java.time.temporal.ChronoUnit.MINUTES)
+    return fitDirectedTwoStop(selected, timeline, maxOf(now.plusNanos(1), anchor), length.duration, nelson.checkedAt,
+        route, ParisWalkTarget.MONCEAU, hours.date, hours.checkedAt,
+        ItineraryTimeWindow(hours.opening.start, cutoff), now, nelson.opening)
 }
 
+internal fun PublishedParisGardenHours.isFreshForPair(selected: DayPreviewContext, now: Instant): Boolean =
+    selected.zone == parisReviewZone && date == selected.date &&
+        checkedAt.atZone(selected.zone).toLocalDate() == date && checkedAt <= now &&
+        now < checkedAt.plusSeconds(600)
+
 private fun fitDirectedTwoStop(
-    selected: DayPreviewContext, timeline: TripTimelineSnapshot, first: ReviewedGardenVisit,
+    selected: DayPreviewContext, timeline: TripTimelineSnapshot,
+    earliestStart: Instant, firstDuration: Duration, firstCheckedAt: Instant,
     route: ParisDirectedWalkReview, target: ParisWalkTarget, hoursDate: LocalDate, checkedAt: Instant,
     permittedWindow: ItineraryTimeWindow, now: Instant,
+    nelsonOpening: ItineraryTimeWindow? = null,
 ): ParisTwoStopFeasibility? {
-    if (selected != first.day || selected.zone != parisReviewZone || timeline.trip.demo ||
-        first.venue != ReviewedParisVenue.NELSON || route.target != target ||
+    if (selected.zone != parisReviewZone || timeline.trip.demo || route.target != target ||
         selected.tripId != timeline.trip.id || selected.revision != timeline.revision ||
         selected.date !in timeline.trip.start..timeline.trip.end ||
         selected.date != hoursDate || checkedAt.atZone(selected.zone).toLocalDate() != selected.date ||
         checkedAt > now || now >= checkedAt.plusSeconds(600) ||
-        !first.isFresh(now) || !route.visibleAt(selected, now) ||
+        !route.visibleAt(selected, now) ||
         route.durationSeconds !in 1.0..target.maxSeconds
     ) return null
-    val start = first.timing.start.instant
-    val leave = first.timing.end.instant
-    val arrive = leave.plusSeconds(ceil(route.durationSeconds / 60).toLong() * 60)
-    val departSecond = arrive.plus(Duration.ofMinutes(30))
+    val walkDuration = Duration.ofMinutes(ceil(route.durationSeconds / 60).toLong())
+    val secondDuration = Duration.ofMinutes(30)
+    val beforeSecond = firstDuration.plus(walkDuration)
+    val total = beforeSecond.plus(secondDuration)
+    val dayStart = selected.date.atStartOfDay(selected.zone).toInstant()
     val dayEnd = selected.date.plusDays(1).atStartOfDay(selected.zone).toInstant()
-    val second = ItineraryTimeWindow(arrive, departSecond)
-    if (departSecond >= dayEnd || !permittedWindow.contains(second)) return null
-    val occupied = ItineraryTimeWindow(start, departSecond)
-    if (timeline.entries.any { (event, timing) ->
-            when (timing) {
-                is TravelIntervalStorage.Read.Resolved -> ItineraryTimeWindow(
-                    timing.interval.start.instant, timing.interval.end.instant,
-                ).overlaps(occupied)
-                // An unresolved earlier event may run overnight; no local-time guess.
-                else -> event.date <= selected.date.plusDays(2)
-            }
+    val occupied = mutableListOf<ItineraryTimeWindow>()
+    for ((event, timing) in timeline.entries) {
+        when (timing) {
+            is TravelIntervalStorage.Read.Resolved -> occupied += ItineraryTimeWindow(
+                timing.interval.start.instant, timing.interval.end.instant,
+            )
+            // An unresolved earlier event may run overnight; no local-time guess.
+            else -> if (event.date <= selected.date.plusDays(2)) return null
         }
+    }
+
+    val start = if (nelsonOpening == null) {
+        if (occupied.any { it.overlaps(ItineraryTimeWindow(earliestStart, earliestStart.plus(total))) }) return null
+        earliestStart
+    } else {
+        if (!ItineraryTimeWindow(dayStart, dayEnd).contains(nelsonOpening)) return null
+        val earliest = maxOf(earliestStart, nelsonOpening.start, permittedWindow.start.minus(beforeSecond))
+        nextContiguousWalkStart(earliest, total, occupied)
+    }
+    val leave = start.plus(firstDuration)
+    val arrive = leave.plus(walkDuration)
+    val departSecond = arrive.plus(secondDuration)
+    val second = ItineraryTimeWindow(arrive, departSecond)
+    if (departSecond >= dayEnd || !permittedWindow.contains(second) ||
+        (nelsonOpening != null && !nelsonOpening.contains(ItineraryTimeWindow(start, leave)))
     ) return null
     return ParisTwoStopFeasibility(
         ItineraryTimeWindow(start, leave), ItineraryTimeWindow(leave, arrive), second,
-        minOf(first.checkedAt.plusSeconds(600), route.checkedAt.plusSeconds(600),
+        minOf(firstCheckedAt.plusSeconds(600), route.checkedAt.plusSeconds(600),
             checkedAt.plusSeconds(600), start, dayEnd),
     )
+}
+
+// Advance only past overlapping known intervals; preserve existing bookings and avoid minute-by-minute scans.
+private fun nextContiguousWalkStart(
+    earliest: Instant, duration: Duration, occupied: List<ItineraryTimeWindow>,
+): Instant {
+    fun ceilMinute(at: Instant): Instant {
+        val minute = at.truncatedTo(java.time.temporal.ChronoUnit.MINUTES)
+        return if (at == minute) at else minute.plusSeconds(60)
+    }
+    var cursor = ceilMinute(earliest)
+    for (event in occupied.sortedBy { it.start }) {
+        if (event.endExclusive <= cursor) continue
+        if (cursor.plus(duration) <= event.start) break
+        cursor = ceilMinute(event.endExclusive)
+    }
+    return cursor
 }
 
 private val louvreTags = Regex(

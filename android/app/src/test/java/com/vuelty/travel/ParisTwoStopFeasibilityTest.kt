@@ -34,6 +34,8 @@ class ParisTwoStopFeasibilityTest {
         <h2>Activités pour les enfants</h2>
     """.trimIndent()
     private val hours = parseTuileriesSeasonalHours(html, date, checked)!!
+    private fun nelsonHours(opening: ItineraryTimeWindow) = PublishedParisGardenHours(date, checked, opening)
+    private val standard = ParisGardenVisitLength.STANDARD
     private val trip = Trip(id = "test-trip", title = "Disposable", destinations = "Paris", start = date, end = date)
 
     private fun check(entries: List<TripTimelineEntry> = emptyList(), clock: Instant = checked,
@@ -85,13 +87,44 @@ class ParisTwoStopFeasibilityTest {
         val at = Instant.parse("2026-12-11T11:15:00Z")
         val city = PublishedMonceauHours(date, checked, ItineraryTimeWindow(hours.groundsWindow.start, at))
         val calendar = TripTimelineSnapshot(trip, 5, emptyList())
-        val withinCutoff = monceauTwoStopFeasibility(scope, calendar, visit, monceauRoute, city, checked)!!
+        val garden = ItineraryTimeWindow(date.atStartOfDay(parisReviewZone).toInstant(),
+            date.plusDays(1).atStartOfDay(parisReviewZone).toInstant())
+        val withinCutoff = monceauTwoStopFeasibility(scope, calendar, nelsonHours(garden), standard, monceauRoute, city, checked)!!
         assertEquals("2026-12-11T10:30:00Z", withinCutoff.secondVisit.start.toString())
         assertEquals("2026-12-11T11:00:00Z", withinCutoff.secondVisit.endExclusive.toString())
-        assertNull(monceauTwoStopFeasibility(scope, calendar, visit, monceauRoute,
+        assertNull(monceauTwoStopFeasibility(scope, calendar, nelsonHours(garden), standard, monceauRoute,
             city.copy(opening = ItineraryTimeWindow(city.opening.start, at.minusSeconds(1))), checked))
-        assertNull(monceauTwoStopFeasibility(scope, calendar, visit, route, city, checked))
-        assertNull(monceauTwoStopFeasibility(scope, calendar, visit, monceauRoute,
+        assertNull(monceauTwoStopFeasibility(scope, calendar, nelsonHours(garden), standard, route, city, checked))
+        assertNull(monceauTwoStopFeasibility(scope, calendar, nelsonHours(garden), standard, monceauRoute,
             city.copy(checkedAt = checked.minusSeconds(600)), checked))
+    }
+
+    @Test fun monceauFindsEarliestCompleteMinuteAcrossOrderedOverlappingBookings() {
+        fun at(value: String) = Instant.parse("2026-12-11T${value}Z")
+        fun occupied(id: String, start: LocalTime, end: LocalTime): TripTimelineEntry {
+            val row = Event(id = id, title = "Disposable", date = date, start = start,
+                end = end, category = Category.SIGHTSEEING, locked = true)
+            return TripTimelineEntry(row, TravelIntervalStorage.Read.Resolved(TravelInterval(
+                TravelEndpoint.resolve(date.atTime(start), parisReviewZone),
+                TravelEndpoint.resolve(date.atTime(end), parisReviewZone),
+            )))
+        }
+        val early = occupied("early", LocalTime.of(10, 10), LocalTime.of(11, 30, 1))
+        val later = occupied("later", LocalTime.of(11, 20), LocalTime.of(12, 0, 1))
+        val adjacent = occupied("adjacent", LocalTime.of(13, 56), LocalTime.of(14, 0))
+        val timeline = TripTimelineSnapshot(trip, 5, listOf(adjacent, later, early))
+        val monceau = route.copy(durationSeconds = 3276.6, target = ParisWalkTarget.MONCEAU)
+        val garden = ItineraryTimeWindow(at("00:00:00"), at("15:00:00"))
+        val city = PublishedMonceauHours(date, checked, ItineraryTimeWindow(at("06:00:00"), at("13:11:00")))
+        val result = monceauTwoStopFeasibility(scope, timeline, nelsonHours(garden), standard, monceau, city, checked)!!
+        assertEquals(at("11:01:00"), result.firstVisit.start)
+        assertEquals(at("12:56:00"), result.secondVisit.endExclusive)
+        assertNull(monceauTwoStopFeasibility(scope, timeline, nelsonHours(garden), standard, monceau,
+            city.copy(opening = ItineraryTimeWindow(city.opening.start, at("13:10:59"))), checked))
+        assertNull(monceauTwoStopFeasibility(scope, timeline.copy(entries = listOf(
+            TripTimelineEntry(early.event, TravelIntervalStorage.Read.Legacy),
+        )), nelsonHours(garden), standard, monceau, city, checked))
+        assertNull(monceauTwoStopFeasibility(scope, timeline, nelsonHours(ItineraryTimeWindow(garden.start, at("11:30:59"))),
+            standard, monceau, city, checked))
     }
 }

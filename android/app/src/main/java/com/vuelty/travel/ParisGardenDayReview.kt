@@ -38,7 +38,11 @@ private sealed interface GardenCheck {
     data object NotRequested : GardenCheck
     data object Loading : GardenCheck
     data object Unsupported : GardenCheck
-    data class Read(val selection: SelectedTripDayReview, val checkedAt: Instant) : GardenCheck
+    data class Read(
+        val selection: SelectedTripDayReview,
+        val checkedAt: Instant,
+        val published: PublishedParisGardenHours,
+    ) : GardenCheck
 }
 
 /** Review-only state. Removing this screen or changing its date/revision cancels and discards it. */
@@ -134,7 +138,8 @@ internal fun ParisGardenDayReview(
             ParisMonceauAlternativeCard(repository, workspace, day, saving) { pending = it }
             ParisPalaisRoyalAlternativeCard(repository, workspace, day, saving)
             ParisDirectedWalkCard(repository, workspace, day, approval)
-            ParisDirectedWalkCard(repository, workspace, day, approval, ParisWalkTarget.MONCEAU)
+            ParisDirectedWalkCard(repository, workspace, day, approval, ParisWalkTarget.MONCEAU,
+                reviewed?.published, length)
         }
     }
     pending?.let { approvedVisit ->
@@ -193,6 +198,6 @@ private fun readGardenReview(
     val batch = parisGardenEvidence(official, context, now, title, length) ?: return GardenCheck.Unsupported
     return GardenCheck.Read(
         selectedTripParisDayReview(workspace.trip.id, workspace, day, current.zone, current.timeline, batch, now),
-        official.checkedAt,
+        official.checkedAt, official,
     )
 }

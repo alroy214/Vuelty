@@ -49,6 +49,8 @@ private sealed interface WalkCheck {
 internal fun ParisDirectedWalkCard(
     repository: TripRepository, workspace: CalendarWorkspace, day: LocalDate, first: ReviewedGardenVisit?,
     target: ParisWalkTarget = ParisWalkTarget.TUILERIES,
+    nelsonHours: PublishedParisGardenHours? = null,
+    nelsonLength: ParisGardenVisitLength = ParisGardenVisitLength.STANDARD,
 ) {
     val selected = DayPreviewContext(workspace.trip.id, workspace.calendar.revision, day, parisReviewZone)
     val job = rememberCoroutineScope()
@@ -57,8 +59,7 @@ internal fun ParisDirectedWalkCard(
     val sources = LocalParisWalkReviewSources.current
     val needsBoth = target == ParisWalkTarget.MONCEAU
     val city = LocalMonceauHoursReader.current
-    val firstForKey = first?.timing?.takeIf { needsBoth }
-    var result by remember(selected, target, firstForKey) { mutableStateOf<WalkCheck>(WalkCheck.NotRequested) }
+    var result by remember(selected, target, nelsonHours, nelsonLength) { mutableStateOf<WalkCheck>(WalkCheck.NotRequested) }
     LaunchedEffect(result, selected) {
         val ready = result as? WalkCheck.Ready ?: return@LaunchedEffect
         val read = ready.evidence
@@ -75,17 +76,18 @@ internal fun ParisDirectedWalkCard(
         Text(stringResource(if (needsBoth) R.string.itinerary_monceau_walk_title else R.string.itinerary_walk_title),
             style = MaterialTheme.typography.titleSmall)
         Text(stringResource(if (needsBoth) R.string.itinerary_monceau_walk_endpoints else R.string.itinerary_walk_endpoints))
-        if (needsBoth && first == null) Text(stringResource(R.string.itinerary_monceau_walk_first_needed))
+        if (needsBoth && nelsonHours == null) Text(stringResource(R.string.itinerary_monceau_walk_first_needed))
         TextButton(
-            enabled = result != WalkCheck.Loading && (!needsBoth || first?.isFresh(now()) == true),
+            enabled = result != WalkCheck.Loading && (!needsBoth || nelsonHours?.isFreshForPair(selected, now()) == true),
             onClick = {
                 result = WalkCheck.Loading
                 job.launch {
                     result = try {
                         withContext(Dispatchers.IO) {
                             if (needsBoth) {
-                                if (first == null) WalkCheck.Unavailable else
-                                    readSelectedMonceauPair(repository, workspace, selected, first, now, city, sources.route)
+                                if (nelsonHours == null) WalkCheck.Unavailable else
+                                    readSelectedMonceauPair(repository, workspace, selected, nelsonHours, nelsonLength,
+                                        now, city, sources.route)
                                         ?: WalkCheck.Unavailable
                             } else {
                                 val evidence = readSelectedWalk(repository, workspace, selected, now) { context, clock ->
@@ -113,7 +115,7 @@ internal fun ParisDirectedWalkCard(
             WalkCheck.Unavailable -> Text(stringResource(if (needsBoth)
                 R.string.itinerary_monceau_walk_unavailable else R.string.itinerary_walk_unavailable))
             is WalkCheck.Ready -> if (current.evidence.visibleAt(selected, now()) &&
-                (!needsBoth || (sameFirstVisit(current.first, first) &&
+                (!needsBoth || (nelsonHours?.isFreshForPair(selected, now()) == true &&
                     current.twoStop?.let { now() < it.expiresAt } == true))
             ) {
                 val evidence = current.evidence
@@ -122,7 +124,7 @@ internal fun ParisDirectedWalkCard(
                 DirectedWalkSchematic(evidence.geometry, target)
                 Text(stringResource(R.string.itinerary_walk_limits))
                 val twoStop = current.twoStop
-                if (twoStop != null && sameFirstVisit(current.first, first) && now() < twoStop.expiresAt) {
+                if (twoStop != null && (needsBoth || sameFirstVisit(current.first, first)) && now() < twoStop.expiresAt) {
                     val time = DateTimeFormatter.ofPattern("HH:mm").withZone(parisReviewZone)
                     Text(stringResource(R.string.itinerary_walk_sequence_title),
                         style = MaterialTheme.typography.titleSmall)
@@ -205,7 +207,8 @@ private fun readSelectedMonceauPair(
     repository: TripRepository,
     workspace: CalendarWorkspace,
     selected: DayPreviewContext,
-    first: ReviewedGardenVisit,
+    nelsonHours: PublishedParisGardenHours,
+    nelsonLength: ParisGardenVisitLength,
     now: () -> Instant,
     readHours: (LocalDate) -> PublishedMonceauHours?,
     readRoute: (IgnRoutePoint, IgnRoutePoint) -> IgnWalkingRouteResult,
@@ -215,18 +218,18 @@ private fun readSelectedMonceauPair(
     )
     val before = readDay() as? SelectedDayReviewData.Current ?: return null
     if (before.zone != parisReviewZone || before.timeline.trip != workspace.trip ||
-        selected != first.day || first.venue != ReviewedParisVenue.NELSON || !first.isFresh(now()) ||
+        !nelsonHours.isFreshForPair(selected, now()) ||
         parisTripEvidenceScope(before.timeline.trip, selected.date, now()) != ParisTripEvidenceScope.ELIGIBLE
     ) return null
     val hours = readHours(selected.date) ?: return null
     val clock = now()
-    if (readDay() != before || !first.isFresh(clock) || hours.date != selected.date ||
+    if (readDay() != before || !nelsonHours.isFreshForPair(selected, clock) || hours.date != selected.date ||
         hours.checkedAt.atZone(parisReviewZone).toLocalDate() != selected.date ||
         hours.checkedAt > clock || clock >= hours.checkedAt.plusSeconds(600) ||
-        first.timing.end.instant.plusSeconds(30 * 60L) >= hours.opening.endExclusive.minusSeconds(900)
+        clock.plus(nelsonLength.duration).plusSeconds(30 * 60L) >= hours.opening.endExclusive.minusSeconds(900)
     ) return null
     val route = readParisDirectedWalk(selected, now, ParisWalkTarget.MONCEAU, readRoute) ?: return null
     if (readDay() != before) return null
-    val fit = monceauTwoStopFeasibility(selected, before.timeline, first, route, hours, now()) ?: return null
-    return WalkCheck.Ready(route, first, fit, hours)
+    val fit = monceauTwoStopFeasibility(selected, before.timeline, nelsonHours, nelsonLength, route, hours, now()) ?: return null
+    return WalkCheck.Ready(route, null, fit, hours)
 }
