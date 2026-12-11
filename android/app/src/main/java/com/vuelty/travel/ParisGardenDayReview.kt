@@ -1,6 +1,7 @@
 package com.vuelty.travel
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -15,6 +16,7 @@ import androidx.compose.ui.res.stringResource
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -35,6 +37,8 @@ internal fun ParisGardenDayReview(
     workspace: CalendarWorkspace,
     day: LocalDate,
     data: SelectedDayReviewData,
+    saving: Boolean,
+    onApproved: (ReviewedGardenVisit) -> Unit,
     onBack: () -> Unit,
 ) {
     val selectedTrip = workspace.trip.id
@@ -42,6 +46,7 @@ internal fun ParisGardenDayReview(
     val title = stringResource(R.string.itinerary_garden_title)
     val scope = rememberCoroutineScope()
     var result by remember(selectedTrip, day, revision) { mutableStateOf<GardenCheck>(GardenCheck.NotRequested) }
+    var pending by remember(selectedTrip, day, revision) { mutableStateOf<ReviewedGardenVisit?>(null) }
     val linkHandler = LocalUriHandler.current
     LaunchedEffect(result) {
         val read = result as? GardenCheck.Read ?: return@LaunchedEffect
@@ -54,11 +59,15 @@ internal fun ParisGardenDayReview(
         is GardenCheck.Read -> current.selection
         else -> baseline
     }
-    SelectedTripDayReviewScreen(selection, onBack) {
+    val reviewed = result as? GardenCheck.Read
+    val ready = selection.presentation as? ItineraryPresentation.Ready
+    val approval = if (reviewed == null || ready == null) null
+    else ReviewedGardenVisit.from(ready, reviewed.checkedAt, Instant.now())
+    SelectedTripDayReviewScreen(selection, { if (!saving) onBack() }) {
         Column {
             Text(stringResource(R.string.itinerary_garden_scope))
             TextButton(
-                enabled = result != GardenCheck.Loading,
+                enabled = !saving && result != GardenCheck.Loading,
                 onClick = {
                     result = GardenCheck.Loading
                     scope.launch {
@@ -82,8 +91,40 @@ internal fun ParisGardenDayReview(
                 GardenCheck.Unsupported -> Text(stringResource(R.string.itinerary_garden_unavailable))
                 else -> Unit
             }
+            if (approval != null) {
+                TextButton(enabled = !saving, onClick = { pending = approval }) {
+                    Text(stringResource(R.string.itinerary_approve_review))
+                }
+            }
+            if (saving) Text(stringResource(R.string.itinerary_approve_saving))
             ParisDirectedWalkCard(repository, workspace, day)
         }
+    }
+    pending?.let { approvedVisit ->
+        val time = DateTimeFormatter.ofPattern("HH:mm")
+        AlertDialog(
+            onDismissRequest = { pending = null },
+            title = { Text(stringResource(R.string.itinerary_approve_title)) },
+            text = {
+                Text(stringResource(
+                    R.string.itinerary_approve_details, approvedVisit.event.title, workspace.trip.title,
+                    approvedVisit.day.date.toString(), approvedVisit.timing.start.localTime.format(time),
+                    approvedVisit.timing.end.localTime.format(time),
+                ))
+            },
+            dismissButton = {
+                TextButton(onClick = { pending = null }) { Text(stringResource(R.string.itinerary_approve_cancel)) }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !saving,
+                    onClick = {
+                        pending = null
+                        onApproved(approvedVisit)
+                    },
+                ) { Text(stringResource(R.string.itinerary_approve_confirm)) }
+            },
+        )
     }
 }
 

@@ -13,7 +13,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
-enum class CalendarAction { MOVE, EDIT, DELETE, HISTORY, SAVE_STAY, DELETE_STAY }
+enum class CalendarAction { MOVE, EDIT, DELETE, HISTORY, SAVE_STAY, DELETE_STAY, REVIEWED_VISIT }
 data class CalendarCompletion(val action:CalendarAction,val date:LocalDate?=null)
 data class CalendarUiState(
     val workspace:CalendarWorkspace?=null,
@@ -80,6 +80,45 @@ class CalendarViewModel(
             }catch(e:CancellationException){throw e}
             catch(e:Exception){mutableState.value=state.value.copy(notice="Could not save the change. Reload the trip before retrying.",loadError=true)}
             finally{mutableState.value=state.value.copy(busy=false)}
+        }
+    }
+
+    /** Runs after the user confirms the one frozen visit in Preview. Never retries a stale review. */
+    internal fun applyReviewedGardenVisit(
+        approval: ReviewedGardenVisit,
+        persist: (ReviewedGardenVisit) -> ReviewedVisitWrite,
+    ) {
+        val previous = state.value
+        if (previous.busy || previous.loadError || approval.day.tripId != tripId ||
+            previous.workspace?.calendar?.revision != approval.day.revision
+        ) return
+        mutableState.value = previous.copy(busy = true, notice = null, completion = null)
+        viewModelScope.launch {
+            try {
+                val (result, fresh) = withContext(io) {
+                    persist(approval) to repository.workspace(tripId)
+                }
+                if (store?.snapshot != fresh.calendar) store = newStore(fresh.calendar)
+                val saved = result == ReviewedVisitWrite.SAVED || result == ReviewedVisitWrite.ALREADY_SAVED
+                mutableState.value = state.value.copy(
+                    workspace = fresh,
+                    canUndo = store?.canUndo == true,
+                    canRedo = store?.canRedo == true,
+                    notice = when (result) {
+                        ReviewedVisitWrite.SAVED -> "Visit added to this trip on this device."
+                        ReviewedVisitWrite.ALREADY_SAVED -> "This visit is already in your schedule."
+                        ReviewedVisitWrite.CONFLICT -> "Could not add this visit without a conflict. Nothing else changed."
+                        ReviewedVisitWrite.STALE -> "This review expired or the trip changed. Check the day again."
+                    },
+                    completion = if (saved) CalendarCompletion(CalendarAction.REVIEWED_VISIT, approval.day.date) else null,
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                mutableState.value = state.value.copy(loadError = true, notice = "Could not verify the save. Reopen the trip before retrying.")
+            } finally {
+                mutableState.value = state.value.copy(busy = false)
+            }
         }
     }
 

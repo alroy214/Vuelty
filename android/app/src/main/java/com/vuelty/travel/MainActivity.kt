@@ -120,6 +120,10 @@ class MainActivity:ComponentActivity(){
                     CalendarAction.DELETE,CalendarAction.HISTORY->sheet=""
                     CalendarAction.SAVE_STAY->stayDraft=null
                     CalendarAction.DELETE_STAY->stayDelete=null
+                    CalendarAction.REVIEWED_VISIT->{
+                        completed.date?.let{day=it;tab=0;if(it !in visibleDays)firstDay=it}
+                        showDayReview=false
+                    }
                 }
             }
             ui.notice?.let{notice=it}
@@ -144,7 +148,13 @@ class MainActivity:ComponentActivity(){
                 (data == SelectedDayReviewData.ZoneMissing ||
                     (data as? SelectedDayReviewData.Current)?.zone == parisReviewZone)
             ) {
-                ParisGardenDayReview(repository, workspace, day, data) { showDayReview = false }
+                ParisGardenDayReview(
+                    repository, workspace, day, data, saving = busy,
+                    onApproved = { approval ->
+                        model.applyReviewedGardenVisit(approval, repository::appendReviewedGardenVisit)
+                    },
+                    onBack = { showDayReview = false },
+                )
             } else {
                 SelectedTripDayReviewScreen(
                     selection = renderStoredDayReview(trip.id, workspace, day, data),

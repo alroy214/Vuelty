@@ -37,4 +37,10 @@
     <string name="itinerary_walk_limits">Not turn-by-turn directions or a guarantee that gates are open, the route is accessible, or disruptions are absent. Nothing was scheduled.</string>
     <string name="itinerary_walk_ign_source">Open exact official IGN route evidence</string>
     <string name="itinerary_walk_louvre_source">Check Louvre gate information</string>
+    <string name="itinerary_approve_review">Review adding this visit</string>
+    <string name="itinerary_approve_saving">Saving this visit…</string>
+    <string name="itinerary_approve_title">Add this visit to your trip?</string>
+    <string name="itinerary_approve_details">%1$s in %2$s. %3$s, %4$s–%5$s (Paris local time). Saves one schedule item on this device, not a booking. Your existing plans won’t change.</string>
+    <string name="itinerary_approve_cancel">Cancel</string>
+    <string name="itinerary_approve_confirm">Add to trip</string>
 </resources>
