@@ -34,6 +34,7 @@ private const val MAX_ANSWER_ROWS = 24
 @Composable
 internal fun SavedDayQuestionCard(
     repository: TripRepository, workspace: CalendarWorkspace, selectedDay: LocalDate, now: () -> Instant,
+    freeWindowContent: (@Composable (SavedDayAvailability.Slot) -> Unit)? = null,
 ) {
     val tripId = workspace.trip.id
     val revision = workspace.calendar.revision
@@ -101,6 +102,9 @@ internal fun SavedDayQuestionCard(
             }
             if (loading) Text(stringResource(R.string.itinerary_ask_reading))
             answer?.let { SavedDayQuestionResult(it) }
+            ((answer as? SavedDayAnswer.Availability)?.result as? SavedDayAvailability.Slot)?.let { slot ->
+                androidx.compose.runtime.key(slot) { freeWindowContent?.invoke(slot) }
+            }
         }
     }
 }

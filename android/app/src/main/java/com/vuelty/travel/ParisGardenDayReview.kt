@@ -85,7 +85,11 @@ internal fun ParisGardenDayReview(
     else ReviewedGardenVisit.from(ready, reviewed.checkedAt, runtime.now())
     SelectedTripDayReviewScreen(
         selection, { if (!saving) onBack() },
-        calendarQuestion = { SavedDayQuestionCard(repository, workspace, day, runtime.now) },
+        calendarQuestion = {
+            SavedDayQuestionCard(repository, workspace, day, runtime.now) { slot ->
+                ParisGardenFreeWindowCard(repository, workspace, day, slot, runtime)
+            }
+        },
     ) {
         Column {
             Text(stringResource(R.string.itinerary_garden_scope))
