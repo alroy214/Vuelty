@@ -17,7 +17,7 @@ import org.junit.runner.RunWith
 class SelectedDayDirectedWalkRoomTest {
     private val day = LocalDate.of(2026, 12, 11)
     private val now = Instant.parse("2026-12-11T09:00:00Z")
-    private val trip = Trip("walk-room", "Paris", "Paris", day, day)
+    private val trip = Trip("walk-room", "Paris", "Paris, France", day, day)
     private val selection = DayPreviewContext(trip.id, 0, day, parisReviewZone)
     // Repository integration fixture only. Live provider bytes are verified independently.
     private val route = ParisDirectedWalkReview(
