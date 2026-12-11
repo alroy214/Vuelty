@@ -1,6 +1,8 @@
 package com.vuelty.travel
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -57,6 +59,7 @@ internal fun ParisGardenDayReview(
     val scope = rememberCoroutineScope()
     var result by remember(selectedTrip, day, revision) { mutableStateOf<GardenCheck>(GardenCheck.NotRequested) }
     var pending by remember(selectedTrip, day, revision) { mutableStateOf<ReviewedGardenVisit?>(null) }
+    var length by remember(selectedTrip, day, revision) { mutableStateOf(ParisGardenVisitLength.STANDARD) }
     val linkHandler = LocalUriHandler.current
     LaunchedEffect(result, runtime) {
         val read = result as? GardenCheck.Read ?: return@LaunchedEffect
@@ -76,14 +79,32 @@ internal fun ParisGardenDayReview(
     SelectedTripDayReviewScreen(selection, { if (!saving) onBack() }) {
         Column {
             Text(stringResource(R.string.itinerary_garden_scope))
+            Text(stringResource(R.string.itinerary_garden_visit_length))
+            Row {
+                ParisGardenVisitLength.entries.forEach { choice ->
+                    FilterChip(
+                        selected = length == choice,
+                        enabled = !saving && result != GardenCheck.Loading,
+                        onClick = {
+                            if (length != choice) {
+                                length = choice
+                                result = GardenCheck.NotRequested
+                                pending = null
+                            }
+                        },
+                        label = { Text(stringResource(R.string.itinerary_garden_visit_length_minutes, choice.minutes)) },
+                    )
+                }
+            }
             TextButton(
                 enabled = !saving && result != GardenCheck.Loading,
                 onClick = {
+                    val requestedLength = length
                     result = GardenCheck.Loading
                     scope.launch {
                         result = try {
                             withContext(Dispatchers.IO) {
-                                readGardenReview(repository, workspace, day, title, runtime)
+                                readGardenReview(repository, workspace, day, title, runtime, requestedLength)
                             }
                         } catch (cancelled: CancellationException) {
                             throw cancelled
@@ -97,7 +118,10 @@ internal fun ParisGardenDayReview(
                 runCatching { linkHandler.openUri(parisGardenSource.toString()) }
             }) { Text(stringResource(R.string.itinerary_garden_source)) }
             when (result) {
-                is GardenCheck.Read -> Text(stringResource(R.string.itinerary_garden_published_hours))
+                is GardenCheck.Read -> {
+                    Text(stringResource(R.string.itinerary_garden_published_hours))
+                    if (ready == null) Text(stringResource(R.string.itinerary_garden_length_does_not_fit_ui))
+                }
                 GardenCheck.Unsupported -> Text(stringResource(R.string.itinerary_garden_unavailable))
                 else -> Unit
             }
@@ -144,6 +168,7 @@ private fun readGardenReview(
     day: LocalDate,
     title: String,
     runtime: ParisGardenReviewRuntime,
+    length: ParisGardenVisitLength,
 ): GardenCheck {
     // Session-only confirmation accompanies the action; a contradictory stored zone wins.
     val current = repository.selectedDayReviewData(
@@ -160,7 +185,7 @@ private fun readGardenReview(
     if (rechecked != current) return GardenCheck.Unsupported
     val now = runtime.now()
     val context = DayPreviewContext(workspace.trip.id, workspace.calendar.revision, day, current.zone)
-    val batch = parisGardenEvidence(official, context, now, title) ?: return GardenCheck.Unsupported
+    val batch = parisGardenEvidence(official, context, now, title, length) ?: return GardenCheck.Unsupported
     return GardenCheck.Read(
         selectedTripParisDayReview(workspace.trip.id, workspace, day, current.zone, current.timeline, batch, now),
         official.checkedAt,

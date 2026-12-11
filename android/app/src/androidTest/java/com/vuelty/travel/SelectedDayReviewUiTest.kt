@@ -76,6 +76,10 @@ class SelectedDayReviewUiTest {
                     await(R.string.itinerary_preview_open).performClick()
                     await(R.string.itinerary_preview_title).assertIsDisplayed()
                     assertEquals(0, requests.get())
+                    awaitText(context.getString(R.string.itinerary_garden_visit_length_minutes, 45L))
+                        .performScrollTo().performClick()
+                    assertEquals(0, requests.get())
+                    assertUnchanged(dao)
                     await(R.string.itinerary_garden_check).performScrollTo().performClick()
                     await(R.string.itinerary_garden_source).assertIsDisplayed()
                     await(R.string.itinerary_garden_published_hours)
@@ -99,7 +103,7 @@ class SelectedDayReviewUiTest {
                     val saved = dao.event(trip.id, reviewedGardenEventId(day))
                     assertNotNull(saved)
                     assertEquals("10:05", saved!!.start)
-                    assertEquals("10:35", saved.end)
+                    assertEquals("10:50", saved.end)
                     assertTrue(saved.notes.contains(parisGardenSource.toString()))
                     assertEquals(1L, dao.trip(trip.id)?.revision)
                     assertEquals(booking, dao.event(trip.id, booking.id))
@@ -163,7 +167,7 @@ class SelectedDayReviewUiTest {
         await(R.string.itinerary_approve_title).assertIsDisplayed()
         val frozen = context.getString(
             R.string.itinerary_approve_details, context.getString(R.string.itinerary_garden_title), trip.title,
-            day.toString(), "10:05", "10:35",
+            day.toString(), "10:05", "10:50",
         )
         compose.onNodeWithText(frozen).assertIsDisplayed()
     }

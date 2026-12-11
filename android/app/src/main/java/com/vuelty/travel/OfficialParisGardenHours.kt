@@ -20,6 +20,12 @@ private const val maxPageBytes = 768_000
 internal const val parisGardenPlaceId = "paris:jardin-nelson-mandela:paths"
 internal const val parisGardenOccurrenceId = "city-garden-paths"
 
+internal enum class ParisGardenVisitLength(val minutes: Long) {
+    SHORT(15), STANDARD(30), EXTENDED(45);
+
+    val duration: Duration get() = Duration.ofMinutes(minutes)
+}
+
 internal data class PublishedParisGardenHours(
     val date: LocalDate,
     val checkedAt: Instant,
@@ -101,12 +107,13 @@ internal fun parseParisGardenHours(
 /** Sole explicit input is being at the public garden before and after this path-only visit. */
 internal fun parisGardenEvidence(
     source: PublishedParisGardenHours, scope: DayPreviewContext, now: Instant, displayName: String,
+    length: ParisGardenVisitLength = ParisGardenVisitLength.STANDARD,
 ): ReviewedParisEvidenceBatch? {
     if (scope.date != source.date || scope.zone != parisReviewZone || source.checkedAt > now ||
         Duration.between(source.checkedAt, now) > Duration.ofMinutes(10)
     ) return null
     val start = maxOf(now, source.opening.start).plusSeconds(359).truncatedTo(java.time.temporal.ChronoUnit.MINUTES)
-    val end = start.plus(Duration.ofMinutes(30))
+    val end = start.plus(length.duration)
     if (end >= source.opening.endExclusive) return null
     val window = ItineraryTimeWindow(start, end)
     val evidence = ParisVisitEvidence(

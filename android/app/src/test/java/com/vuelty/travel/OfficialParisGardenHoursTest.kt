@@ -83,4 +83,35 @@ class OfficialParisGardenHoursTest {
         val actual = selectedTripParisDayReview(trip.id, workspace, day, parisReviewZone, snapshot, batch, now)
         assertEquals(ItineraryPresentation.Unavailable(ItineraryPresentation.Reason.BOOKING_TIME_UNKNOWN), actual.presentation)
     }
+
+    @Test fun selectedDurationChangesRealProposalAndLongerVisitCanBeBlocked() {
+        val hours = OfficialParisGardenHours(clock) { page() }.read(day)!!
+        val trip = Trip("selected", "Paris visit", "Paris", day, day)
+        val context = DayPreviewContext(trip.id, 4, day, parisReviewZone)
+        val event = Event(title = "Confirmed stop", date = day, start = java.time.LocalTime.of(10, 40),
+            end = java.time.LocalTime.of(11, 0), category = Category.OTHER, locked = true)
+        val interval = TravelInterval(
+            TravelEndpoint.resolve(day.atTime(event.start), parisReviewZone),
+            TravelEndpoint.resolve(day.atTime(event.end!!), parisReviewZone),
+        )
+        val snapshot = TripTimelineSnapshot(trip, 4, listOf(
+            TripTimelineEntry(event, TravelIntervalStorage.Read.Resolved(interval)),
+        ))
+        val workspace = CalendarWorkspace(trip, CalendarSnapshot(4, listOf(event)), emptyList())
+        fun read(length: ParisGardenVisitLength): ItineraryPresentation {
+            val batch = parisGardenEvidence(hours, context, now, "Garden paths", length)!!
+            return selectedTripParisDayReview(trip.id, workspace, day, parisReviewZone, snapshot, batch, now).presentation
+        }
+        val shorter = read(ParisGardenVisitLength.SHORT) as ItineraryPresentation.Ready
+        val standard = read(ParisGardenVisitLength.STANDARD) as ItineraryPresentation.Ready
+        val shortVisit = ReviewedGardenVisit.from(shorter, now, now)!!
+        val standardVisit = ReviewedGardenVisit.from(standard, now, now)!!
+        assertEquals(shortVisit.timing.start, standardVisit.timing.start)
+        assertEquals(15L, shortVisit.timing.duration.toMinutes())
+        assertEquals(30L, standardVisit.timing.duration.toMinutes())
+        assertTrue(read(ParisGardenVisitLength.EXTENDED) !is ItineraryPresentation.Ready)
+        assertEquals(listOf(event), workspace.calendar.events)
+        val clipped = hours.copy(opening = ItineraryTimeWindow(hours.opening.start, interval.start.instant))
+        assertNull(parisGardenEvidence(clipped, context, now, "Garden paths", ParisGardenVisitLength.EXTENDED))
+    }
 }

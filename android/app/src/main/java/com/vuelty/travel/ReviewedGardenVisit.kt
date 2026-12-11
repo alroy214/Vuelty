@@ -55,7 +55,7 @@ internal fun reviewedGardenTimingIsFresh(
 ): Boolean =
     timing.start.zone == parisReviewZone && timing.end.zone == parisReviewZone &&
         timing.start.localTime.toLocalDate() == date && timing.end.localTime.toLocalDate() == date &&
-        timing.duration == Duration.ofMinutes(30) &&
+        ParisGardenVisitLength.entries.any { it.duration == timing.duration } &&
         checkedAt.atZone(parisReviewZone).toLocalDate() == date &&
         checkedAt <= now && Duration.between(checkedAt, now) < Duration.ofMinutes(10) &&
         now < timing.start.instant && timing.start.instant <= checkedAt.plus(Duration.ofMinutes(10))
