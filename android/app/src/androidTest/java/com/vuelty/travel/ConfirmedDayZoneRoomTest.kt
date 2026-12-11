@@ -74,6 +74,22 @@ class ConfirmedDayZoneRoomTest {
     }
 
     @Test
+    fun explicitPreviewSessionZoneDoesNotPersistOrOverrideStoredDay() = withRepo { repo ->
+        assertTrue(repo.create(trip))
+        val before = repo.calendar(trip.id)
+        val session = repo.selectedDayReviewData(trip.id, day, 0, ZoneId.of("Europe/Paris"))
+            as SelectedDayReviewData.Current
+        assertEquals(ZoneId.of("Europe/Paris"), session.zone)
+        assertEquals(before, repo.calendar(trip.id))
+        assertNull(repo.confirmedDayZone(trip.id, day, 0))
+        assertEquals(SelectedDayReviewData.ZoneMissing, repo.selectedDayReviewData(trip.id, day, 0))
+        assertTrue(repo.setConfirmedDayZone(trip.id, day, 0, "Europe/Berlin"))
+        val stored = repo.selectedDayReviewData(trip.id, day, 1, ZoneId.of("Europe/Paris"))
+            as SelectedDayReviewData.Current
+        assertEquals(ZoneId.of("Europe/Berlin"), stored.zone)
+    }
+
+    @Test
     fun neverAssignsZonesToARecoveredDemoTrip() = withRepo { repo ->
         val demo = trip.copy(demo = true)
         assertTrue(repo.create(demo))

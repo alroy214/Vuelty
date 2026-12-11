@@ -22,4 +22,10 @@
     <string name="itinerary_preview_no_verified">No activities could be verified for this day. Other options may still be available.</string>
     <string name="itinerary_preview_zone_missing">No time zone has been confirmed for this day. Vuelty will not guess one from your device or bookings.</string>
     <string name="itinerary_preview_local_read_failed">Could not check this day on your device. Return to the schedule and try again.</string>
+    <string name="itinerary_garden_title">Jardin Nelson Mandela: public paths</string>
+    <string name="itinerary_garden_scope">Today in Paris local time. Only check if you will already be at Jardin Nelson Mandela before and after the suggested visit. This does not plan a route or cover lawns and playgrounds.</string>
+    <string name="itinerary_garden_check">I’ll be at the garden. Check City of Paris hours</string>
+    <string name="itinerary_garden_source">Open the official City of Paris page</string>
+    <string name="itinerary_garden_published_hours">Published city hours, not live access, capacity, or an accessibility guarantee.</string>
+    <string name="itinerary_garden_unavailable">Could not confirm published hours for this selected day. No visit was added or proposed.</string>
 </resources>

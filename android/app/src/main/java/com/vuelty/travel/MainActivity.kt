@@ -140,10 +140,17 @@ class MainActivity:ComponentActivity(){
                     SelectedDayReviewData.Unavailable
                 }
             }
-            SelectedTripDayReviewScreen(
-                selection = renderStoredDayReview(trip.id, workspace, day, data),
-                onBack = { showDayReview = false },
-            )
+            if (parisDaySourceEnabled && day == LocalDate.now(parisReviewZone) &&
+                (data == SelectedDayReviewData.ZoneMissing ||
+                    (data as? SelectedDayReviewData.Current)?.zone == parisReviewZone)
+            ) {
+                ParisGardenDayReview(repository, workspace, day, data) { showDayReview = false }
+            } else {
+                SelectedTripDayReviewScreen(
+                    selection = renderStoredDayReview(trip.id, workspace, day, data),
+                    onBack = { showDayReview = false },
+                )
+            }
         }
         return
     }
