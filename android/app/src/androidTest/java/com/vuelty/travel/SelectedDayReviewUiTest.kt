@@ -6,6 +6,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -244,6 +245,81 @@ class SelectedDayReviewUiTest {
                     awaitText("Fri, Dec 11").assertIsDisplayed()
                     assertEquals(0, requests.get())
                     assertUnchanged(dao)
+                }
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
+    @Test
+    fun actualDragCancelsThenMovesOrdinaryEventAndNeverMovesConfirmedBooking() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "calendar-drag-${UUID.randomUUID()}.db"
+        val ordinary = booking.copy(
+            id = "ordinary-fixture", title = "Ordinary fixture event", date = day.toString(),
+            start = "12:30", end = "13:30", category = Category.SIGHTSEEING.name,
+            location = "", notes = "", locked = false, travelTiming = null,
+        )
+        val requests = AtomicInteger(0)
+        val runtime = ParisGardenReviewRuntime(clock::instant) {
+            requests.incrementAndGet()
+            error("Dragging a calendar entry must not contact a provider")
+        }
+        try {
+            withDatabase(context, name) { database ->
+                val dao = database.travelDao()
+                dao.create(
+                    TripRow(trip.id, trip.title, trip.destinations, day.toString(), bookingDate.toString(),
+                        trip.travelers, trip.budget, trip.currency, trip.interests, trip.pace, false),
+                    listOf(ordinary, booking), emptyList(),
+                )
+                withCalendar(database, runtime) {
+                    awaitText("4 days").assertIsDisplayed()
+                    fun drag(title: String, direction: Int) {
+                        val card = awaitText(title)
+                        var column = 0f
+                        compose.onNodeWithTag("calendar-grid-dates").performTouchInput { column = width / 4f }
+                        card.performTouchInput { down(center) }
+                        compose.mainClock.advanceTimeBy(700)
+                        card.performTouchInput {
+                            advanceEventTime(700)
+                            for (step in 1..6) moveBy(Offset(direction * column / 6f, 0f), 16)
+                            up()
+                        }
+                        compose.waitForIdle()
+                    }
+                    fun unchanged() {
+                        assertEquals(0L, dao.trip(trip.id)?.revision)
+                        assertEquals(ordinary, dao.event(trip.id, ordinary.id))
+                        assertEquals(booking, dao.event(trip.id, booking.id))
+                    }
+                    drag(booking.title, -1)
+                    assertTrue(compose.onAllNodesWithText("Move event?").fetchSemanticsNodes().isEmpty())
+                    unchanged()
+                    drag(ordinary.title, 1)
+                    awaitText("Move event?").assertIsDisplayed()
+                    awaitText("${ordinary.title}\n$bookingDate · ${ordinary.start}").assertIsDisplayed()
+                    unchanged()
+                    awaitText("Cancel").performClick()
+                    unchanged()
+                    drag(ordinary.title, 1)
+                    awaitText("Move").performClick()
+                    compose.waitUntil(timeoutMillis = 12_000) { dao.trip(trip.id)?.revision == 1L }
+                    assertEquals(ordinary.copy(date = bookingDate.toString()), dao.event(trip.id, ordinary.id))
+                    assertEquals(booking, dao.event(trip.id, booking.id))
+                    assertEquals(0, requests.get())
+                }
+            }
+            withDatabase(context, name) { database ->
+                val dao = database.travelDao()
+                withCalendar(database, runtime) {
+                    awaitText("4 days").assertIsDisplayed()
+                    awaitText(ordinary.title).assertIsDisplayed()
+                    assertEquals(1L, dao.trip(trip.id)?.revision)
+                    assertEquals(ordinary.copy(date = bookingDate.toString()), dao.event(trip.id, ordinary.id))
+                    assertEquals(booking, dao.event(trip.id, booking.id))
+                    assertEquals(0, requests.get())
                 }
             }
         } finally {
