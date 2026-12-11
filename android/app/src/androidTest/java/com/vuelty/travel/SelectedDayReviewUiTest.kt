@@ -391,6 +391,79 @@ class SelectedDayReviewUiTest {
         }
     }
 
+    @Test
+    fun calendarResizeGestureConfirmsLocalEndAndLeavesProtectedAndZonedRowsUntouched() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "calendar-resize-${UUID.randomUUID()}.db"
+        val ordinary = booking.copy(
+            id = "resize-local", title = "Local resize fixture", date = day.toString(),
+            start = "12:30", end = "13:30", category = Category.SIGHTSEEING.name,
+            location = "", notes = "", locked = false, travelTiming = null,
+        )
+        val zoned = booking.copy(id = "resize-zoned", title = "Zoned fixture", locked = false,
+            start = "14:00", end = "15:00",
+            travelTiming = "1|${bookingDate}T14:00|Europe/Paris|+01:00|${bookingDate}T15:00|Europe/Paris|+01:00")
+        val reviewed = ordinary.copy(id = reviewedGardenEventId(day), title = "Reviewed fixture",
+            start = "10:00", end = "10:30")
+        val noProvider = ParisGardenReviewRuntime(clock::instant) { error("Resize must not contact a provider") }
+        try {
+            withDatabase(context, name) { database ->
+                val dao = database.travelDao()
+                dao.create(TripRow(trip.id, trip.title, trip.destinations, day.toString(), bookingDate.toString(),
+                    trip.travelers, trip.budget, trip.currency, trip.interests, trip.pace, false),
+                    listOf(ordinary, booking, zoned, reviewed), emptyList())
+                withCalendar(database, noProvider) {
+                    awaitText("4 days").assertIsDisplayed()
+                    val handle = compose.onNodeWithTag("calendar-resize-${ordinary.id}", useUnmergedTree = true)
+                    handle.assertIsDisplayed()
+                    for (excluded in listOf(booking, zoned, reviewed)) {
+                        compose.onNodeWithTag("calendar-resize-${excluded.id}", useUnmergedTree = true).assertDoesNotExist()
+                    }
+                    fun dragEnd() {
+                        var halfHourHeight = 0f
+                        compose.onNodeWithContentDescription("Add event at $day 13:00", useUnmergedTree = true)
+                            .performTouchInput { halfHourHeight = height.toFloat() }
+                        handle.performTouchInput {
+                            down(center)
+                            for (i in 1..6) moveBy(Offset(0f, halfHourHeight * 1.35f / 6), 16)
+                            up()
+                        }
+                        await(R.string.calendar_resize_title).assertIsDisplayed()
+                        awaitText(context.getString(R.string.calendar_resize_details,
+                            ordinary.title, day.toString(), "12:30", "14:00")).assertIsDisplayed()
+                    }
+                    dragEnd()
+                    assertEquals(ordinary, dao.event(trip.id, ordinary.id))
+                    assertEquals(0L, dao.trip(trip.id)?.revision)
+                    awaitText("Cancel").performClick()
+                    assertEquals(ordinary, dao.event(trip.id, ordinary.id))
+                    assertEquals(0L, dao.trip(trip.id)?.revision)
+                    dragEnd()
+                    await(R.string.calendar_resize_confirm).performClick()
+                    compose.waitUntil(timeoutMillis = 12_000) { dao.trip(trip.id)?.revision == 1L }
+                    assertEquals(ordinary.copy(end = "14:00"), dao.event(trip.id, ordinary.id))
+                    assertEquals(booking, dao.event(trip.id, booking.id))
+                    assertEquals(zoned, dao.event(trip.id, zoned.id))
+                    assertEquals(reviewed, dao.event(trip.id, reviewed.id))
+                }
+            }
+            withDatabase(context, name) { database ->
+                val dao = database.travelDao()
+                withCalendar(database, noProvider) {
+                    awaitText("4 days").assertIsDisplayed()
+                    awaitText("12:30–14:00").assertIsDisplayed()
+                    assertEquals(1L, dao.trip(trip.id)?.revision)
+                    assertEquals(ordinary.copy(end = "14:00"), dao.event(trip.id, ordinary.id))
+                    assertEquals(booking, dao.event(trip.id, booking.id))
+                    assertEquals(zoned, dao.event(trip.id, zoned.id))
+                    assertEquals(reviewed, dao.event(trip.id, reviewed.id))
+                }
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
     private fun chooseReview(context: Context) {
         compose.onNodeWithTag("selected-day-review-list").performScrollToNode(
             hasText(context.getString(R.string.itinerary_approve_review))

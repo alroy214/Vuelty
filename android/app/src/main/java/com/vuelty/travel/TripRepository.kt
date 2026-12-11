@@ -131,7 +131,10 @@ abstract class TravelDao {
         id.isNotBlank() && !demo && revision >= 0 && date in LocalDate.parse(start)..LocalDate.parse(end)
     @Transaction open fun readWorkspace(tripId:String):CalendarWorkspace {
         val current=checkNotNull(trip(tripId))
-        return CalendarWorkspace(current.model(),CalendarSnapshot(current.revision,events(tripId).map{it.model()}),stays(tripId).map{it.model()})
+        val rows = events(tripId)
+        return CalendarWorkspace(current.model(), CalendarSnapshot(current.revision, rows.map { it.model() }),
+            stays(tripId).map { it.model() }, rows.filter { it.travelTiming != null }.mapTo(mutableSetOf()) { it.id })
+
     }
     @Transaction open fun writeCalendar(tripId:String,next:CalendarSnapshot,authorizedProtectedIds:Set<String>):Boolean{
         val current=trip(tripId)?:return false
@@ -173,6 +176,23 @@ abstract class TravelDao {
         check(events(tripId).associateBy{it.id}==rows.associateBy{it.id})
         return true
     }
+    /** Only this existing ordinary, unzoned row may change, and only its local end. */
+    @Transaction open fun writeLocalCalendarResize(tripId: String, eventId: String, next: CalendarSnapshot): Boolean {
+        val trip = trip(tripId) ?: return false
+        if (trip.demo || trip.revision == Long.MAX_VALUE || next.revision != trip.revision + 1) return false
+        val rows = events(tripId)
+        val previous = rows.singleOrNull { it.id == eventId } ?: return false
+        val old = previous.model()
+        if (!canResizeLocalCalendarEvent(old, previous.travelTiming != null)) return false
+        val edited = next.events.singleOrNull { it.id == eventId } ?: return false
+        val end = edited.end ?: return false
+        if (edited != old.copy(end = end) || end == old.end || !isValidLocalResizeEnd(old.start, end)) return false
+        if (next.events.size != rows.size ||
+            next.events.associateBy { it.id } != rows.associate { it.id to if (it.id == eventId) edited else it.model() }
+        ) return false
+        return writeCalendar(tripId, next, emptySet())
+    }
+
     /** Insert a single explicitly accepted visit and its resolved timing in one Room transaction. */
     @Transaction open fun appendReviewedGardenVisit(
         candidate: EventRow, expectedRevision: Long, checkedAt: Instant, now: Instant,
@@ -363,6 +383,8 @@ class TripRepository internal constructor(private val dao:TravelDao):CalendarWor
         dao.writeConfirmedDayZone(tripId, date, expectedRevision, zoneId)
     override fun workspace(id:String)=dao.readWorkspace(id)
     override fun stays(id:String)=dao.stays(id).map{it.model()}
+    internal fun persistLocalResize(id: String, eventId: String, snapshot: CalendarSnapshot): Boolean =
+        dao.writeLocalCalendarResize(id, eventId, snapshot)
     override fun persist(id:String,snapshot:CalendarSnapshot,authorizedProtectedIds:Set<String>)=
         dao.writeCalendar(id,snapshot,authorizedProtectedIds)
     fun create(trip:Trip):Boolean{

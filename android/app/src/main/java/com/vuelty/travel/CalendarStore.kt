@@ -23,7 +23,9 @@ class CalendarStore(initial: CalendarSnapshot, private val persist: (CalendarSna
     val canUndo get() = undoStack.isNotEmpty()
     val canRedo get() = redoStack.isNotEmpty()
 
-    fun apply(change: CalendarChangeSet): CalendarResult {
+    fun apply(change: CalendarChangeSet): CalendarResult = apply(change, persist)
+
+    internal fun apply(change: CalendarChangeSet, write: (CalendarSnapshot, Set<String>) -> Boolean): CalendarResult {
         if (change.expectedRevision != snapshot.revision) return reject("Calendar changed. Review the latest schedule.")
         val current = snapshot.events.associateBy { it.id }
         val ids = change.upserts.map { it.id }
@@ -39,7 +41,7 @@ class CalendarStore(initial: CalendarSnapshot, private val persist: (CalendarSna
             if (current[event.id] != event) validate(event, next)?.let { return reject(it) }
         }
         val previous = snapshot.events
-        val result = save(next, protectedIds)
+        val result = save(next, protectedIds, write)
         if (result is CalendarResult.Applied) { push(undoStack, previous); redoStack.clear() }
         return result
     }
@@ -58,9 +60,11 @@ class CalendarStore(initial: CalendarSnapshot, private val persist: (CalendarSna
         if (result is CalendarResult.Applied) { source.removeLast(); push(destination, previous) }
         return result
     }
-    private fun save(next: List<Event>, protectedIds: Set<String>): CalendarResult {
+    private fun save(next: List<Event>, protectedIds: Set<String>,
+        write: (CalendarSnapshot, Set<String>) -> Boolean = persist,
+    ): CalendarResult {
         val candidate = CalendarSnapshot(snapshot.revision + 1, next.toList())
-        if (!runCatching { persist(candidate, protectedIds) }.getOrDefault(false)) return reject("Local save failed; changes were not applied.")
+        if (!runCatching { write(candidate, protectedIds) }.getOrDefault(false)) return reject("Local save failed; changes were not applied.")
         snapshot = candidate
         return CalendarResult.Applied(snapshot)
     }
