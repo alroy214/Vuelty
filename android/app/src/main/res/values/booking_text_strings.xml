@@ -1,0 +1,25 @@
+<resources>
+    <string name="booking_text_title">Preview a booking from text</string>
+    <string name="booking_text_privacy">On this device only. Nothing is saved or sent.</string>
+    <string name="booking_text_sample_trip">Open one of your saved trips to preview booking text.</string>
+    <string name="booking_text_template">Paste one booking in this format:\nTitle: Museum visit\nDate: %1$s\nStart: 14:00\nEnd: 15:00\nZone: Europe/Paris</string>
+    <string name="booking_text_input">Paste booking text</string>
+    <string name="booking_text_preview">Preview text</string>
+    <string name="booking_text_bad_format">Use exactly one Title, Date, Start, End and Zone line. Emails and documents aren’t read automatically.</string>
+    <string name="booking_text_source">Source: pasted by you · unverified</string>
+    <string name="booking_text_field_title">Title</string>
+    <string name="booking_text_field_date">Date (YYYY-MM-DD)</string>
+    <string name="booking_text_field_start">Start (HH:mm)</string>
+    <string name="booking_text_field_end">End (HH:mm)</string>
+    <string name="booking_text_field_zone">Time zone (for example Europe/Paris)</string>
+    <string name="booking_text_bad_title">Enter a title of 1–100 characters.</string>
+    <string name="booking_text_bad_date">Enter one unambiguous date as YYYY-MM-DD.</string>
+    <string name="booking_text_bad_trip">Choose a date within this trip.</string>
+    <string name="booking_text_bad_time">Enter start and end as HH:mm on the same day, with the end after the start.</string>
+    <string name="booking_text_bad_zone">Enter a named time zone such as Europe/Paris, or UTC.</string>
+    <string name="booking_text_bad_dst">At least one local time is skipped or repeated that day. Nothing is assumed.</string>
+    <string name="booking_text_valid_preview">Editable preview only. This doesn’t confirm a booking or add it to your calendar.</string>
+    <string name="booking_text_duplicate">Possible duplicate: a saved event has the same title, date and start time.</string>
+    <string name="booking_text_back">Back to pasted text</string>
+    <string name="booking_text_discard">Discard preview</string>
+</resources>

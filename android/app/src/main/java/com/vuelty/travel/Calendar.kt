@@ -22,11 +22,3 @@ fun validate(event: Event, events: List<Event>): String? {
     if(event.end != null && events.any { it.id != event.id && it.date == event.date && it.end != null && event.start < it.end && it.start < event.end }) return "This overlaps another scheduled event. Choose another time."
     return null
 }
-fun parseText(text: String, today: LocalDate): Event? {
-    val time = Regex("\\b([01]?\\d|2[0-3]):([0-5]\\d)\\b").find(text) ?: return null
-    val date = when { text.contains("tomorrow",true) -> today.plusDays(1); text.contains("today",true) -> today; else -> Regex("\\b\\d{4}-\\d{2}-\\d{2}\\b").find(text)?.value?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: return null }
-    val title = text.substringBefore(time.value).replace(Regex("(?i)\\s*(tomorrow|today|\\d{4}-\\d{2}-\\d{2})\\s*(at)?\\s*$"), "").trim().replace(Regex("(?i)\\s+at$"), "")
-    if(title.isBlank()) return null
-    val category = when { Regex("(?i)train|flight|bus|metro").containsMatchIn(title) -> Category.TRANSIT; Regex("(?i)hostel|hotel").containsMatchIn(title) -> Category.STAY; Regex("(?i)coffee|dinner|lunch").containsMatchIn(title) -> Category.FOOD; Regex("(?i)salsa|concert|party").containsMatchIn(title) -> Category.SOCIAL; else -> Category.OTHER }
-    return Event(title=title,date=date,start=LocalTime.of(time.groupValues[1].toInt(),time.groupValues[2].toInt()),end=null,category=category, location=Regex("(?i)\\bto (.+)$").find(title)?.groupValues?.get(1).orEmpty())
-}
