@@ -99,8 +99,8 @@ class CalendarViewModel(
         reviewedVisitChange(CalendarAction.REVIEWED_VISIT, approval.day.date, approval.day.revision) { persist(approval) }
     }
 
-    internal fun applyPastedBooking(
-        approval: ApprovedBookingText, persist: (ApprovedBookingText) -> ReviewedVisitWrite,
+    internal fun applyImportedBooking(
+        approval: ApprovedBookingImport, persist: (ApprovedBookingImport) -> ReviewedVisitWrite,
     ) {
         if (approval.trip.id != tripId) return
         reviewedVisitChange(CalendarAction.BOOKING_TEXT_ADD, approval.draft.date, approval.revision) { persist(approval) }
@@ -162,7 +162,7 @@ class CalendarViewModel(
                             else -> "Could not save this visit without a conflict. Nothing else changed."
                         }
                         ReviewedVisitWrite.STALE -> if (action == CalendarAction.BOOKING_TEXT_ADD)
-                            "The trip changed. Review the pasted plan again." else
+                            "The trip changed. Review the imported plan again." else
                             "The review expired or the trip changed. Reopen the visit before retrying."
                     },
                     completion = if (saved) CalendarCompletion(action, date) else null,

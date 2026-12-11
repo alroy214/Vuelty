@@ -34,18 +34,18 @@ import kotlinx.coroutines.withContext
 
 @Composable
 internal fun BookingTextPreview(
-    workspace: CalendarWorkspace, saving: Boolean, onApproved: (ApprovedBookingText) -> Unit,
+    workspace: CalendarWorkspace, saving: Boolean, onApproved: (ApprovedBookingImport) -> Unit,
 ) {
     val trip = workspace.trip
     // Neither pasted text nor edits are retained after leaving Import or put into saved instance state.
     var pasted by remember(trip.id) { mutableStateOf("") }
     var fields by remember(trip.id) { mutableStateOf<BookingTextFields?>(null) }
     var badFormat by remember(trip.id) { mutableStateOf(false) }
-    var pending by remember(trip.id) { mutableStateOf<ApprovedBookingText?>(null) }
+    var pending by remember(trip.id) { mutableStateOf<ApprovedBookingImport?>(null) }
     val keyboard = LocalSoftwareKeyboardController.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var previewFromIcs by remember(trip.id) { mutableStateOf(false) }
+    var source by remember(trip.id) { mutableStateOf(UnverifiedBookingSource.PASTED_TEXT) }
     var readingIcs by remember(trip.id) { mutableStateOf(false) }
     var invalidIcs by remember(trip.id) { mutableStateOf(false) }
     val pickIcs = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -70,7 +70,7 @@ internal fun BookingTextPreview(
                     pasted = ""
                     badFormat = false
                     fields = imported
-                    previewFromIcs = true
+                    source = UnverifiedBookingSource.LOCAL_ICS
                 }
             }
         }
@@ -109,14 +109,14 @@ internal fun BookingTextPreview(
                 minLines = 4, maxLines = 8,
             )
             TextButton(enabled = pasted.isNotBlank() && !readingIcs, onClick = {
-                previewFromIcs = false
+                source = UnverifiedBookingSource.PASTED_TEXT
                 keyboard?.hide()
                 fields = parseBookingTextFields(pasted)
                 badFormat = fields == null
             }) { Text(stringResource(R.string.booking_text_preview)) }
             if (badFormat) Text(stringResource(R.string.booking_text_bad_format), color = MaterialTheme.colorScheme.error)
         } else {
-            Text(stringResource(if (previewFromIcs) R.string.booking_ics_source else R.string.booking_text_source),
+            Text(stringResource(source.label()),
                 style = MaterialTheme.typography.titleSmall)
             BookingPreviewField(draftFields.title, R.string.booking_text_field_title, "booking-draft-title") {
                 fields = draftFields.copy(title = it)
@@ -138,20 +138,21 @@ internal fun BookingTextPreview(
                     stringResource(preview.issue.message()), color = MaterialTheme.colorScheme.error,
                 )
                 is BookingTextValidation.Ready -> {
-                    Text(stringResource(if (previewFromIcs) R.string.booking_ics_preview_only
-                        else R.string.booking_text_valid_preview))
+                    Text(stringResource(if (source == UnverifiedBookingSource.LOCAL_ICS)
+                        R.string.booking_ics_review_copy else R.string.booking_text_valid_preview))
                     if (preview.draft.possibleDuplicate(workspace.calendar.events)) {
                         Text(stringResource(R.string.booking_text_duplicate), color = MaterialTheme.colorScheme.error)
-                    } else if (!previewFromIcs) {
+                    } else {
                         TextButton(enabled = !saving, onClick = {
                             keyboard?.hide()
-                            pending = ApprovedBookingText.freeze(workspace, preview.draft)
+                            pending = ApprovedBookingImport.freeze(workspace, preview.draft, source)
                         }) { Text(stringResource(R.string.booking_text_review_add)) }
                     }
                 }
             }
-            TextButton(onClick = { fields = null; previewFromIcs = false }) {
-                Text(stringResource(if (previewFromIcs) R.string.booking_ics_back else R.string.booking_text_back))
+            TextButton(onClick = { fields = null; source = UnverifiedBookingSource.PASTED_TEXT }) {
+                Text(stringResource(if (source == UnverifiedBookingSource.LOCAL_ICS)
+                    R.string.booking_ics_back else R.string.booking_text_back))
             }
         }
         TextButton(enabled = pasted.isNotEmpty() || fields != null, onClick = {
@@ -159,7 +160,7 @@ internal fun BookingTextPreview(
             fields = null
             pasted = ""
             badFormat = false
-            previewFromIcs = false
+            source = UnverifiedBookingSource.PASTED_TEXT
             invalidIcs = false
         }) { Text(stringResource(R.string.booking_text_discard)) }
     }
@@ -170,11 +171,14 @@ internal fun BookingTextPreview(
             onDismissRequest = { pending = null },
             title = { Text(stringResource(R.string.booking_text_confirm_title)) },
             text = {
-                Text(if (stale) stringResource(R.string.booking_text_confirm_stale) else stringResource(
-                    R.string.booking_text_confirm_details, approval.trip.title, draft.title, draft.date.toString(),
-                    draft.timing.start.localTime.toLocalTime().toString(),
-                    draft.timing.end.localTime.toLocalTime().toString(), draft.timing.start.zone.id,
-                ))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(if (stale) stringResource(R.string.booking_text_confirm_stale) else stringResource(
+                        R.string.booking_text_confirm_details, approval.trip.title, draft.title, draft.date.toString(),
+                        draft.timing.start.localTime.toLocalTime().toString(),
+                        draft.timing.end.localTime.toLocalTime().toString(), draft.timing.start.zone.id,
+                    ))
+                    if (!stale) Text(stringResource(approval.source.label()))
+                }
             },
             dismissButton = {
                 TextButton(onClick = { pending = null }) { Text(stringResource(R.string.booking_text_confirm_cancel)) }
@@ -205,4 +209,9 @@ private fun BookingTextIssue.message(): Int = when (this) {
     BookingTextIssue.CLOCKS -> R.string.booking_text_bad_time
     BookingTextIssue.ZONE -> R.string.booking_text_bad_zone
     BookingTextIssue.DST -> R.string.booking_text_bad_dst
+}
+
+private fun UnverifiedBookingSource.label(): Int = when (this) {
+    UnverifiedBookingSource.PASTED_TEXT -> R.string.booking_text_source
+    UnverifiedBookingSource.LOCAL_ICS -> R.string.booking_ics_source
 }

@@ -99,22 +99,26 @@ class ReviewedGardenVisitRoomTest {
         val planned = visit.copy(id = "449c98e0-be71-4dc5-8c6f-1521ce06be4c", title = "Pasted event",
             notes = PASTED_BOOKING_NOTES, category = Category.OTHER.name, location = "")
         prepare(dao, booking)
-        assertEquals(ReviewedVisitWrite.STALE, dao.appendPastedBooking(trip, 8, planned))
-        assertEquals(ReviewedVisitWrite.STALE, dao.appendPastedBooking(trip.copy(title = "Different trip"), 0, planned))
-        assertEquals(ReviewedVisitWrite.CONFLICT, dao.appendPastedBooking(trip, 0, planned.copy(locked = true)))
-        assertEquals(ReviewedVisitWrite.CONFLICT, dao.appendPastedBooking(trip, 0, planned.copy(notes = "Raw input")))
+        assertEquals(ReviewedVisitWrite.STALE, dao.appendImportedBooking(trip, 8, planned, UnverifiedBookingSource.PASTED_TEXT))
+        assertEquals(ReviewedVisitWrite.STALE, dao.appendImportedBooking(trip.copy(title = "Different trip"), 0, planned, UnverifiedBookingSource.PASTED_TEXT))
+        assertEquals(ReviewedVisitWrite.CONFLICT, dao.appendImportedBooking(trip, 0, planned.copy(locked = true), UnverifiedBookingSource.PASTED_TEXT))
+        assertEquals(ReviewedVisitWrite.CONFLICT, dao.appendImportedBooking(trip, 0, planned.copy(notes = "Raw input"), UnverifiedBookingSource.PASTED_TEXT))
+        assertEquals(ReviewedVisitWrite.CONFLICT,
+            dao.appendImportedBooking(trip, 0, planned, UnverifiedBookingSource.LOCAL_ICS))
+        assertEquals(ReviewedVisitWrite.CONFLICT,
+            dao.appendImportedBooking(trip, 0, planned.copy(notes = ICS_BOOKING_NOTES), UnverifiedBookingSource.PASTED_TEXT))
         val duplicate = booking.copy(title = planned.title, start = planned.start, end = planned.end,
             travelTiming = planned.travelTiming)
         dao.upsertEvents(listOf(duplicate))
-        assertEquals(ReviewedVisitWrite.CONFLICT, dao.appendPastedBooking(trip, 0, planned))
+        assertEquals(ReviewedVisitWrite.CONFLICT, dao.appendImportedBooking(trip, 0, planned, UnverifiedBookingSource.PASTED_TEXT))
         assertEquals(listOf(duplicate), dao.events(trip.id))
         val overlap = booking.copy(start = "09:10", end = "09:20",
             travelTiming = "1|${day}T09:10|UTC|Z|${day}T09:20|UTC|Z")
         dao.upsertEvents(listOf(overlap))
-        assertEquals(ReviewedVisitWrite.CONFLICT, dao.appendPastedBooking(trip, 0, planned))
+        assertEquals(ReviewedVisitWrite.CONFLICT, dao.appendImportedBooking(trip, 0, planned, UnverifiedBookingSource.PASTED_TEXT))
         val unresolved = overlap.copy(travelTiming = null)
         dao.upsertEvents(listOf(unresolved))
-        assertEquals(ReviewedVisitWrite.CONFLICT, dao.appendPastedBooking(trip, 0, planned))
+        assertEquals(ReviewedVisitWrite.CONFLICT, dao.appendImportedBooking(trip, 0, planned, UnverifiedBookingSource.PASTED_TEXT))
         assertEquals(listOf(unresolved), dao.events(trip.id))
         assertEquals(0L, dao.trip(trip.id)?.revision)
     }
