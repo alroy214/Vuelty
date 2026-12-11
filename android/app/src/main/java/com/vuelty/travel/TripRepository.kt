@@ -254,8 +254,13 @@ abstract class TravelDao {
         val zoneRecord = meta(ConfirmedDayZone.key(tripId, day))
         if (zoneRecord != null && ConfirmedDayZone.parse(zoneRecord) != parisReviewZone) return ReviewedVisitWrite.STALE
         val original = event(tripId, eventId) ?: return ReviewedVisitWrite.STALE
-        if (original.locked || original.date != day.toString() || eventId != reviewedGardenEventId(day) ||
-            original.category != Category.SIGHTSEEING.name || original.location != "Jardin Nelson Mandela, Paris"
+        val venue = reviewedVenueForEventId(eventId) ?: return ReviewedVisitWrite.CONFLICT
+        if (venue == ReviewedParisVenue.MONCEAU && !isExplicitParisFranceDestination(current.destinations)) {
+            return ReviewedVisitWrite.STALE
+        }
+        if (original.locked || original.date != day.toString() || eventId != venue.eventId(day) ||
+            original.category != Category.SIGHTSEEING.name || original.location != venue.location ||
+            (venue == ReviewedParisVenue.MONCEAU && original.title != venue.title)
         ) return ReviewedVisitWrite.CONFLICT
         val oldTiming = (original.decodedTiming() as? TravelIntervalStorage.Read.Resolved)?.interval
             ?: return ReviewedVisitWrite.CONFLICT
