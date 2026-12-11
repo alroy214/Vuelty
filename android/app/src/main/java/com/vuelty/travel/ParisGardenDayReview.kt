@@ -132,6 +132,7 @@ internal fun ParisGardenDayReview(
             }
             if (saving) Text(stringResource(R.string.itinerary_approve_saving))
             ParisMonceauAlternativeCard(repository, workspace, day, saving) { pending = it }
+            ParisPalaisRoyalAlternativeCard(repository, workspace, day, saving)
             ParisDirectedWalkCard(repository, workspace, day, approval)
         }
     }

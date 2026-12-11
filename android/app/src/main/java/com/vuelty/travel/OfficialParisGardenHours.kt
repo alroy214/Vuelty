@@ -144,7 +144,7 @@ internal fun parisGardenEvidence(
 private fun readParisGarden(): String? = readOfficialParisVenueHtml(parisGardenSource)
 
 internal fun readOfficialParisVenueHtml(source: URI): String? {
-    if (source != parisGardenSource && source != parisMonceauSource) return null
+    if (source != parisGardenSource && source != parisMonceauSource && source != parisPalaisRoyalSource) return null
     val connection = source.toURL().openConnection() as HttpsURLConnection
     return try {
         connection.instanceFollowRedirects = false

@@ -58,7 +58,8 @@ internal fun ParisVisitEvidence.plannerVisit(
     val entry = walkIn ?: return null
     val freshUntil = checkedAt.freshUntil(now) ?: return null
     if (date != context.date || occurrenceId.isBlank() || placeId.isBlank() ||
-        !officialSource.trustedHttps(venueHosts) || !day.contains(opening) || !opening.contains(entry) ||
+        (!officialSource.trustedHttps(venueHosts) && officialSource != parisPalaisRoyalSource) ||
+        !day.contains(opening) || !opening.contains(entry) ||
         !entry.contains(proposedWindow) || proposedWindow.start < now || proposedWindow.endExclusive > freshUntil
     ) return null
     return ParisPlannerVisit(

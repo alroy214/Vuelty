@@ -27,39 +27,83 @@ internal val LocalMonceauHoursReader = staticCompositionLocalOf<(LocalDate) -> P
     OfficialParcMonceauHours()::read
 }
 
-private sealed interface MonceauCheck {
-    data object Idle : MonceauCheck
-    data object Loading : MonceauCheck
-    data object Unavailable : MonceauCheck
-    data class Ready(val slot: DayPreviewActivity, val hours: PublishedMonceauHours,
-        val approval: ReviewedGardenVisit?) : MonceauCheck
+internal val LocalPalaisRoyalHoursReader = staticCompositionLocalOf<(LocalDate) -> PublishedPalaisRoyalHours?> {
+    OfficialPalaisRoyalHours()::read
+}
+
+private data class AlternativeLabels(val title: Int, val scope: Int, val check: Int, val unavailable: Int,
+    val times: Int, val hours: Int, val source: Int)
+private val monceauLabels = AlternativeLabels(R.string.itinerary_monceau_title, R.string.itinerary_monceau_scope,
+    R.string.itinerary_monceau_check, R.string.itinerary_monceau_unavailable, R.string.itinerary_monceau_times,
+    R.string.itinerary_monceau_hours, R.string.itinerary_monceau_source)
+private val palaisLabels = AlternativeLabels(R.string.itinerary_palais_title, R.string.itinerary_palais_scope,
+    R.string.itinerary_palais_check, R.string.itinerary_palais_unavailable, R.string.itinerary_palais_times,
+    R.string.itinerary_palais_hours, R.string.itinerary_palais_source)
+private data class PreparedAlternative(val checkedAt: java.time.Instant, val opening: ItineraryTimeWindow,
+    val batch: ReviewedParisEvidenceBatch,
+    val approve: ((ItineraryPresentation.Ready, java.time.Instant) -> ReviewedGardenVisit?)? = null)
+
+private sealed interface AlternativeCheck {
+    data object Idle : AlternativeCheck
+    data object Loading : AlternativeCheck
+    data object Unavailable : AlternativeCheck
+    data class Ready(val slot: DayPreviewActivity, val hours: PreparedAlternative,
+        val approval: ReviewedGardenVisit?) : AlternativeCheck
 }
 
 @Composable internal fun ParisMonceauAlternativeCard(
     repository: TripRepository, workspace: CalendarWorkspace, day: LocalDate, saving: Boolean,
     onReview: (ReviewedGardenVisit) -> Unit,
 ) {
-    val now = LocalParisGardenReviewRuntime.current.now
     val read = LocalMonceauHoursReader.current
+    ParisSingleVisitAlternativeCard(repository, workspace, day, saving, parisMonceauSource, monceauLabels, onReview) {
+        scopedDate, scope, now, title ->
+        val hours = read(scopedDate) ?: return@ParisSingleVisitAlternativeCard null
+        val batch = monceauEvidence(hours, scope, now(), title) ?: return@ParisSingleVisitAlternativeCard null
+        PreparedAlternative(hours.checkedAt, hours.opening, batch) { proposal, clock ->
+            ReviewedGardenVisit.fromMonceau(proposal, hours, clock)
+        }
+    }
+}
+
+@Composable internal fun ParisPalaisRoyalAlternativeCard(
+    repository: TripRepository, workspace: CalendarWorkspace, day: LocalDate, saving: Boolean,
+) {
+    val read = LocalPalaisRoyalHoursReader.current
+    // No save/review callback by design. This source candidate cannot produce a Room approval.
+    ParisSingleVisitAlternativeCard(repository, workspace, day, saving, parisPalaisRoyalSource, palaisLabels, null) {
+        scopedDate, scope, now, title ->
+        val hours = read(scopedDate) ?: return@ParisSingleVisitAlternativeCard null
+        val batch = palaisRoyalEvidence(hours, scope, now(), title) ?: return@ParisSingleVisitAlternativeCard null
+        PreparedAlternative(hours.checkedAt, hours.opening, batch)
+    }
+}
+
+@Composable private fun ParisSingleVisitAlternativeCard(
+    repository: TripRepository, workspace: CalendarWorkspace, day: LocalDate, saving: Boolean,
+    source: java.net.URI, labels: AlternativeLabels, onReview: ((ReviewedGardenVisit) -> Unit)?,
+    read: (LocalDate, DayPreviewContext, () -> java.time.Instant, String) -> PreparedAlternative?,
+) {
+    val now = LocalParisGardenReviewRuntime.current.now
     val uri = LocalUriHandler.current
-    val title = stringResource(R.string.itinerary_monceau_title)
+    val title = stringResource(labels.title)
     val job = rememberCoroutineScope()
     val scope = DayPreviewContext(workspace.trip.id, workspace.calendar.revision, day, parisReviewZone)
-    var result by remember(scope) { mutableStateOf<MonceauCheck>(MonceauCheck.Idle) }
+    var result by remember(scope) { mutableStateOf<AlternativeCheck>(AlternativeCheck.Idle) }
     LaunchedEffect(result, scope) {
-        val ready = result as? MonceauCheck.Ready ?: return@LaunchedEffect
+        val ready = result as? AlternativeCheck.Ready ?: return@LaunchedEffect
         val expires = minOf(ready.hours.checkedAt.plusSeconds(600), ready.slot.startsAt.toInstant(),
             day.plusDays(1).atStartOfDay(parisReviewZone).toInstant())
         delay(Duration.between(now(), expires).toMillis().coerceAtLeast(0))
-        result = MonceauCheck.Idle
+        result = AlternativeCheck.Idle
     }
     Column {
         Text(title, style = MaterialTheme.typography.titleSmall)
-        Text(stringResource(R.string.itinerary_monceau_scope))
+        Text(stringResource(labels.scope))
         TextButton(
-            enabled = !saving && result != MonceauCheck.Loading,
+            enabled = !saving && result != AlternativeCheck.Loading,
             onClick = {
-                result = MonceauCheck.Loading
+                result = AlternativeCheck.Loading
                 job.launch {
                     result = try {
                         withContext(Dispatchers.IO) {
@@ -70,45 +114,43 @@ private sealed interface MonceauCheck {
                             if (snapshot == null || snapshot.zone != parisReviewZone ||
                                 snapshot.timeline.trip != workspace.trip ||
                                 parisTripEvidenceScope(snapshot.timeline.trip, day, now()) != ParisTripEvidenceScope.ELIGIBLE
-                            ) return@withContext MonceauCheck.Unavailable
-                            val hours = read(day) ?: return@withContext MonceauCheck.Unavailable
-                            if (readDay() != snapshot) return@withContext MonceauCheck.Unavailable
-                            val batch = monceauEvidence(hours, scope, now(), title)
-                                ?: return@withContext MonceauCheck.Unavailable
+                            ) return@withContext AlternativeCheck.Unavailable
+                            val hours = read(day, scope, now, title) ?: return@withContext AlternativeCheck.Unavailable
+                            if (readDay() != snapshot) return@withContext AlternativeCheck.Unavailable
                             val selection = selectedTripParisDayReview(scope.tripId, workspace, day, scope.zone,
-                                snapshot.timeline, batch, now())
+                                snapshot.timeline, hours.batch, now())
                             val proposal = selection.presentation as? ItineraryPresentation.Ready
-                                ?: return@withContext MonceauCheck.Unavailable
-                            val slot = proposal.stops.singleOrNull()?.activity ?: return@withContext MonceauCheck.Unavailable
-                            MonceauCheck.Ready(slot, hours, ReviewedGardenVisit.fromMonceau(proposal, hours, now()))
+                                ?: return@withContext AlternativeCheck.Unavailable
+                            val slot = proposal.stops.singleOrNull()?.activity ?: return@withContext AlternativeCheck.Unavailable
+                            AlternativeCheck.Ready(slot, hours, hours.approve?.invoke(proposal, now()))
                         }
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (_: Exception) {
-                        MonceauCheck.Unavailable
+                        AlternativeCheck.Unavailable
                     }
                 }
             },
-        ) { Text(stringResource(R.string.itinerary_monceau_check)) }
+        ) { Text(stringResource(labels.check)) }
         when (val current = result) {
-            MonceauCheck.Idle -> Unit
-            MonceauCheck.Loading -> Text(stringResource(R.string.itinerary_preview_loading))
-            MonceauCheck.Unavailable -> Text(stringResource(R.string.itinerary_monceau_unavailable))
-            is MonceauCheck.Ready -> {
+            AlternativeCheck.Idle -> Unit
+            AlternativeCheck.Loading -> Text(stringResource(R.string.itinerary_preview_loading))
+            AlternativeCheck.Unavailable -> Text(stringResource(labels.unavailable))
+            is AlternativeCheck.Ready -> {
                 val time = DateTimeFormatter.ofPattern("HH:mm").withZone(parisReviewZone)
-                Text(stringResource(R.string.itinerary_monceau_times,
+                Text(stringResource(labels.times,
                     time.format(current.slot.startsAt), time.format(current.slot.endsAt)))
-                Text(stringResource(R.string.itinerary_monceau_hours,
+                Text(stringResource(labels.hours,
                     time.format(current.hours.opening.start), time.format(current.hours.opening.endExclusive)))
                 current.approval?.takeIf { it.isFresh(now()) }?.let { approval ->
-                    TextButton(enabled = !saving, onClick = { onReview(approval) }) {
+                    TextButton(enabled = !saving && onReview != null, onClick = { onReview?.invoke(approval) }) {
                         Text(stringResource(R.string.itinerary_monceau_review))
                     }
                 }
             }
         }
-        TextButton(onClick = { runCatching { uri.openUri(parisMonceauSource.toString()) } }) {
-            Text(stringResource(R.string.itinerary_monceau_source))
+        TextButton(onClick = { runCatching { uri.openUri(source.toString()) } }) {
+            Text(stringResource(labels.source))
         }
     }
 }
