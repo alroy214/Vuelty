@@ -14,7 +14,7 @@ import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.LocalTime
 
-enum class CalendarAction { MOVE, EDIT, DELETE, HISTORY, SAVE_STAY, DELETE_STAY, REVIEWED_VISIT, REVIEWED_VISIT_EDIT }
+enum class CalendarAction { MOVE, RESIZE, EDIT, DELETE, HISTORY, SAVE_STAY, DELETE_STAY, REVIEWED_VISIT, REVIEWED_VISIT_EDIT }
 data class CalendarCompletion(val action:CalendarAction,val date:LocalDate?=null)
 data class CalendarUiState(
     val workspace:CalendarWorkspace?=null,
@@ -57,6 +57,12 @@ class CalendarViewModel(
     fun apply(change:CalendarChangeSet,action:CalendarAction,date:LocalDate?=null){
         transact(action,date){current->current.apply(change)}
     }
+    internal fun applyLocalResize(change: CalendarChangeSet, write: (CalendarSnapshot) -> Boolean) {
+        transact(CalendarAction.RESIZE, null) { current ->
+            current.apply(change) { next, protectedIds -> protectedIds.isEmpty() && write(next) }
+        }
+    }
+
     fun history(revision:Long,undo:Boolean){
         transact(CalendarAction.HISTORY,null){current->if(undo)current.undo(revision,true)else current.redo(revision,true)}
     }

@@ -15,6 +15,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
@@ -90,6 +91,7 @@ class MainActivity:ComponentActivity(){
     val dateSaver=remember{androidx.compose.runtime.saveable.Saver<LocalDate,Long>(save={it.toEpochDay()},restore={LocalDate.ofEpochDay(it)})}
     var day by rememberSaveable(trip.id,stateSaver=dateSaver){mutableStateOf(trip.start)}
     var moveProposal by remember{mutableStateOf<Event?>(null)}
+    var resizeProposal by remember(trip.id) { mutableStateOf<Pair<Long, Event>?>(null) }
     var detail by remember{mutableStateOf<Event?>(null)}
     var edit by remember{mutableStateOf<Event?>(null)}
     var reviewedVisitEdit by remember { mutableStateOf<Event?>(null) }
@@ -118,6 +120,7 @@ class MainActivity:ComponentActivity(){
             ui.completion?.let{completed->
                 when(completed.action){
                     CalendarAction.MOVE->moveProposal=null
+                    CalendarAction.RESIZE->resizeProposal=null
                     CalendarAction.EDIT->{completed.date?.let{day=it;tab=0};edit=null}
                     CalendarAction.DELETE,CalendarAction.HISTORY->sheet=""
                     CalendarAction.SAVE_STAY->stayDraft=null
@@ -249,6 +252,12 @@ class MainActivity:ComponentActivity(){
                                 onPage={page(it)},onMove={candidate->
                                     val problem=validate(candidate,events)
                                     if(problem!=null)notice=problem else moveProposal=candidate
+                                },
+                                timingRecords = workspace.eventsWithTimingRecord,
+                                onResize = { candidate ->
+                                    val issue = validate(candidate, events)
+                                    if (issue != null) notice = issue
+                                    else resizeProposal = snapshot.revision to candidate
                                 })
                         }
                     }
@@ -293,6 +302,28 @@ class MainActivity:ComponentActivity(){
             }
 
         }
+    }
+    resizeProposal?.let { (revision, event) ->
+        val stale = snapshot.revision != revision
+        AlertDialog(
+            onDismissRequest = { if (!busy) resizeProposal = null },
+            title = { Text(stringResource(R.string.calendar_resize_title)) },
+            text = {
+                if (stale) Text(stringResource(R.string.calendar_resize_stale))
+                else Text(stringResource(R.string.calendar_resize_details,
+                    event.title, event.date.toString(), event.start.toString(), event.end.toString()))
+            },
+            confirmButton = {
+                TextButton(enabled = !busy && !stale, onClick = {
+                    model.applyLocalResize(CalendarChangeSet(revision, upserts = listOf(event))) { next ->
+                        repository.persistLocalResize(trip.id, event.id, next)
+                    }
+                }) { Text(stringResource(R.string.calendar_resize_confirm)) }
+            },
+            dismissButton = {
+                TextButton(enabled = !busy, onClick = { resizeProposal = null }) { Text("Cancel") }
+            },
+        )
     }
     moveProposal?.let{candidate->
         val revision=remember(candidate){snapshot.revision}
@@ -355,7 +386,9 @@ class MainActivity:ComponentActivity(){
         Column{Text(e.start.toString()+(e.end?.let{"–"+it}.orEmpty()),fontSize=10.sp,color=c,maxLines=1);Text(e.title,fontSize=12.sp,fontWeight=FontWeight.SemiBold,maxLines=3);if(e.location.isNotBlank())Text(e.location,color=muted,fontSize=10.sp,maxLines=1)}
     }
 }
-@Composable private fun CalendarGrid(days:List<LocalDate>,events:List<Event>,stays:List<Stay>,trip:Trip,onEvent:(Event)->Unit,onStay:(Stay)->Unit,onDay:(LocalDate)->Unit,onSlot:(LocalDate,LocalTime)->Unit,onPage:(Long)->Unit,onMove:(Event)->Unit){
+@Composable private fun CalendarGrid(days:List<LocalDate>,events:List<Event>,stays:List<Stay>,trip:Trip,onEvent:(Event)->Unit,onStay:(Stay)->Unit,onDay:(LocalDate)->Unit,onSlot:(LocalDate,LocalTime)->Unit,onPage:(Long)->Unit,onMove:(Event)->Unit,
+    timingRecords: Set<String>, onResize: (Event) -> Unit,
+){
     val density=LocalDensity.current
     var zoom by rememberSaveable{mutableFloatStateOf(1f)}
     val shown=events.filter{it.date in days}
@@ -366,6 +399,7 @@ class MainActivity:ComponentActivity(){
     val scroll=rememberScrollState()
     val currentPage by rememberUpdatedState(onPage)
     val currentMove by rememberUpdatedState(onMove)
+    val currentResize by rememberUpdatedState(onResize)
     BoxWithConstraints(Modifier.fillMaxSize()){
         val colWidth=(maxWidth-rail)/4
         val hourHeight=((maxHeight-80.dp)/hours).coerceIn(40.dp,64.dp)*zoom
@@ -459,6 +493,33 @@ class MainActivity:ComponentActivity(){
                                         Text(e.title,fontSize=if(short)10.sp else 11.sp,lineHeight=if(short)11.sp else 13.sp,fontWeight=FontWeight.SemiBold,maxLines=if(short)1 else 3,overflow=TextOverflow.Ellipsis,color=Color(0xFFF1F5F9))
                                         if(!short)Text(e.start.toString()+(e.end?.let{"–"+it}.orEmpty()),fontSize=9.sp,lineHeight=11.sp,color=Color(0xFFCBD5E1),maxLines=1,overflow=TextOverflow.Ellipsis)
                                         if(cardHeight>90.dp&&e.location.isNotBlank())Text(e.location,fontSize=10.sp,lineHeight=12.sp,color=Color(0xFFB6C3D7),maxLines=3,overflow=TextOverflow.Ellipsis,modifier=Modifier.padding(top=3.dp))
+                                    }
+                                    if (!trip.demo && cardHeight >= 32.dp &&
+                                        canResizeLocalCalendarEvent(e, e.id in timingRecords)
+                                    ) {
+                                        val resizeLabel = stringResource(R.string.calendar_resize_handle, e.title)
+                                        Box(
+                                            Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(14.dp)
+                                                .testTag("calendar-resize-${e.id}")
+                                                .semantics { contentDescription = resizeLabel }
+                                                .pointerInput(e, hourPx) {
+                                                    var dy = 0f
+                                                    detectVerticalDragGestures(
+                                                        onDragStart = { dy = 0f },
+                                                        onDragCancel = { dy = 0f },
+                                                        onDragEnd = {
+                                                            snappedCalendarResizeEnd(e, dy / hourPx * 60f)?.let {
+                                                                currentResize(e.copy(end = it))
+                                                            }
+                                                            dy = 0f
+                                                        },
+                                                        onVerticalDrag = { change, amount -> change.consume(); dy += amount },
+                                                    )
+                                                },
+                                            contentAlignment = Alignment.BottomCenter,
+                                        ) {
+                                            Box(Modifier.width(20.dp).height(3.dp).background(c, RoundedCornerShape(2.dp)))
+                                        }
                                     }
                                 }
                             }

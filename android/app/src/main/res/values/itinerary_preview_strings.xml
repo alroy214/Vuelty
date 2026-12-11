@@ -69,4 +69,9 @@
     <string name="trip_destinations_label">Destinations</string>
     <string name="trip_destinations_example">e.g. Barcelona, Spain</string>
     <string name="trip_use_paris_france">Use Paris, France</string>
+    <string name="calendar_resize_handle">Drag to change the end of %1$s</string>
+    <string name="calendar_resize_title">Change event end?</string>
+    <string name="calendar_resize_details">%1$s · %2$s\nKeep the start at %3$s and end at %4$s?</string>
+    <string name="calendar_resize_stale">The calendar changed. Close this and review the event again.</string>
+    <string name="calendar_resize_confirm">Change end</string>
 </resources>

@@ -1,7 +1,9 @@
 package com.vuelty.travel
 
 /** One coherent read of the trip, calendar revision, events, and stays. */
-data class CalendarWorkspace(val trip:Trip,val calendar:CalendarSnapshot,val stays:List<Stay>)
+data class CalendarWorkspace(val trip:Trip,val calendar:CalendarSnapshot,val stays:List<Stay>,
+    val eventsWithTimingRecord: Set<String> = emptySet(),
+)
 
 /** Blocking domain-facing boundary. Invoke from a dedicated IO dispatcher. */
 interface CalendarWorkspaceRepository {
