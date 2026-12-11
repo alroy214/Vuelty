@@ -1,5 +1,6 @@
 package com.vuelty.travel
 
+import androidx.compose.material3.AlertDialog
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -42,6 +43,7 @@ private sealed interface WalkCheck {
         val first: ReviewedGardenVisit?,
         val twoStop: ParisTwoStopFeasibility?,
         val monceauHours: PublishedMonceauHours? = null,
+        val approval: ReviewedParisWalkPair? = null,
     ) : WalkCheck
 }
 
@@ -51,6 +53,8 @@ internal fun ParisDirectedWalkCard(
     target: ParisWalkTarget = ParisWalkTarget.TUILERIES,
     nelsonHours: PublishedParisGardenHours? = null,
     nelsonLength: ParisGardenVisitLength = ParisGardenVisitLength.STANDARD,
+    saving: Boolean = false,
+    onPairApproved: ((ReviewedParisWalkPair) -> Unit)? = null,
 ) {
     val selected = DayPreviewContext(workspace.trip.id, workspace.calendar.revision, day, parisReviewZone)
     val job = rememberCoroutineScope()
@@ -60,6 +64,7 @@ internal fun ParisDirectedWalkCard(
     val needsBoth = target == ParisWalkTarget.MONCEAU
     val city = LocalMonceauHoursReader.current
     var result by remember(selected, target, nelsonHours, nelsonLength) { mutableStateOf<WalkCheck>(WalkCheck.NotRequested) }
+    var pending by remember(selected, target, nelsonHours, nelsonLength, result) { mutableStateOf(false) }
     LaunchedEffect(result, selected) {
         val ready = result as? WalkCheck.Ready ?: return@LaunchedEffect
         val read = ready.evidence
@@ -78,7 +83,7 @@ internal fun ParisDirectedWalkCard(
         Text(stringResource(if (needsBoth) R.string.itinerary_monceau_walk_endpoints else R.string.itinerary_walk_endpoints))
         if (needsBoth && nelsonHours == null) Text(stringResource(R.string.itinerary_monceau_walk_first_needed))
         TextButton(
-            enabled = result != WalkCheck.Loading && (!needsBoth || nelsonHours?.isFreshForPair(selected, now()) == true),
+            enabled = !saving && result != WalkCheck.Loading && (!needsBoth || nelsonHours?.isFreshForPair(selected, now()) == true),
             onClick = {
                 result = WalkCheck.Loading
                 job.launch {
@@ -140,6 +145,36 @@ internal fun ParisDirectedWalkCard(
                     }
                     Text(stringResource(if (needsBoth) R.string.itinerary_monceau_walk_limits
                         else R.string.itinerary_walk_two_stop_limits))
+                    val approval = current.approval
+                    if (approval != null && onPairApproved != null &&
+                        workspace.calendar.events.none { it.id in reviewedParisWalkPairIds(day) }
+                    ) {
+                        TextButton(enabled = !saving, onClick = { pending = true }) {
+                            Text(stringResource(R.string.itinerary_walk_review_add))
+                        }
+                        if (pending) {
+                            AlertDialog(
+                                onDismissRequest = { pending = false },
+                                title = { Text(stringResource(R.string.itinerary_walk_add_title)) },
+                                text = { Text(stringResource(
+                                    R.string.itinerary_walk_add_details, workspace.trip.title, day.toString(),
+                                    time.format(twoStop.firstVisit.start), time.format(twoStop.firstVisit.endExclusive),
+                                    time.format(twoStop.walk.start), time.format(twoStop.walk.endExclusive),
+                                    time.format(twoStop.secondVisit.start), time.format(twoStop.secondVisit.endExclusive),
+                                )) },
+                                dismissButton = { TextButton(onClick = { pending = false }) {
+                                    Text(stringResource(R.string.itinerary_approve_cancel))
+                                } },
+                                confirmButton = { TextButton(
+                                    enabled = !saving,
+                                    onClick = {
+                                        pending = false
+                                        onPairApproved(approval)
+                                    },
+                                ) { Text(stringResource(R.string.itinerary_walk_add_confirm)) } },
+                            )
+                        }
+                    }
                 } else if (current.first != null && sameFirstVisit(current.first, first)) {
                     Text(stringResource(R.string.itinerary_walk_two_stop_unavailable))
                 } else if (first != null) {
@@ -230,6 +265,8 @@ private fun readSelectedMonceauPair(
     ) return null
     val route = readParisDirectedWalk(selected, now, ParisWalkTarget.MONCEAU, readRoute) ?: return null
     if (readDay() != before) return null
-    val fit = monceauTwoStopFeasibility(selected, before.timeline, nelsonHours, nelsonLength, route, hours, now()) ?: return null
-    return WalkCheck.Ready(route, null, fit, hours)
+    val approval = ReviewedParisWalkPair.from(
+        selected, before.timeline, nelsonHours, nelsonLength, route, hours, now(),
+    ) ?: return null
+    return WalkCheck.Ready(route, null, approval.shown, hours, approval)
 }

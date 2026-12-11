@@ -100,4 +100,13 @@
     <string name="itinerary_monceau_walk_hours">City’s published ordinary hours · %1$s–%2$s · plan to leave by %3$s</string>
     <string name="itinerary_monceau_walk_limits">Some park paths can close. Gates may start closing 15 minutes before posted close; the first gate opening does not establish Van Dyck entry. No route to your other plans, gate access, or accessibility is verified. Nothing is scheduled.</string>
     <string name="itinerary_monceau_walk_city_source">Open the official Parc Monceau hours</string>
+    <string name="itinerary_walk_review_add">Review and add walking plan</string>
+    <string name="itinerary_walk_add_title">Add both visits and the walk?</string>
+    <string name="itinerary_walk_add_details">%1$s · %2$s (Paris time)\nJardin Nelson Mandela: %3$s–%4$s\nWalk: %5$s–%6$s\nParc Monceau: %7$s–%8$s\n\nSaved locally. Nothing is booked.</string>
+    <string name="itinerary_walk_add_confirm">Add walking plan</string>
+    <string name="itinerary_walk_saved_group">Part of a reviewed walking plan. Its three blocks stay together.</string>
+    <string name="itinerary_walk_remove_open">Remove walking plan</string>
+    <string name="itinerary_walk_remove_title">Remove the whole walking plan?</string>
+    <string name="itinerary_walk_remove_details">Both visits and the walk will be removed from this trip. Other events and bookings won’t change.</string>
+    <string name="itinerary_walk_remove_confirm">Remove both visits and the walk</string>
 </resources>

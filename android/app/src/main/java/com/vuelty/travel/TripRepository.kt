@@ -283,6 +283,25 @@ abstract class TravelDao {
         return ReviewedVisitWrite.SAVED
     }
 
+    /** Remove only the complete local plan after an explicit group confirmation. */
+    @Transaction open fun removeReviewedParisWalkPair(tripId: String, date: LocalDate, revision: Long): ReviewedVisitWrite {
+        val current = trip(tripId) ?: return ReviewedVisitWrite.STALE
+        if (!current.supportsConfirmedZone(date) || current.revision != revision || revision == Long.MAX_VALUE) {
+            return ReviewedVisitWrite.STALE
+        }
+        val ids = reviewedParisWalkPairIds(date)
+        val before = events(tripId)
+        val members = before.filter { it.id in ids }
+        if (members.map { it.id }.toSet() != ids || members.any {
+                it.locked || it.date != date.toString() || it.decodedTiming() !is TravelIntervalStorage.Read.Resolved
+            }
+        ) return ReviewedVisitWrite.CONFLICT
+        if (advance(tripId, revision, revision + 1) != 1) return ReviewedVisitWrite.STALE
+        deleteEvents(tripId, ids.toList())
+        check(events(tripId) == before.filterNot { it.id in ids })
+        return ReviewedVisitWrite.SAVED
+    }
+
     /** One same-day civil-time edit; the old evidence stays historical and no other row is written. */
     @Transaction open fun editReviewedGardenVisit(
         tripId: String, eventId: String, expectedRevision: Long, day: LocalDate,
@@ -408,6 +427,9 @@ class TripRepository internal constructor(private val dao:TravelDao):CalendarWor
 
     internal fun appendReviewedParisWalkPair(approval: ReviewedParisWalkPair, now: Instant): ReviewedVisitWrite =
         dao.appendReviewedParisWalkPair(approval, now)
+
+    internal fun removeReviewedParisWalkPair(tripId: String, date: LocalDate, revision: Long): ReviewedVisitWrite =
+        dao.removeReviewedParisWalkPair(tripId, date, revision)
 
     internal fun editReviewedGardenVisit(
         tripId: String, eventId: String, expectedRevision: Long, day: LocalDate,

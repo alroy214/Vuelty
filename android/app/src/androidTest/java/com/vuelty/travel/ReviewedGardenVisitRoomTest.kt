@@ -176,6 +176,19 @@ class ReviewedGardenVisitRoomTest {
         assertEquals(0L, dao.trip(trip.id)?.revision)
     }
 
+    @Test
+    fun removesOnlyTheCompleteReviewedPlanInOneRevision() = withDao { dao ->
+        val laterBooking = booking.copy(start = "14:00", end = "15:00", travelTiming = timing("14:00", "15:00"))
+        prepare(dao, laterBooking)
+        val repo = TripRepository(dao)
+        assertEquals(ReviewedVisitWrite.SAVED, repo.appendReviewedParisWalkPair(reviewedPair(repo), now))
+        assertEquals(ReviewedVisitWrite.STALE, repo.removeReviewedParisWalkPair(trip.id, day, 0))
+        assertEquals(4, dao.events(trip.id).size)
+        assertEquals(ReviewedVisitWrite.SAVED, repo.removeReviewedParisWalkPair(trip.id, day, 1))
+        assertEquals(listOf(laterBooking), dao.events(trip.id))
+        assertEquals(2L, dao.trip(trip.id)?.revision)
+    }
+
     private fun reviewedPair(repo: TripRepository): ReviewedParisWalkPair {
         val selected = DayPreviewContext(trip.id, 0, day, parisReviewZone)
         fun hour(value: Int) = day.atTime(value, 0).atZone(parisReviewZone).toInstant()
