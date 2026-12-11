@@ -624,6 +624,68 @@ class SelectedDayReviewUiTest {
         }
     }
 
+    @Test
+    fun monceauWalkRequiresSeparateTapAndRejectsBookingInsideWholePair() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        for (blocked in listOf(false, true)) {
+            val name = "calendar-monceau-walk-${UUID.randomUUID()}.db"
+            val cityRequests = AtomicInteger(0)
+            val ignRequests = AtomicInteger(0)
+            val existing = if (!blocked) booking else booking.copy(date = day.toString(),
+                start = "11:00", end = "11:30",
+                travelTiming = "1|${day}T11:00|Europe/Paris|+01:00|${day}T11:30|Europe/Paris|+01:00")
+            val cityReader = OfficialParcMonceauHours(clock) { cityRequests.incrementAndGet(); monceauPage() }
+            val garden = OfficialParisGardenHours(clock) { officialPageFixture() }
+            val directions = ParisWalkReviewSources(route = { from, to ->
+                assertEquals(IgnRoutePoint(2.342577, 48.862258), from)
+                assertEquals(IgnRoutePoint(2.309907, 48.878181), to)
+                ignRequests.incrementAndGet()
+                // Fixture preserves independently checked entry segments; no installed live-call claim.
+                IgnWalkingRouteResult.Available(3286.1, 3276.6, listOf(
+                    IgnRoutePoint(2.342493, 48.862278), IgnRoutePoint(2.342607, 48.862486),
+                    IgnRoutePoint(2.334, 48.867), IgnRoutePoint(2.320, 48.874),
+                    IgnRoutePoint(2.310037, 48.87793), IgnRoutePoint(2.30991, 48.878182),
+                ), java.net.URI("https://cartes.gouv.fr"), "IGN BD TOPO", day.minusDays(1).toString(), now)
+            }, hours = { _, _ -> error("This was not the Tuileries option") })
+            try {
+                withDatabase(context, name) { database ->
+                    val dao = database.travelDao()
+                    dao.create(TripRow(trip.id, trip.title, trip.destinations, day.toString(), bookingDate.toString(),
+                        trip.travelers, trip.budget, trip.currency, trip.interests, trip.pace, false),
+                        listOf(existing), emptyList())
+                    withCalendar(database, ParisGardenReviewRuntime(clock::instant, garden::read),
+                        walkSources = directions, monceauReader = cityReader::read) {
+                        await(R.string.itinerary_preview_open).performClick()
+                        await(R.string.itinerary_monceau_walk_first_needed)
+                        assertEquals(0, cityRequests.get())
+                        assertEquals(0, ignRequests.get())
+                        await(R.string.itinerary_garden_check).performScrollTo().performClick()
+                        await(R.string.itinerary_approve_review)
+                        assertEquals(0, cityRequests.get())
+                        assertEquals(0, ignRequests.get())
+                        await(R.string.itinerary_monceau_walk_check).performScrollTo().performClick()
+                        val map = compose.onNodeWithContentDescription(
+                            context.getString(R.string.itinerary_monceau_walk_schematic_description))
+                        if (blocked) {
+                            await(R.string.itinerary_monceau_walk_unavailable).assertExists()
+                            map.assertDoesNotExist()
+                        } else {
+                            awaitText(context.getString(R.string.itinerary_monceau_walk_sequence_last, "11:30", "12:00"))
+                            awaitText(context.getString(R.string.itinerary_monceau_walk_hours, "07:00", "20:00", "19:45"))
+                            map.performScrollTo().assertIsDisplayed()
+                        }
+                        assertEquals(1, cityRequests.get())
+                        assertEquals(1, ignRequests.get())
+                        assertEquals(listOf(existing), dao.events(trip.id))
+                        assertEquals(0L, dao.trip(trip.id)?.revision)
+                    }
+                }
+            } finally {
+                context.deleteDatabase(name)
+            }
+        }
+    }
+
     private fun chooseReview(context: Context) {
         compose.onNodeWithTag("selected-day-review-list").performScrollToNode(
             hasText(context.getString(R.string.itinerary_approve_review))

@@ -37,10 +37,13 @@ internal fun projectParisRouteSchematic(geometry: List<IgnRoutePoint>): List<Rou
     }
 }
 
-@Composable internal fun DirectedWalkSchematic(geometry: List<IgnRoutePoint>) {
+@Composable internal fun DirectedWalkSchematic(
+    geometry: List<IgnRoutePoint>, target: ParisWalkTarget = ParisWalkTarget.TUILERIES,
+) {
     val points = remember(geometry) { projectParisRouteSchematic(geometry) }
     if (points.isEmpty()) return
-    val description = stringResource(R.string.itinerary_walk_schematic_description)
+    val description = stringResource(if (target == ParisWalkTarget.MONCEAU)
+        R.string.itinerary_monceau_walk_schematic_description else R.string.itinerary_walk_schematic_description)
     val colors = MaterialTheme.colorScheme
     Column {
         Text(stringResource(R.string.itinerary_walk_schematic_title), style = MaterialTheme.typography.titleSmall)
@@ -62,6 +65,7 @@ internal fun projectParisRouteSchematic(geometry: List<IgnRoutePoint>): List<Rou
             drawCircle(colors.primary, 5.dp.toPx(), pixel(points.last()), style = Stroke(2.dp.toPx()))
         }
         Text(stringResource(R.string.itinerary_walk_schematic_start))
-        Text(stringResource(R.string.itinerary_walk_schematic_finish))
+        Text(stringResource(if (target == ParisWalkTarget.MONCEAU)
+            R.string.itinerary_monceau_walk_schematic_finish else R.string.itinerary_walk_schematic_finish))
     }
 }

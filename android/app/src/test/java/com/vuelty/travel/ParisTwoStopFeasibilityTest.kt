@@ -79,4 +79,19 @@ class ParisTwoStopFeasibilityTest {
         assertNull(parseTuileriesSeasonalHours(html.replace("19h30", "19h00"), date, checked))
         assertNull(parseTuileriesSeasonalHours(html.replace("Tarifs d'entrée", "Fermeture exceptionnelle"), date, checked))
     }
+
+    @Test fun monceauUsesFiftyFiveMinutesAndCutoffBeforeTheLastGate() {
+        val monceauRoute = route.copy(durationSeconds = 3276.6, target = ParisWalkTarget.MONCEAU)
+        val at = Instant.parse("2026-12-11T11:15:00Z")
+        val city = PublishedMonceauHours(date, checked, ItineraryTimeWindow(hours.groundsWindow.start, at))
+        val calendar = TripTimelineSnapshot(trip, 5, emptyList())
+        val withinCutoff = monceauTwoStopFeasibility(scope, calendar, visit, monceauRoute, city, checked)!!
+        assertEquals("2026-12-11T10:30:00Z", withinCutoff.secondVisit.start.toString())
+        assertEquals("2026-12-11T11:00:00Z", withinCutoff.secondVisit.endExclusive.toString())
+        assertNull(monceauTwoStopFeasibility(scope, calendar, visit, monceauRoute,
+            city.copy(opening = ItineraryTimeWindow(city.opening.start, at.minusSeconds(1))), checked))
+        assertNull(monceauTwoStopFeasibility(scope, calendar, visit, route, city, checked))
+        assertNull(monceauTwoStopFeasibility(scope, calendar, visit, monceauRoute,
+            city.copy(checkedAt = checked.minusSeconds(600)), checked))
+    }
 }
