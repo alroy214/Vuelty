@@ -144,6 +144,11 @@ abstract class TravelDao {
         if(next.events.map{it.id}.distinct().size!=next.events.size)return false
         val previous=events(tripId).associateBy{it.id}
         val currentEvents=previous.mapValues{it.value.model()}
+        val nextById = next.events.associateBy { it.id }
+        if ((currentEvents.keys + nextById.keys).any { id ->
+                isReviewedParisWalkPairEvent(id) && currentEvents[id] != nextById[id]
+            }
+        ) return false
         // Reviewed visits keep authoritative source history and resolved timing through their own editor.
         if (next.events.any { event ->
                 when (reviewedVenueForEventId(event.id)) {
@@ -217,6 +222,7 @@ abstract class TravelDao {
             candidate.location != venue.location || candidate.notes != venue.notes(checkedAt)
         ) return ReviewedVisitWrite.CONFLICT
         val previous = events(current.id)
+        if (previous.any { it.id in reviewedParisWalkPairIds(date) }) return ReviewedVisitWrite.CONFLICT
         val saved = previous.firstOrNull { it.id == candidate.id }
         if (saved != null) {
             return if (candidate == saved) ReviewedVisitWrite.ALREADY_SAVED else ReviewedVisitWrite.CONFLICT
@@ -239,6 +245,41 @@ abstract class TravelDao {
         insertReviewedVisit(candidate)
         check(event(current.id, candidate.id) == candidate)
         check(events(current.id).filterNot { it.id == candidate.id } == previous)
+        return ReviewedVisitWrite.SAVED
+    }
+
+    /** Atomically append the confirmed two visits and the full intervening walk. */
+    @Transaction open fun appendReviewedParisWalkPair(approval: ReviewedParisWalkPair, now: Instant): ReviewedVisitWrite {
+        val day = approval.day
+        val current = trip(day.tripId) ?: return ReviewedVisitWrite.STALE
+        if (day.zone != parisReviewZone || !current.supportsConfirmedZone(day.date) ||
+            parisTripEvidenceScope(current.model(), day.date, now) != ParisTripEvidenceScope.ELIGIBLE
+        ) return ReviewedVisitWrite.STALE
+        val zoneRecord = meta(ConfirmedDayZone.key(current.id, day.date))
+        if (zoneRecord != null && ConfirmedDayZone.parse(zoneRecord) != parisReviewZone) return ReviewedVisitWrite.STALE
+        val previous = events(current.id)
+        val rows = approval.members().map { (event, timing) ->
+            event.row(current.id).copy(travelTiming = TravelIntervalStorage.encode(timing))
+        }
+        val occupiedIds = reviewedParisWalkPairIds(day.date)
+        val priorMembers = previous.filter { it.id in occupiedIds }
+        if (priorMembers.isNotEmpty()) {
+            return if (priorMembers.toSet() == rows.toSet()) ReviewedVisitWrite.ALREADY_SAVED
+            else ReviewedVisitWrite.CONFLICT
+        }
+        if (current.revision != day.revision || day.revision == Long.MAX_VALUE || now >= approval.shown.expiresAt) {
+            return ReviewedVisitWrite.STALE
+        }
+        if (previous.any { it.id in ReviewedParisVenue.entries.map { venue -> venue.eventId(day.date) } }) {
+            return ReviewedVisitWrite.CONFLICT
+        }
+        val timeline = TripTimelineSnapshot(
+            current.model(), current.revision, previous.map { TripTimelineEntry(it.model(), it.decodedTiming()) },
+        )
+        if (!approval.stillMatches(timeline, now)) return ReviewedVisitWrite.CONFLICT
+        if (advance(current.id, day.revision, day.revision + 1) != 1) return ReviewedVisitWrite.STALE
+        rows.forEach(::insertReviewedVisit)
+        check(events(current.id).toSet() == (previous + rows).toSet())
         return ReviewedVisitWrite.SAVED
     }
 
@@ -303,6 +344,7 @@ abstract class TravelDao {
         // This enriches an existing event; editing its visible local clocks is a separate operation.
         if(!event.matchesLocalTiming(timing))return false
         if(event.travelTiming==record)return true
+        if(isReviewedParisWalkPairEvent(eventId))return false
         // A protected booking can gain explicit timing only if both original clocks are known
         // and unchanged. This path has no approval to replace an existing protected instant.
         if(event.locked&&(event.travelTiming!=null||event.end==null||
@@ -363,6 +405,9 @@ class TripRepository internal constructor(private val dao:TravelDao):CalendarWor
             approval.event.row(approval.day.tripId).copy(travelTiming = TravelIntervalStorage.encode(approval.timing)),
             approval.day.revision, approval.checkedAt, now,
         )
+
+    internal fun appendReviewedParisWalkPair(approval: ReviewedParisWalkPair, now: Instant): ReviewedVisitWrite =
+        dao.appendReviewedParisWalkPair(approval, now)
 
     internal fun editReviewedGardenVisit(
         tripId: String, eventId: String, expectedRevision: Long, day: LocalDate,

@@ -102,3 +102,14 @@ private fun nearReviewedSegment(points: List<IgnRoutePoint>, reviewed: List<IgnR
     points.zip(reviewed).all { (point, published) ->
         hypot((point.longitude - published.longitude) * 73_200, (point.latitude - published.latitude) * 111_200) < 1.5
     }
+
+/** Require the fixed public route and both previously reviewed approach segments for local approval. */
+internal fun isPinnedMonceauWalk(route: ParisDirectedWalkReview): Boolean =
+    route.target == ParisWalkTarget.MONCEAU &&
+        route.request == ignPedestrianRequest(sauval.point, vanDyck.point) &&
+        route.geometry.size in 4..512 &&
+        route.distanceMeters in 1.0..ParisWalkTarget.MONCEAU.maxMeters &&
+        route.durationSeconds in 1.0..ParisWalkTarget.MONCEAU.maxSeconds &&
+        ChronoUnit.DAYS.between(route.graphDate, route.scope.date) in 0..7 &&
+        nearReviewedSegment(route.geometry.take(2), reviewedMonceauStart) &&
+        nearReviewedSegment(route.geometry.takeLast(2), reviewedMonceauEnd)
