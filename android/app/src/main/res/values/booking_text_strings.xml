@@ -28,4 +28,10 @@
     <string name="booking_text_confirm_stale">The trip changed. Close this review and check the details again.</string>
     <string name="booking_text_confirm_cancel">Cancel</string>
     <string name="booking_text_confirm_add">Add to calendar</string>
+    <string name="booking_ics_pick">Choose a local .ics file</string>
+    <string name="booking_ics_reading">Reading one calendar event on this device…</string>
+    <string name="booking_ics_unsupported">Can’t preview this file. Choose one non-repeating event with same-day, minute-precision start and end in UTC or the same supported named zone. Attached files and embedded zone rules aren’t supported.</string>
+    <string name="booking_ics_source">Source: .ics file you chose · unverified</string>
+    <string name="booking_ics_preview_only">Preview only. Named zones use the time rules on this device. Nothing from this file is added to your calendar.</string>
+    <string name="booking_ics_back">Back to import options</string>
 </resources>
