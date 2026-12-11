@@ -1,7 +1,7 @@
 name: One-off live municipal garden smoke
 on:
   pull_request:
-    types: [opened]
+    types: [opened, synchronize]
     branches: [review/checked-garden-inside-saved-gap]
 permissions:
   contents: read
@@ -36,8 +36,7 @@ jobs:
           target: google_apis
           disable-animations: true
           script: |
-            cd android
-            gradle --no-daemon connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.vuelty.travel.SelectedDayReviewUiTest#liveOfficialGardenGapUsesTheInstalledDefaultMunicipalReader -Pandroid.testInstrumentationRunnerArguments.liveOfficialGarden=true
+            gradle -p android --no-daemon connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.vuelty.travel.SelectedDayReviewUiTest#liveOfficialGardenGapUsesTheInstalledDefaultMunicipalReader -Pandroid.testInstrumentationRunnerArguments.liveOfficialGarden=true
             adb logcat -d -s VueltyLiveGarden:I '*:S'
       - uses: actions/upload-artifact@v4
         if: always()
