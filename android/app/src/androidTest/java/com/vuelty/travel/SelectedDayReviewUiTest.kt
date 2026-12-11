@@ -15,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
@@ -770,6 +771,87 @@ class SelectedDayReviewUiTest {
             } finally {
                 context.deleteDatabase(name)
             }
+        }
+    }
+
+    @Test
+    fun offlineQuestionReadsSelectedRoomDayWithoutConflatingTodayOrTouchingBookings() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "question-calendar-${UUID.randomUUID()}.db"
+        val localClock = { Instant.parse("2026-12-12T00:10:00Z") }
+        val protected = booking.copy(id = "kept-booking", title = "Booked ferry",
+            date = day.toString(), travelTiming = "1|${day}T11:00|Europe/Paris|+01:00|${day}T11:30|Europe/Paris|+01:00")
+        val planned = booking.copy(id = "saved-plan", title = "Museum sketch", date = day.toString(),
+            start = "09:30", end = null, locked = false, travelTiming = null)
+        val others = booking.copy(title = "Other day only")
+        try {
+            withDatabase(context, name) { database ->
+                val dao = database.travelDao()
+                dao.create(TripRow(trip.id, trip.title, trip.destinations, day.toString(), bookingDate.toString(),
+                    trip.travelers, trip.budget, trip.currency, trip.interests, trip.pace, false),
+                    listOf(protected, planned, others), emptyList())
+                assertTrue(dao.writeConfirmedDayZone(trip.id, day, 0, "Europe/Paris"))
+                val before = dao.events(trip.id)
+                withCalendar(database, ParisGardenReviewRuntime(localClock) { error("Offline question cannot use providers") }) {
+                    await(R.string.itinerary_preview_open).performClick()
+                    await(R.string.itinerary_ask_open).performScrollTo().performClick()
+                    fun question(text: String) {
+                        val field = compose.onNodeWithTag("saved-day-question-input")
+                        field.performScrollTo().performTextReplacement(text)
+                        field.performImeAction()
+                    }
+                    question("What is planned today?")
+                    awaitText(context.getString(R.string.itinerary_ask_today_elsewhere,
+                        bookingDate.toString(), "Europe/Paris")).assertExists()
+                    question("Move everything to tomorrow")
+                    await(R.string.itinerary_ask_unsupported).assertExists()
+                    question("What is planned on this selected day?")
+                    awaitText(context.getString(R.string.itinerary_ask_entry, "Booked ferry",
+                        context.getString(R.string.itinerary_ask_protected))).assertExists()
+                    awaitText(context.getString(R.string.itinerary_ask_entry, "Museum sketch",
+                        context.getString(R.string.itinerary_ask_planned))).assertExists()
+                    awaitText(context.getString(R.string.itinerary_ask_start_only, "09:30")).assertExists()
+                    compose.onAllNodesWithText("Other day only", substring = true).fetchSemanticsNodes().let {
+                        assertTrue(it.isEmpty())
+                    }
+                    question("What is planned on $bookingDate?")
+                    await(R.string.itinerary_ask_outside_selected).assertExists()
+                    assertEquals(before, dao.events(trip.id))
+                    assertEquals(1L, dao.trip(trip.id)?.revision)
+                }
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
+    @Test
+    fun offlineQuestionDistinguishesMissingZoneAndAnEmptySelectedDate() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "question-empty-${UUID.randomUUID()}.db"
+        try {
+            withDatabase(context, name) { database ->
+                val dao = database.travelDao()
+                dao.create(TripRow(trip.id, trip.title, trip.destinations, day.toString(), bookingDate.toString(),
+                    trip.travelers, trip.budget, trip.currency, trip.interests, trip.pace, false),
+                    emptyList(), emptyList())
+                withCalendar(database, ParisGardenReviewRuntime(clock::instant) { error("No provider request") }) {
+                    await(R.string.itinerary_preview_open).performClick()
+                    await(R.string.itinerary_ask_open).performScrollTo().performClick()
+                    val field = compose.onNodeWithTag("saved-day-question-input")
+                    field.performScrollTo().performTextReplacement("What's planned today?")
+                    field.performImeAction()
+                    await(R.string.itinerary_ask_needs_zone).assertExists()
+                    field.performScrollTo().performTextReplacement("What is planned on $day?")
+                    field.performImeAction()
+                    await(R.string.itinerary_ask_empty).assertExists()
+                    await(R.string.itinerary_ask_date_only).assertExists()
+                    assertEquals(emptyList<EventRow>(), dao.events(trip.id))
+                    assertEquals(0L, dao.trip(trip.id)?.revision)
+                }
+            }
+        } finally {
+            context.deleteDatabase(name)
         }
     }
 

@@ -83,7 +83,10 @@ internal fun ParisGardenDayReview(
     val ready = selection.presentation as? ItineraryPresentation.Ready
     val approval = if (reviewed == null || ready == null) null
     else ReviewedGardenVisit.from(ready, reviewed.checkedAt, runtime.now())
-    SelectedTripDayReviewScreen(selection, { if (!saving) onBack() }) {
+    SelectedTripDayReviewScreen(
+        selection, { if (!saving) onBack() },
+        calendarQuestion = { SavedDayQuestionCard(repository, workspace, day, runtime.now) },
+    ) {
         Column {
             Text(stringResource(R.string.itinerary_garden_scope))
             Text(stringResource(R.string.itinerary_garden_visit_length))

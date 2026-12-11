@@ -117,4 +117,26 @@
     <string name="itinerary_compare_tuileries_check">Check the Tuileries alternative</string>
     <string name="itinerary_compare_tuileries_no_first">The Tuileries option needs an available checked garden slot. It can’t use the shifted Monceau schedule.</string>
     <string name="itinerary_compare_tuileries_preview_only">Comparison only. Tuileries hours are seasonal; this plan can’t be added to the calendar.</string>
+    <string name="itinerary_ask_open">Ask about your saved calendar</string>
+    <string name="itinerary_ask_hide">Hide calendar question</string>
+    <string name="itinerary_ask_examples">Try “What is planned on the selected day?” or “What is planned today?”</string>
+    <string name="itinerary_ask_label">Calendar question</string>
+    <string name="itinerary_ask_submit">Ask calendar</string>
+    <string name="itinerary_ask_reading">Reading this trip on your device…</string>
+    <string name="itinerary_ask_unsupported">I can only answer what is planned today, on the selected day, or on its exact date (YYYY-MM-DD). Nothing changed.</string>
+    <string name="itinerary_ask_outside_selected">That date is not the selected day. Select it in the calendar and ask again.</string>
+    <string name="itinerary_ask_needs_zone">Today needs a confirmed time zone for this trip day. Ask about the selected day instead to see entries saved on its date.</string>
+    <string name="itinerary_ask_today_elsewhere">Today is %1$s in %2$s, not the day you selected. Select that date in the calendar and ask again.</string>
+    <string name="itinerary_ask_saved_date">Saved entries for %1$s (time zone not confirmed)</string>
+    <string name="itinerary_ask_confirmed_date">Saved entries for %1$s · %2$s</string>
+    <string name="itinerary_ask_empty">No saved entries found for this day.</string>
+    <string name="itinerary_ask_date_only">Only entries saved with this date are shown. Events crossing the day boundary can’t be checked without a confirmed time zone.</string>
+    <string name="itinerary_ask_unknown_overlap">Some entries on other dates have unresolved timing and might carry into this day.</string>
+    <string name="itinerary_ask_local_status">These labels come from your calendar, not a live booking check.</string>
+    <string name="itinerary_ask_protected">Marked booked / protected</string>
+    <string name="itinerary_ask_planned">Planned</string>
+    <string name="itinerary_ask_entry">%1$s · %2$s</string>
+    <string name="itinerary_ask_start_only">Saved start: %1$s · end or exact timing unknown</string>
+    <string name="itinerary_ask_saved_clocks">Saved clocks: %1$s–%2$s · exact timing not verified for this day</string>
+    <string name="itinerary_ask_truncated">Showing %1$d of %2$d entries. See the calendar for the full list.</string>
 </resources>
