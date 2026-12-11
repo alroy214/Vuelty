@@ -34,4 +34,10 @@
     <string name="booking_ics_source">Source: .ics file you chose · unverified</string>
     <string name="booking_ics_review_copy">Review before adding as an unverified plan. Named zones use the time rules on this device.</string>
     <string name="booking_ics_back">Back to import options</string>
+    <string name="booking_ics_retry">Choose another .ics file</string>
+    <string name="booking_ics_size">This file is larger than 32 KB. Export a single event in a smaller file.</string>
+    <string name="booking_ics_recurring">This file has a repeat rule or more than one event. Export just one non-repeating event.</string>
+    <string name="booking_ics_event_time">Use a start and end on the same day at minute precision, both in UTC or in the same supported time zone. Skipped and repeated clock times aren’t imported.</string>
+    <string name="booking_ics_unreadable">Couldn’t read that local file. Select another file, or paste the booking details below.</string>
+    <string name="booking_ics_no_picker">Android couldn’t open a local file picker. You can still paste the booking details below.</string>
 </resources>

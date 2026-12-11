@@ -270,10 +270,21 @@ class BookingTextPreviewUiTest {
                 compose.onNodeWithText("Import").performClick()
                 label(R.string.booking_ics_pick).performScrollTo().performClick()
                 compose.waitUntil(timeoutMillis = 12_000) {
-                    compose.onAllNodesWithText(context.getString(R.string.booking_ics_unsupported))
+                    compose.onAllNodesWithText(context.getString(R.string.booking_ics_recurring))
                         .fetchSemanticsNodes().isNotEmpty()
                 }
                 label(R.string.booking_text_review_add).assertDoesNotExist()
+                assertEquals(1L, dao.trip(trip.id)?.revision)
+                // Replace the disposable fixture and retry at the same entry without restarting Import.
+                checkNotNull(resolver.openOutputStream(picked, "wt")).use { it.write(content.toByteArray()) }
+                label(R.string.booking_ics_retry).performScrollTo().performClick()
+                compose.waitUntil(timeoutMillis = 12_000) {
+                    compose.onAllNodesWithText(context.getString(R.string.booking_ics_source))
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
+                label(R.string.booking_ics_source).performScrollTo().assertIsDisplayed()
+                label(R.string.booking_ics_recurring).assertDoesNotExist()
+                label(R.string.booking_text_discard).performScrollTo().performClick()
                 assertEquals(1L, dao.trip(trip.id)?.revision)
             } finally {
                 scenario.close()
