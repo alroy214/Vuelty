@@ -12,6 +12,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -80,6 +81,27 @@ fun TripHome(context: Context) {
     }
 }
 
+@Composable
+internal fun TripDestinationField(destination: String, enabled: Boolean, onDestination: (String) -> Unit) {
+    OutlinedTextField(
+        value = destination,
+        onValueChange = onDestination,
+        enabled = enabled,
+        label = { Text(stringResource(R.string.trip_destinations_label)) },
+        placeholder = { Text(stringResource(R.string.trip_destinations_example)) },
+        leadingIcon = { Icon(Icons.Default.Place, contentDescription = null) },
+        modifier = Modifier.fillMaxWidth(),
+    )
+    if (parisDaySourceEnabled && destination.isBlank()) {
+        TextButton(
+            enabled = enabled,
+            onClick = {
+                if (enabled && destination.isBlank()) onDestination(parisFranceDestination)
+            },
+        ) { Text(stringResource(R.string.trip_use_paris_france)) }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable private fun TripEditor(trip:Trip,busy:Boolean,onDismiss:()->Unit,onSave:(Trip)->Unit,externalError:String){
     var title by rememberSaveable(trip.id){mutableStateOf(trip.title)}
@@ -95,8 +117,8 @@ fun TripHome(context: Context) {
     ModalBottomSheet(onDismissRequest=onDismiss){
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp).navigationBarsPadding(),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text("Plan your trip",fontSize=24.sp,fontWeight=FontWeight.Bold)
+            TripDestinationField(destinations, enabled = !busy) { destinations = it }
             OutlinedTextField(title,{title=it},label={Text("Trip name")},modifier=Modifier.fillMaxWidth())
-            OutlinedTextField(destinations,{destinations=it},label={Text("Destinations")},modifier=Modifier.fillMaxWidth())
             OutlinedTextField(start,{start=it},label={Text("Start (YYYY-MM-DD)")},modifier=Modifier.fillMaxWidth())
             OutlinedTextField(end,{end=it},label={Text("End (YYYY-MM-DD)")},modifier=Modifier.fillMaxWidth())
             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){OutlinedTextField(travelers,{travelers=it},label={Text("Travelers")},modifier=Modifier.weight(1f));OutlinedTextField(currency,{currency=it.uppercase(Locale.ROOT)},label={Text("Currency")},modifier=Modifier.weight(1f))}

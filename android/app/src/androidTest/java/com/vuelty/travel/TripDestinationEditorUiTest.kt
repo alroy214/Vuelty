@@ -1,0 +1,57 @@
+package com.vuelty.travel
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class TripDestinationEditorUiTest {
+    @get:Rule val compose = createComposeRule()
+
+    @Test fun shortcutFillsOnlyAfterTapAndOtherDestinationsStayEditable() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val label = context.getString(R.string.trip_destinations_label)
+        val helper = context.getString(R.string.trip_use_paris_france)
+        val edits = mutableListOf<String>()
+
+        compose.setContent {
+            MaterialTheme {
+                var text by remember { mutableStateOf("") }
+                Column {
+                    TripDestinationField(text, enabled = true) { next -> text = next; edits += next }
+                }
+            }
+        }
+        compose.onNodeWithText(helper).assertIsDisplayed()
+        compose.runOnIdle { assertTrue(edits.isEmpty()) }
+        compose.onNodeWithText(helper).performClick()
+        compose.runOnIdle {
+            assertEquals(listOf(parisFranceDestination), edits)
+            assertTrue(isExplicitParisFranceDestination(edits.last()))
+        }
+        compose.onNodeWithText(parisFranceDestination).performTextReplacement("Paris, Texas")
+        compose.runOnIdle {
+            assertEquals("Paris, Texas", edits.last())
+            assertFalse(isExplicitParisFranceDestination(edits.last()))
+        }
+        assertTrue(compose.onAllNodesWithText(helper).fetchSemanticsNodes().isEmpty())
+        compose.onNodeWithText(label).assertIsDisplayed()
+    }
+}
