@@ -146,7 +146,11 @@ abstract class TravelDao {
         val currentEvents=previous.mapValues{it.value.model()}
         // Reviewed visits keep authoritative source history and resolved timing through their own editor.
         if (next.events.any { event ->
-                isReviewedGardenEventId(event.id) && currentEvents[event.id]?.let { it != event } == true
+                when (reviewedVenueForEventId(event.id)) {
+                    ReviewedParisVenue.NELSON -> currentEvents[event.id]?.let { it != event } == true
+                    ReviewedParisVenue.MONCEAU -> currentEvents[event.id] != event
+                    null -> false
+                }
             }
         ) return false
         // Compare against the persisted rows in this same transaction, not a caller's old copy.
@@ -207,9 +211,10 @@ abstract class TravelDao {
         val timing = runCatching { (candidate.decodedTiming() as? TravelIntervalStorage.Read.Resolved)?.interval }
             .getOrNull() ?: return ReviewedVisitWrite.CONFLICT
         // Retain the persisted-booking protection: this path has no update/delete primitive.
-        if (candidate.id != reviewedGardenEventId(date) || candidate.title != "Jardin Nelson Mandela: public paths" ||
+        val venue = reviewedVenueForEventId(candidate.id) ?: return ReviewedVisitWrite.CONFLICT
+        if (candidate.id != venue.eventId(date) || candidate.title != venue.title ||
             candidate.category != Category.SIGHTSEEING.name || candidate.locked || candidate.end == null ||
-            candidate.location != "Jardin Nelson Mandela, Paris" || candidate.notes != reviewedGardenNotes(checkedAt)
+            candidate.location != venue.location || candidate.notes != venue.notes(checkedAt)
         ) return ReviewedVisitWrite.CONFLICT
         val previous = events(current.id)
         val saved = previous.firstOrNull { it.id == candidate.id }
@@ -217,7 +222,7 @@ abstract class TravelDao {
             return if (candidate == saved) ReviewedVisitWrite.ALREADY_SAVED else ReviewedVisitWrite.CONFLICT
         }
         if (expectedRevision != current.revision || current.revision == Long.MAX_VALUE ||
-            !reviewedGardenTimingIsFresh(date, checkedAt, timing, now)
+            !reviewedGardenTimingIsFresh(date, checkedAt, timing, now, venue)
         ) return ReviewedVisitWrite.STALE
         if (validate(candidate.model(), previous.map { it.model() }) != null) return ReviewedVisitWrite.CONFLICT
         for (existing in previous) {

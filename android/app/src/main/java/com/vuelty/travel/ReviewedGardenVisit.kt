@@ -4,22 +4,55 @@ import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 
-/** Only the explicit reviewed garden visit can create an add-only approval request. */
+/** Closed mapping for locally accepted visits; ID, label, source and scope cannot come from input. */
+internal enum class ReviewedParisVenue(
+    val prefix: String, val title: String, val location: String, val occurrenceId: String, val placeId: String,
+    val source: java.net.URI, private val scopeNote: String,
+) {
+    NELSON("reviewed-paris-garden:", "Jardin Nelson Mandela: public paths", "Jardin Nelson Mandela, Paris",
+        parisGardenOccurrenceId, parisGardenPlaceId, parisGardenSource, "Garden paths only."),
+    MONCEAU("reviewed-paris-monceau:", "Parc Monceau", "Parc Monceau, Paris",
+        monceauOccurrence, monceauPlace, parisMonceauSource, "Published ordinary park hours only.");
+
+    fun eventId(date: LocalDate) = "$prefix$date"
+    fun notes(checked: Instant) = "Published hours checked $checked. " +
+        "$scopeNote No booking or live access guarantee.\nSource: $source"
+    fun allowsDuration(duration: Duration) = if (this == MONCEAU) duration == Duration.ofMinutes(30)
+        else ParisGardenVisitLength.entries.any { it.duration == duration }
+}
+
+/** Only explicit, pinned dated venues can create an add-only approval request. */
 internal class ReviewedGardenVisit private constructor(
     val day: DayPreviewContext,
     val event: Event,
     val timing: TravelInterval,
     val checkedAt: Instant,
+    val venue: ReviewedParisVenue,
 ) {
     fun isFresh(now: Instant): Boolean =
-        reviewedGardenTimingIsFresh(day.date, checkedAt, timing, now)
+        reviewedGardenTimingIsFresh(day.date, checkedAt, timing, now, venue)
 
     companion object {
-        fun from(ready: ItineraryPresentation.Ready, checkedAt: Instant, now: Instant): ReviewedGardenVisit? {
+        fun from(ready: ItineraryPresentation.Ready, checkedAt: Instant, now: Instant): ReviewedGardenVisit? =
+            fromVenue(ready, checkedAt, now, ReviewedParisVenue.NELSON)
+
+        fun fromMonceau(
+            ready: ItineraryPresentation.Ready, hours: PublishedMonceauHours, now: Instant,
+        ): ReviewedGardenVisit? {
+            if (hours.date != ready.day.date) return null
+            val approval = fromVenue(ready, hours.checkedAt, now, ReviewedParisVenue.MONCEAU) ?: return null
+            return approval.takeIf { hours.opening.contains(
+                ItineraryTimeWindow(it.timing.start.instant, it.timing.end.instant),
+            ) }
+        }
+
+        private fun fromVenue(
+            ready: ItineraryPresentation.Ready, checkedAt: Instant, now: Instant, venue: ReviewedParisVenue,
+        ): ReviewedGardenVisit? {
             val day = ready.day
             val stop = ready.stops.singleOrNull()?.activity ?: return null
-            if (day.zone != parisReviewZone || stop.occurrenceId != parisGardenOccurrenceId ||
-                stop.placeId != parisGardenPlaceId || stop.sourceRef != parisGardenSource.toString() ||
+            if (day.zone != parisReviewZone || stop.occurrenceId != venue.occurrenceId ||
+                stop.placeId != venue.placeId || stop.sourceRef != venue.source.toString() ||
                 stop.admission != ProposalAdmission.WALK_IN_NOT_GUARANTEED
             ) return null
             val timing = runCatching {
@@ -28,34 +61,39 @@ internal class ReviewedGardenVisit private constructor(
                     TravelEndpoint.resolve(stop.endsAt.toLocalDateTime(), stop.endsAt.zone, stop.endsAt.offset),
                 )
             }.getOrNull() ?: return null
-            if (!reviewedGardenTimingIsFresh(day.date, checkedAt, timing, now)) return null
+            if (!reviewedGardenTimingIsFresh(day.date, checkedAt, timing, now, venue)) return null
             val event = Event(
-                id = reviewedGardenEventId(day.date),
-                title = "Jardin Nelson Mandela: public paths",
+                id = venue.eventId(day.date),
+                title = venue.title,
                 date = day.date,
                 start = timing.start.localTime.toLocalTime(),
                 end = timing.end.localTime.toLocalTime(),
                 category = Category.SIGHTSEEING,
-                location = "Jardin Nelson Mandela, Paris",
-                notes = reviewedGardenNotes(checkedAt),
+                location = venue.location,
+                notes = venue.notes(checkedAt),
                 locked = false,
             )
-            return ReviewedGardenVisit(day, event, timing, checkedAt)
+            return ReviewedGardenVisit(day, event, timing, checkedAt, venue)
         }
     }
 }
 
-internal fun reviewedGardenEventId(date: LocalDate): String = "reviewed-paris-garden:$date"
+internal fun reviewedGardenEventId(date: LocalDate): String = ReviewedParisVenue.NELSON.eventId(date)
 
-internal fun reviewedGardenNotes(checkedAt: Instant): String = "Published hours checked $checkedAt. " +
-    "Garden paths only. No booking or live access guarantee.\nSource: $parisGardenSource"
+internal fun reviewedGardenNotes(checkedAt: Instant): String = ReviewedParisVenue.NELSON.notes(checkedAt)
+
+internal fun reviewedVenueForEventId(id: String): ReviewedParisVenue? = ReviewedParisVenue.entries.firstOrNull { venue ->
+    val suffix = id.removePrefix(venue.prefix)
+    suffix != id && runCatching { LocalDate.parse(suffix) }.getOrNull()?.let(venue::eventId) == id
+}
 
 internal fun reviewedGardenTimingIsFresh(
     date: LocalDate, checkedAt: Instant, timing: TravelInterval, now: Instant,
+    venue: ReviewedParisVenue = ReviewedParisVenue.NELSON,
 ): Boolean =
     timing.start.zone == parisReviewZone && timing.end.zone == parisReviewZone &&
         timing.start.localTime.toLocalDate() == date && timing.end.localTime.toLocalDate() == date &&
-        ParisGardenVisitLength.entries.any { it.duration == timing.duration } &&
+        venue.allowsDuration(timing.duration) &&
         checkedAt.atZone(parisReviewZone).toLocalDate() == date &&
         checkedAt <= now && Duration.between(checkedAt, now) < Duration.ofMinutes(10) &&
         now < timing.start.instant && timing.start.instant <= checkedAt.plus(Duration.ofMinutes(10))

@@ -50,7 +50,7 @@ private fun monceauPage(exception: String = "", winterFriday: String = "07&nbsp;
             </li></ul></div></div>"""
     }
     val options = dates.mapIndexed { i, range ->
-        """<li role="option" aria-selected="${i == 0}" data-index="$i" data-regular-schedules-target="option">$range</li>"""
+        """<li role="option" aria-selected="${i == 0}" data-index="$i" data-regular-schedules-target="option" data-action="click->regular-schedules#selectPeriod keydown.enter->regular-schedules#selectPeriod">$range</li>"""
     }.joinToString("")
     return """<link rel="canonical" href="https://www.paris.fr/lieux/parc-monceau-1804">
         <h1 class="title" id="parc-monceau">Parc Monceau</h1>$exception

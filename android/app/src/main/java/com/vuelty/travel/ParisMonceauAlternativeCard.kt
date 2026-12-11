@@ -31,11 +31,13 @@ private sealed interface MonceauCheck {
     data object Idle : MonceauCheck
     data object Loading : MonceauCheck
     data object Unavailable : MonceauCheck
-    data class Ready(val slot: DayPreviewActivity, val hours: PublishedMonceauHours) : MonceauCheck
+    data class Ready(val slot: DayPreviewActivity, val hours: PublishedMonceauHours,
+        val approval: ReviewedGardenVisit?) : MonceauCheck
 }
 
 @Composable internal fun ParisMonceauAlternativeCard(
-    repository: TripRepository, workspace: CalendarWorkspace, day: LocalDate,
+    repository: TripRepository, workspace: CalendarWorkspace, day: LocalDate, saving: Boolean,
+    onReview: (ReviewedGardenVisit) -> Unit,
 ) {
     val now = LocalParisGardenReviewRuntime.current.now
     val read = LocalMonceauHoursReader.current
@@ -55,7 +57,7 @@ private sealed interface MonceauCheck {
         Text(title, style = MaterialTheme.typography.titleSmall)
         Text(stringResource(R.string.itinerary_monceau_scope))
         TextButton(
-            enabled = result != MonceauCheck.Loading,
+            enabled = !saving && result != MonceauCheck.Loading,
             onClick = {
                 result = MonceauCheck.Loading
                 job.launch {
@@ -75,9 +77,10 @@ private sealed interface MonceauCheck {
                                 ?: return@withContext MonceauCheck.Unavailable
                             val selection = selectedTripParisDayReview(scope.tripId, workspace, day, scope.zone,
                                 snapshot.timeline, batch, now())
-                            val slot = (selection.presentation as? ItineraryPresentation.Ready)
-                                ?.stops?.singleOrNull()?.activity ?: return@withContext MonceauCheck.Unavailable
-                            MonceauCheck.Ready(slot, hours)
+                            val proposal = selection.presentation as? ItineraryPresentation.Ready
+                                ?: return@withContext MonceauCheck.Unavailable
+                            val slot = proposal.stops.singleOrNull()?.activity ?: return@withContext MonceauCheck.Unavailable
+                            MonceauCheck.Ready(slot, hours, ReviewedGardenVisit.fromMonceau(proposal, hours, now()))
                         }
                     } catch (cancelled: CancellationException) {
                         throw cancelled
@@ -97,6 +100,11 @@ private sealed interface MonceauCheck {
                     time.format(current.slot.startsAt), time.format(current.slot.endsAt)))
                 Text(stringResource(R.string.itinerary_monceau_hours,
                     time.format(current.hours.opening.start), time.format(current.hours.opening.endExclusive)))
+                current.approval?.takeIf { it.isFresh(now()) }?.let { approval ->
+                    TextButton(enabled = !saving, onClick = { onReview(approval) }) {
+                        Text(stringResource(R.string.itinerary_monceau_review))
+                    }
+                }
             }
         }
         TextButton(onClick = { runCatching { uri.openUri(parisMonceauSource.toString()) } }) {

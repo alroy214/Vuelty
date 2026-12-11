@@ -7,7 +7,7 @@ private const val STEP = 15
 private val lastLocalResize = LocalTime.of(23, 45)
 
 internal fun canResizeLocalCalendarEvent(event: Event, hasTimingRecord: Boolean): Boolean =
-    !hasTimingRecord && !event.locked && !isReviewedGardenEventId(event.id) &&
+    !hasTimingRecord && !event.locked && reviewedVenueForEventId(event.id) == null &&
         event.end != null && event.end > event.start && event.start < lastLocalResize
 
 internal fun isValidLocalResizeEnd(start: LocalTime, end: LocalTime): Boolean =
