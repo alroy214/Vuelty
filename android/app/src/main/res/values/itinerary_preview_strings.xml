@@ -82,4 +82,11 @@
     <string name="itinerary_monceau_hours">City’s published ordinary hours · %1$s–%2$s</string>
     <string name="itinerary_monceau_review">Review adding Parc Monceau</string>
     <string name="itinerary_monceau_source">Open the official Parc Monceau page</string>
+    <string name="itinerary_palais_title">Alternative single visit: Palais-Royal garden</string>
+    <string name="itinerary_palais_scope">Separate read-only 30-minute alternative, only if you will already be at Palais-Royal before and after. This does not verify a gate, accessibility, or live admission, and adds nothing to your calendar.</string>
+    <string name="itinerary_palais_check">I’ll be at Palais-Royal. Check published hours</string>
+    <string name="itinerary_palais_unavailable">No Palais-Royal alternative fits the checked hours and this selected day.</string>
+    <string name="itinerary_palais_times">Suggested Palais-Royal visit · %1$s–%2$s Paris local time</string>
+    <string name="itinerary_palais_hours">Palais-Royal published ordinary hours · %1$s–%2$s</string>
+    <string name="itinerary_palais_source">Open the official Palais-Royal page</string>
 </resources>

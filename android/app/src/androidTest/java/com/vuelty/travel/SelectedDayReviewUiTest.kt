@@ -587,6 +587,43 @@ class SelectedDayReviewUiTest {
             <div class="disclosure" id="sur-place">Partial paths may close.</div>"""
     }
 
+    @Test
+    fun palaisRoyalOptInShowsOnlyTheDatedReadOnlyOption() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "calendar-palais-${UUID.randomUUID()}.db"
+        val requests = AtomicInteger(0)
+        val palace = OfficialPalaisRoyalHours(clock) {
+            requests.incrementAndGet()
+            """<link rel="canonical" href="https://www.domaine-palais-royal.fr/">
+<div class="js-opening-hours-widget" data-type="homepage" data-json="[{&quot;id&quot;:12770,&quot;startDate&quot;:&quot;2026-10-01T08:00:00&quot;,&quot;endDate&quot;:&quot;2026-10-01T20:30:00&quot;,&quot;allDay&quot;:false,&quot;rRule&quot;:&quot;RRULE:INTERVAL=1;FREQ=DAILY;UNTIL=20270331T203000Z&quot;,&quot;notes&quot;:[],&quot;highlightingExceptionalClosure&quot;:[],&quot;type&quot;:&quot;open&quot;,&quot;monumentId&quot;:103851}]"></div>"""
+        }
+        try {
+            withDatabase(context, name) { database ->
+                val dao = database.travelDao()
+                dao.create(TripRow(trip.id, trip.title, trip.destinations, day.toString(), bookingDate.toString(),
+                    trip.travelers, trip.budget, trip.currency, trip.interests, trip.pace, false),
+                    listOf(booking), emptyList())
+                withCalendar(database, ParisGardenReviewRuntime(clock::instant) { error("Garden is independent") },
+                    monceauReader = { error("Monceau is independent") }, palaisReader = palace::read) {
+                    await(R.string.itinerary_preview_open).performClick()
+                    await(R.string.itinerary_palais_title)
+                    assertEquals(0, requests.get())
+                    await(R.string.itinerary_palais_check).performScrollTo().performClick()
+                    awaitText(context.getString(R.string.itinerary_palais_times, "10:05", "10:35"))
+                    awaitText(context.getString(R.string.itinerary_palais_hours, "08:00", "20:30"))
+                    assertEquals(1, requests.get())
+                    for (cta in listOf(R.string.itinerary_approve_review, R.string.itinerary_monceau_review,
+                        R.string.itinerary_approve_confirm)) {
+                        assertTrue(compose.onAllNodesWithText(context.getString(cta)).fetchSemanticsNodes().isEmpty())
+                    }
+                    assertUnchanged(dao)
+                }
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
     private fun chooseReview(context: Context) {
         compose.onNodeWithTag("selected-day-review-list").performScrollToNode(
             hasText(context.getString(R.string.itinerary_approve_review))
@@ -625,6 +662,7 @@ class SelectedDayReviewUiTest {
         selectedTrip: Trip = trip,
         walkSources: ParisWalkReviewSources = ParisWalkReviewSources(),
         monceauReader: (LocalDate) -> PublishedMonceauHours? = { null },
+        palaisReader: (LocalDate) -> PublishedPalaisRoyalHours? = { null },
         block: () -> Unit,
     ) {
         val repository = TripRepository(database.travelDao())
@@ -637,6 +675,7 @@ class SelectedDayReviewUiTest {
                             LocalParisGardenReviewRuntime provides runtime,
                             LocalParisWalkReviewSources provides walkSources,
                             LocalMonceauHoursReader provides monceauReader,
+                            LocalPalaisRoyalHoursReader provides palaisReader,
                         ) {
                             TripCalendar(activity, repository, selectedTrip, onTrips = {})
                         }
