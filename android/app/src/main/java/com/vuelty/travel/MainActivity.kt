@@ -66,6 +66,7 @@ class MainActivity:ComponentActivity(){
 @Composable fun TripCalendar(ctx:Context,repository:TripRepository,trip:Trip,onTrips:()->Unit){
     val model:CalendarViewModel=viewModel(key="calendar:"+trip.id,factory=CalendarViewModel.factory(trip.id,repository))
     val ui by model.state.collectAsStateWithLifecycle()
+    val gardenRuntime = LocalParisGardenReviewRuntime.current
     LaunchedEffect(model){model.load()}
     val workspace=ui.workspace
     var showDayReview by rememberSaveable(trip.id) { mutableStateOf(false) }
@@ -144,14 +145,16 @@ class MainActivity:ComponentActivity(){
                     SelectedDayReviewData.Unavailable
                 }
             }
-            if (parisDaySourceEnabled && day == LocalDate.now(parisReviewZone) &&
+            if (parisDaySourceEnabled && day == gardenRuntime.now().atZone(parisReviewZone).toLocalDate() &&
                 (data == SelectedDayReviewData.ZoneMissing ||
                     (data as? SelectedDayReviewData.Current)?.zone == parisReviewZone)
             ) {
                 ParisGardenDayReview(
                     repository, workspace, day, data, saving = busy,
                     onApproved = { approval ->
-                        model.applyReviewedGardenVisit(approval, repository::appendReviewedGardenVisit)
+                        model.applyReviewedGardenVisit(approval) {
+                            repository.appendReviewedGardenVisit(it, gardenRuntime.now())
+                        }
                     },
                     onBack = { showDayReview = false },
                 )
@@ -276,6 +279,10 @@ class MainActivity:ComponentActivity(){
                 Text(e.category.name,color=e.category.tint());Text(e.title,fontSize=26.sp,fontWeight=FontWeight.Bold)
                 Text(e.date.toString()+" · "+e.start+" – "+(e.end?:"End unknown"));Text(e.location)
                 if(e.locked)Text("Protected calendar event",color=muted)
+                if (e.id == reviewedGardenEventId(e.date) && e.notes.isNotBlank()) {
+                    Text(stringResource(R.string.itinerary_saved_visit_source_heading), fontWeight = FontWeight.SemiBold)
+                    Text(e.notes, Modifier.heightIn(max = 160.dp).verticalScroll(rememberScrollState()))
+                }
                 Text("No authentic ticket attached",Modifier.padding(vertical=14.dp),color=muted)
                 Row{Button(onClick={detail=null;edit=e}){Text("Edit")};Spacer(Modifier.width(8.dp));OutlinedButton(onClick={detail=null;sheet="Delete:"+e.id}){Text("Delete")}}
             }

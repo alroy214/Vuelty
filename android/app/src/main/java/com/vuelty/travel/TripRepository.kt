@@ -268,10 +268,10 @@ class TripRepository internal constructor(private val dao:TravelDao):CalendarWor
     fun trips()=dao.trips().map{it.model()}
     fun calendar(id:String)=dao.readCalendar(id)
     // Null means the event itself does not exist, distinct from a legacy event without timing.
-    internal fun appendReviewedGardenVisit(approval: ReviewedGardenVisit): ReviewedVisitWrite =
+    internal fun appendReviewedGardenVisit(approval: ReviewedGardenVisit, now: Instant): ReviewedVisitWrite =
         dao.appendReviewedGardenVisit(
             approval.event.row(approval.day.tripId).copy(travelTiming = TravelIntervalStorage.encode(approval.timing)),
-            approval.day.revision, approval.checkedAt, Instant.now(),
+            approval.day.revision, approval.checkedAt, now,
         )
 
     internal fun timing(tripId:String,eventId:String):TravelIntervalStorage.Read? =
