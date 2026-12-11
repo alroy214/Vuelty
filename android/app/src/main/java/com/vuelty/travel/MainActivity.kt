@@ -92,6 +92,7 @@ class MainActivity:ComponentActivity(){
     var moveProposal by remember{mutableStateOf<Event?>(null)}
     var detail by remember{mutableStateOf<Event?>(null)}
     var edit by remember{mutableStateOf<Event?>(null)}
+    var reviewedVisitEdit by remember { mutableStateOf<Event?>(null) }
     var sheet by remember{mutableStateOf("")}
     var input by rememberSaveable(trip.id){mutableStateOf("")}
     var notice by remember{mutableStateOf("")}
@@ -125,6 +126,7 @@ class MainActivity:ComponentActivity(){
                         completed.date?.let{day=it;tab=0;if(it !in visibleDays)firstDay=it}
                         showDayReview=false
                     }
+                    CalendarAction.REVIEWED_VISIT_EDIT -> reviewedVisitEdit = null
                 }
             }
             ui.notice?.let{notice=it}
@@ -284,7 +286,18 @@ class MainActivity:ComponentActivity(){
                     Text(e.notes, Modifier.heightIn(max = 160.dp).verticalScroll(rememberScrollState()))
                 }
                 Text("No authentic ticket attached",Modifier.padding(vertical=14.dp),color=muted)
-                Row{Button(onClick={detail=null;edit=e}){Text("Edit")};Spacer(Modifier.width(8.dp));OutlinedButton(onClick={detail=null;sheet="Delete:"+e.id}){Text("Delete")}}
+                Row{Button(onClick={
+                    detail=null
+                    if (isReviewedGardenEventId(e.id) && !e.locked) reviewedVisitEdit = e else edit=e
+                }){Text("Edit")};Spacer(Modifier.width(8.dp));OutlinedButton(onClick={detail=null;sheet="Delete:"+e.id}){Text("Delete")}}
+            }
+        }
+    }
+    reviewedVisitEdit?.let { event ->
+        val revision = remember(event.id) { snapshot.revision }
+        ReviewedVisitTimeEditor(event, busy, onClose = { reviewedVisitEdit = null }) { start, end ->
+            model.applyReviewedGardenEdit(event.date, revision, start, end) { first, last ->
+                repository.editReviewedGardenVisit(trip.id, event.id, revision, event.date, first, last)
             }
         }
     }
@@ -401,7 +414,7 @@ class MainActivity:ComponentActivity(){
                                 var dragX by remember(e.id){mutableFloatStateOf(0f)}
                                 var dragY by remember(e.id){mutableFloatStateOf(0f)}
                                 var dragging by remember(e.id){mutableStateOf(false)}
-                                val dragModifier=if(e.locked)Modifier else Modifier.pointerInput(e,days,hourPx,colPx){
+                                val dragModifier=if(e.locked || isReviewedGardenEventId(e.id))Modifier else Modifier.pointerInput(e,days,hourPx,colPx){
                                     detectDragGesturesAfterLongPress(
                                         onDragStart={dragX=0f;dragY=0f;dragging=true},
                                         onDragCancel={dragX=0f;dragY=0f;dragging=false},

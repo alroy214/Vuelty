@@ -15,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextReplacement
 import androidx.room.Room
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -53,7 +54,7 @@ class SelectedDayReviewUiTest {
     )
 
     @Test
-    fun reviewedFixtureVisitRequiresConfirmationAndReopensWithSourceOffline() {
+    fun reviewedFixtureVisitRequiresConfirmationAndTimeEditKeepsHistoricalSourceOffline() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val databaseName = "selected-day-ui-${UUID.randomUUID()}.db"
         val requests = AtomicInteger(0)
@@ -107,19 +108,44 @@ class SelectedDayReviewUiTest {
             }
 
             val offlineAttempts = AtomicInteger(0)
+            val offline = ParisGardenReviewRuntime(clock::instant) {
+                offlineAttempts.incrementAndGet()
+                error("The offline reopen must not use the provider")
+            }
             withDatabase(context, databaseName) { database ->
-                withCalendar(database, ParisGardenReviewRuntime(clock::instant) {
-                    offlineAttempts.incrementAndGet()
-                    error("The offline reopen must not use the provider")
-                }) {
+                withCalendar(database, offline) {
                     openDay()
                     await(R.string.itinerary_garden_title).performClick()
                     await(R.string.itinerary_saved_visit_source_heading).assertIsDisplayed()
                     compose.onNodeWithText(parisGardenSource.toString(), substring = true).assertIsDisplayed()
                     compose.onNodeWithText(now.toString(), substring = true).assertIsDisplayed()
-                    assertEquals(0, offlineAttempts.get())
                     val dao = database.travelDao()
                     assertEquals(1L, dao.trip(trip.id)?.revision)
+                    assertEquals(booking, dao.event(trip.id, booking.id))
+                    assertEquals(2, dao.events(trip.id).size)
+                    awaitText("Edit").performClick()
+                    await(R.string.itinerary_edit_saved_visit).assertIsDisplayed()
+                    compose.onNodeWithTag("reviewed-visit-start").performTextReplacement("10:50")
+                    compose.onNodeWithTag("reviewed-visit-end").performTextReplacement("11:20")
+                    assertEquals(1L, dao.trip(trip.id)?.revision)
+                    await(R.string.itinerary_edit_saved_visit_save).performScrollTo().performClick()
+                    awaitText("10:50–11:20").assertIsDisplayed()
+                    assertEquals(2L, dao.trip(trip.id)?.revision)
+                    assertEquals(booking, dao.event(trip.id, booking.id))
+                }
+            }
+            withDatabase(context, databaseName) { database ->
+                withCalendar(database, offline) {
+                    openDay()
+                    awaitText("10:50–11:20").assertIsDisplayed()
+                    await(R.string.itinerary_garden_title).performClick()
+                    await(R.string.itinerary_saved_visit_source_heading).assertIsDisplayed()
+                    compose.onNodeWithText(parisGardenSource.toString(), substring = true).assertIsDisplayed()
+                    compose.onNodeWithText("The original source does not verify the edited time.", substring = true)
+                        .assertExists()
+                    assertEquals(0, offlineAttempts.get())
+                    val dao = database.travelDao()
+                    assertEquals(2L, dao.trip(trip.id)?.revision)
                     assertEquals(booking, dao.event(trip.id, booking.id))
                     assertEquals(2, dao.events(trip.id).size)
                 }

@@ -50,6 +50,11 @@ abstract class TravelDao {
     @Query("SELECT * FROM events WHERE tripId=:tripId AND id=:eventId") abstract fun event(tripId:String,eventId:String):EventRow?
     @Query("UPDATE events SET travelTiming=:record WHERE tripId=:tripId AND id=:eventId")
     protected abstract fun updateTiming(tripId:String,eventId:String,record:String):Int
+    @Query("UPDATE events SET `start`=:start, `end`=:end, notes=:notes, travelTiming=:timing " +
+        "WHERE tripId=:tripId AND id=:eventId AND locked=0")
+    protected abstract fun updateReviewedVisitTimes(
+        tripId: String, eventId: String, start: String, end: String, notes: String, timing: String,
+    ): Int
     @Query("SELECT * FROM stays WHERE tripId=:id ORDER BY checkIn") abstract fun stays(id:String):List<StayRow>
     @Insert abstract fun insertTrip(row:TripRow)
     @Update abstract fun updateTrip(row:TripRow):Int
@@ -136,6 +141,11 @@ abstract class TravelDao {
         if(next.events.map{it.id}.distinct().size!=next.events.size)return false
         val previous=events(tripId).associateBy{it.id}
         val currentEvents=previous.mapValues{it.value.model()}
+        // Reviewed visits keep authoritative source history and resolved timing through their own editor.
+        if (next.events.any { event ->
+                isReviewedGardenEventId(event.id) && currentEvents[event.id]?.let { it != event } == true
+            }
+        ) return false
         // Compare against the persisted rows in this same transaction, not a caller's old copy.
         val protectedIds=changedProtectedIds(currentEvents.values,next.events.associateBy{it.id})
         if(!authorizedProtectedIds.containsAll(protectedIds))return false
@@ -202,6 +212,54 @@ abstract class TravelDao {
         insertReviewedVisit(candidate)
         check(event(current.id, candidate.id) == candidate)
         check(events(current.id).filterNot { it.id == candidate.id } == previous)
+        return ReviewedVisitWrite.SAVED
+    }
+
+    /** One same-day civil-time edit; the old evidence stays historical and no other row is written. */
+    @Transaction open fun editReviewedGardenVisit(
+        tripId: String, eventId: String, expectedRevision: Long, day: LocalDate,
+        start: LocalTime, end: LocalTime,
+    ): ReviewedVisitWrite {
+        val current = trip(tripId) ?: return ReviewedVisitWrite.STALE
+        if (current.revision != expectedRevision || expectedRevision == Long.MAX_VALUE ||
+            !current.supportsConfirmedZone(day)
+        ) return ReviewedVisitWrite.STALE
+        val zoneRecord = meta(ConfirmedDayZone.key(tripId, day))
+        if (zoneRecord != null && ConfirmedDayZone.parse(zoneRecord) != parisReviewZone) return ReviewedVisitWrite.STALE
+        val original = event(tripId, eventId) ?: return ReviewedVisitWrite.STALE
+        if (original.locked || original.date != day.toString() || eventId != reviewedGardenEventId(day) ||
+            original.category != Category.SIGHTSEEING.name || original.location != "Jardin Nelson Mandela, Paris"
+        ) return ReviewedVisitWrite.CONFLICT
+        val oldTiming = (original.decodedTiming() as? TravelIntervalStorage.Read.Resolved)?.interval
+            ?: return ReviewedVisitWrite.CONFLICT
+        if (oldTiming.start.zone != parisReviewZone || oldTiming.end.zone != parisReviewZone ||
+            oldTiming.end.localTime.toLocalDate() != day
+        ) return ReviewedVisitWrite.CONFLICT
+        val old = original.model()
+        val notes = historicalReviewedGardenNotes(old) ?: return ReviewedVisitWrite.CONFLICT
+        val timing = resolveReviewedGardenEdit(day, start, end) ?: return ReviewedVisitWrite.CONFLICT
+        if (old.start == start && old.end == end) return ReviewedVisitWrite.ALREADY_SAVED
+        val others = events(tripId).filterNot { it.id == eventId }
+        if (validate(old.copy(start = start, end = end), others.map { it.model() }) != null) {
+            return ReviewedVisitWrite.CONFLICT
+        }
+        for (other in others) {
+            when (val interval = other.decodedTiming()) {
+                is TravelIntervalStorage.Read.Resolved -> {
+                    if (interval.interval.overlaps(timing)) return ReviewedVisitWrite.CONFLICT
+                }
+                TravelIntervalStorage.Read.Legacy, TravelIntervalStorage.Read.Invalid -> {
+                    if (LocalDate.parse(other.date) <= day.plusDays(2)) return ReviewedVisitWrite.CONFLICT
+                }
+            }
+        }
+        val encoded = TravelIntervalStorage.encode(timing)
+        if (advance(tripId, expectedRevision, expectedRevision + 1) != 1) return ReviewedVisitWrite.STALE
+        check(updateReviewedVisitTimes(tripId, eventId, start.toString(), end.toString(), notes, encoded) == 1)
+        check(event(tripId, eventId) == original.copy(
+            start = start.toString(), end = end.toString(), notes = notes, travelTiming = encoded,
+        ))
+        check(events(tripId).filterNot { it.id == eventId } == others)
         return ReviewedVisitWrite.SAVED
     }
 
@@ -273,6 +331,11 @@ class TripRepository internal constructor(private val dao:TravelDao):CalendarWor
             approval.event.row(approval.day.tripId).copy(travelTiming = TravelIntervalStorage.encode(approval.timing)),
             approval.day.revision, approval.checkedAt, now,
         )
+
+    internal fun editReviewedGardenVisit(
+        tripId: String, eventId: String, expectedRevision: Long, day: LocalDate,
+        start: LocalTime, end: LocalTime,
+    ): ReviewedVisitWrite = dao.editReviewedGardenVisit(tripId, eventId, expectedRevision, day, start, end)
 
     internal fun timing(tripId:String,eventId:String):TravelIntervalStorage.Read? =
         dao.event(tripId,eventId)?.decodedTiming()

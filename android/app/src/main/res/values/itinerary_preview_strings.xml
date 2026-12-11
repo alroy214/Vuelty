@@ -44,4 +44,10 @@
     <string name="itinerary_approve_cancel">Cancel</string>
     <string name="itinerary_approve_confirm">Add to trip</string>
     <string name="itinerary_saved_visit_source_heading">Saved visit source</string>
+    <string name="itinerary_edit_saved_visit">Edit visit time</string>
+    <string name="itinerary_edit_saved_visit_explanation">Enter a time on %1$s (Paris local time). The original source will be kept for reference, but it does not verify your new time.</string>
+    <string name="itinerary_edit_saved_visit_start">Visit start</string>
+    <string name="itinerary_edit_saved_visit_end">Visit end</string>
+    <string name="itinerary_edit_saved_visit_save">Save changed time</string>
+    <string name="itinerary_edit_saved_visit_error">Enter valid times on this day, with the end after the start.</string>
 </resources>
