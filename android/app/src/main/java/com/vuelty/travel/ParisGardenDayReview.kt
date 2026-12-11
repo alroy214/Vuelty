@@ -65,6 +65,8 @@ internal fun ParisGardenDayReview(
     var result by remember(selectedTrip, day, revision) { mutableStateOf<GardenCheck>(GardenCheck.NotRequested) }
     var pending by remember(selectedTrip, day, revision) { mutableStateOf<ReviewedGardenVisit?>(null) }
     var length by remember(selectedTrip, day, revision) { mutableStateOf(ParisGardenVisitLength.STANDARD) }
+    var walkingBudget by remember(selectedTrip, day, revision) { mutableStateOf(ParisWalkBudget.NO_LIMIT) }
+    var checkTuileries by remember(selectedTrip, day, revision) { mutableStateOf(false) }
     val linkHandler = LocalUriHandler.current
     LaunchedEffect(result, runtime) {
         val read = result as? GardenCheck.Read ?: return@LaunchedEffect
@@ -138,9 +140,17 @@ internal fun ParisGardenDayReview(
             if (saving) Text(stringResource(R.string.itinerary_approve_saving))
             ParisMonceauAlternativeCard(repository, workspace, day, saving) { pending = it }
             ParisPalaisRoyalAlternativeCard(repository, workspace, day, saving)
-            ParisDirectedWalkCard(repository, workspace, day, approval)
-            ParisDirectedWalkCard(repository, workspace, day, approval, ParisWalkTarget.MONCEAU,
-                reviewed?.published, length, saving, onPairApproved)
+            ParisDirectedWalkCard(
+                repository, workspace, day, approval, ParisWalkTarget.MONCEAU,
+                reviewed?.published, length, saving, onPairApproved,
+                budget = walkingBudget,
+                onBudgetChange = { walkingBudget = it; checkTuileries = false },
+                onCompareTuileries = { checkTuileries = true },
+            )
+            ParisDirectedWalkCard(
+                repository, workspace, day, approval, saving = saving, budget = walkingBudget,
+                comparisonRequested = checkTuileries, onComparisonConsumed = { checkTuileries = false },
+            )
         }
     }
     pending?.let { approvedVisit ->
