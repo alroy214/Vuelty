@@ -29,6 +29,7 @@ import java.time.format.FormatStyle
 internal fun SelectedTripDayReviewScreen(
     selection: SelectedTripDayReview,
     onBack: () -> Unit,
+    calendarQuestion: (@Composable () -> Unit)? = null,
     sourceContent: (@Composable () -> Unit)? = null,
 ) {
     BackHandler(onBack = onBack)
@@ -41,6 +42,7 @@ internal fun SelectedTripDayReviewScreen(
                 state = selection.presentation,
                 selectedTripDay = selection.day,
                 modifier = Modifier.weight(1f),
+                calendarQuestion = if (selection.day != null) calendarQuestion else null,
                 sourceContent = sourceContent,
             )
         }
@@ -63,6 +65,7 @@ internal fun DayItineraryPreview(
     state: ItineraryPresentation,
     selectedTripDay: SelectedTripDay? = null,
     modifier: Modifier = Modifier,
+    calendarQuestion: (@Composable () -> Unit)? = null,
     sourceContent: (@Composable () -> Unit)? = null,
 ) {
     LazyColumn(
@@ -82,6 +85,7 @@ internal fun DayItineraryPreview(
             }
             Text(stringResource(R.string.itinerary_preview_read_only), style = MaterialTheme.typography.bodyMedium)
         }
+        if (calendarQuestion != null) item { calendarQuestion() }
         if (sourceContent != null) item { sourceContent() }
         when (state) {
             ItineraryPresentation.Loading -> item {

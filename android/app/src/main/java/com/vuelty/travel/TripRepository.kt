@@ -455,6 +455,12 @@ class TripRepository internal constructor(private val dao:TravelDao):CalendarWor
         val zone = storedZone ?: sessionZone ?: return SelectedDayReviewData.ZoneMissing
         return SelectedDayReviewData.Current(rows.snapshot(), zone)
     }
+    /** Includes saved civil clocks even when the selected day has no confirmed time zone. */
+    internal fun savedDayQuestionSnapshot(tripId: String, date: LocalDate, revision: Long): SavedDayQuestionSnapshot? {
+        val (rows, storedZone) = dao.readSelectedDayRows(tripId, date, revision) ?: return null
+        return SavedDayQuestionSnapshot(rows.snapshot(), storedZone)
+    }
+
     /** Call only in response to explicit confirmation (or explicit clearing) of this day. */
     internal fun setConfirmedDayZone(tripId: String, date: LocalDate, expectedRevision: Long, zoneId: String?): Boolean =
         dao.writeConfirmedDayZone(tripId, date, expectedRevision, zoneId)

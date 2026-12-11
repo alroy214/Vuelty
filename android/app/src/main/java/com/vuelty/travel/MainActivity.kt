@@ -173,6 +173,7 @@ class MainActivity:ComponentActivity(){
                 SelectedTripDayReviewScreen(
                     selection = renderStoredDayReview(trip.id, workspace, day, data),
                     onBack = { showDayReview = false },
+                    calendarQuestion = { SavedDayQuestionCard(repository, workspace, day, gardenRuntime.now) },
                     sourceContent = if (!parisDaySourceEnabled) null else {
                         {
                             when (evidenceScope) {
