@@ -50,4 +50,8 @@
     <string name="itinerary_edit_saved_visit_end">Visit end</string>
     <string name="itinerary_edit_saved_visit_save">Save changed time</string>
     <string name="itinerary_edit_saved_visit_error">Enter valid times on this day, with the end after the start.</string>
+    <string name="itinerary_walk_two_stop">Provisional two-stop timing (Paris): Nelson Mandela garden %1$s–%2$s, then the estimated walk; Tuileries grounds %3$s–%4$s.</string>
+    <string name="itinerary_walk_two_stop_limits">Published seasonal grounds hours only, ending before evacuation. This does not verify gate access, date-specific closures, or travel to or from your other plans. Nothing is added to your calendar.</string>
+    <string name="itinerary_walk_two_stop_unavailable">A two-stop timing preview is unavailable. Hours, walking time, or the existing calendar did not support this combination.</string>
+    <string name="itinerary_walk_two_stop_recheck">Check the walk again to combine the two stops.</string>
 </resources>

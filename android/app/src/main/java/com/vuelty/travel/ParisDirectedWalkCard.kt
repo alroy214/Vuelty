@@ -16,6 +16,7 @@ import androidx.compose.ui.res.stringResource
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
@@ -28,18 +29,30 @@ private sealed interface WalkCheck {
     data object NotRequested : WalkCheck
     data object Loading : WalkCheck
     data object Unavailable : WalkCheck
-    data class Ready(val evidence: ParisDirectedWalkReview) : WalkCheck
+    data class Ready(
+        val evidence: ParisDirectedWalkReview,
+        val first: ReviewedGardenVisit?,
+        val twoStop: ParisTwoStopFeasibility?,
+    ) : WalkCheck
 }
 
 @Composable
-internal fun ParisDirectedWalkCard(repository: TripRepository, workspace: CalendarWorkspace, day: LocalDate) {
+internal fun ParisDirectedWalkCard(
+    repository: TripRepository, workspace: CalendarWorkspace, day: LocalDate, first: ReviewedGardenVisit?,
+) {
     val selected = DayPreviewContext(workspace.trip.id, workspace.calendar.revision, day, parisReviewZone)
     val job = rememberCoroutineScope()
     val uri = LocalUriHandler.current
     var result by remember(selected) { mutableStateOf<WalkCheck>(WalkCheck.NotRequested) }
     LaunchedEffect(result, selected) {
-        val read = (result as? WalkCheck.Ready)?.evidence ?: return@LaunchedEffect
+        val ready = result as? WalkCheck.Ready ?: return@LaunchedEffect
+        val read = ready.evidence
         val end = minOf(read.checkedAt.plusSeconds(600), day.plusDays(1).atStartOfDay(parisReviewZone).toInstant())
+        ready.twoStop?.expiresAt?.takeIf { it < end }?.let {
+            delay(Duration.between(Instant.now(), it).toMillis().coerceAtLeast(0))
+            result = ready.copy(twoStop = null)
+            return@LaunchedEffect
+        }
         delay(Duration.between(Instant.now(), end).toMillis().coerceAtLeast(0))
         result = WalkCheck.NotRequested
     }
@@ -53,8 +66,11 @@ internal fun ParisDirectedWalkCard(repository: TripRepository, workspace: Calend
                 job.launch {
                     result = try {
                         withContext(Dispatchers.IO) {
-                            readSelectedWalk(repository, workspace, selected)?.let { WalkCheck.Ready(it) }
-                                ?: WalkCheck.Unavailable
+                            val evidence = readSelectedWalk(repository, workspace, selected)
+                            if (evidence == null) WalkCheck.Unavailable else {
+                                WalkCheck.Ready(evidence, first,
+                                    first?.let { readSelectedTwoStop(repository, workspace, selected, it, evidence) })
+                            }
                         }
                     } catch (cancelled: CancellationException) {
                         throw cancelled
@@ -74,11 +90,25 @@ internal fun ParisDirectedWalkCard(repository: TripRepository, workspace: Calend
                 Text(stringResource(R.string.itinerary_walk_estimate, evidence.distanceMeters.roundToInt(),
                     ceil(evidence.durationSeconds / 60).toInt(), evidence.graphDate.toString()))
                 Text(stringResource(R.string.itinerary_walk_limits))
+                val twoStop = current.twoStop
+                if (twoStop != null && sameFirstVisit(current.first, first) && Instant.now() < twoStop.expiresAt) {
+                    val time = DateTimeFormatter.ofPattern("HH:mm").withZone(parisReviewZone)
+                    Text(stringResource(
+                        R.string.itinerary_walk_two_stop, time.format(twoStop.firstVisit.start),
+                        time.format(twoStop.firstVisit.endExclusive), time.format(twoStop.secondVisit.start),
+                        time.format(twoStop.secondVisit.endExclusive),
+                    ))
+                    Text(stringResource(R.string.itinerary_walk_two_stop_limits))
+                } else if (current.first != null && sameFirstVisit(current.first, first)) {
+                    Text(stringResource(R.string.itinerary_walk_two_stop_unavailable))
+                } else if (first != null) {
+                    Text(stringResource(R.string.itinerary_walk_two_stop_recheck))
+                }
                 TextButton(onClick = { runCatching { uri.openUri(evidence.request.toString()) } }) {
                     Text(stringResource(R.string.itinerary_walk_ign_source))
                 }
                 TextButton(onClick = {
-                    runCatching { uri.openUri(parisRivoliOfficialEntrance.toString()) }
+                    runCatching { uri.openUri(tuileriesSeasonalSource.toString()) }
                 }) { Text(stringResource(R.string.itinerary_walk_louvre_source)) }
             }
         }
@@ -103,4 +133,28 @@ internal fun readSelectedWalk(
     val review = source(selected, now) ?: return null
     if (readDay() != before) return null
     return review.takeIf { it.visibleAt(selected, now()) }
+}
+
+private fun sameFirstVisit(first: ReviewedGardenVisit?, second: ReviewedGardenVisit?): Boolean =
+    first != null && second != null && first.day == second.day &&
+        first.checkedAt == second.checkedAt && first.timing == second.timing
+
+private fun readSelectedTwoStop(
+    repository: TripRepository,
+    workspace: CalendarWorkspace,
+    selected: DayPreviewContext,
+    first: ReviewedGardenVisit,
+    route: ParisDirectedWalkReview,
+    now: () -> Instant = Instant::now,
+): ParisTwoStopFeasibility? {
+    fun readDay() = repository.selectedDayReviewData(
+        selected.tripId, selected.date, selected.revision, parisReviewZone,
+    )
+    val before = readDay() as? SelectedDayReviewData.Current ?: return null
+    if (before.zone != parisReviewZone || before.timeline.trip != workspace.trip ||
+        !first.isFresh(now()) || !route.visibleAt(selected, now())
+    ) return null
+    val hours = readTuileriesSeasonalHours(selected.date, now) ?: return null
+    if (readDay() != before) return null
+    return provisionalTwoStopFeasibility(selected, before.timeline, first, route, hours, now())
 }

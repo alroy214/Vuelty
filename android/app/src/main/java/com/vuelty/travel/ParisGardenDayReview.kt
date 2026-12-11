@@ -107,7 +107,7 @@ internal fun ParisGardenDayReview(
                 }
             }
             if (saving) Text(stringResource(R.string.itinerary_approve_saving))
-            ParisDirectedWalkCard(repository, workspace, day)
+            ParisDirectedWalkCard(repository, workspace, day, approval)
         }
     }
     pending?.let { approvedVisit ->
