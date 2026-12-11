@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -22,11 +23,15 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 
 @Composable
-internal fun BookingTextPreview(trip: Trip, savedEvents: List<Event>) {
+internal fun BookingTextPreview(
+    workspace: CalendarWorkspace, saving: Boolean, onApproved: (ApprovedBookingText) -> Unit,
+) {
+    val trip = workspace.trip
     // Neither pasted text nor edits are retained after leaving Import or put into saved instance state.
     var pasted by remember(trip.id) { mutableStateOf("") }
     var fields by remember(trip.id) { mutableStateOf<BookingTextFields?>(null) }
     var badFormat by remember(trip.id) { mutableStateOf(false) }
+    var pending by remember(trip.id) { mutableStateOf<ApprovedBookingText?>(null) }
     val keyboard = LocalSoftwareKeyboardController.current
     Column(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -82,9 +87,14 @@ internal fun BookingTextPreview(trip: Trip, savedEvents: List<Event>) {
                 )
                 is BookingTextValidation.Ready -> {
                     Text(stringResource(R.string.booking_text_valid_preview))
-                    if (preview.draft.possibleDuplicate(savedEvents)) Text(
-                        stringResource(R.string.booking_text_duplicate), color = MaterialTheme.colorScheme.error,
-                    )
+                    if (preview.draft.possibleDuplicate(workspace.calendar.events)) {
+                        Text(stringResource(R.string.booking_text_duplicate), color = MaterialTheme.colorScheme.error)
+                    } else {
+                        TextButton(enabled = !saving, onClick = {
+                            keyboard?.hide()
+                            pending = ApprovedBookingText.freeze(workspace, preview.draft)
+                        }) { Text(stringResource(R.string.booking_text_review_add)) }
+                    }
                 }
             }
             TextButton(onClick = { fields = null }) { Text(stringResource(R.string.booking_text_back)) }
@@ -95,6 +105,30 @@ internal fun BookingTextPreview(trip: Trip, savedEvents: List<Event>) {
             pasted = ""
             badFormat = false
         }) { Text(stringResource(R.string.booking_text_discard)) }
+    }
+    pending?.let { approval ->
+        val stale = approval.trip != workspace.trip || approval.revision != workspace.calendar.revision
+        val draft = approval.draft
+        AlertDialog(
+            onDismissRequest = { pending = null },
+            title = { Text(stringResource(R.string.booking_text_confirm_title)) },
+            text = {
+                Text(if (stale) stringResource(R.string.booking_text_confirm_stale) else stringResource(
+                    R.string.booking_text_confirm_details, approval.trip.title, draft.title, draft.date.toString(),
+                    draft.timing.start.localTime.toLocalTime().toString(),
+                    draft.timing.end.localTime.toLocalTime().toString(), draft.timing.start.zone.id,
+                ))
+            },
+            dismissButton = {
+                TextButton(onClick = { pending = null }) { Text(stringResource(R.string.booking_text_confirm_cancel)) }
+            },
+            confirmButton = {
+                TextButton(enabled = !stale && !saving, onClick = {
+                    pending = null
+                    onApproved(approval)
+                }) { Text(stringResource(R.string.booking_text_confirm_add)) }
+            },
+        )
     }
 }
 

@@ -4,6 +4,7 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import java.util.Locale
+import java.util.UUID
 
 internal const val MAX_BOOKING_TEXT_LENGTH = 900
 internal const val MAX_BOOKING_TITLE_LENGTH = 100
@@ -20,6 +21,20 @@ internal data class BookingTextDraft(val title: String, val date: LocalDate, val
     fun possibleDuplicate(events: List<Event>): Boolean = events.any {
         it.date == date && it.start == timing.start.localTime.toLocalTime() &&
             comparableTitle(it.title) == comparableTitle(title)
+    }
+}
+
+internal fun isCanonicalBookingId(value: String): Boolean =
+    runCatching { UUID.fromString(value).toString() == value }.getOrDefault(false)
+
+internal const val PASTED_BOOKING_NOTES = "Source: user-pasted text (unverified)."
+
+internal class ApprovedBookingText private constructor(
+    val trip: Trip, val revision: Long, val draft: BookingTextDraft, val eventId: String,
+) {
+    companion object {
+        fun freeze(workspace: CalendarWorkspace, draft: BookingTextDraft): ApprovedBookingText =
+            ApprovedBookingText(workspace.trip, workspace.calendar.revision, draft, UUID.randomUUID().toString())
     }
 }
 

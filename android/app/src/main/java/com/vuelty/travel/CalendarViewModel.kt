@@ -14,7 +14,7 @@ import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.LocalTime
 
-enum class CalendarAction { MOVE, RESIZE, EDIT, DELETE, HISTORY, SAVE_STAY, DELETE_STAY, REVIEWED_VISIT, REVIEWED_VISIT_EDIT, REVIEWED_WALK_ADD, REVIEWED_WALK_REMOVE }
+enum class CalendarAction { MOVE, RESIZE, EDIT, DELETE, HISTORY, SAVE_STAY, DELETE_STAY, REVIEWED_VISIT, REVIEWED_VISIT_EDIT, REVIEWED_WALK_ADD, REVIEWED_WALK_REMOVE, BOOKING_TEXT_ADD }
 data class CalendarCompletion(val action:CalendarAction,val date:LocalDate?=null)
 data class CalendarUiState(
     val workspace:CalendarWorkspace?=null,
@@ -99,6 +99,13 @@ class CalendarViewModel(
         reviewedVisitChange(CalendarAction.REVIEWED_VISIT, approval.day.date, approval.day.revision) { persist(approval) }
     }
 
+    internal fun applyPastedBooking(
+        approval: ApprovedBookingText, persist: (ApprovedBookingText) -> ReviewedVisitWrite,
+    ) {
+        if (approval.trip.id != tripId) return
+        reviewedVisitChange(CalendarAction.BOOKING_TEXT_ADD, approval.draft.date, approval.revision) { persist(approval) }
+    }
+
     internal fun applyReviewedWalkPair(approval: ReviewedParisWalkPair, persist: () -> ReviewedVisitWrite) {
         if (approval.day.tripId != tripId) return
         reviewedVisitChange(CalendarAction.REVIEWED_WALK_ADD, approval.day.date, approval.day.revision, persist)
@@ -141,15 +148,22 @@ class CalendarViewModel(
                             CalendarAction.REVIEWED_WALK_ADD -> "Both visits and the walk were added to this trip."
                             CalendarAction.REVIEWED_WALK_REMOVE -> "Both visits and the walk were removed from this trip."
                             CalendarAction.REVIEWED_VISIT_EDIT -> "Visit time changed. The original source remains as history."
+                            CalendarAction.BOOKING_TEXT_ADD -> "Added as an unverified plan on this device."
                             else -> "Visit added to this trip on this device."
                         }
                         ReviewedVisitWrite.ALREADY_SAVED -> if (editing) "This visit already has those times."
                             else if (action == CalendarAction.REVIEWED_WALK_ADD) "This walking plan is already in your schedule."
                             else "This visit is already in your schedule."
-                        ReviewedVisitWrite.CONFLICT -> if (action == CalendarAction.REVIEWED_WALK_ADD || action == CalendarAction.REVIEWED_WALK_REMOVE)
-                            "The walking plan could not be changed. Nothing else changed."
-                            else "Could not save this visit without a conflict. Nothing else changed."
-                        ReviewedVisitWrite.STALE -> "The review expired or the trip changed. Reopen the visit before retrying."
+                        ReviewedVisitWrite.CONFLICT -> when (action) {
+                            CalendarAction.REVIEWED_WALK_ADD, CalendarAction.REVIEWED_WALK_REMOVE ->
+                                "The walking plan could not be changed. Nothing else changed."
+                            CalendarAction.BOOKING_TEXT_ADD ->
+                                "Possible duplicate or a conflicting or unresolved time. Nothing was added."
+                            else -> "Could not save this visit without a conflict. Nothing else changed."
+                        }
+                        ReviewedVisitWrite.STALE -> if (action == CalendarAction.BOOKING_TEXT_ADD)
+                            "The trip changed. Review the pasted plan again." else
+                            "The review expired or the trip changed. Reopen the visit before retrying."
                     },
                     completion = if (saved) CalendarCompletion(action, date) else null,
                 )

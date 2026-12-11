@@ -202,6 +202,47 @@ abstract class TravelDao {
         return writeCalendar(tripId, next, emptySet())
     }
 
+    /** Add one explicitly confirmed local plan; never upsert or alter a previously stored event. */
+    @Transaction open fun appendPastedBooking(
+        expectedTrip: Trip, expectedRevision: Long, candidate: EventRow,
+    ): ReviewedVisitWrite {
+        val current = trip(expectedTrip.id) ?: return ReviewedVisitWrite.STALE
+        if (current.model() != expectedTrip || current.demo || current.revision != expectedRevision ||
+            current.revision < 0 || current.revision == Long.MAX_VALUE
+        ) return ReviewedVisitWrite.STALE
+        if (candidate.tripId != current.id || !isCanonicalBookingId(candidate.id) ||
+            candidate.locked || candidate.notes != PASTED_BOOKING_NOTES ||
+            candidate.category != Category.OTHER.name || candidate.location.isNotEmpty() || candidate.end == null
+        ) return ReviewedVisitWrite.CONFLICT
+        val timing = (candidate.decodedTiming() as? TravelIntervalStorage.Read.Resolved)?.interval
+            ?: return ReviewedVisitWrite.CONFLICT
+        val validation = validateBookingTextFields(BookingTextFields(
+            candidate.title, candidate.date, candidate.start, candidate.end, timing.start.zone.id,
+        ), expectedTrip) as? BookingTextValidation.Ready ?: return ReviewedVisitWrite.CONFLICT
+        val draft = validation.draft
+        if (candidate.title != draft.title || draft.timing != timing ||
+            candidate.travelTiming != TravelIntervalStorage.encode(draft.timing)
+        ) return ReviewedVisitWrite.CONFLICT
+        val previous = events(current.id)
+        if (previous.any { it.id == candidate.id } || draft.possibleDuplicate(previous.map { it.model() })) {
+            return ReviewedVisitWrite.CONFLICT
+        }
+        for (row in previous) {
+            when (val existing = row.decodedTiming()) {
+                is TravelIntervalStorage.Read.Resolved ->
+                    if (existing.interval.overlaps(draft.timing)) return ReviewedVisitWrite.CONFLICT
+                TravelIntervalStorage.Read.Invalid, TravelIntervalStorage.Read.Legacy ->
+                    // A nearby or earlier legacy row could cross this date; don't infer its zone or duration.
+                    if (LocalDate.parse(row.date) <= draft.date.plusDays(2)) return ReviewedVisitWrite.CONFLICT
+            }
+        }
+        if (advance(current.id, expectedRevision, expectedRevision + 1) != 1) return ReviewedVisitWrite.STALE
+        insertReviewedVisit(candidate)
+        check(event(current.id, candidate.id) == candidate)
+        check(events(current.id).filterNot { it.id == candidate.id } == previous)
+        return ReviewedVisitWrite.SAVED
+    }
+
     /** Insert a single explicitly accepted visit and its resolved timing in one Room transaction. */
     @Transaction open fun appendReviewedGardenVisit(
         candidate: EventRow, expectedRevision: Long, checkedAt: Instant, now: Instant,
@@ -427,6 +468,16 @@ class TripRepository internal constructor(private val dao:TravelDao):CalendarWor
     fun trips()=dao.trips().map{it.model()}
     fun calendar(id:String)=dao.readCalendar(id)
     // Null means the event itself does not exist, distinct from a legacy event without timing.
+    internal fun appendPastedBooking(approval: ApprovedBookingText): ReviewedVisitWrite {
+        val draft = approval.draft
+        val record = Event(
+            id = approval.eventId, title = draft.title, date = draft.date,
+            start = draft.timing.start.localTime.toLocalTime(), end = draft.timing.end.localTime.toLocalTime(),
+            category = Category.OTHER, notes = PASTED_BOOKING_NOTES,
+        ).row(approval.trip.id).copy(travelTiming = TravelIntervalStorage.encode(draft.timing))
+        return dao.appendPastedBooking(approval.trip, approval.revision, record)
+    }
+
     internal fun appendReviewedGardenVisit(approval: ReviewedGardenVisit, now: Instant): ReviewedVisitWrite =
         dao.appendReviewedGardenVisit(
             approval.event.row(approval.day.tripId).copy(travelTiming = TravelIntervalStorage.encode(approval.timing)),

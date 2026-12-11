@@ -1,6 +1,6 @@
 <resources>
     <string name="booking_text_title">Preview a booking from text</string>
-    <string name="booking_text_privacy">On this device only. Nothing is saved or sent.</string>
+    <string name="booking_text_privacy">On this device only. Text stays in the preview. Nothing is added unless you confirm.</string>
     <string name="booking_text_sample_trip">Open one of your saved trips to preview booking text.</string>
     <string name="booking_text_template">Paste one booking in this format:\nTitle: Museum visit\nDate: %1$s\nStart: 14:00\nEnd: 15:00\nZone: Europe/Paris</string>
     <string name="booking_text_input">Paste booking text</string>
@@ -18,8 +18,14 @@
     <string name="booking_text_bad_time">Enter start and end as HH:mm on the same day, with the end after the start.</string>
     <string name="booking_text_bad_zone">Enter a named time zone such as Europe/Paris, or UTC.</string>
     <string name="booking_text_bad_dst">At least one local time is skipped or repeated that day. Nothing is assumed.</string>
-    <string name="booking_text_valid_preview">Editable preview only. This doesn’t confirm a booking or add it to your calendar.</string>
+    <string name="booking_text_valid_preview">Review the details before adding an unverified plan. This doesn’t confirm a booking.</string>
     <string name="booking_text_duplicate">Possible duplicate: a saved event has the same title, date and start time.</string>
     <string name="booking_text_back">Back to pasted text</string>
     <string name="booking_text_discard">Discard preview</string>
+    <string name="booking_text_review_add">Review before adding</string>
+    <string name="booking_text_confirm_title">Add as an unverified plan?</string>
+    <string name="booking_text_confirm_details">%1$s\n%2$s\n%3$s · %4$s–%5$s (%6$s)\nSaves only these details to your calendar. No booking is made or verified.</string>
+    <string name="booking_text_confirm_stale">The trip changed. Close this review and check the details again.</string>
+    <string name="booking_text_confirm_cancel">Cancel</string>
+    <string name="booking_text_confirm_add">Add to calendar</string>
 </resources>

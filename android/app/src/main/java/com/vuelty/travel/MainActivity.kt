@@ -124,7 +124,7 @@ class MainActivity:ComponentActivity(){
                     CalendarAction.DELETE,CalendarAction.HISTORY,CalendarAction.REVIEWED_WALK_REMOVE->sheet=""
                     CalendarAction.SAVE_STAY->stayDraft=null
                     CalendarAction.DELETE_STAY->stayDelete=null
-                    CalendarAction.REVIEWED_VISIT,CalendarAction.REVIEWED_WALK_ADD->{
+                    CalendarAction.REVIEWED_VISIT,CalendarAction.REVIEWED_WALK_ADD,CalendarAction.BOOKING_TEXT_ADD->{
                         completed.date?.let{day=it;tab=0}
                         showDayReview=false
                     }
@@ -297,7 +297,9 @@ class MainActivity:ComponentActivity(){
                     }
                 }
                 else->{
-                    BookingTextPreview(workspace.trip, events)
+                    BookingTextPreview(workspace, busy) { approval ->
+                        model.applyPastedBooking(approval, repository::appendPastedBooking)
+                    }
                 }
             }
 
