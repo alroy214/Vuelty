@@ -123,13 +123,16 @@ internal fun parseParisGardenHours(
 internal fun parisGardenEvidence(
     source: PublishedParisGardenHours, scope: DayPreviewContext, now: Instant, displayName: String,
     length: ParisGardenVisitLength = ParisGardenVisitLength.STANDARD,
+    within: ItineraryTimeWindow? = null,
 ): ReviewedParisEvidenceBatch? {
     if (scope.date != source.date || scope.zone != parisReviewZone || source.checkedAt > now ||
         Duration.between(source.checkedAt, now) > Duration.ofMinutes(10)
     ) return null
-    val start = maxOf(now, source.opening.start).plusSeconds(359).truncatedTo(java.time.temporal.ChronoUnit.MINUTES)
+    val readyAfter = maxOf(now, source.opening.start).plusSeconds(359)
+        .truncatedTo(java.time.temporal.ChronoUnit.MINUTES)
+    val start = if (within == null) readyAfter else maxOf(readyAfter, within.start)
     val end = start.plus(length.duration)
-    if (end >= source.opening.endExclusive) return null
+    if (end >= source.opening.endExclusive || (within != null && end > within.endExclusive)) return null
     val window = ItineraryTimeWindow(start, end)
     val evidence = ParisVisitEvidence(
         scope.date, parisGardenOccurrenceId, parisGardenPlaceId, source.opening, source.opening,

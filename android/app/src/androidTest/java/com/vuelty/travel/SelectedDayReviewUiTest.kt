@@ -859,6 +859,53 @@ class SelectedDayReviewUiTest {
     }
 
     @Test
+    fun explicitGardenCheckUsesThatGapAndDoesNotWriteToTheCalendar() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "question-garden-gap-${UUID.randomUUID()}.db"
+        val reads = AtomicInteger()
+        val garden = OfficialParisGardenHours(clock) { officialPageFixture() }
+        try {
+            withDatabase(context, name) { database ->
+                val dao = database.travelDao()
+                dao.create(TripRow(trip.id, trip.title, trip.destinations, day.toString(), bookingDate.toString(),
+                    trip.travelers, trip.budget, trip.currency, trip.interests, trip.pace, false),
+                    listOf(booking), emptyList())
+                assertTrue(dao.writeConfirmedDayZone(trip.id, day, 0, "Europe/Paris"))
+                val before = dao.events(trip.id)
+                withCalendar(database, ParisGardenReviewRuntime(clock::instant) {
+                    reads.incrementAndGet()
+                    garden.read(it)
+                }) {
+                    await(R.string.itinerary_preview_open).performClick()
+                    await(R.string.itinerary_ask_open).performScrollTo().performClick()
+                    fun ask(start: String) {
+                        val field = compose.onNodeWithTag("saved-day-question-input")
+                        field.performScrollTo().performTextReplacement("Do I have 30 minutes free after $start?")
+                        field.performImeAction()
+                    }
+                    ask("10:15")
+                    await(R.string.itinerary_ask_gap_garden).performScrollTo()
+                    assertEquals(0, reads.get())
+                    await(R.string.itinerary_ask_gap_garden).performClick()
+                    awaitText(context.getString(R.string.itinerary_ask_gap_garden_fit,
+                        "10:15 +01:00", "10:45 +01:00")).assertExists()
+                    assertEquals(1, reads.get())
+                    ask("10:00")
+                    await(R.string.itinerary_ask_gap_garden).performScrollTo()
+                    assertEquals(1, reads.get())
+                    await(R.string.itinerary_ask_gap_garden).performClick()
+                    await(R.string.itinerary_ask_gap_garden_unavailable).assertExists()
+                    assertEquals(2, reads.get())
+                    assertEquals(before, dao.events(trip.id))
+                    assertEquals(1L, dao.trip(trip.id)?.revision)
+                }
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
+    @Test
     fun offlineQuestionDistinguishesMissingZoneAndAnEmptySelectedDate() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val name = "question-empty-${UUID.randomUUID()}.db"

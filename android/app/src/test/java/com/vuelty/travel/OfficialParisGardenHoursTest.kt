@@ -115,6 +115,18 @@ class OfficialParisGardenHoursTest {
         assertNull(parisGardenEvidence(clipped, context, now, "Garden paths", ParisGardenVisitLength.EXTENDED))
     }
 
+    @Test fun gardenVisitNeverSlidesOutsideTheExplicitGap() {
+        val hours = OfficialParisGardenHours(clock) { page() }.read(day)!!
+        val context = DayPreviewContext("selected", 4, day, parisReviewZone)
+        val exact = ItineraryTimeWindow(now.plusSeconds(900), now.plusSeconds(2700))
+        val fit = parisGardenEvidence(hours, context, now, "Garden paths", within = exact)!!
+        assertEquals(exact, fit.visits.single().proposedWindow)
+        val tooEarly = ItineraryTimeWindow(now, now.plusSeconds(1800))
+        assertNull(parisGardenEvidence(hours, context, now, "Garden paths", within = tooEarly))
+        val tooShort = ItineraryTimeWindow(exact.start, exact.endExclusive.minusSeconds(1))
+        assertNull(parisGardenEvidence(hours, context, now, "Garden paths", within = tooShort))
+    }
+
     @Test fun signedOffPilotScopeRequiresExplicitFranceAndMatchingDay() {
         val trip = Trip("selected", "Paris in title alone is not sufficient", "Paris, France", day, day.plusDays(1))
         assertEquals(ParisTripEvidenceScope.ELIGIBLE, parisTripEvidenceScope(trip, day, now))
