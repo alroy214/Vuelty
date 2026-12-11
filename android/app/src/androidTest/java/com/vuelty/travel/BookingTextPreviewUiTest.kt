@@ -33,7 +33,8 @@ class BookingTextPreviewUiTest {
         val protected = EventRow(trip.id, "protected", "Reserved train", day.toString(),
             "10:00", "11:00", Category.TRANSIT.name, "Fixture station", "Keep", true,
             "1|${day}T10:00|Europe/Paris|+01:00|${day}T11:00|Europe/Paris|+01:00")
-        Room.inMemoryDatabaseBuilder(context, TravelDatabase::class.java).build().use { database ->
+        val database = Room.inMemoryDatabaseBuilder(context, TravelDatabase::class.java).build()
+        try {
             val dao = database.travelDao()
             dao.create(TripRow(trip.id, trip.title, trip.destinations, day.toString(), day.toString(),
                 trip.travelers, trip.budget, trip.currency, trip.interests, trip.pace, false),
@@ -76,6 +77,8 @@ class BookingTextPreviewUiTest {
             } finally {
                 scenario.close()
             }
+        } finally {
+            database.close()
         }
     }
 }
