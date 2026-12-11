@@ -2,6 +2,9 @@ package com.vuelty.travel
 
 import androidx.compose.material3.AlertDialog
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -15,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -64,7 +68,9 @@ internal fun ParisDirectedWalkCard(
     val needsBoth = target == ParisWalkTarget.MONCEAU
     val city = LocalMonceauHoursReader.current
     var result by remember(selected, target, nelsonHours, nelsonLength) { mutableStateOf<WalkCheck>(WalkCheck.NotRequested) }
-    var pending by remember(selected, target, nelsonHours, nelsonLength, result) { mutableStateOf(false) }
+    // This is a choice for this trip and date, not a permanent constraint or a fallback search.
+    var budget by remember(selected.tripId, selected.date, target) { mutableStateOf(ParisWalkBudget.NO_LIMIT) }
+    var pending by remember(selected, target, nelsonHours, nelsonLength, result, budget) { mutableStateOf(false) }
     LaunchedEffect(result, selected) {
         val ready = result as? WalkCheck.Ready ?: return@LaunchedEffect
         val read = ready.evidence
@@ -81,6 +87,21 @@ internal fun ParisDirectedWalkCard(
         Text(stringResource(if (needsBoth) R.string.itinerary_monceau_walk_title else R.string.itinerary_walk_title),
             style = MaterialTheme.typography.titleSmall)
         Text(stringResource(if (needsBoth) R.string.itinerary_monceau_walk_endpoints else R.string.itinerary_walk_endpoints))
+        if (needsBoth) {
+            Text(stringResource(R.string.itinerary_walk_budget_prompt))
+            ParisWalkBudget.entries.chunked(2).forEach { choices ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    choices.forEach { choice ->
+                        FilterChip(
+                            selected = budget == choice,
+                            enabled = !saving,
+                            onClick = { budget = choice },
+                            label = { Text(walkingBudgetLabel(choice)) },
+                        )
+                    }
+                }
+            }
+        }
         if (needsBoth && nelsonHours == null) Text(stringResource(R.string.itinerary_monceau_walk_first_needed))
         TextButton(
             enabled = !saving && result != WalkCheck.Loading && (!needsBoth || nelsonHours?.isFreshForPair(selected, now()) == true),
@@ -124,73 +145,92 @@ internal fun ParisDirectedWalkCard(
                     current.twoStop?.let { now() < it.expiresAt } == true))
             ) {
                 val evidence = current.evidence
-                Text(stringResource(R.string.itinerary_walk_estimate, evidence.distanceMeters.roundToInt(),
-                    ceil(evidence.durationSeconds / 60).toInt(), evidence.graphDate.toString()))
-                DirectedWalkSchematic(evidence.geometry, target)
-                Text(stringResource(R.string.itinerary_walk_limits))
-                val twoStop = current.twoStop
-                if (twoStop != null && (needsBoth || sameFirstVisit(current.first, first)) && now() < twoStop.expiresAt) {
-                    val time = DateTimeFormatter.ofPattern("HH:mm").withZone(parisReviewZone)
-                    Text(stringResource(R.string.itinerary_walk_sequence_title),
-                        style = MaterialTheme.typography.titleSmall)
-                    Text(stringResource(R.string.itinerary_walk_sequence_first,
-                        time.format(twoStop.firstVisit.start), time.format(twoStop.firstVisit.endExclusive)))
-                    Text(stringResource(R.string.itinerary_walk_sequence_leg, ceil(evidence.durationSeconds / 60).toInt()))
-                    Text(stringResource(if (needsBoth) R.string.itinerary_monceau_walk_sequence_last
-                        else R.string.itinerary_walk_sequence_last,
-                        time.format(twoStop.secondVisit.start), time.format(twoStop.secondVisit.endExclusive)))
-                    current.monceauHours?.let { hours ->
-                        Text(stringResource(R.string.itinerary_monceau_walk_hours, time.format(hours.opening.start),
-                            time.format(hours.opening.endExclusive), time.format(hours.opening.endExclusive.minusSeconds(900))))
-                    }
-                    Text(stringResource(if (needsBoth) R.string.itinerary_monceau_walk_limits
-                        else R.string.itinerary_walk_two_stop_limits))
-                    val approval = current.approval
-                    if (approval != null && onPairApproved != null &&
-                        workspace.calendar.events.none { it.id in reviewedParisWalkPairIds(day) }
-                    ) {
-                        TextButton(enabled = !saving, onClick = { pending = true }) {
-                            Text(stringResource(R.string.itinerary_walk_review_add))
+                val appliedBudget = budget
+                val max = appliedBudget.maxMinutes
+                val estimate = appliedBudget.estimateMinutes(evidence.durationSeconds)
+                if (needsBoth && max != null && estimate != null && !appliedBudget.permits(evidence.durationSeconds)) {
+                    Text(stringResource(R.string.itinerary_walk_budget_exceeded, estimate, max))
+                } else {
+                    Text(stringResource(R.string.itinerary_walk_estimate, evidence.distanceMeters.roundToInt(),
+                        ceil(evidence.durationSeconds / 60).toInt(), evidence.graphDate.toString()))
+                    DirectedWalkSchematic(evidence.geometry, target)
+                    Text(stringResource(R.string.itinerary_walk_limits))
+                    val twoStop = current.twoStop
+                    if (twoStop != null && (needsBoth || sameFirstVisit(current.first, first)) && now() < twoStop.expiresAt) {
+                        val time = DateTimeFormatter.ofPattern("HH:mm").withZone(parisReviewZone)
+                        Text(stringResource(R.string.itinerary_walk_sequence_title),
+                            style = MaterialTheme.typography.titleSmall)
+                        Text(stringResource(R.string.itinerary_walk_sequence_first,
+                            time.format(twoStop.firstVisit.start), time.format(twoStop.firstVisit.endExclusive)))
+                        Text(stringResource(R.string.itinerary_walk_sequence_leg, ceil(evidence.durationSeconds / 60).toInt()))
+                        Text(stringResource(if (needsBoth) R.string.itinerary_monceau_walk_sequence_last
+                            else R.string.itinerary_walk_sequence_last,
+                            time.format(twoStop.secondVisit.start), time.format(twoStop.secondVisit.endExclusive)))
+                        current.monceauHours?.let { hours ->
+                            Text(stringResource(R.string.itinerary_monceau_walk_hours, time.format(hours.opening.start),
+                                time.format(hours.opening.endExclusive), time.format(hours.opening.endExclusive.minusSeconds(900))))
                         }
-                        if (pending) {
-                            AlertDialog(
-                                onDismissRequest = { pending = false },
-                                title = { Text(stringResource(R.string.itinerary_walk_add_title)) },
-                                text = { Text(stringResource(
-                                    R.string.itinerary_walk_add_details, workspace.trip.title, day.toString(),
-                                    time.format(twoStop.firstVisit.start), time.format(twoStop.firstVisit.endExclusive),
-                                    time.format(twoStop.walk.start), time.format(twoStop.walk.endExclusive),
-                                    time.format(twoStop.secondVisit.start), time.format(twoStop.secondVisit.endExclusive),
-                                )) },
-                                dismissButton = { TextButton(onClick = { pending = false }) {
-                                    Text(stringResource(R.string.itinerary_approve_cancel))
-                                } },
-                                confirmButton = { TextButton(
-                                    enabled = !saving,
-                                    onClick = {
-                                        pending = false
-                                        onPairApproved(approval)
+                        Text(stringResource(if (needsBoth) R.string.itinerary_monceau_walk_limits
+                            else R.string.itinerary_walk_two_stop_limits))
+                        val approval = current.approval?.restrictedTo(appliedBudget)
+                        if (approval != null && onPairApproved != null &&
+                            workspace.calendar.events.none { it.id in reviewedParisWalkPairIds(day) }
+                        ) {
+                            TextButton(enabled = !saving, onClick = { pending = true }) {
+                                Text(stringResource(R.string.itinerary_walk_review_add))
+                            }
+                            if (pending) {
+                                AlertDialog(
+                                    onDismissRequest = { pending = false },
+                                    title = { Text(stringResource(R.string.itinerary_walk_add_title)) },
+                                    text = {
+                                        Column {
+                                            Text(stringResource(
+                                                R.string.itinerary_walk_add_details, workspace.trip.title, day.toString(),
+                                                time.format(twoStop.firstVisit.start), time.format(twoStop.firstVisit.endExclusive),
+                                                time.format(twoStop.walk.start), time.format(twoStop.walk.endExclusive),
+                                                time.format(twoStop.secondVisit.start), time.format(twoStop.secondVisit.endExclusive),
+                                            ))
+                                            Text(stringResource(
+                                                R.string.itinerary_walk_budget_summary, walkingBudgetLabel(appliedBudget),
+                                            ))
+                                        }
                                     },
-                                ) { Text(stringResource(R.string.itinerary_walk_add_confirm)) } },
-                            )
+                                    dismissButton = { TextButton(onClick = { pending = false }) {
+                                        Text(stringResource(R.string.itinerary_approve_cancel))
+                                    } },
+                                    confirmButton = { TextButton(
+                                        enabled = !saving,
+                                        onClick = {
+                                            pending = false
+                                            onPairApproved(approval)
+                                        },
+                                    ) { Text(stringResource(R.string.itinerary_walk_add_confirm)) } },
+                                )
+                            }
                         }
+                    } else if (current.first != null && sameFirstVisit(current.first, first)) {
+                        Text(stringResource(R.string.itinerary_walk_two_stop_unavailable))
+                    } else if (first != null) {
+                        Text(stringResource(R.string.itinerary_walk_two_stop_recheck))
                     }
-                } else if (current.first != null && sameFirstVisit(current.first, first)) {
-                    Text(stringResource(R.string.itinerary_walk_two_stop_unavailable))
-                } else if (first != null) {
-                    Text(stringResource(R.string.itinerary_walk_two_stop_recheck))
+                    TextButton(onClick = { runCatching { uri.openUri(evidence.request.toString()) } }) {
+                        Text(stringResource(R.string.itinerary_walk_ign_source))
+                    }
+                    TextButton(onClick = {
+                        runCatching { uri.openUri((if (needsBoth) parisMonceauSource else tuileriesSeasonalSource).toString()) }
+                    }) { Text(stringResource(if (needsBoth) R.string.itinerary_monceau_walk_city_source
+                        else R.string.itinerary_walk_louvre_source)) }
                 }
-                TextButton(onClick = { runCatching { uri.openUri(evidence.request.toString()) } }) {
-                    Text(stringResource(R.string.itinerary_walk_ign_source))
-                }
-                TextButton(onClick = {
-                    runCatching { uri.openUri((if (needsBoth) parisMonceauSource else tuileriesSeasonalSource).toString()) }
-                }) { Text(stringResource(if (needsBoth) R.string.itinerary_monceau_walk_city_source
-                    else R.string.itinerary_walk_louvre_source)) }
             }
         }
     }
 }
+
+@Composable
+private fun walkingBudgetLabel(budget: ParisWalkBudget): String =
+    budget.maxMinutes?.let { stringResource(R.string.itinerary_walk_budget_minutes, it) }
+        ?: stringResource(R.string.itinerary_walk_budget_unlimited)
 
 internal fun readSelectedWalk(
     repository: TripRepository,
