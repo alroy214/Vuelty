@@ -41,7 +41,7 @@ private sealed interface GardenCheck {
     data class Read(
         val selection: SelectedTripDayReview,
         val checkedAt: Instant,
-        val opening: ItineraryTimeWindow,
+        val published: PublishedParisGardenHours,
     ) : GardenCheck
 }
 
@@ -138,7 +138,8 @@ internal fun ParisGardenDayReview(
             ParisMonceauAlternativeCard(repository, workspace, day, saving) { pending = it }
             ParisPalaisRoyalAlternativeCard(repository, workspace, day, saving)
             ParisDirectedWalkCard(repository, workspace, day, approval)
-            ParisDirectedWalkCard(repository, workspace, day, approval, ParisWalkTarget.MONCEAU, reviewed?.opening)
+            ParisDirectedWalkCard(repository, workspace, day, approval, ParisWalkTarget.MONCEAU,
+                reviewed?.published, length)
         }
     }
     pending?.let { approvedVisit ->
@@ -197,6 +198,6 @@ private fun readGardenReview(
     val batch = parisGardenEvidence(official, context, now, title, length) ?: return GardenCheck.Unsupported
     return GardenCheck.Read(
         selectedTripParisDayReview(workspace.trip.id, workspace, day, current.zone, current.timeline, batch, now),
-        official.checkedAt, official.opening,
+        official.checkedAt, official,
     )
 }

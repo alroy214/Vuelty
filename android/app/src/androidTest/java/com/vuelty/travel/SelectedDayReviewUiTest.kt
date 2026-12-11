@@ -627,13 +627,13 @@ class SelectedDayReviewUiTest {
     @Test
     fun monceauWalkFindsLaterFreeSlotOrRejectsFullyBookedDay() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        for (end in listOf(null, "11:30", "19:00")) {
+        for (times in listOf(null, "10:15" to "11:30", "11:00" to "11:30", "10:15" to "19:00")) {
             val name = "calendar-monceau-walk-${UUID.randomUUID()}.db"
             val cityRequests = AtomicInteger(0)
             val ignRequests = AtomicInteger(0)
-            val existing = if (end == null) booking else booking.copy(date = day.toString(),
-                start = "11:00", end = end,
-                travelTiming = "1|${day}T11:00|Europe/Paris|+01:00|${day}T${end}|Europe/Paris|+01:00")
+            val existing = if (times == null) booking else booking.copy(date = day.toString(),
+                start = times.first, end = times.second,
+                travelTiming = "1|${day}T${times.first}|Europe/Paris|+01:00|${day}T${times.second}|Europe/Paris|+01:00")
             val cityReader = OfficialParcMonceauHours(clock) { cityRequests.incrementAndGet(); monceauPage() }
             val garden = OfficialParisGardenHours(clock) { officialPageFixture() }
             val directions = ParisWalkReviewSources(route = { from, to ->
@@ -660,19 +660,23 @@ class SelectedDayReviewUiTest {
                         assertEquals(0, cityRequests.get())
                         assertEquals(0, ignRequests.get())
                         await(R.string.itinerary_garden_check).performScrollTo().performClick()
-                        await(R.string.itinerary_approve_review)
+                        if (times?.first == "10:15") {
+                            await(R.string.itinerary_garden_length_does_not_fit_ui)
+                        } else {
+                            await(R.string.itinerary_approve_review)
+                        }
                         assertEquals(0, cityRequests.get())
                         assertEquals(0, ignRequests.get())
                         await(R.string.itinerary_monceau_walk_check).performScrollTo().performClick()
                         val map = compose.onNodeWithContentDescription(
                             context.getString(R.string.itinerary_monceau_walk_schematic_description))
-                        if (end == "19:00") {
+                        if (times?.second == "19:00") {
                             await(R.string.itinerary_monceau_walk_unavailable).assertExists()
                             map.assertDoesNotExist()
                         } else {
-                            if (end != null) awaitText(context.getString(
+                            if (times != null) awaitText(context.getString(
                                 R.string.itinerary_walk_sequence_first, "11:30", "12:00"))
-                            val (arrival, departure) = if (end == null) "11:30" to "12:00" else "12:55" to "13:25"
+                            val (arrival, departure) = if (times == null) "11:30" to "12:00" else "12:55" to "13:25"
                             awaitText(context.getString(R.string.itinerary_monceau_walk_sequence_last, arrival, departure))
                             awaitText(context.getString(R.string.itinerary_monceau_walk_hours, "07:00", "20:00", "19:45"))
                             map.performScrollTo().assertIsDisplayed()
