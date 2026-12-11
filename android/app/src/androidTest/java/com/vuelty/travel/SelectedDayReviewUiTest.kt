@@ -72,6 +72,15 @@ class SelectedDayReviewUiTest {
                     ), listOf(booking), emptyList(),
                 )
                 withCalendar(database, ParisGardenReviewRuntime(clock::instant, evidence::read)) {
+                    awaitText("4 days").assertIsDisplayed()
+                    awaitText("Fri, Dec 11").assertIsDisplayed()
+                    await(R.string.itinerary_preview_open).performClick()
+                    await(R.string.itinerary_preview_title).assertIsDisplayed()
+                    await(R.string.itinerary_preview_back_to_schedule).performClick()
+                    awaitText("4 days").assertIsDisplayed()
+                    awaitText("Fri, Dec 11").assertIsDisplayed()
+                    assertEquals(0, requests.get())
+                    assertUnchanged(dao)
                     openDay()
                     await(R.string.itinerary_preview_open).performClick()
                     await(R.string.itinerary_preview_title).assertIsDisplayed()

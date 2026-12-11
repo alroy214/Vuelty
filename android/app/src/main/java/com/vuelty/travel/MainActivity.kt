@@ -208,14 +208,25 @@ class MainActivity:ComponentActivity(){
                         IconButton(onClick={sheet="History:undo"},enabled=ui.canUndo&&!busy,modifier=Modifier.size(36.dp)){Icon(Icons.Default.Undo,"Undo",Modifier.size(18.dp))}
                         IconButton(onClick={sheet="History:redo"},enabled=ui.canRedo&&!busy,modifier=Modifier.size(36.dp)){Icon(Icons.Default.Redo,"Redo",Modifier.size(18.dp))}
                     }
+                    if (!workspace.trip.demo && day in workspace.trip.start..workspace.trip.end) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            OutlinedButton(onClick = { showDayReview = true }, enabled = !busy) {
+                                Text(stringResource(R.string.itinerary_preview_open))
+                            }
+                            Text(
+                                day.format(DateTimeFormatter.ofPattern("EEE, MMM d", Locale.ENGLISH)),
+                                color = muted,
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(start = 10.dp),
+                            )
+                        }
+                    }
                     if(timeline){
                         Column(Modifier.weight(1f).padding(horizontal=10.dp).verticalScroll(rememberScrollState())){
                             Text(day.format(DateTimeFormatter.ofPattern("EEEE, MMMM d",Locale.ENGLISH)),fontSize=14.sp,color=muted,modifier=Modifier.padding(vertical=10.dp))
-                            if (!workspace.trip.demo && day in workspace.trip.start..workspace.trip.end) {
-                                OutlinedButton(onClick = { showDayReview = true }, enabled = !busy) {
-                                    Text(stringResource(R.string.itinerary_preview_open))
-                                }
-                            }
                             events.filter{it.date==day}.sortedBy{it.start}.forEach{e->EventCard(e,Modifier.fillMaxWidth().padding(vertical=4.dp).heightIn(min=64.dp)){detail=e}}
                             if(events.none{it.date==day})Text("No events",color=muted)
                         }
