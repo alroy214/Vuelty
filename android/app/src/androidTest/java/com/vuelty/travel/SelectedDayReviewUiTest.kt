@@ -327,6 +327,70 @@ class SelectedDayReviewUiTest {
         }
     }
 
+    @Test
+    fun selectedDayShowsOrderedIgnSchematicAndProvisionalStopsOnlyAfterExplicitChecks() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val databaseName = "selected-day-ign-${UUID.randomUUID()}.db"
+        val routeRequests = AtomicInteger(0)
+        val hoursRequests = AtomicInteger(0)
+        val parisDate = day.atStartOfDay(parisReviewZone)
+        val sources = ParisWalkReviewSources(
+            route = { start, end ->
+                assertEquals(IgnRoutePoint(2.342577, 48.862258), start)
+                assertEquals(IgnRoutePoint(2.330183, 48.864231), end)
+                routeRequests.incrementAndGet()
+                // Synthetic points between the recorded verified endpoint segments, not live IGN.
+                IgnWalkingRouteResult.Available(1081.1, 1075.3, listOf(
+                    IgnRoutePoint(2.342493, 48.862278), IgnRoutePoint(2.342488, 48.862269),
+                    IgnRoutePoint(2.339812, 48.86194), IgnRoutePoint(2.334812, 48.86325),
+                    IgnRoutePoint(2.330249, 48.864192), IgnRoutePoint(2.330172, 48.864217),
+                ), java.net.URI("https://cartes.gouv.fr"), "IGN BD TOPO", day.minusDays(1).toString(), now)
+            },
+            hours = { selected, time ->
+                assertEquals(day, selected)
+                hoursRequests.incrementAndGet()
+                TuileriesSeasonalHours(day, time(), ItineraryTimeWindow(
+                    parisDate.plusHours(7).plusMinutes(30).toInstant(), parisDate.plusHours(19).toInstant(),
+                ))
+            },
+        )
+        try {
+            withDatabase(context, databaseName) { database ->
+                val dao = database.travelDao()
+                dao.create(
+                    TripRow(trip.id, trip.title, trip.destinations, day.toString(), bookingDate.toString(),
+                        trip.travelers, trip.budget, trip.currency, trip.interests, trip.pace, false),
+                    listOf(booking), emptyList(),
+                )
+                val officialHours = OfficialParisGardenHours(clock) { officialPageFixture() }
+                withCalendar(database, ParisGardenReviewRuntime(clock::instant, officialHours::read),
+                    walkSources = sources) {
+                    await(R.string.itinerary_preview_open).performClick()
+                    await(R.string.itinerary_preview_title).assertIsDisplayed()
+                    assertEquals(0, routeRequests.get())
+                    assertEquals(0, hoursRequests.get())
+                    await(R.string.itinerary_garden_check).performScrollTo().performClick()
+                    await(R.string.itinerary_approve_review)
+                    assertEquals(0, routeRequests.get())
+                    await(R.string.itinerary_walk_check).performScrollTo().performClick()
+                    await(R.string.itinerary_walk_schematic_title)
+                    compose.onNodeWithContentDescription(
+                        context.getString(R.string.itinerary_walk_schematic_description),
+                    ).performScrollTo().assertIsDisplayed()
+                    val first = context.getString(R.string.itinerary_walk_sequence_first, "10:05", "10:35")
+                    awaitText(first)
+                    awaitText(context.getString(R.string.itinerary_walk_sequence_leg, 18))
+                    awaitText(context.getString(R.string.itinerary_walk_sequence_last, "10:53", "11:23"))
+                    assertEquals(1, routeRequests.get())
+                    assertEquals(1, hoursRequests.get())
+                    assertUnchanged(dao)
+                }
+            }
+        } finally {
+            context.deleteDatabase(databaseName)
+        }
+    }
+
     private fun chooseReview(context: Context) {
         compose.onNodeWithTag("selected-day-review-list").performScrollToNode(
             hasText(context.getString(R.string.itinerary_approve_review))
@@ -363,6 +427,7 @@ class SelectedDayReviewUiTest {
         database: TravelDatabase,
         runtime: ParisGardenReviewRuntime,
         selectedTrip: Trip = trip,
+        walkSources: ParisWalkReviewSources = ParisWalkReviewSources(),
         block: () -> Unit,
     ) {
         val repository = TripRepository(database.travelDao())
@@ -371,7 +436,10 @@ class SelectedDayReviewUiTest {
             scenario.onActivity { activity ->
                 activity.setContent {
                     MaterialTheme(colorScheme = darkColorScheme()) {
-                        CompositionLocalProvider(LocalParisGardenReviewRuntime provides runtime) {
+                        CompositionLocalProvider(
+                            LocalParisGardenReviewRuntime provides runtime,
+                            LocalParisWalkReviewSources provides walkSources,
+                        ) {
                             TripCalendar(activity, repository, selectedTrip, onTrips = {})
                         }
                     }

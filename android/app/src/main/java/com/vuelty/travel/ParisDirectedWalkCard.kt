@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import java.time.Duration
@@ -24,6 +25,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+internal class ParisWalkReviewSources(
+    val route: (IgnRoutePoint, IgnRoutePoint) -> IgnWalkingRouteResult = IgnWalkingRouteAdapter()::route,
+    val hours: (LocalDate, () -> Instant) -> TuileriesSeasonalHours? = ::readTuileriesSeasonalHours,
+)
+
+internal val LocalParisWalkReviewSources = staticCompositionLocalOf { ParisWalkReviewSources() }
 
 private sealed interface WalkCheck {
     data object NotRequested : WalkCheck
@@ -43,17 +51,19 @@ internal fun ParisDirectedWalkCard(
     val selected = DayPreviewContext(workspace.trip.id, workspace.calendar.revision, day, parisReviewZone)
     val job = rememberCoroutineScope()
     val uri = LocalUriHandler.current
+    val now = LocalParisGardenReviewRuntime.current.now
+    val sources = LocalParisWalkReviewSources.current
     var result by remember(selected) { mutableStateOf<WalkCheck>(WalkCheck.NotRequested) }
     LaunchedEffect(result, selected) {
         val ready = result as? WalkCheck.Ready ?: return@LaunchedEffect
         val read = ready.evidence
         val end = minOf(read.checkedAt.plusSeconds(600), day.plusDays(1).atStartOfDay(parisReviewZone).toInstant())
         ready.twoStop?.expiresAt?.takeIf { it < end }?.let {
-            delay(Duration.between(Instant.now(), it).toMillis().coerceAtLeast(0))
+            delay(Duration.between(now(), it).toMillis().coerceAtLeast(0))
             result = ready.copy(twoStop = null)
             return@LaunchedEffect
         }
-        delay(Duration.between(Instant.now(), end).toMillis().coerceAtLeast(0))
+        delay(Duration.between(now(), end).toMillis().coerceAtLeast(0))
         result = WalkCheck.NotRequested
     }
     Column {
@@ -66,10 +76,14 @@ internal fun ParisDirectedWalkCard(
                 job.launch {
                     result = try {
                         withContext(Dispatchers.IO) {
-                            val evidence = readSelectedWalk(repository, workspace, selected)
+                            val evidence = readSelectedWalk(repository, workspace, selected, now) { context, clock ->
+                                readParisDirectedWalk(context, clock, sources.route)
+                            }
                             if (evidence == null) WalkCheck.Unavailable else {
                                 WalkCheck.Ready(evidence, first,
-                                    first?.let { readSelectedTwoStop(repository, workspace, selected, it, evidence) })
+                                    first?.let {
+                                        readSelectedTwoStop(repository, workspace, selected, it, evidence, now, sources.hours)
+                                    })
                             }
                         }
                     } catch (cancelled: CancellationException) {
@@ -85,19 +99,22 @@ internal fun ParisDirectedWalkCard(
             WalkCheck.NotRequested -> Unit
             WalkCheck.Loading -> Text(stringResource(R.string.itinerary_walk_loading))
             WalkCheck.Unavailable -> Text(stringResource(R.string.itinerary_walk_unavailable))
-            is WalkCheck.Ready -> if (current.evidence.visibleAt(selected, Instant.now())) {
+            is WalkCheck.Ready -> if (current.evidence.visibleAt(selected, now())) {
                 val evidence = current.evidence
                 Text(stringResource(R.string.itinerary_walk_estimate, evidence.distanceMeters.roundToInt(),
                     ceil(evidence.durationSeconds / 60).toInt(), evidence.graphDate.toString()))
+                DirectedWalkSchematic(evidence.geometry)
                 Text(stringResource(R.string.itinerary_walk_limits))
                 val twoStop = current.twoStop
-                if (twoStop != null && sameFirstVisit(current.first, first) && Instant.now() < twoStop.expiresAt) {
+                if (twoStop != null && sameFirstVisit(current.first, first) && now() < twoStop.expiresAt) {
                     val time = DateTimeFormatter.ofPattern("HH:mm").withZone(parisReviewZone)
-                    Text(stringResource(
-                        R.string.itinerary_walk_two_stop, time.format(twoStop.firstVisit.start),
-                        time.format(twoStop.firstVisit.endExclusive), time.format(twoStop.secondVisit.start),
-                        time.format(twoStop.secondVisit.endExclusive),
-                    ))
+                    Text(stringResource(R.string.itinerary_walk_sequence_title),
+                        style = MaterialTheme.typography.titleSmall)
+                    Text(stringResource(R.string.itinerary_walk_sequence_first,
+                        time.format(twoStop.firstVisit.start), time.format(twoStop.firstVisit.endExclusive)))
+                    Text(stringResource(R.string.itinerary_walk_sequence_leg, ceil(evidence.durationSeconds / 60).toInt()))
+                    Text(stringResource(R.string.itinerary_walk_sequence_last,
+                        time.format(twoStop.secondVisit.start), time.format(twoStop.secondVisit.endExclusive)))
                     Text(stringResource(R.string.itinerary_walk_two_stop_limits))
                 } else if (current.first != null && sameFirstVisit(current.first, first)) {
                     Text(stringResource(R.string.itinerary_walk_two_stop_unavailable))
@@ -145,7 +162,8 @@ private fun readSelectedTwoStop(
     selected: DayPreviewContext,
     first: ReviewedGardenVisit,
     route: ParisDirectedWalkReview,
-    now: () -> Instant = Instant::now,
+    now: () -> Instant,
+    readHours: (LocalDate, () -> Instant) -> TuileriesSeasonalHours?,
 ): ParisTwoStopFeasibility? {
     fun readDay() = repository.selectedDayReviewData(
         selected.tripId, selected.date, selected.revision, parisReviewZone,
@@ -155,7 +173,7 @@ private fun readSelectedTwoStop(
         parisTripEvidenceScope(before.timeline.trip, selected.date, now()) != ParisTripEvidenceScope.ELIGIBLE ||
         !first.isFresh(now()) || !route.visibleAt(selected, now())
     ) return null
-    val hours = readTuileriesSeasonalHours(selected.date, now) ?: return null
+    val hours = readHours(selected.date, now) ?: return null
     if (readDay() != before) return null
     return provisionalTwoStopFeasibility(selected, before.timeline, first, route, hours, now())
 }

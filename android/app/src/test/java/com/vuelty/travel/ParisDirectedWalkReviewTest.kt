@@ -32,6 +32,13 @@ class ParisDirectedWalkReviewTest {
         }
         assertNotNull(evidence)
         assertEquals(1081.1, evidence!!.distanceMeters, 0.001)
+        assertEquals(geometry, evidence.geometry)
+        val line = projectParisRouteSchematic(evidence.geometry)
+        assertEquals(geometry.size, line.size)
+        assertTrue(line.first().east > line.last().east)
+        assertTrue(line.first().south > line.last().south)
+        assertTrue(line[1].south > line.first().south) // Keeps the provider bend, not a straight line.
+        assertTrue(projectParisRouteSchematic(geometry.take(2)).isEmpty())
         assertTrue(evidence.request.query.startsWith(
             "resource=bdtopo-osrm&start=2.342577,48.862258&end=2.330183,48.864231"
         ))
