@@ -59,4 +59,7 @@
     <string name="itinerary_garden_length_does_not_fit_ui">No visit of this length could be proposed for the selected day. No calendar changes were made.</string>
     <string name="itinerary_paris_unsupported_destination">Official source checks in this preview support trips explicitly marked Paris, France. Your calendar is available as usual.</string>
     <string name="itinerary_paris_unsupported_day">Official Paris source checks only cover today in Paris local time. Your calendar is available as usual.</string>
+    <string name="trip_destinations_label">Destinations</string>
+    <string name="trip_destinations_example">e.g. Barcelona, Spain</string>
+    <string name="trip_use_paris_france">Use Paris, France</string>
 </resources>

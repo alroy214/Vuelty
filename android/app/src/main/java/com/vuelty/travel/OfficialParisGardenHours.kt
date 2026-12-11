@@ -21,8 +21,9 @@ internal const val parisGardenPlaceId = "paris:jardin-nelson-mandela:paths"
 internal const val parisGardenOccurrenceId = "city-garden-paths"
 
 /** Explicit saved destination only. Never infer a city from a substring, zone, or title. */
+internal const val parisFranceDestination = "Paris, France"
 internal fun isExplicitParisFranceDestination(destination: String): Boolean =
-    destination.trim().lowercase(Locale.ROOT) in setOf("paris, france", "paris france")
+    destination.trim().lowercase(Locale.ROOT) in setOf(parisFranceDestination.lowercase(Locale.ROOT), "paris france")
 
 internal enum class ParisTripEvidenceScope { ELIGIBLE, UNSUPPORTED_DESTINATION, UNSUPPORTED_DAY }
 
