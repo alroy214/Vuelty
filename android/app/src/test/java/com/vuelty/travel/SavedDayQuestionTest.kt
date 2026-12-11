@@ -66,4 +66,65 @@ class SavedDayQuestionTest {
         assertTrue(answer.unknownDaySpillover)
         assertEquals(SavedDayAnswer.Clocks.Saved(LocalTime.of(10, 0), null), answer.entries.last().clocks)
     }
+
+    @Test fun findsFirstGapAfterOvernightAndOverlappingSavedEvents() {
+        val entries = listOf(
+            resolved("protected-overnight", day.minusDays(1), "21:00", day, "09:30"),
+            resolved("overlapping", day, "09:25", day, "10:15"),
+            resolved("next", day, "10:45", day, "11:00"),
+        )
+        val answer = availability("Do I have 30 minutes free after 09:00?", entries) as SavedDayAvailability.Slot
+        assertEquals(LocalTime.of(10, 15), answer.start.toLocalTime())
+        assertEquals(LocalTime.of(10, 45), answer.end.toLocalTime())
+        assertEquals(day, answer.start.toLocalDate())
+    }
+
+    @Test fun refusesMissingZoneUnknownTimingPastStartAndOvernightGap() {
+        val unknown = resolved("unknown", day.minusDays(1), "21:00", day, "09:30")
+            .copy(timing = TravelIntervalStorage.Read.Legacy)
+        val query = "Do I have 30 minutes free after 09:00?"
+        assertEquals(SavedDayAvailability.MissingZone, availability(query, zone = null))
+        assertEquals(SavedDayAvailability.UnknownEventTiming, availability(query, listOf(unknown)))
+        assertEquals(SavedDayAvailability.PastStart, availability(query, now = Instant.parse("2026-12-11T08:00:01Z")))
+        assertEquals(SavedDayAvailability.NoSlot(30), availability("Do I have 30 minutes free after 23:45?"))
+        assertEquals(SavedDayAvailability.NoSlot(30), availability(query, listOf(
+            resolved("all-day", day, "09:00", day.plusDays(1), "01:00"),
+        )))
+    }
+
+    @Test fun rejectsInvalidDurationBadClocksAndNonexistentOrRepeatedLocalTime() {
+        assertNull(parseSavedDayQuestion("Do I have 181 minutes free after 09:00?"))
+        assertNull(parseSavedDayQuestion("Do I have 30 minutes free after 24:00?"))
+        assertNull(parseSavedDayQuestion("Do I have 30 minutes free after 09:00 tomorrow?"))
+        val query = parseSavedDayQuestion("Do I have 30 minutes free after 02:30?") as SavedDayQuestion.FreeAfter
+        val snapshot = SavedDayQuestionSnapshot(TripTimelineSnapshot(trip, 4, emptyList()), paris)
+        for (transition in listOf(LocalDate.of(2026, 3, 29), LocalDate.of(2026, 10, 25))) {
+            assertEquals(SavedDayAvailability.AmbiguousStart, findSavedDayAvailability(
+                query, transition, snapshot, Instant.EPOCH,
+            ))
+        }
+    }
+
+    private fun availability(
+        text: String,
+        entries: List<TripTimelineEntry> = emptyList(),
+        zone: ZoneId? = paris,
+        now: Instant = Instant.parse("2026-12-11T07:00:00Z"),
+    ): SavedDayAvailability {
+        val query = requireNotNull(parseSavedDayQuestion(text))
+        val snapshot = SavedDayQuestionSnapshot(TripTimelineSnapshot(trip, 4, entries), zone)
+        return (answerSavedDayQuestion(query, workspace, day, snapshot, now) as SavedDayAnswer.Availability).result
+    }
+
+    private fun resolved(id: String, date: LocalDate, start: String, endDate: LocalDate, end: String): TripTimelineEntry {
+        val startTime = LocalTime.parse(start)
+        val endTime = LocalTime.parse(end)
+        return TripTimelineEntry(
+            Event(id, id, date, startTime, endTime, Category.TRANSIT, locked = true),
+            TravelIntervalStorage.Read.Resolved(TravelInterval(
+                TravelEndpoint.resolve(date.atTime(startTime), paris),
+                TravelEndpoint.resolve(endDate.atTime(endTime), paris),
+            )),
+        )
+    }
 }

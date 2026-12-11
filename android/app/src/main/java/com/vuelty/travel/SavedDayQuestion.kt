@@ -8,6 +8,7 @@ import java.time.ZonedDateTime
 import java.util.Locale
 
 internal sealed interface SavedDayQuestion {
+    data class FreeAfter(val minutes: Int, val start: LocalTime) : SavedDayQuestion
     data object Selected : SavedDayQuestion
     data object Today : SavedDayQuestion
     data class ExplicitDate(val date: LocalDate) : SavedDayQuestion
@@ -26,7 +27,7 @@ internal fun parseSavedDayQuestion(text: String): SavedDayQuestion? {
         "what is planned on the selected day", "what is planned on this selected day",
         "what is planned on the selected date", "what is planned on this selected date" -> SavedDayQuestion.Selected
         "what is planned today" -> SavedDayQuestion.Today
-        else -> explicitDayQuestion.matchEntire(canonical)?.groupValues?.get(1)
+        else -> parseFreeAfterQuestion(canonical) ?: explicitDayQuestion.matchEntire(canonical)?.groupValues?.get(1)
             ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }?.let { SavedDayQuestion.ExplicitDate(it) }
     }
 }
@@ -38,6 +39,7 @@ internal sealed interface SavedDayAnswer {
     data object Stale : SavedDayAnswer
     data object ReadFailed : SavedDayAnswer
     data object OutsideSelectedDay : SavedDayAnswer
+    data class Availability(val result: SavedDayAvailability) : SavedDayAnswer
     data object ZoneRequiredForToday : SavedDayAnswer
     data class TodayElsewhere(val date: LocalDate, val zone: ZoneId) : SavedDayAnswer
     data class Day(
@@ -63,6 +65,9 @@ internal fun answerSavedDayQuestion(
     ) return SavedDayAnswer.Stale
     val zone = snapshot.confirmedZone
     when (question) {
+        is SavedDayQuestion.FreeAfter -> return SavedDayAnswer.Availability(
+            findSavedDayAvailability(question, selectedDay, snapshot, now),
+        )
         SavedDayQuestion.Selected -> Unit
         is SavedDayQuestion.ExplicitDate ->
             if (question.date != selectedDay) return SavedDayAnswer.OutsideSelectedDay

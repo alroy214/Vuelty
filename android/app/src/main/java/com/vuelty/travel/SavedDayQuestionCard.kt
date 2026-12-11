@@ -113,6 +113,7 @@ private fun SavedDayQuestionResult(answer: SavedDayAnswer) {
         SavedDayAnswer.ReadFailed -> Text(stringResource(R.string.itinerary_preview_local_read_failed))
         SavedDayAnswer.OutsideSelectedDay -> Text(stringResource(R.string.itinerary_ask_outside_selected))
         SavedDayAnswer.ZoneRequiredForToday -> Text(stringResource(R.string.itinerary_ask_needs_zone))
+        is SavedDayAnswer.Availability -> SavedDayAvailabilityResult(answer.result)
         is SavedDayAnswer.TodayElsewhere -> Text(stringResource(
             R.string.itinerary_ask_today_elsewhere, answer.date.toString(), answer.zone.id,
         ))
@@ -150,4 +151,22 @@ private fun SavedDayQuestionResult(answer: SavedDayAnswer) {
             }
         }
     }
+}
+
+@Composable
+private fun SavedDayAvailabilityResult(result: SavedDayAvailability) {
+    Text(when (result) {
+        SavedDayAvailability.MissingZone -> stringResource(R.string.itinerary_ask_free_needs_zone)
+        SavedDayAvailability.AmbiguousStart -> stringResource(R.string.itinerary_ask_free_ambiguous_start)
+        SavedDayAvailability.PastStart -> stringResource(R.string.itinerary_ask_free_past_start)
+        SavedDayAvailability.UnknownEventTiming -> stringResource(R.string.itinerary_ask_free_unknown_timing)
+        is SavedDayAvailability.NoSlot -> stringResource(R.string.itinerary_ask_free_no_slot, result.minutes)
+        is SavedDayAvailability.Slot -> {
+            val clock = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm XXX")
+            stringResource(
+                R.string.itinerary_ask_free_slot, result.minutes,
+                result.start.format(clock), result.end.format(clock), result.start.zone.id,
+            )
+        }
+    })
 }
