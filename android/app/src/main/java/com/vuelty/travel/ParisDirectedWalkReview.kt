@@ -37,6 +37,7 @@ internal data class ParisDirectedWalkReview(
     val durationSeconds: Double,
     val graphDate: LocalDate,
     val request: URI,
+    val geometry: List<IgnRoutePoint> = emptyList(),
 ) {
     fun visibleAt(current: DayPreviewContext, now: Instant): Boolean =
         current == scope && now.atZone(parisReviewZone).toLocalDate() == scope.date &&
@@ -70,7 +71,7 @@ internal fun readParisDirectedWalk(
         endpointContinuityVerified = true,
     ).plannerWalk(scope, checked) ?: return null
     return ParisDirectedWalkReview(scope, checked, result.distanceMeters, result.estimatedDurationSeconds,
-        graphDate, reviewed.provenance.request)
+        graphDate, reviewed.provenance.request, result.geometry.toList())
 }
 
 private fun nearReviewedSegment(points: List<IgnRoutePoint>, reviewed: List<IgnRoutePoint>): Boolean =
