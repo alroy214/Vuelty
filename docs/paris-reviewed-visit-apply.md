@@ -2,7 +2,7 @@
 
 In the existing Debug/Preview garden source flow, run the City of Paris check for
 today. If it returns a usable single garden-path suggestion, choose **Review
-adding this visit**. The dialog names the selected trip, exact date and 30-minute
+adding this visit**. The dialog names the selected trip, exact date and selected 15-, 30-, or 45-minute
 local time range. Only **Add to trip** starts a write. The walking route card
 remains informational and cannot schedule a transfer. This is not a reservation,
 confirmation of entry, or modification of any existing booking.
