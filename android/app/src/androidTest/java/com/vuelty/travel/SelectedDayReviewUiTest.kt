@@ -1,0 +1,204 @@
+package com.vuelty.travel
+
+import android.content.Context
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.room.Room
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import java.time.Clock
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class SelectedDayReviewUiTest {
+    @get:Rule
+    val compose = createEmptyComposeRule()
+
+    private val day = LocalDate.of(2026, 12, 11)
+    private val now = Instant.parse("2026-12-11T09:00:00Z")
+    private val clock = Clock.fixed(now, ZoneOffset.UTC)
+    private val trip = Trip("review-ui-test", "Disposable Paris UI trip", "Paris", day, day.plusDays(1))
+    private val bookingDate = day.plusDays(1)
+    private val start = "11:00"
+    private val end = "11:30"
+    private val booking = EventRow(
+        tripId = trip.id, id = "protected-fixture", title = "Confirmed fixture booking",
+        date = bookingDate.toString(), start = start, end = end, category = Category.TRANSIT.name,
+        location = "Fixture station", notes = "Unchanged", locked = true,
+        travelTiming = "1|${bookingDate}T$start|Europe/Paris|+01:00|${bookingDate}T$end|Europe/Paris|+01:00",
+    )
+
+    @Test
+    fun reviewedFixtureVisitRequiresConfirmationAndReopensWithSourceOffline() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val databaseName = "selected-day-ui-${UUID.randomUUID()}.db"
+        val requests = AtomicInteger(0)
+        val evidence = OfficialParisGardenHours(clock) {
+            requests.incrementAndGet()
+            officialPageFixture()
+        }
+        try {
+            withDatabase(context, databaseName) { database ->
+                val dao = database.travelDao()
+                dao.create(
+                    TripRow(
+                        trip.id, trip.title, trip.destinations, day.toString(), bookingDate.toString(),
+                        trip.travelers, trip.budget, trip.currency, trip.interests, trip.pace, false,
+                    ), listOf(booking), emptyList(),
+                )
+                withCalendar(database, ParisGardenReviewRuntime(clock::instant, evidence::read)) {
+                    openDay()
+                    await(R.string.itinerary_preview_open).performClick()
+                    await(R.string.itinerary_preview_title).assertIsDisplayed()
+                    assertEquals(0, requests.get())
+                    await(R.string.itinerary_garden_check).performScrollTo().performClick()
+                    await(R.string.itinerary_garden_source).assertIsDisplayed()
+                    await(R.string.itinerary_garden_published_hours)
+                    compose.onNodeWithTag("selected-day-review-list").performScrollToNode(
+                        hasText(context.getString(R.string.itinerary_preview_walk_in))
+                    )
+                    await(R.string.itinerary_preview_walk_in).assertIsDisplayed()
+                    assertEquals(1, requests.get())
+                    assertUnchanged(dao)
+
+                    chooseReview(context)
+                    assertUnchanged(dao)
+                    await(R.string.itinerary_approve_cancel).performClick()
+                    assertUnchanged(dao)
+
+                    chooseReview(context)
+                    await(R.string.itinerary_approve_confirm).performClick()
+                    await(R.string.itinerary_preview_open).assertIsDisplayed()
+                    await(R.string.itinerary_garden_title).assertIsDisplayed()
+
+                    val saved = dao.event(trip.id, reviewedGardenEventId(day))
+                    assertNotNull(saved)
+                    assertEquals("10:05", saved!!.start)
+                    assertEquals("10:35", saved.end)
+                    assertTrue(saved.notes.contains(parisGardenSource.toString()))
+                    assertEquals(1L, dao.trip(trip.id)?.revision)
+                    assertEquals(booking, dao.event(trip.id, booking.id))
+                    assertEquals(2, dao.events(trip.id).size)
+                }
+            }
+
+            val offlineAttempts = AtomicInteger(0)
+            withDatabase(context, databaseName) { database ->
+                withCalendar(database, ParisGardenReviewRuntime(clock::instant) {
+                    offlineAttempts.incrementAndGet()
+                    error("The offline reopen must not use the provider")
+                }) {
+                    openDay()
+                    await(R.string.itinerary_garden_title).performClick()
+                    await(R.string.itinerary_saved_visit_source_heading).assertIsDisplayed()
+                    compose.onNodeWithText(parisGardenSource.toString(), substring = true).assertIsDisplayed()
+                    compose.onNodeWithText(now.toString(), substring = true).assertIsDisplayed()
+                    assertEquals(0, offlineAttempts.get())
+                    val dao = database.travelDao()
+                    assertEquals(1L, dao.trip(trip.id)?.revision)
+                    assertEquals(booking, dao.event(trip.id, booking.id))
+                    assertEquals(2, dao.events(trip.id).size)
+                }
+            }
+        } finally {
+            context.deleteDatabase(databaseName)
+        }
+    }
+
+    private fun chooseReview(context: Context) {
+        compose.onNodeWithTag("selected-day-review-list").performScrollToNode(
+            hasText(context.getString(R.string.itinerary_approve_review))
+        )
+        await(R.string.itinerary_approve_review).performClick()
+        await(R.string.itinerary_approve_title).assertIsDisplayed()
+        val frozen = context.getString(
+            R.string.itinerary_approve_details, context.getString(R.string.itinerary_garden_title), trip.title,
+            day.toString(), "10:05", "10:35",
+        )
+        compose.onNodeWithText(frozen).assertIsDisplayed()
+    }
+
+    private fun openDay() {
+        awaitText("4 days").performClick()
+        await(R.string.itinerary_preview_open).assertIsDisplayed()
+    }
+
+    private fun assertUnchanged(dao: TravelDao) {
+        assertEquals(0L, dao.trip(trip.id)?.revision)
+        assertEquals(listOf(booking), dao.events(trip.id))
+        assertNull(dao.event(trip.id, reviewedGardenEventId(day)))
+    }
+
+    private fun await(resource: Int) =
+        awaitText(InstrumentationRegistry.getInstrumentation().targetContext.getString(resource))
+
+    private fun awaitText(text: String): androidx.compose.ui.test.SemanticsNodeInteraction {
+        compose.waitUntil(timeoutMillis = 12_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().size == 1 }
+        return compose.onNodeWithText(text)
+    }
+
+    private fun withCalendar(
+        database: TravelDatabase,
+        runtime: ParisGardenReviewRuntime,
+        block: () -> Unit,
+    ) {
+        val repository = TripRepository(database.travelDao())
+        val scenario = ActivityScenario.launch(ComponentActivity::class.java)
+        try {
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    MaterialTheme(colorScheme = darkColorScheme()) {
+                        CompositionLocalProvider(LocalParisGardenReviewRuntime provides runtime) {
+                            TripCalendar(activity, repository, trip, onTrips = {})
+                        }
+                    }
+                }
+            }
+            block()
+        } finally {
+            scenario.close()
+        }
+    }
+
+    private fun withDatabase(context: Context, name: String, block: (TravelDatabase) -> Unit) {
+        val database = Room.databaseBuilder(context, TravelDatabase::class.java, name).build()
+        try {
+            block(database)
+        } finally {
+            database.close()
+        }
+    }
+
+    /** Isolated fixture, shaped like the official source. Not live provider or availability evidence. */
+    private fun officialPageFixture(): String {
+        val rows = "Lundi Mardi Mercredi Jeudi Vendredi Samedi Dimanche".split(" ")
+            .joinToString("") { "<dt>$it</dt><dd>24/24&nbsp;h</dd>" }
+        return "<h1>Jardin Nelson Mandela</h1><h2>Horaires</h2>" +
+            "<div>Du 01/12/2026 au 31/12/2026</div><dl>$rows</dl>" +
+            "<a>Tableau des horaires des parcs et jardins</a>"
+    }
+}

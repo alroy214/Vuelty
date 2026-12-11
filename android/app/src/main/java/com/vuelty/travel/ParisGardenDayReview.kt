@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import java.time.Duration
@@ -22,6 +23,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/** Source and clock boundary; the ordinary composition uses the real fixed HTTPS origin. */
+internal class ParisGardenReviewRuntime(
+    val now: () -> Instant = Instant::now,
+    val readHours: (LocalDate) -> PublishedParisGardenHours? = OfficialParisGardenHours()::read,
+)
+
+internal val LocalParisGardenReviewRuntime = staticCompositionLocalOf { ParisGardenReviewRuntime() }
 
 private sealed interface GardenCheck {
     data object NotRequested : GardenCheck
@@ -41,6 +50,7 @@ internal fun ParisGardenDayReview(
     onApproved: (ReviewedGardenVisit) -> Unit,
     onBack: () -> Unit,
 ) {
+    val runtime = LocalParisGardenReviewRuntime.current
     val selectedTrip = workspace.trip.id
     val revision = workspace.calendar.revision
     val title = stringResource(R.string.itinerary_garden_title)
@@ -48,9 +58,9 @@ internal fun ParisGardenDayReview(
     var result by remember(selectedTrip, day, revision) { mutableStateOf<GardenCheck>(GardenCheck.NotRequested) }
     var pending by remember(selectedTrip, day, revision) { mutableStateOf<ReviewedGardenVisit?>(null) }
     val linkHandler = LocalUriHandler.current
-    LaunchedEffect(result) {
+    LaunchedEffect(result, runtime) {
         val read = result as? GardenCheck.Read ?: return@LaunchedEffect
-        delay(Duration.between(Instant.now(), read.checkedAt.plusSeconds(600)).toMillis().coerceAtLeast(0))
+        delay(Duration.between(runtime.now(), read.checkedAt.plusSeconds(600)).toMillis().coerceAtLeast(0))
         result = GardenCheck.NotRequested
     }
     val baseline = renderStoredDayReview(selectedTrip, workspace, day, data)
@@ -62,7 +72,7 @@ internal fun ParisGardenDayReview(
     val reviewed = result as? GardenCheck.Read
     val ready = selection.presentation as? ItineraryPresentation.Ready
     val approval = if (reviewed == null || ready == null) null
-    else ReviewedGardenVisit.from(ready, reviewed.checkedAt, Instant.now())
+    else ReviewedGardenVisit.from(ready, reviewed.checkedAt, runtime.now())
     SelectedTripDayReviewScreen(selection, { if (!saving) onBack() }) {
         Column {
             Text(stringResource(R.string.itinerary_garden_scope))
@@ -73,7 +83,7 @@ internal fun ParisGardenDayReview(
                     scope.launch {
                         result = try {
                             withContext(Dispatchers.IO) {
-                                readGardenReview(repository, workspace, day, title)
+                                readGardenReview(repository, workspace, day, title, runtime)
                             }
                         } catch (cancelled: CancellationException) {
                             throw cancelled
@@ -133,6 +143,7 @@ private fun readGardenReview(
     workspace: CalendarWorkspace,
     day: LocalDate,
     title: String,
+    runtime: ParisGardenReviewRuntime,
 ): GardenCheck {
     // Session-only confirmation accompanies the action; a contradictory stored zone wins.
     val current = repository.selectedDayReviewData(
@@ -141,13 +152,13 @@ private fun readGardenReview(
     if (current.zone != parisReviewZone || current.timeline.trip != workspace.trip || workspace.trip.demo) {
         return GardenCheck.Unsupported
     }
-    val official = OfficialParisGardenHours().read(day) ?: return GardenCheck.Unsupported
+    val official = runtime.readHours(day) ?: return GardenCheck.Unsupported
     // Check the exact selected Room revision after the network wait as well.
     val rechecked = repository.selectedDayReviewData(
         workspace.trip.id, day, workspace.calendar.revision, parisReviewZone,
     )
     if (rechecked != current) return GardenCheck.Unsupported
-    val now = Instant.now()
+    val now = runtime.now()
     val context = DayPreviewContext(workspace.trip.id, workspace.calendar.revision, day, current.zone)
     val batch = parisGardenEvidence(official, context, now, title) ?: return GardenCheck.Unsupported
     return GardenCheck.Read(

@@ -43,4 +43,5 @@
     <string name="itinerary_approve_details">%1$s in %2$s. %3$s, %4$s–%5$s (Paris local time). Saves one schedule item on this device, not a booking. Your existing plans won’t change.</string>
     <string name="itinerary_approve_cancel">Cancel</string>
     <string name="itinerary_approve_confirm">Add to trip</string>
+    <string name="itinerary_saved_visit_source_heading">Saved visit source</string>
 </resources>
