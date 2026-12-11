@@ -41,4 +41,26 @@ class ReviewedGardenVisitTest {
         assertNull(ReviewedGardenVisit.from(ready(stop.copy(endsAt = start.plusMinutes(20))), checked, now))
         assertNull(ReviewedGardenVisit.from(ready(stop, stop), checked, now))
     }
+
+    @Test fun historicalNotesPreserveTheOriginalTimeAndSourceAcrossRepeatedEdits() {
+        val approval = ReviewedGardenVisit.from(ready(stop), checked, now)!!
+        val first = historicalReviewedGardenNotes(approval.event)!!
+        assertTrue(first.startsWith(approval.event.notes))
+        assertTrue(first.contains("Original reviewed slot: 2026-12-11, 10:05–10:35"))
+        assertTrue(first.endsWith("The original source does not verify the edited time."))
+        val edited = approval.event.copy(start = java.time.LocalTime.NOON, notes = first)
+        assertEquals(first, historicalReviewedGardenNotes(edited))
+        assertNull(historicalReviewedGardenNotes(edited.copy(date = day.plusDays(1))))
+        assertNull(historicalReviewedGardenNotes(edited.copy(locked = true)))
+    }
+
+    @Test fun localTimeEditDoesNotGuessAnAmbiguousParisOffset() {
+        val repeated = LocalDate.of(2026, 10, 25)
+        val skipped = LocalDate.of(2026, 3, 29)
+        val ambiguous = java.time.LocalTime.of(2, 15)
+        val end = java.time.LocalTime.of(3, 30)
+        assertNull(resolveReviewedGardenEdit(repeated, ambiguous, end))
+        assertNull(resolveReviewedGardenEdit(skipped, ambiguous, end))
+        assertNull(resolveReviewedGardenEdit(day, end, ambiguous))
+    }
 }

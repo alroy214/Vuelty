@@ -59,3 +59,36 @@ internal fun reviewedGardenTimingIsFresh(
         checkedAt.atZone(parisReviewZone).toLocalDate() == date &&
         checkedAt <= now && Duration.between(checkedAt, now) < Duration.ofMinutes(10) &&
         now < timing.start.instant && timing.start.instant <= checkedAt.plus(Duration.ofMinutes(10))
+
+/** A reserved ID prevents generic drag/history from accidentally rewriting source-bearing rows. */
+internal fun isReviewedGardenEventId(id: String): Boolean {
+    val suffix = id.removePrefix("reviewed-paris-garden:")
+    return suffix != id && runCatching { LocalDate.parse(suffix) }.getOrNull()
+        ?.let(::reviewedGardenEventId) == id
+}
+
+private const val editedGardenMarker = "\n\nOriginal reviewed slot: "
+
+internal fun historicalReviewedGardenNotes(event: Event): String? {
+    if (event.id != reviewedGardenEventId(event.date) || event.locked || event.end == null) return null
+    val base = event.notes.substringBefore(editedGardenMarker)
+    val checked = runCatching {
+        Instant.parse(base.substringAfter("Published hours checked ", "").substringBefore(". Garden paths only."))
+    }.getOrNull() ?: return null
+    if (checked.atZone(parisReviewZone).toLocalDate() != event.date || base != reviewedGardenNotes(checked)) return null
+    if (event.notes != base) {
+        return event.notes.takeIf { it.startsWith(base + editedGardenMarker) &&
+            it.endsWith("The original source does not verify the edited time.") }
+    }
+    return base + editedGardenMarker + "${event.date}, ${event.start}–${event.end} (Paris). " +
+        "The original source does not verify the edited time."
+}
+
+internal fun resolveReviewedGardenEdit(
+    date: LocalDate, start: java.time.LocalTime, end: java.time.LocalTime,
+): TravelInterval? = runCatching {
+    TravelInterval(
+        TravelEndpoint.resolve(date.atTime(start), parisReviewZone),
+        TravelEndpoint.resolve(date.atTime(end), parisReviewZone),
+    )
+}.getOrNull()

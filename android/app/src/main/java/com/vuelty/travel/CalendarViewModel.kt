@@ -12,8 +12,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
+import java.time.LocalTime
 
-enum class CalendarAction { MOVE, EDIT, DELETE, HISTORY, SAVE_STAY, DELETE_STAY, REVIEWED_VISIT }
+enum class CalendarAction { MOVE, EDIT, DELETE, HISTORY, SAVE_STAY, DELETE_STAY, REVIEWED_VISIT, REVIEWED_VISIT_EDIT }
 data class CalendarCompletion(val action:CalendarAction,val date:LocalDate?=null)
 data class CalendarUiState(
     val workspace:CalendarWorkspace?=null,
@@ -88,15 +89,32 @@ class CalendarViewModel(
         approval: ReviewedGardenVisit,
         persist: (ReviewedGardenVisit) -> ReviewedVisitWrite,
     ) {
+        if (approval.day.tripId != tripId) return
+        reviewedVisitChange(CalendarAction.REVIEWED_VISIT, approval.day.date, approval.day.revision) { persist(approval) }
+    }
+
+    internal fun applyReviewedGardenEdit(
+        date: LocalDate,
+        revision: Long,
+        start: LocalTime,
+        end: LocalTime,
+        persist: (LocalTime, LocalTime) -> ReviewedVisitWrite,
+    ) = reviewedVisitChange(CalendarAction.REVIEWED_VISIT_EDIT, date, revision) { persist(start, end) }
+
+    private fun reviewedVisitChange(
+        action: CalendarAction,
+        date: LocalDate,
+        revision: Long,
+        persist: () -> ReviewedVisitWrite,
+    ) {
         val previous = state.value
-        if (previous.busy || previous.loadError || approval.day.tripId != tripId ||
-            previous.workspace?.calendar?.revision != approval.day.revision
-        ) return
+        if (previous.busy || previous.loadError || previous.workspace?.calendar?.revision != revision) return
+        val editing = action == CalendarAction.REVIEWED_VISIT_EDIT
         mutableState.value = previous.copy(busy = true, notice = null, completion = null)
         viewModelScope.launch {
             try {
                 val (result, fresh) = withContext(io) {
-                    persist(approval) to repository.workspace(tripId)
+                    persist() to repository.workspace(tripId)
                 }
                 if (store?.snapshot != fresh.calendar) store = newStore(fresh.calendar)
                 val saved = result == ReviewedVisitWrite.SAVED || result == ReviewedVisitWrite.ALREADY_SAVED
@@ -105,12 +123,14 @@ class CalendarViewModel(
                     canUndo = store?.canUndo == true,
                     canRedo = store?.canRedo == true,
                     notice = when (result) {
-                        ReviewedVisitWrite.SAVED -> "Visit added to this trip on this device."
-                        ReviewedVisitWrite.ALREADY_SAVED -> "This visit is already in your schedule."
-                        ReviewedVisitWrite.CONFLICT -> "Could not add this visit without a conflict. Nothing else changed."
-                        ReviewedVisitWrite.STALE -> "This review expired or the trip changed. Check the day again."
+                        ReviewedVisitWrite.SAVED -> if (editing) "Visit time changed. The original source remains as history."
+                            else "Visit added to this trip on this device."
+                        ReviewedVisitWrite.ALREADY_SAVED -> if (editing) "This visit already has those times."
+                            else "This visit is already in your schedule."
+                        ReviewedVisitWrite.CONFLICT -> "Could not save this visit without a conflict. Nothing else changed."
+                        ReviewedVisitWrite.STALE -> "The review expired or the trip changed. Reopen the visit before retrying."
                     },
-                    completion = if (saved) CalendarCompletion(CalendarAction.REVIEWED_VISIT, approval.day.date) else null,
+                    completion = if (saved) CalendarCompletion(action, date) else null,
                 )
             } catch (cancelled: CancellationException) {
                 throw cancelled
