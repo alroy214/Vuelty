@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -14,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -38,18 +40,24 @@ class TripDestinationEditorUiTest {
                 TripEditor(draft, busy = false, onDismiss = {}, onSave = { saved += it }, externalError = "")
             }
         }
-        fun preferences() = compose.onNodeWithText("Trip preferences (optional)").performScrollTo()
-        assertTrue(compose.onAllNodesWithText("Interests (optional)").fetchSemanticsNodes().isEmpty())
+        fun togglePreferences() {
+            val button = compose.onNodeWithText("Trip preferences (optional)").performScrollTo()
+            compose.waitForIdle()
+            // Exercise the button's accessibility action without depending on the bottom
+            // sheet's moving coordinates immediately after a focused field scrolls.
+            button.assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
+        }
+        compose.onNodeWithText("Interests (optional)").assertDoesNotExist()
         compose.onNodeWithText("Trip name").performScrollTo().performTextReplacement("Nantes weekend")
         compose.onNodeWithContentDescription("Choose start date").performScrollTo().performClick()
         compose.onNodeWithTag("trip-date-cancel").assertIsDisplayed().performClick()
         compose.onNodeWithContentDescription("Choose end date").performScrollTo().performClick()
         compose.onNodeWithTag("trip-date-confirm").assertIsDisplayed().performClick()
         compose.runOnIdle { assertTrue(saved.isEmpty()) }
-        preferences().performClick()
+        togglePreferences()
         compose.onNodeWithText("Interests (optional)").performScrollTo().performTextReplacement("Museums")
-        preferences().performClick()
-        assertTrue(compose.onAllNodesWithText("Interests (optional)").fetchSemanticsNodes().isEmpty())
+        togglePreferences()
+        compose.onNodeWithText("Interests (optional)").assertDoesNotExist()
         compose.runOnIdle { assertTrue(saved.isEmpty()) }
         compose.onNodeWithText("Open trip calendar").performScrollTo().performClick()
         compose.runOnIdle {
