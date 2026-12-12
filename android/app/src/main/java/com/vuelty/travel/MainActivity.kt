@@ -149,13 +149,19 @@ class MainActivity:ComponentActivity(){
                     SelectedDayReviewData.Unavailable
                 }
             }
+            val confirmed = data as? SelectedDayReviewData.Current
+            val discoveryScope = confirmed?.takeIf {
+                it.timeline.trip == workspace.trip && it.timeline.revision == snapshot.revision &&
+                    !workspace.trip.demo && day in workspace.trip.start..workspace.trip.end
+            }?.let { DayPreviewContext(workspace.trip.id, snapshot.revision, day, it.zone) }
+            val discovery = rememberVisibleDiscovery(LocalSelectedDayDiscoveryInput.current, discoveryScope, gardenRuntime.now)
             val evidenceScope = parisTripEvidenceScope(workspace.trip, day, gardenRuntime.now())
             if (parisDaySourceEnabled && evidenceScope == ParisTripEvidenceScope.ELIGIBLE &&
                 (data == SelectedDayReviewData.ZoneMissing ||
                     (data as? SelectedDayReviewData.Current)?.zone == parisReviewZone)
             ) {
                 ParisGardenDayReview(
-                    repository, workspace, day, data, saving = busy,
+                    repository, workspace, day, data, saving = busy, discovery = discovery,
                     onApproved = { approval ->
                         model.applyReviewedGardenVisit(approval) {
                             repository.appendReviewedGardenVisit(it, gardenRuntime.now())
@@ -173,6 +179,7 @@ class MainActivity:ComponentActivity(){
                     selection = renderStoredDayReview(trip.id, workspace, day, data),
                     onBack = { showDayReview = false },
                     calendarQuestion = { SavedDayQuestionCard(repository, workspace, day, gardenRuntime.now) },
+                    discovery = discovery,
                     sourceContent = if (!parisDaySourceEnabled) null else {
                         {
                             when (evidenceScope) {

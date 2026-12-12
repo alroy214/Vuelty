@@ -30,6 +30,7 @@ internal fun SelectedTripDayReviewScreen(
     selection: SelectedTripDayReview,
     onBack: () -> Unit,
     calendarQuestion: (@Composable () -> Unit)? = null,
+    discovery: List<TitledDiscoveryOccurrence> = emptyList(),
     sourceContent: (@Composable () -> Unit)? = null,
 ) {
     BackHandler(onBack = onBack)
@@ -43,6 +44,7 @@ internal fun SelectedTripDayReviewScreen(
                 selectedTripDay = selection.day,
                 modifier = Modifier.weight(1f),
                 calendarQuestion = if (selection.day != null) calendarQuestion else null,
+                discovery = if (selection.day != null) discovery else emptyList(),
                 sourceContent = sourceContent,
             )
         }
@@ -66,6 +68,7 @@ internal fun DayItineraryPreview(
     selectedTripDay: SelectedTripDay? = null,
     modifier: Modifier = Modifier,
     calendarQuestion: (@Composable () -> Unit)? = null,
+    discovery: List<TitledDiscoveryOccurrence> = emptyList(),
     sourceContent: (@Composable () -> Unit)? = null,
 ) {
     LazyColumn(
@@ -86,6 +89,7 @@ internal fun DayItineraryPreview(
             Text(stringResource(R.string.itinerary_preview_read_only), style = MaterialTheme.typography.bodyMedium)
         }
         if (calendarQuestion != null) item { calendarQuestion() }
+        if (discovery.isNotEmpty()) item { SelectedDayDiscoveryCard(discovery) }
         if (sourceContent != null) item { sourceContent() }
         when (state) {
             ItineraryPresentation.Loading -> item {

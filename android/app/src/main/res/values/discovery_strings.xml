@@ -1,0 +1,9 @@
+<resources>
+    <string name="discovery_published_title">Published events</string>
+    <string name="discovery_not_a_plan">Read-only suggestions. Travel and fit with your itinerary are not checked.</string>
+    <string name="discovery_published_hours">Published hours: %1$s–%2$s (%3$s)</string>
+    <string name="discovery_reservation_required">Reservation required</string>
+    <string name="discovery_reservation_unknown">Reservation requirement not stated</string>
+    <string name="discovery_published_cutoff">Published ticket cutoff: %1$s</string>
+    <string name="discovery_availability_unverified">Availability not verified</string>
+</resources>

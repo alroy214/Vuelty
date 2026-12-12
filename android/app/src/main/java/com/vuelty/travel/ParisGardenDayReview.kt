@@ -53,6 +53,7 @@ internal fun ParisGardenDayReview(
     day: LocalDate,
     data: SelectedDayReviewData,
     saving: Boolean,
+    discovery: List<TitledDiscoveryOccurrence> = emptyList(),
     onApproved: (ReviewedGardenVisit) -> Unit,
     onPairApproved: (ReviewedParisWalkPair) -> Unit,
     onBack: () -> Unit,
@@ -85,6 +86,7 @@ internal fun ParisGardenDayReview(
     else ReviewedGardenVisit.from(ready, reviewed.checkedAt, runtime.now())
     SelectedTripDayReviewScreen(
         selection, { if (!saving) onBack() },
+        discovery = discovery,
         calendarQuestion = {
             SavedDayQuestionCard(repository, workspace, day, runtime.now) { slot ->
                 ParisGardenFreeWindowCard(repository, workspace, day, slot, runtime, saving) { pending = it }
