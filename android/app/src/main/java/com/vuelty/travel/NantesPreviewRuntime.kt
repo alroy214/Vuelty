@@ -38,12 +38,15 @@ internal class NantesPreviewRuntime(
             val hours = read(hoursPage, 120_000, "text/html") ?: return null
             val checkedAt = now()
             val publisher = NantesCastleOrganizer.parse(nantesKey, event, eventAt, hours, checkedAt, checkedAt)
-                ?: return null
+                ?: return nantesDiagnostic("organizer-parse")
             prepareNantesSelectedDayDiscovery(scope, destination, listing, listingAt,
                 NantesCastleOrganizer.listingVenue, publisher, checkedAt)
-        } catch (_: IOException) {
+                ?: nantesDiagnostic("listing-or-qualification")
+        } catch (error: IOException) {
+            nantesDiagnostic("transport:" + error.javaClass.simpleName)
             null
         } catch (_: SecurityException) {
+            nantesDiagnostic("network-permission")
             null
         }
     }
@@ -51,8 +54,20 @@ internal class NantesPreviewRuntime(
 
 internal val LocalNantesPreviewRuntime = staticCompositionLocalOf { NantesPreviewRuntime() }
 
+// QA branch only: never emit URLs, payloads, trip identifiers, or exception messages.
+private fun nantesDiagnostic(reason: String): Nothing? {
+    android.util.Log.i("VueltyLiveNantes", reason)
+    return null
+}
+
 private fun readNantesPage(uri: URI, limit: Int, type: String): String? {
     if (uri !in setOf(cityListing, eventPage, hoursPage)) return null
+    val stage = when (uri) {
+        cityListing -> "city"
+        eventPage -> "event"
+        else -> "hours"
+    }
+    android.util.Log.i("VueltyLiveNantes", "begin:" + stage)
     val connection = uri.toURL().openConnection() as? HttpsURLConnection ?: return null
     return try {
         connection.connectTimeout = 4_000
@@ -61,21 +76,24 @@ private fun readNantesPage(uri: URI, limit: Int, type: String): String? {
         connection.useCaches = false
         connection.setRequestProperty("Accept", type)
         connection.setRequestProperty("Accept-Encoding", "identity")
-        if (connection.responseCode != 200 ||
-            !connection.contentType.orEmpty().substringBefore(';').trim().equals(type, ignoreCase = true) ||
-            connection.contentLength > limit
-        ) return null
+        val status = connection.responseCode
+        if (status != 200) return nantesDiagnostic(stage + ":http:" + status)
+        if (!connection.contentType.orEmpty().substringBefore(';').trim().equals(type, ignoreCase = true)) {
+            return nantesDiagnostic(stage + ":media-type")
+        }
+        if (connection.contentLength > limit) return nantesDiagnostic(stage + ":content-length")
         connection.inputStream.use { stream ->
             val result = ByteArrayOutputStream()
             val chunk = ByteArray(4096)
             val deadline = System.nanoTime() + 8_000_000_000L
             while (true) {
-                if (System.nanoTime() >= deadline) return null
+                if (System.nanoTime() >= deadline) return nantesDiagnostic(stage + ":deadline")
                 val count = stream.read(chunk)
                 if (count < 0) break
-                if (result.size() + count > limit) return null
+                if (result.size() + count > limit) return nantesDiagnostic(stage + ":byte-limit")
                 result.write(chunk, 0, count)
             }
+            android.util.Log.i("VueltyLiveNantes", stage + ":body-read")
             result.toString("UTF-8")
         }
     } finally {
