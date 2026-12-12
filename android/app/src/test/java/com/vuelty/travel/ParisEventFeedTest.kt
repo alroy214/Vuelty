@@ -82,6 +82,36 @@ class ParisEventFeedTest {
         assertTrue(results.none { parisWeekCandidateWindow(it, date, received.plusSeconds(172800)) != null })
     }
 
+    @Test fun crowdedLateWeekPageRequestsOneNarrowerEarlyPage() {
+        val date = day("2026-12-10")
+        val requests = mutableListOf<URI>()
+        val late = listing("late", "2026-12-16T10:00:00+01:00_2026-12-16T11:00:00+01:00")
+        val early = listing("early", "2026-12-11T10:00:00+01:00_2026-12-11T11:00:00+01:00")
+        val feed = ParisEventFeed(now = { received }, get = { uri ->
+            requests += uri
+            when (requests.size) {
+                1 -> """{"total_count":40,"results":[$late]}"""
+                2 -> envelope(early, late)
+                else -> error("Exceeded two pages")
+            }
+        })
+        val results = feed.fetchWeek(date, date.plusDays(6))
+        assertEquals(listOf(ParisEventFeed.weekRequest(date, date.plusDays(6)),
+            ParisEventFeed.weekRequest(date, date.plusDays(3))), requests)
+        assertEquals(listOf("late", "early"), results.map { it.sourceId })
+    }
+
+    @Test fun failedEarlyLookupKeepsLateWeekResults() {
+        val date = day("2026-12-10")
+        var requests = 0
+        val late = listing("late", "2026-12-16T10:00:00+01:00_2026-12-16T11:00:00+01:00")
+        val feed = ParisEventFeed(now = { received }, get = {
+            if (++requests == 1) """{"total_count":40,"results":[$late]}""" else throw IOException("Unavailable")
+        })
+        assertEquals(listOf("late"), feed.fetchWeek(date, date.plusDays(6)).map { it.sourceId })
+        assertEquals(2, requests)
+    }
+
     @Test(expected = IOException::class)
     fun invalidResponseDoesNotLookLikeNoEvents() {
         ParisEventFeed(now = { received }, get = { "{}" }).fetch(day("2026-12-10"))

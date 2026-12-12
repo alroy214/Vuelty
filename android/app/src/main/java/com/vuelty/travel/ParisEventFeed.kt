@@ -7,6 +7,7 @@ import java.net.URLEncoder
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 import java.time.OffsetDateTime
 import java.time.ZoneId
 import org.json.JSONException
@@ -52,15 +53,38 @@ internal data class ParisEventFeed(
         }
     }
 
-    /** At most one page per explicit week request. Published listings are not admission evidence. */
+    /** Up to two bounded pages per explicit ask. A crowded late-week page can hide earlier dates. */
     @Throws(IOException::class)
     fun fetchWeek(first: LocalDate, last: LocalDate): List<ParisEventOccurrence> {
-        val response = get(weekRequest(first, last))
+        val primary = readWeek(weekRequest(first, last), first, last)
+        val middle = first.plusDays(ChronoUnit.DAYS.between(first, last) / 2)
+        val earlyCovered = primary.occurrences.any {
+            val day = it.rawStart.toLocalDate()
+            day <= middle && (parisWeekCandidateWindow(it, day, primary.retrievedAt) != null ||
+                it.timing is ParisEventTiming.NeedsReview && parisReviewCanCheckDetails(it, day, primary.retrievedAt))
+        }
+        if (last < first.plusDays(3) || primary.totalRows <= primary.returnedRows || earlyCovered) {
+            return primary.occurrences
+        }
+        val early = try {
+            readWeek(weekRequest(first, middle), first, middle)
+        } catch (e: IOException) {
+            if (primary.occurrences.isEmpty()) throw e
+            return primary.occurrences
+        }
+        return (primary.occurrences + early.occurrences)
+            .distinctBy { Triple(it.sourceId, it.rawStart, it.rawEnd) }
+    }
+
+    private fun readWeek(uri: URI, first: LocalDate, last: LocalDate): ParisEventPage {
+        val response = get(uri)
         val checked = now()
         return try {
-            generateSequence(first) { it.plusDays(1) }.takeWhile { it <= last }
+            val firstPage = parse(response, first, checked)
+            val rest = generateSequence(first.plusDays(1)) { it.plusDays(1) }.takeWhile { it <= last }
                 .flatMap { parse(response, it, checked).occurrences.asSequence() }
-                .distinctBy { it.sourceId to it.rawStart }.toList()
+            firstPage.copy(occurrences = (firstPage.occurrences.asSequence() + rest)
+                .distinctBy { Triple(it.sourceId, it.rawStart, it.rawEnd) }.toList())
         } catch (e: JSONException) {
             throw IOException("Invalid response from the Paris event feed", e)
         }
