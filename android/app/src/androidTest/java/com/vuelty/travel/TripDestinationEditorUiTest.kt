@@ -38,23 +38,39 @@ class TripDestinationEditorUiTest {
                 TripEditor(draft, busy = false, onDismiss = {}, onSave = { saved += it }, externalError = "")
             }
         }
-        fun preferences() = compose.onNodeWithText("Trip preferences (optional)").performScrollTo()
-        assertTrue(compose.onAllNodesWithText("Interests (optional)").fetchSemanticsNodes().isEmpty())
+        fun togglePreferences() {
+            compose.onNodeWithText("Trip preferences (optional)")
+                .performScrollTo().assertIsDisplayed().performClick()
+        }
+        compose.onNodeWithText("Interests (optional)").assertDoesNotExist()
         compose.onNodeWithText("Trip name").performScrollTo().performTextReplacement("Nantes weekend")
-        compose.onNodeWithContentDescription("Choose start date").performScrollTo().performClick()
-        compose.onNodeWithTag("trip-date-cancel").assertIsDisplayed().performClick()
-        compose.onNodeWithContentDescription("Choose end date").performScrollTo().performClick()
-        compose.onNodeWithTag("trip-date-confirm").assertIsDisplayed().performClick()
-        compose.runOnIdle { assertTrue(saved.isEmpty()) }
-        preferences().performClick()
+        togglePreferences()
         compose.onNodeWithText("Interests (optional)").performScrollTo().performTextReplacement("Museums")
-        preferences().performClick()
-        assertTrue(compose.onAllNodesWithText("Interests (optional)").fetchSemanticsNodes().isEmpty())
+        togglePreferences()
+        compose.onNodeWithText("Interests (optional)").assertDoesNotExist()
         compose.runOnIdle { assertTrue(saved.isEmpty()) }
         compose.onNodeWithText("Open trip calendar").performScrollTo().performClick()
         compose.runOnIdle {
             assertEquals(listOf(draft.copy(title = "Nantes weekend", interests = "Museums")), saved)
         }
+    }
+
+    @Test fun datePickerRequiresExplicitTripSave() {
+        val start = LocalDate.of(2026, 12, 11)
+        val draft = Trip(title = "Nantes weekend", destinations = "Nantes, France", start = start, end = start.plusDays(2))
+        val saved = mutableListOf<Trip>()
+        compose.setContent {
+            MaterialTheme {
+                TripEditor(draft, busy = false, onDismiss = {}, onSave = { saved += it }, externalError = "")
+            }
+        }
+        compose.onNodeWithContentDescription("Choose start date").performScrollTo().performClick()
+        compose.onNodeWithTag("trip-date-cancel").assertIsDisplayed().performClick()
+        compose.onNodeWithContentDescription("Choose end date").performScrollTo().performClick()
+        compose.onNodeWithTag("trip-date-confirm").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertTrue(saved.isEmpty()) }
+        compose.onNodeWithText("Open trip calendar").performScrollTo().assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(listOf(draft), saved) }
     }
 
     @Test fun shortcutFillsOnlyAfterTapAndOtherDestinationsStayEditable() {

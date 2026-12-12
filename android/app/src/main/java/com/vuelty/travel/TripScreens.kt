@@ -121,8 +121,15 @@ internal fun TripDestinationField(destination: String, enabled: Boolean, onDesti
     var showPreferences by rememberSaveable(trip.id) { mutableStateOf(trip.title.isNotBlank()) }
     var dateField by rememberSaveable(trip.id) { mutableStateOf<TripDateField?>(null) }
     var error by rememberSaveable(trip.id){mutableStateOf("")}
-    ModalBottomSheet(onDismissRequest=onDismiss){
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp).navigationBarsPadding(),verticalArrangement=Arrangement.spacedBy(8.dp)){
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+        Column(
+            Modifier.fillMaxWidth().navigationBarsPadding().imePadding()
+                .verticalScroll(rememberScrollState()).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             Text("Plan your trip",fontSize=24.sp,fontWeight=FontWeight.Bold)
             TripDestinationField(destinations, enabled = !busy) { destinations = it }
             OutlinedTextField(title,{title=it},label={Text("Trip name")},modifier=Modifier.fillMaxWidth())
