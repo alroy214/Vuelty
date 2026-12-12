@@ -158,6 +158,7 @@ abstract class TravelDao {
                 }
             }
         ) return false
+        if (next.events.any { isNantesReviewedEvent(it.id) && currentEvents[it.id] != it }) return false
         // Compare against the persisted rows in this same transaction, not a caller's old copy.
         val protectedIds=changedProtectedIds(currentEvents.values,next.events.associateBy{it.id})
         if(!authorizedProtectedIds.containsAll(protectedIds))return false
@@ -294,6 +295,39 @@ abstract class TravelDao {
         insertReviewedVisit(candidate)
         check(event(current.id, candidate.id) == candidate)
         check(events(current.id).filterNot { it.id == candidate.id } == previous)
+        return ReviewedVisitWrite.SAVED
+    }
+
+    @Transaction open fun appendReviewedNantesGardenSlot(
+        approval: ReviewedNantesGardenSlot, expectedTrip: Trip, now: Instant,
+    ): ReviewedVisitWrite {
+        val day = approval.day
+        val trip = trip(day.tripId) ?: return ReviewedVisitWrite.STALE
+        if (trip.model() != expectedTrip || !trip.supportsConfirmedZone(day.date) ||
+            !trip.destinations.trim().equals("Nantes, France", ignoreCase = true)
+        ) return ReviewedVisitWrite.STALE
+        val zone = meta(ConfirmedDayZone.key(trip.id, day.date))?.let(ConfirmedDayZone::parse)
+            ?: return ReviewedVisitWrite.STALE
+        if (zone != nantesGardenZone || trip.revision == Long.MAX_VALUE ||
+            !approval.stillMatches(DayPreviewContext(trip.id, trip.revision, day.date, zone), now)
+        ) return ReviewedVisitWrite.STALE
+        val timing = approval.timing()
+        val candidate = approval.event().row(trip.id).copy(travelTiming = TravelIntervalStorage.encode(timing))
+        val before = events(trip.id)
+        if (before.any { it.id == candidate.id } ||
+            validate(candidate.model(), before.map { it.model() }) != null
+        ) return ReviewedVisitWrite.CONFLICT
+        for (existing in before) {
+            when (val read = existing.decodedTiming()) {
+                is TravelIntervalStorage.Read.Resolved ->
+                    if (read.interval.overlaps(timing)) return ReviewedVisitWrite.CONFLICT
+                TravelIntervalStorage.Read.Legacy, TravelIntervalStorage.Read.Invalid ->
+                    if (LocalDate.parse(existing.date) <= day.date.plusDays(2)) return ReviewedVisitWrite.CONFLICT
+            }
+        }
+        if (advance(trip.id, day.revision, day.revision + 1) != 1) return ReviewedVisitWrite.STALE
+        insertReviewedVisit(candidate)
+        check(events(trip.id).toSet() == (before + candidate).toSet())
         return ReviewedVisitWrite.SAVED
     }
 
@@ -483,6 +517,10 @@ class TripRepository internal constructor(private val dao:TravelDao):CalendarWor
             approval.event.row(approval.day.tripId).copy(travelTiming = TravelIntervalStorage.encode(approval.timing)),
             approval.day.revision, approval.checkedAt, now, approval.confirmedGap?.start, approval.confirmedGap?.endExclusive,
         )
+
+    internal fun appendReviewedNantesGardenSlot(
+        approval: ReviewedNantesGardenSlot, expectedTrip: Trip, now: Instant,
+    ): ReviewedVisitWrite = dao.appendReviewedNantesGardenSlot(approval, expectedTrip, now)
 
     internal fun appendReviewedParisWalkPair(approval: ReviewedParisWalkPair, now: Instant): ReviewedVisitWrite =
         dao.appendReviewedParisWalkPair(approval, now)
