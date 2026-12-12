@@ -11,10 +11,12 @@ import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.core.app.ActivityOptionsCompat
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -308,6 +310,93 @@ class BookingTextPreviewUiTest {
         } finally {
             if (database.isOpen) database.close()
             context.deleteDatabase(filename)
+            resolver.delete(picked, null, null)
+        }
+    }
+
+    @Test fun latePickedFileIsDiscardedWhenTheCalendarRevisionChangesAndCanBeRepicked() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val day = LocalDate.of(2026, 12, 11)
+        val trip = Trip("late-local-file", "Disposable trip", "Paris, France", day, day)
+        val row = EventRow(trip.id, "protected", "Keep", day.toString(),
+            "08:00", "09:00", Category.TRANSIT.name, "", "Unchanged", true)
+        val resolver = context.contentResolver
+        val picked = checkNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, "vuelty-late-file-${UUID.randomUUID()}.ics")
+            put(MediaStore.Downloads.MIME_TYPE, "text/calendar")
+        }))
+        val database = Room.inMemoryDatabaseBuilder(context, TravelDatabase::class.java).build()
+        try {
+            val contents = listOf(
+                "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Vuelty disposable late file//EN", "BEGIN:VEVENT",
+                "UID:fixture-only", "DTSTAMP:20261201T120000Z", "DTSTART:20261211T101500Z",
+                "DTEND:20261211T110000Z", "SUMMARY:Late arrival", "END:VEVENT", "END:VCALENDAR",
+            ).joinToString("\r\n", postfix = "\r\n")
+            checkNotNull(resolver.openOutputStream(picked)).use { it.write(contents.toByteArray()) }
+            val dao = database.travelDao()
+            dao.create(TripRow(trip.id, trip.title, trip.destinations, day.toString(), day.toString(),
+                trip.travelers, trip.budget, trip.currency, trip.interests, trip.pace, false),
+                listOf(row), emptyList())
+            val repository = TripRepository(dao)
+            val visible = mutableStateOf(repository.workspace(trip.id))
+            var pendingCode: Int? = null
+            val registry = object : ActivityResultRegistry() {
+                override fun <I, O> onLaunch(
+                    requestCode: Int, contract: ActivityResultContract<I, O>, input: I,
+                    options: ActivityOptionsCompat?,
+                ) {
+                    check(pendingCode == null)
+                    pendingCode = requestCode
+                }
+            }
+            val owner = object : ActivityResultRegistryOwner { override val activityResultRegistry = registry }
+            val scenario = ActivityScenario.launch(ComponentActivity::class.java)
+            try {
+                scenario.onActivity { activity ->
+                    activity.setContent {
+                        MaterialTheme(colorScheme = darkColorScheme()) {
+                            CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
+                                BookingTextPreview(visible.value, false) { error("Test never confirms") }
+                            }
+                        }
+                    }
+                }
+                fun label(id: Int) = compose.onNodeWithText(context.getString(id))
+                fun returnValidDocument() = compose.runOnIdle {
+                    val request = checkNotNull(pendingCode)
+                    pendingCode = null
+                    registry.dispatchResult(request, Activity.RESULT_OK, Intent().setData(picked))
+                }
+                label(R.string.booking_ics_pick).performClick()
+                label(R.string.booking_ics_pick).assertIsNotEnabled()
+                // Model an external update while Android still has the document picker open.
+                assertEquals(1, dao.advance(trip.id, 0, 1))
+                val fresh = repository.workspace(trip.id)
+                compose.runOnIdle { visible.value = fresh }
+                compose.waitForIdle()
+                returnValidDocument()
+                label(R.string.booking_ics_stale).performScrollTo().assertIsDisplayed()
+                label(R.string.booking_ics_source).assertDoesNotExist()
+                label(R.string.booking_text_review_add).assertDoesNotExist()
+                assertEquals(listOf(row), dao.events(trip.id))
+
+                label(R.string.booking_ics_retry).performScrollTo().performClick()
+                returnValidDocument()
+                compose.waitUntil(timeoutMillis = 12_000) {
+                    compose.onAllNodesWithText(context.getString(R.string.booking_ics_source))
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
+                label(R.string.booking_ics_source).performScrollTo().assertIsDisplayed()
+                label(R.string.booking_ics_stale).assertDoesNotExist()
+                assertEquals(1L, dao.trip(trip.id)?.revision)
+                assertEquals(listOf(row), dao.events(trip.id))
+                assertTrue(resolver.persistedUriPermissions.none { it.uri == picked })
+            } finally {
+                scenario.close()
+            }
+        } finally {
+            database.close()
             resolver.delete(picked, null, null)
         }
     }
