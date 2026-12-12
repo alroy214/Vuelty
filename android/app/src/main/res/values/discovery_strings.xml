@@ -6,4 +6,7 @@
     <string name="discovery_reservation_unknown">Reservation requirement not stated</string>
     <string name="discovery_published_cutoff">Published ticket cutoff: %1$s</string>
     <string name="discovery_availability_unverified">Availability not verified</string>
+    <string name="discovery_nantes_check">Check Nantes castle event</string>
+    <string name="discovery_nantes_checking">Checking published hours…</string>
+    <string name="discovery_nantes_unverified">Published hours could not be verified. Nothing was added to your trip.</string>
 </resources>

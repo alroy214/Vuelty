@@ -182,7 +182,10 @@ class MainActivity:ComponentActivity(){
                     discovery = discovery,
                     sourceContent = if (!parisDaySourceEnabled) null else {
                         {
-                            when (evidenceScope) {
+                            val nantesPreview = LocalNantesPreviewRuntime.current
+                            if (nantesPreview.canCheck(discoveryScope, workspace.trip.destinations)) {
+                                NantesPreviewCard(discoveryScope, workspace.trip.destinations, nantesPreview)
+                            } else when (evidenceScope) {
                                 ParisTripEvidenceScope.UNSUPPORTED_DESTINATION ->
                                     Text(stringResource(R.string.itinerary_paris_unsupported_destination))
                                 ParisTripEvidenceScope.UNSUPPORTED_DAY ->
