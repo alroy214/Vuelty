@@ -512,7 +512,7 @@ private fun CalendarDateJump(
     val currentMove by rememberUpdatedState(onMove)
     val currentResize by rememberUpdatedState(onResize)
     BoxWithConstraints(Modifier.fillMaxSize()){
-        val colWidth=(maxWidth-rail)/4
+        val colWidth = (maxWidth - rail) / days.size.coerceAtLeast(1)
         val hourHeight=((maxHeight-80.dp)/12).coerceIn(40.dp,64.dp)*zoom
         val hourPx=with(density){hourHeight.toPx()}
         // Initial focus is separate from the full scroll range; user scroll is retained.
