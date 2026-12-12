@@ -1232,6 +1232,58 @@ class SelectedDayReviewUiTest {
         }
     }
 
+    @Test
+    fun nantesLodgingChecksOnlyTheUncoveredNightAndNeverChangesTheTrip() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "nantes-lodging-${UUID.randomUUID()}.db"
+        val first = LocalDate.of(2026, 12, 13)
+        val covered = first.plusDays(1)
+        val end = covered.plusDays(1)
+        val trip = this.trip.copy(destinations = "Nantes, France", start = first, end = end)
+        val stay = StayRow(trip.id, "saved-stay", "Existing stay", covered.toString(), end.toString(), "", "")
+        val preserved = booking.copy(date = covered.toString(), travelTiming =
+            "1|${covered}T11:00|Europe/Paris|+01:00|${covered}T11:30|Europe/Paris|+01:00")
+        val calls = AtomicInteger()
+        val now = Instant.parse("2026-12-13T08:00:00Z")
+        try {
+            withDatabase(context, name) { database ->
+                val dao = database.travelDao()
+                dao.create(TripRow(trip.id, trip.title, trip.destinations, first.toString(), end.toString(),
+                    trip.travelers, trip.budget, trip.currency, trip.interests, trip.pace, false),
+                    listOf(preserved), listOf(stay))
+                withCalendar(database, ParisGardenReviewRuntime({ now }) { error("No Paris provider") },
+                    selectedTrip = trip, nantesRuntime = NantesPreviewRuntime({ now }) { _, _, _ ->
+                        error("Finding a stay must not check activity providers")
+                    }, hotelReader = { today ->
+                        assertEquals(first, today)
+                        calls.incrementAndGet()
+                        listOf(NantesHotelListing("Fixture hotel", "1 place des Tests", 3, first.minusDays(1)))
+                    },
+                ) {
+                    await(R.string.itinerary_preview_open).performClick()
+                    val find = await(R.string.nantes_night_check)
+                    assertEquals(0, calls.get())
+                    find.performScrollTo().performClick()
+                    awaitText(context.getString(R.string.nantes_night_hotel, "Fixture hotel", 3)).assertExists()
+                    await(R.string.nantes_night_note).assertExists()
+                    assertEquals(1, calls.get())
+                    await(R.string.itinerary_preview_back_to_schedule).performClick()
+                    awaitText("4 days").performClick()
+                    compose.onNodeWithContentDescription("Next dates").performClick()
+                    await(R.string.itinerary_preview_open).performClick()
+                    await(R.string.itinerary_preview_zone_missing).assertExists()
+                    compose.onNodeWithText(context.getString(R.string.nantes_night_check)).assertDoesNotExist()
+                    assertEquals(1, calls.get())
+                    assertEquals(listOf(stay), dao.stays(trip.id))
+                    assertEquals(listOf(preserved), dao.events(trip.id))
+                    assertEquals(0L, dao.trip(trip.id)?.revision)
+                }
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
     private fun nantesGardenHoursFixture(): String {
         val rows = listOf("lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche")
             .joinToString(",") { day ->
@@ -1284,6 +1336,7 @@ class SelectedDayReviewUiTest {
         monceauReader: (LocalDate) -> PublishedMonceauHours? = { null },
         palaisReader: (LocalDate) -> PublishedPalaisRoyalHours? = { null },
         nantesRuntime: NantesPreviewRuntime = NantesPreviewRuntime(),
+        hotelReader: (LocalDate) -> List<NantesHotelListing>? = { error("Unexpected hotel registry read") },
         block: () -> Unit,
     ) {
         val repository = TripRepository(database.travelDao())
@@ -1298,6 +1351,7 @@ class SelectedDayReviewUiTest {
                             LocalMonceauHoursReader provides monceauReader,
                             LocalPalaisRoyalHoursReader provides palaisReader,
                             LocalNantesPreviewRuntime provides nantesRuntime,
+                            LocalNantesHotelReader provides hotelReader,
                         ) {
                             TripCalendar(activity, repository, selectedTrip, onTrips = {})
                         }

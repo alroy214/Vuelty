@@ -204,8 +204,17 @@ class MainActivity:ComponentActivity(){
                         )
                     },
                     discovery = discovery,
-                    plannerContent = if (parisDaySourceEnabled && discoveryScope != null) {
-                        { NantesAutoDayCard(repository, discoveryScope, workspace.trip, LocalNantesPreviewRuntime.current) }
+                    plannerContent = if (parisDaySourceEnabled && !workspace.trip.demo &&
+                        workspace.trip.destinations.trim().equals("Nantes, France", ignoreCase = true) &&
+                        (data == SelectedDayReviewData.ZoneMissing || discoveryScope?.zone == nantesGardenZone)
+                    ) {
+                        {
+                            val nantes = LocalNantesPreviewRuntime.current
+                            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                if (discoveryScope != null) NantesAutoDayCard(repository, discoveryScope, workspace.trip, nantes)
+                                NantesNightSuggestionsCard(repository, workspace, day, nantes)
+                            }
+                        }
                     } else null,
                     sourceContent = if (!parisDaySourceEnabled) null else {
                         {

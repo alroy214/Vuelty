@@ -17,4 +17,11 @@
     <string name="nantes_auto_day_note">Alternatives that fit the saved calendar. Travel time and entry are not verified. Nothing was added.</string>
     <string name="nantes_auto_day_option">%1$s · %2$s–%3$s</string>
     <string name="nantes_auto_day_no_option">No activity could be verified within a free window.</string>
+    <string name="nantes_night_title">Stay for the night of %1$s to %2$s</string>
+    <string name="nantes_night_check">Find places to stay</string>
+    <string name="nantes_night_changed">Your calendar changed. Check the night again.</string>
+    <string name="nantes_night_unavailable">Could not confirm any listings. Try again later.</string>
+    <string name="nantes_night_note">Listed in the official French hotel registry. No room availability or prices were checked, and nothing was booked.</string>
+    <string name="nantes_night_hotel">%1$s · %2$d-star classification</string>
+    <string name="nantes_night_source">Open the hotel registry</string>
 </resources>
