@@ -21,15 +21,22 @@ internal class NantesPreviewRuntime(
     val now: () -> Instant = Instant::now,
     private val read: (URI, Int, String) -> String? = ::readNantesPage,
 ) {
-    fun readGardenHours(day: LocalDate): NantesGardenHours? {
-        if (!isNantesGardenDateReviewed(day)) return null
-        return try {
-            read(nantesGardenDataset, 16_384, "application/json")?.let { parseNantesGardenHours(it, day) }
-        } catch (_: IOException) {
-            null
-        } catch (_: SecurityException) {
-            null
-        }
+    fun readGardenHours(day: LocalDate): NantesGardenHours? =
+        if (isNantesGardenDateReviewed(day)) {
+            readPublishedHours(nantesGardenDataset) { parseNantesGardenHours(it, day) }
+        } else null
+
+    fun readMoatGardenHours(day: LocalDate): NantesGardenHours? =
+        if (isNantesMoatDateReviewed(day)) {
+            readPublishedHours(nantesMoatDataset) { parseNantesMoatHours(it, day) }
+        } else null
+
+    private fun readPublishedHours(uri: URI, parse: (String) -> NantesGardenHours?): NantesGardenHours? = try {
+        read(uri, 16_384, "application/json")?.let(parse)
+    } catch (_: IOException) {
+        null
+    } catch (_: SecurityException) {
+        null
     }
 
     fun canCheck(scope: DayPreviewContext?, destination: String): Boolean {
@@ -63,7 +70,7 @@ internal class NantesPreviewRuntime(
 internal val LocalNantesPreviewRuntime = staticCompositionLocalOf { NantesPreviewRuntime() }
 
 private fun readNantesPage(uri: URI, limit: Int, type: String): String? {
-    if (uri !in setOf(cityListing, eventPage, hoursPage, nantesGardenDataset)) return null
+    if (uri !in setOf(cityListing, eventPage, hoursPage, nantesGardenDataset, nantesMoatDataset)) return null
     val connection = uri.toURL().openConnection() as? HttpsURLConnection ?: return null
     return try {
         connection.connectTimeout = 4_000
