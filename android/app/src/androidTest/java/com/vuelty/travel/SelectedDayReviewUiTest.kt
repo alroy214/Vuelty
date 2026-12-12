@@ -1030,7 +1030,8 @@ class SelectedDayReviewUiTest {
         val trip = this.trip.copy(destinations = "Nantes, France", start = gardenDay, end = gardenDay)
         val fixedNow = Instant.parse("2026-12-13T08:00:00Z")
         val reads = AtomicInteger()
-        val runtime = NantesPreviewRuntime(now = { fixedNow }) { uri, _, _ ->
+        val live = InstrumentationRegistry.getArguments().getString("liveNantesGarden") == "true"
+        val runtime = if (live) NantesPreviewRuntime() else NantesPreviewRuntime(now = { fixedNow }) { uri, _, _ ->
             assertEquals(nantesGardenDataset, uri)
             reads.incrementAndGet()
             nantesGardenHoursFixture()
@@ -1055,9 +1056,11 @@ class SelectedDayReviewUiTest {
                     awaitText(context.getString(R.string.nantes_garden_gap_fit,
                         "10:00 +01:00", "10:30 +01:00")).assertExists()
                     await(R.string.nantes_garden_gap_limits).assertExists()
-                    assertEquals(1, reads.get())
+                    assertEquals(if (live) 0 else 1, reads.get())
                     assertEquals(1L, dao.trip(trip.id)?.revision)
                     assertEquals(emptyList<EventRow>(), dao.events(trip.id))
+                    if (live) android.util.Log.i("VueltyLiveNantesGarden",
+                        "Default Android HTTPS reader confirmed public grounds hours after explicit tap; Room unchanged")
                 }
             }
         } finally {
