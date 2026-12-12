@@ -40,4 +40,5 @@
     <string name="booking_ics_event_time">Use a start and end on the same day at minute precision, both in UTC or in the same supported time zone. Skipped and repeated clock times aren’t imported.</string>
     <string name="booking_ics_unreadable">Couldn’t read that local file. Select another file, or paste the booking details below.</string>
     <string name="booking_ics_no_picker">Android couldn’t open a local file picker. You can still paste the booking details below.</string>
+    <string name="booking_ics_stale">The trip changed or the screen was reopened while choosing this file. Select it again to preview it here.</string>
 </resources>

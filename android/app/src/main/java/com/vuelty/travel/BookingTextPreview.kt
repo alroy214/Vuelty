@@ -21,6 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -32,6 +33,14 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private class IcsPickerTicket(workspace: CalendarWorkspace) {
+    private val trip = workspace.trip
+    private val revision = workspace.calendar.revision
+
+    fun matches(workspace: CalendarWorkspace): Boolean =
+        trip == workspace.trip && revision == workspace.calendar.revision
+}
 
 @Composable
 internal fun BookingTextPreview(
@@ -47,15 +56,24 @@ internal fun BookingTextPreview(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var source by remember(trip.id) { mutableStateOf(UnverifiedBookingSource.PASTED_TEXT) }
-    var readingIcs by remember(trip.id) { mutableStateOf(false) }
+    val latestWorkspace by rememberUpdatedState(workspace)
+    var waitingForIcs by remember(trip.id) { mutableStateOf<IcsPickerTicket?>(null) }
+    var readingIcs by remember(trip.id) { mutableStateOf<IcsPickerTicket?>(null) }
     var icsProblem by remember(trip.id) { mutableStateOf<IcsPreviewProblem?>(null) }
+    var icsSelectionStale by remember(trip.id) { mutableStateOf(false) }
+    val pickerBusy = waitingForIcs != null || readingIcs != null
     val pickIcs = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if (result.resultCode == Activity.RESULT_OK && !readingIcs && !trip.demo) {
+        val ticket = waitingForIcs
+        waitingForIcs = null
+        if (result.resultCode == Activity.RESULT_OK && readingIcs == null && !trip.demo) {
             val uri = result.data?.data
-            if (uri == null || uri.scheme != "content") {
+            if (ticket == null || !ticket.matches(latestWorkspace)) {
+                // Picker returns may outlive their initiating composition (including Activity recreation).
+                icsSelectionStale = true
+            } else if (uri == null || uri.scheme != "content") {
                 icsProblem = IcsPreviewProblem.UNREADABLE
             } else {
-                readingIcs = true
+                readingIcs = ticket
                 icsProblem = null
                 scope.launch {
                     val imported = try {
@@ -67,8 +85,12 @@ internal fun BookingTextPreview(
                         throw cancelled
                     } catch (_: Exception) {
                         IcsPreviewRead.Rejected(IcsPreviewProblem.UNREADABLE)
-                    } finally {
-                        readingIcs = false
+                    }
+                    if (readingIcs !== ticket) return@launch
+                    readingIcs = null
+                    if (!ticket.matches(latestWorkspace)) {
+                        icsSelectionStale = true
+                        return@launch
                     }
                     when (imported) {
                         is IcsPreviewRead.Rejected -> icsProblem = imported.problem
@@ -95,19 +117,27 @@ internal fun BookingTextPreview(
         }
         val draftFields = fields
         if (draftFields == null) {
-            TextButton(enabled = !saving && !readingIcs, onClick = {
+            TextButton(enabled = !saving && !pickerBusy, onClick = {
+                // The ticket is deliberately not stored in saved instance state.
+                if (waitingForIcs != null || readingIcs != null) return@TextButton
+                waitingForIcs = IcsPickerTicket(workspace)
+                icsSelectionStale = false
                 keyboard?.hide()
                 icsProblem = null
                 try {
                     pickIcs.launch(Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE)
                         .setType("*/*").putExtra(Intent.EXTRA_LOCAL_ONLY, true))
                 } catch (_: ActivityNotFoundException) {
+                    waitingForIcs = null
                     icsProblem = IcsPreviewProblem.NO_PICKER
                 } catch (_: SecurityException) {
+                    waitingForIcs = null
                     icsProblem = IcsPreviewProblem.NO_PICKER
                 }
-            }) { Text(stringResource(if (icsProblem == null) R.string.booking_ics_pick else R.string.booking_ics_retry)) }
-            if (readingIcs) Text(stringResource(R.string.booking_ics_reading))
+            }) { Text(stringResource(if (icsProblem == null && !icsSelectionStale)
+                R.string.booking_ics_pick else R.string.booking_ics_retry)) }
+            if (readingIcs != null) Text(stringResource(R.string.booking_ics_reading))
+            if (icsSelectionStale) Text(stringResource(R.string.booking_ics_stale), color = MaterialTheme.colorScheme.error)
             icsProblem?.let { problem ->
                 Text(stringResource(problem.message()), color = MaterialTheme.colorScheme.error)
             }
@@ -120,12 +150,12 @@ internal fun BookingTextPreview(
                         badFormat = false
                     }
                 },
-                enabled = !readingIcs,
+                enabled = !pickerBusy,
                 label = { Text(stringResource(R.string.booking_text_input)) },
                 modifier = Modifier.fillMaxWidth().testTag("booking-text-input"),
                 minLines = 4, maxLines = 8,
             )
-            TextButton(enabled = pasted.isNotBlank() && !readingIcs, onClick = {
+            TextButton(enabled = pasted.isNotBlank() && !pickerBusy, onClick = {
                 source = UnverifiedBookingSource.PASTED_TEXT
                 keyboard?.hide()
                 fields = parseBookingTextFields(pasted)
@@ -172,13 +202,14 @@ internal fun BookingTextPreview(
                     R.string.booking_ics_back else R.string.booking_text_back))
             }
         }
-        TextButton(enabled = pasted.isNotEmpty() || fields != null, onClick = {
+        TextButton(enabled = !pickerBusy && (pasted.isNotEmpty() || fields != null), onClick = {
             keyboard?.hide()
             fields = null
             pasted = ""
             badFormat = false
             source = UnverifiedBookingSource.PASTED_TEXT
             icsProblem = null
+            icsSelectionStale = false
         }) { Text(stringResource(R.string.booking_text_discard)) }
     }
     pending?.let { approval ->
