@@ -10,6 +10,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -287,6 +288,16 @@ class SelectedDayReviewUiTest {
                     compose.onNodeWithTag("calendar-grid-dates").performTouchInput { swipeRight() }
                     awaitText("Dec 11 – Dec 14").assertIsDisplayed()
                     awaitText("Fri, Dec 11").assertIsDisplayed()
+                    compose.onNodeWithTag("calendar-date-jump").performClick()
+                    awaitText("Jump to date").assertIsDisplayed()
+                    compose.onNodeWithText("Cancel").performClick()
+                    awaitText("Fri, Dec 11").assertIsDisplayed()
+                    compose.onNodeWithTag("calendar-date-jump").performClick()
+                    val lastDateTag = "calendar-date-option-${sixDays.end}"
+                    compose.onNodeWithTag("calendar-date-options").performScrollToNode(hasTestTag(lastDateTag))
+                    compose.onNodeWithTag(lastDateTag).performClick()
+                    awaitText("Dec 15 – Dec 16").assertIsDisplayed()
+                    awaitText("Wed, Dec 16").assertIsDisplayed()
                     assertEquals(0, requests.get())
                     assertUnchanged(dao)
                 }
