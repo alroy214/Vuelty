@@ -38,7 +38,8 @@ internal data class ParisEventPage(
 
 internal data class ParisEventFeed(
     private val now: () -> Instant = Instant::now,
-    private val get: (URI) -> String = ::readParisPage
+    private val get: (URI) -> String = ::readParisPage,
+    private val getDetails: (URI) -> String = ::readParisEventDetails
 ) {
     /** Blocking and bounded; invoke on an IO dispatcher. Sends only a date filter and page offset. */
     @Throws(IOException::class)
@@ -62,6 +63,15 @@ internal data class ParisEventFeed(
                 .distinctBy { it.sourceId to it.rawStart }.toList()
         } catch (e: JSONException) {
             throw IOException("Invalid response from the Paris event feed", e)
+        }
+    }
+
+    fun checkedDetails(event: ParisEventOccurrence): String? {
+        val uri = verifiedParisEventUri(event) ?: return null
+        return try {
+            getDetails(uri)
+        } catch (_: IOException) {
+            null
         }
     }
 

@@ -1464,6 +1464,7 @@ class SelectedDayReviewUiTest {
         val now = Instant.parse("2026-12-13T07:15:00Z")
         val trip = this.trip.copy(start = date, end = date.plusDays(6))
         val calls = AtomicInteger()
+        val detailCalls = AtomicInteger()
         val feed = ParisEventFeed(now = { now }, get = { uri ->
             assertEquals(ParisEventFeed.weekRequest(date, date.plusDays(6)), uri)
             when (calls.incrementAndGet()) {
@@ -1473,10 +1474,19 @@ class SelectedDayReviewUiTest {
                  {"id":"off","title":"Wrong offset fixture","url":"https://www.paris.fr/evenements/offset",
                   "address_city":"Paris","lat_lon":{"lat":48.85,"lon":2.35},
                   "occurrences":"2026-12-13T10:00:00+02:00_2026-12-13T11:00:00+02:00"},
-                 {"id":"show","title":"Paris listing fixture","url":"https://www.paris.fr/evenements/show",
+                 {"id":"1234","title":"Paris listing fixture","url":"https://www.paris.fr/evenements/show-1234",
                   "address_city":"Paris","lat_lon":{"lat":48.85,"lon":2.35},
-                  "occurrences":"2026-12-14T12:00:00+01:00_2026-12-14T13:00:00+01:00"}]}"""
+                  "occurrences":"2026-12-14T12:00:00+02:00_2026-12-14T13:00:00+02:00"}]}"""
             }
+        }, getDetails = { uri ->
+            assertEquals("/evenements/show-1234", uri.path)
+            detailCalls.incrementAndGet()
+            """<script type="application/ld+json">[{
+                "@context":"https://schema.org","@type":"Event","url":"$uri",
+                "eventStatus":"https://schema.org/EventScheduled",
+                "location":{"address":{"addressLocality":"Paris"}},
+                "startDate":"2026-12-14T12:00:00+01:00","endDate":"2026-12-14T13:00:00+01:00"
+            }]</script>"""
         })
         try {
             withDatabase(context, name) { db ->
@@ -1509,6 +1519,7 @@ class SelectedDayReviewUiTest {
                         .assertExists()
                     compose.onNodeWithTag("week-option-paris-off").assertDoesNotExist()
                     assertEquals(3, calls.get())
+                    assertEquals(1, detailCalls.get())
                     assertTrue(dao.events(trip.id).isEmpty())
                     await(R.string.calendar_assistant_week_add).performScrollTo().performClick()
                     compose.waitUntil(timeoutMillis = 12_000) { dao.events(trip.id).size == 1 }
@@ -1517,7 +1528,7 @@ class SelectedDayReviewUiTest {
                     assertEquals("12:00", saved.start)
                     assertEquals("13:00", saved.end)
                     assertFalse(saved.locked)
-                    assertTrue(saved.notes.contains("https://www.paris.fr/evenements/show"))
+                    assertTrue(saved.notes.contains("https://www.paris.fr/evenements/show-1234"))
                 }
             }
         } finally {

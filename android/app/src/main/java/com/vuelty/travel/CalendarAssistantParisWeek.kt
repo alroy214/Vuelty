@@ -22,7 +22,8 @@ internal fun buildParisWeekActivities(
     val dates = days.map { it.day }.filter { it >= checked.atZone(parisReviewZone).toLocalDate() }
     if (!supported || dates.isEmpty()) return empty
     val revision = workspace.calendar.revision
-    val candidates = feed.fetchWeek(dates.first(), dates.last()).sortedBy { it.rawStart.toInstant() }
+    val candidates = feed.fetchWeek(dates.first(), dates.last()).sortedBy { it.rawStart.toLocalDateTime() }
+    val checkedDetails = mutableMapOf<java.net.URI, String?>()
     val used = mutableSetOf<String>()
     var missing = false
     val options = dates.mapNotNull { date ->
@@ -38,8 +39,16 @@ internal fun buildParisWeekActivities(
             if (listing.sourceId in used || listing.title.length !in 1..100 || listing.title.any(Char::isISOControl) ||
                 workspace.calendar.events.any { it.date == date && it.title.equals(listing.title, ignoreCase = true) }
             ) return@firstNotNullOfOrNull null
+            val checkedListing = if (listing.timing is ParisEventTiming.NeedsReview &&
+                parisReviewCanCheckDetails(listing, date, clock()) &&
+                (listing.link in checkedDetails || checkedDetails.size < 3)
+            ) {
+                if (listing.link !in checkedDetails) checkedDetails[listing.link] = feed.checkedDetails(listing)
+                val page = checkedDetails[listing.link] ?: return@firstNotNullOfOrNull null
+                corroborateParisEventTiming(listing, page) ?: return@firstNotNullOfOrNull null
+            } else listing
             val now = clock()
-            val period = parisWeekCandidateWindow(listing, date, now) ?: return@firstNotNullOfOrNull null
+            val period = parisWeekCandidateWindow(checkedListing, date, now) ?: return@firstNotNullOfOrNull null
             val start = period.start.atZone(parisReviewZone).toLocalTime()
             val end = period.endExclusive.atZone(parisReviewZone).toLocalTime()
             val minutes = Duration.between(period.start, period.endExclusive).toMinutes().toInt()
