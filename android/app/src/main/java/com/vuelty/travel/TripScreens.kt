@@ -13,6 +13,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -103,7 +105,7 @@ internal fun TripDestinationField(destination: String, enabled: Boolean, onDesti
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable private fun TripEditor(trip:Trip,busy:Boolean,onDismiss:()->Unit,onSave:(Trip)->Unit,externalError:String){
+@Composable internal fun TripEditor(trip:Trip,busy:Boolean,onDismiss:()->Unit,onSave:(Trip)->Unit,externalError:String){
     var title by rememberSaveable(trip.id){mutableStateOf(trip.title)}
     var destinations by rememberSaveable(trip.id){mutableStateOf(trip.destinations)}
     var start by rememberSaveable(trip.id){mutableStateOf(trip.start.toString())}
@@ -113,6 +115,7 @@ internal fun TripDestinationField(destination: String, enabled: Boolean, onDesti
     var currency by rememberSaveable(trip.id){mutableStateOf(trip.currency)}
     var interests by rememberSaveable(trip.id){mutableStateOf(trip.interests)}
     var pace by rememberSaveable(trip.id){mutableStateOf(trip.pace)}
+    var showPreferences by rememberSaveable(trip.id) { mutableStateOf(trip.title.isNotBlank()) }
     var error by rememberSaveable(trip.id){mutableStateOf("")}
     ModalBottomSheet(onDismissRequest=onDismiss){
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp).navigationBarsPadding(),verticalArrangement=Arrangement.spacedBy(8.dp)){
@@ -121,12 +124,25 @@ internal fun TripDestinationField(destination: String, enabled: Boolean, onDesti
             OutlinedTextField(title,{title=it},label={Text("Trip name")},modifier=Modifier.fillMaxWidth())
             OutlinedTextField(start,{start=it},label={Text("Start (YYYY-MM-DD)")},modifier=Modifier.fillMaxWidth())
             OutlinedTextField(end,{end=it},label={Text("End (YYYY-MM-DD)")},modifier=Modifier.fillMaxWidth())
-            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){OutlinedTextField(travelers,{travelers=it},label={Text("Travelers")},modifier=Modifier.weight(1f));OutlinedTextField(currency,{currency=it.uppercase(Locale.ROOT)},label={Text("Currency")},modifier=Modifier.weight(1f))}
-            OutlinedTextField(budget,{budget=it},label={Text("Budget (optional)")},modifier=Modifier.fillMaxWidth())
-            OutlinedTextField(interests,{interests=it},label={Text("Interests (optional)")},modifier=Modifier.fillMaxWidth())
-            Text("Travel pace")
-            Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                listOf("Relaxed","Balanced","Intensive","Social","Custom").forEach{p->FilterChip(selected=pace==p,onClick={pace=p},label={Text(p)})}
+            val preferencesState = stringResource(
+                if (showPreferences) R.string.trip_preferences_expanded else R.string.trip_preferences_collapsed
+            )
+            OutlinedButton(
+                onClick = { showPreferences = !showPreferences },
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth().semantics { stateDescription = preferencesState },
+            ) {
+                Text(stringResource(R.string.trip_preferences_optional), Modifier.weight(1f))
+                Icon(if (showPreferences) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null)
+            }
+            if (showPreferences) {
+                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){OutlinedTextField(travelers,{travelers=it},label={Text("Travelers")},modifier=Modifier.weight(1f));OutlinedTextField(currency,{currency=it.uppercase(Locale.ROOT)},label={Text("Currency")},modifier=Modifier.weight(1f))}
+                OutlinedTextField(budget,{budget=it},label={Text("Budget (optional)")},modifier=Modifier.fillMaxWidth())
+                OutlinedTextField(interests,{interests=it},label={Text("Interests (optional)")},modifier=Modifier.fillMaxWidth())
+                Text("Travel pace")
+                Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                    listOf("Relaxed","Balanced","Intensive","Social","Custom").forEach{p->FilterChip(selected=pace==p,onClick={pace=p},label={Text(p)})}
+                }
             }
             if(error.isNotBlank()||externalError.isNotBlank())Text(error.ifBlank{externalError},color=MaterialTheme.colorScheme.error)
             Button(enabled=!busy,onClick={
