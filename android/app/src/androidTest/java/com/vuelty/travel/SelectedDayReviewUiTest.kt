@@ -1068,7 +1068,12 @@ class SelectedDayReviewUiTest {
     }
 
     @Test
-    fun nantesGardenUsesOneOptInReadAndDoesNotWriteTheCalendar() {
+    fun nantesGardenUsesOneOptInReadAndDoesNotWriteTheCalendar() = checkNantesGarden(retry = false)
+
+    @Test
+    fun nantesGardenOffersExplicitRetryWithoutWritingTheCalendar() = checkNantesGarden(retry = true)
+
+    private fun checkNantesGarden(retry: Boolean) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val dbName = "nantes-garden-${UUID.randomUUID()}.db"
         val gardenDay = LocalDate.of(2026, 12, 13)
@@ -1077,8 +1082,8 @@ class SelectedDayReviewUiTest {
         val reads = AtomicInteger()
         val runtime = NantesPreviewRuntime(now = { fixedNow }) { uri, _, _ ->
             assertEquals(nantesGardenDataset, uri)
-            reads.incrementAndGet()
-            nantesGardenHoursFixture()
+            val attempt = reads.incrementAndGet()
+            if (retry && attempt == 1) null else nantesGardenHoursFixture()
         }
         try {
             withDatabase(context, dbName) { database ->
@@ -1097,11 +1102,16 @@ class SelectedDayReviewUiTest {
                     val check = await(R.string.nantes_garden_check_gap).performScrollTo().assertIsDisplayed()
                     assertEquals(0, reads.get())
                     check.performClick()
+                    if (retry) {
+                        await(R.string.nantes_garden_gap_unverified).assertExists()
+                        assertEquals(1, reads.get())
+                        await(R.string.nantes_garden_recheck_gap).performScrollTo().performClick()
+                    }
                     awaitText(context.getString(R.string.nantes_garden_gap_fit,
                         "10:00 +01:00", "10:30 +01:00")).assertExists()
                     await(R.string.nantes_garden_gap_limits).assertExists()
                     await(R.string.nantes_garden_open_source).assertExists()
-                    assertEquals(1, reads.get())
+                    assertEquals(if (retry) 2 else 1, reads.get())
                     assertEquals(1L, dao.trip(trip.id)?.revision)
                     assertEquals(emptyList<EventRow>(), dao.events(trip.id))
                 }

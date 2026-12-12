@@ -25,9 +25,17 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private const val VISIT_MINUTES = 30L
-private const val FRESH_SECONDS = 600L
 
 internal data class NantesOutdoorVisit(val start: ZonedDateTime, val end: ZonedDateTime, val checked: Instant)
+
+private sealed interface NantesGapStatus {
+    data object Ready : NantesGapStatus
+    data object Checking : NantesGapStatus
+    data object Unverified : NantesGapStatus
+    data object Expired : NantesGapStatus
+    data object WindowStarted : NantesGapStatus
+    data class Verified(val visit: NantesOutdoorVisit) : NantesGapStatus
+}
 
 internal fun fitNantesGardenGap(
     context: DayPreviewContext, slot: SavedDayAvailability.Slot, hours: NantesGardenHours, now: Instant,
@@ -54,43 +62,67 @@ internal fun NantesGardenGapCard(
         !trip.destinations.trim().equals("Nantes, France", ignoreCase = true) ||
         slot.minutes < VISIT_MINUTES
     ) return
-    var result by remember(trip, context, slot, runtime) { mutableStateOf<NantesOutdoorVisit?>(null) }
-    var attempted by remember(trip, context, slot, runtime) { mutableStateOf(false) }
-    var checking by remember(trip, context, slot, runtime) { mutableStateOf(false) }
+    var status by remember(trip, context, slot, runtime) { mutableStateOf<NantesGapStatus>(NantesGapStatus.Ready) }
     val scope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
     val androidContext = LocalContext.current
-    LaunchedEffect(result, runtime) {
-        val fit = result ?: return@LaunchedEffect
-        val expiry = minOf(fit.checked.plusSeconds(FRESH_SECONDS), fit.start.toInstant())
-        delay(Duration.between(runtime.now(), expiry).toMillis().coerceAtLeast(0L))
-        result = null
-    }
-    Column {
-        TextButton(enabled = !checking, onClick = {
-            checking = true
-            attempted = true
-            result = null
-            scope.launch {
-                try {
-                    result = withContext(Dispatchers.IO) {
-                        checkNantesGardenGap(repository, workspace, context, slot, runtime)
-                    }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    result = null
-                } finally {
-                    checking = false
+    LaunchedEffect(status, runtime) {
+        when (val current = status) {
+            is NantesGapStatus.Verified -> {
+                val expiry = nantesGardenEvidenceExpiry(current.visit.checked, slot.start.toInstant())
+                val now = runtime.now()
+                delay(Duration.between(now, expiry).toMillis().coerceAtLeast(0L))
+                status = if (expiry == slot.start.toInstant() || runtime.now() >= slot.start.toInstant()) {
+                    NantesGapStatus.WindowStarted
+                } else {
+                    NantesGapStatus.Expired
                 }
             }
-        }) {
-            Text(stringResource(if (checking) R.string.itinerary_preview_loading else R.string.nantes_garden_check_gap))
+            NantesGapStatus.Expired -> {
+                delay(Duration.between(runtime.now(), slot.start.toInstant()).toMillis().coerceAtLeast(0L))
+                status = NantesGapStatus.WindowStarted
+            }
+            else -> Unit
         }
-        if (attempted && !checking) {
-            val fit = result
-            if (fit == null) Text(stringResource(R.string.nantes_garden_gap_unverified))
-            else {
+    }
+    Column {
+        val actionLabel = when (status) {
+            NantesGapStatus.Checking -> R.string.itinerary_preview_loading
+            NantesGapStatus.Expired, NantesGapStatus.Unverified, is NantesGapStatus.Verified ->
+                R.string.nantes_garden_recheck_gap
+            else -> R.string.nantes_garden_check_gap
+        }
+        if (status != NantesGapStatus.WindowStarted) {
+            TextButton(enabled = status != NantesGapStatus.Checking, onClick = {
+                if (runtime.now() >= slot.start.toInstant()) {
+                    status = NantesGapStatus.WindowStarted
+                } else {
+                    status = NantesGapStatus.Checking
+                    scope.launch {
+                        try {
+                            val fit = withContext(Dispatchers.IO) {
+                                checkNantesGardenGap(repository, workspace, context, slot, runtime)
+                            }
+                            status = when {
+                                runtime.now() >= slot.start.toInstant() -> NantesGapStatus.WindowStarted
+                                fit == null -> NantesGapStatus.Unverified
+                                else -> NantesGapStatus.Verified(fit)
+                            }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            status = NantesGapStatus.Unverified
+                        }
+                    }
+                }
+            }) { Text(stringResource(actionLabel)) }
+        }
+        when (val current = status) {
+            NantesGapStatus.Unverified -> Text(stringResource(R.string.nantes_garden_gap_unverified))
+            NantesGapStatus.Expired -> Text(stringResource(R.string.nantes_garden_gap_expired))
+            NantesGapStatus.WindowStarted -> Text(stringResource(R.string.nantes_garden_gap_window_started))
+            is NantesGapStatus.Verified -> {
+                val fit = current.visit
                 val format = DateTimeFormatter.ofPattern("HH:mm XXX")
                 Text(stringResource(R.string.nantes_garden_gap_fit, fit.start.format(format), fit.end.format(format)))
                 Text(stringResource(R.string.nantes_garden_gap_limits))
@@ -101,6 +133,7 @@ internal fun NantesGardenGapCard(
                         }
                 }) { Text(stringResource(R.string.nantes_garden_open_source)) }
             }
+            else -> Unit
         }
     }
 }
