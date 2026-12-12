@@ -25,6 +25,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.Role
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -72,6 +73,7 @@ class MainActivity:ComponentActivity(){
     LaunchedEffect(model){model.load()}
     val workspace=ui.workspace
     var showDayReview by rememberSaveable(trip.id) { mutableStateOf(false) }
+    val gridState = key(trip.id) { rememberSaveableStateHolder() }
     if(workspace==null||ui.loadError){
         Column(Modifier.fillMaxSize().background(navy).systemBarsPadding().padding(24.dp)){
             if(ui.loadError){Text(ui.notice?:"Could not open this trip.",color=MaterialTheme.colorScheme.error);Button(onClick={model.load()},enabled=!ui.busy){Text("Retry")}}
@@ -262,18 +264,20 @@ class MainActivity:ComponentActivity(){
                         }
                     }else{
                         Box(Modifier.weight(1f)){
-                            CalendarGrid(visibleDays,events,stays,trip,{detail=it},{stayDraft=it},
-                                onDay={if(it in trip.start..trip.end){day=it;timeline=true}},onSlot={d,t->if(d in trip.start..trip.end){day=d;newEvent(d,t)}},
-                                onPage={page(it)},onMove={candidate->
-                                    val problem=validate(candidate,events)
-                                    if(problem!=null)notice=problem else moveProposal=candidate
-                                },
-                                timingRecords = workspace.eventsWithTimingRecord,
-                                onResize = { candidate ->
-                                    val issue = validate(candidate, events)
-                                    if (issue != null) notice = issue
-                                    else resizeProposal = snapshot.revision to candidate
-                                })
+                            gridState.SaveableStateProvider("four-day-grid") {
+                                CalendarGrid(visibleDays,events,stays,trip,{detail=it},{stayDraft=it},
+                                    onDay={if(it in trip.start..trip.end){day=it;timeline=true}},onSlot={d,t->if(d in trip.start..trip.end){day=d;newEvent(d,t)}},
+                                    onPage={page(it)},onMove={candidate->
+                                        val problem=validate(candidate,events)
+                                        if(problem!=null)notice=problem else moveProposal=candidate
+                                    },
+                                    timingRecords = workspace.eventsWithTimingRecord,
+                                    onResize = { candidate ->
+                                        val issue = validate(candidate, events)
+                                        if (issue != null) notice = issue
+                                        else resizeProposal = snapshot.revision to candidate
+                                    })
+                            }
                         }
                     }
                 }
