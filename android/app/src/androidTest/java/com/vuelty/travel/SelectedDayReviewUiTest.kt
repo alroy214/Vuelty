@@ -37,6 +37,7 @@ import java.time.LocalDate
 import java.time.ZoneOffset
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -1078,7 +1079,11 @@ class SelectedDayReviewUiTest {
     fun nantesGardenAddsOnlyAfterExplicitConfirmationAndReopensOffline() =
         checkNantesGarden(retry = false, save = true)
 
-    private fun checkNantesGarden(retry: Boolean, save: Boolean = false) {
+    @Test
+    fun nantesGardenExpiredAtConfirmationExplainsAndDoesNotWrite() =
+        checkNantesGarden(retry = false, expireAtConfirm = true)
+
+    private fun checkNantesGarden(retry: Boolean, save: Boolean = false, expireAtConfirm: Boolean = false) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val dbName = "nantes-garden-${UUID.randomUUID()}.db"
         val gardenDay = LocalDate.of(2026, 12, 13)
@@ -1088,7 +1093,8 @@ class SelectedDayReviewUiTest {
             travelTiming = "1|${gardenDay}T11:00|Europe/Paris|+01:00|${gardenDay}T11:30|Europe/Paris|+01:00")
         val before = if (save) listOf(protected) else emptyList()
         val reads = AtomicInteger()
-        val runtime = NantesPreviewRuntime(now = { fixedNow }) { uri, _, _ ->
+        val now = AtomicReference(fixedNow)
+        val runtime = NantesPreviewRuntime(now = now::get) { uri, _, _ ->
             assertEquals(nantesGardenDataset, uri)
             val attempt = reads.incrementAndGet()
             if (retry && attempt == 1) null else nantesGardenHoursFixture()
@@ -1122,6 +1128,17 @@ class SelectedDayReviewUiTest {
                     assertEquals(if (retry) 2 else 1, reads.get())
                     assertEquals(1L, dao.trip(trip.id)?.revision)
                     assertEquals(before, dao.events(trip.id))
+                    if (expireAtConfirm) {
+                        await(R.string.nantes_garden_review_save).performScrollTo().performClick()
+                        await(R.string.nantes_garden_confirm_title).assertIsDisplayed()
+                        now.set(fixedNow.plusSeconds(601))
+                        await(R.string.nantes_garden_confirm_save).performClick()
+                        await(R.string.nantes_garden_gap_expired).assertExists()
+                        await(R.string.nantes_garden_recheck_gap).assertExists()
+                        assertEquals(1, reads.get())
+                        assertEquals(1L, dao.trip(trip.id)?.revision)
+                        assertEquals(before, dao.events(trip.id))
+                    }
                     if (save) {
                         await(R.string.nantes_garden_review_save).performScrollTo().performClick()
                         await(R.string.nantes_garden_confirm_title).assertIsDisplayed()
