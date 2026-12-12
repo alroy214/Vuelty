@@ -30,6 +30,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import java.io.IOException
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
@@ -50,6 +51,7 @@ private sealed interface AssistantAnswer {
     data class Draft(val value: CalendarAssistantDraft) : AssistantAnswer
     data class Stay(val night: LocalDate) : AssistantAnswer
     data class WeekActivities(val draft: AssistantWeekActivities) : AssistantAnswer
+    data class ParisWeekUnavailable(val range: AssistantHorizonRequest.Week) : AssistantAnswer
     data class Week(val days: List<AssistantDayGrid>) : AssistantAnswer
     data class Replan(val date: LocalDate, val changes: List<AssistantChange>) : AssistantAnswer
     data class Route(val checked: AssistantCheckedRoute?) : AssistantAnswer
@@ -111,8 +113,9 @@ internal fun CalendarAssistantSheet(
                 })
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
-                AssistantAnswer.WeekActivities(AssistantWeekActivities(
+            } catch (failure: Exception) {
+                if (parisTrip && failure is IOException) AssistantAnswer.ParisWeekUnavailable(range)
+                else AssistantAnswer.WeekActivities(AssistantWeekActivities(
                     assistantWeek(workspace, range.first), emptyList(), sourceEnabled && (nantesTrip || parisTrip), false, nantes.now(),
                 ))
             }
@@ -232,6 +235,12 @@ internal fun CalendarAssistantSheet(
                 is AssistantAnswer.WeekActivities -> AssistantWeekActivitiesReview(result.draft, workspace.trip.destinations,
                     if (isExplicitParisFranceDestination(workspace.trip.destinations)) paris.now else nantes.now,
                     onApplyWeek, onDiscard = { answer = AssistantAnswer.None })
+                is AssistantAnswer.ParisWeekUnavailable -> {
+                    Text(stringResource(R.string.calendar_assistant_paris_unavailable))
+                    TextButton(onClick = { week(result.range) }) {
+                        Text(stringResource(R.string.calendar_assistant_paris_retry))
+                    }
+                }
                 is AssistantAnswer.Week -> AssistantWeekSummary(result.days)
                 is AssistantAnswer.Draft -> AssistantDraftReview(result.value, { onApply(listOf(it)) }) {
                     answer = AssistantAnswer.None

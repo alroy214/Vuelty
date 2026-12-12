@@ -1457,7 +1457,7 @@ class SelectedDayReviewUiTest {
     }
 
     @Test
-    fun calendarAssistantOffersParisListingsAtExactTimesWithoutBooking() {
+    fun calendarAssistantRetriesParisEventsAndKeepsNoMatchesDistinctFromFailure() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val name = "ask-paris-week-${UUID.randomUUID()}.db"
         val date = LocalDate.of(2026, 12, 13)
@@ -1465,15 +1465,18 @@ class SelectedDayReviewUiTest {
         val trip = this.trip.copy(start = date, end = date.plusDays(6))
         val calls = AtomicInteger()
         val feed = ParisEventFeed(now = { now }, get = { uri ->
-            assertEquals("opendata.paris.fr", uri.host)
-            calls.incrementAndGet()
-            """{"total_count":2,"results":[
+            assertEquals(ParisEventFeed.weekRequest(date, date.plusDays(6)), uri)
+            when (calls.incrementAndGet()) {
+                1 -> throw java.net.SocketTimeoutException("Fixture timeout")
+                2 -> """{"total_count":0,"results":[]}"""
+                else -> """{"total_count":2,"results":[
                  {"id":"off","title":"Wrong offset fixture","url":"https://www.paris.fr/evenements/offset",
                   "address_city":"Paris","lat_lon":{"lat":48.85,"lon":2.35},
                   "occurrences":"2026-12-13T10:00:00+02:00_2026-12-13T11:00:00+02:00"},
                  {"id":"show","title":"Paris listing fixture","url":"https://www.paris.fr/evenements/show",
                   "address_city":"Paris","lat_lon":{"lat":48.85,"lon":2.35},
                   "occurrences":"2026-12-14T12:00:00+01:00_2026-12-14T13:00:00+01:00"}]}"""
+            }
         })
         try {
             withDatabase(context, name) { db ->
@@ -1489,10 +1492,23 @@ class SelectedDayReviewUiTest {
                     val input = compose.onNodeWithTag("calendar-assistant-input")
                     input.performTextReplacement("plan my week")
                     input.performImeAction()
+                    await(R.string.calendar_assistant_paris_unavailable).assertExists()
+                    compose.onNodeWithText(context.getString(R.string.calendar_assistant_week_no_activity))
+                        .assertDoesNotExist()
+                    assertTrue(dao.events(trip.id).isEmpty())
+                    val failedRevision = dao.trip(trip.id)?.revision
+                    await(R.string.calendar_assistant_paris_retry).performScrollTo().performClick()
+                    await(R.string.calendar_assistant_week_no_activity).assertExists()
+                    compose.onNodeWithText(context.getString(R.string.calendar_assistant_paris_retry))
+                        .assertDoesNotExist()
+                    assertEquals(2, calls.get())
+                    assertEquals(failedRevision, dao.trip(trip.id)?.revision)
+                    assertTrue(dao.events(trip.id).isEmpty())
+                    input.performScrollTo().performClick().performImeAction()
                     awaitText(context.getString(R.string.nantes_auto_day_option, "Paris listing fixture", "12:00", "13:00"))
                         .assertExists()
                     compose.onNodeWithTag("week-option-paris-off").assertDoesNotExist()
-                    assertEquals(1, calls.get())
+                    assertEquals(3, calls.get())
                     assertTrue(dao.events(trip.id).isEmpty())
                     await(R.string.calendar_assistant_week_add).performScrollTo().performClick()
                     compose.waitUntil(timeoutMillis = 12_000) { dao.events(trip.id).size == 1 }

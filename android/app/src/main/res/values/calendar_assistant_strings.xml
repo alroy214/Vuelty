@@ -41,6 +41,8 @@
     <string name="calendar_assistant_stay_covered">You already have a stay saved for that night.</string>
     <string name="calendar_assistant_week_span">%1$s – %2$s</string>
     <string name="calendar_assistant_week_no_source">I don’t have a verified activity source for %1$s yet. Try “Show my week” to see your schedule instead.</string>
+    <string name="calendar_assistant_paris_unavailable">Couldn’t check Paris events right now. Your calendar hasn’t changed.</string>
+    <string name="calendar_assistant_paris_retry">Retry event search</string>
     <string name="calendar_assistant_week_no_activity">I couldn’t verify an activity that fits these dates.</string>
     <string name="calendar_assistant_week_activity_note">Suggested activities in destination time. Listed hours checked; tickets, admission and travel time aren’t confirmed. Choose what to add.</string>
     <string name="calendar_assistant_week_expired">These suggestions expired. Ask again for updated times.</string>
