@@ -21,6 +21,17 @@ internal class NantesPreviewRuntime(
     val now: () -> Instant = Instant::now,
     private val read: (URI, Int, String) -> String? = ::readNantesPage,
 ) {
+    fun readGardenHours(day: LocalDate): NantesGardenHours? {
+        if (!isNantesGardenDateReviewed(day)) return null
+        return try {
+            read(nantesGardenDataset, 16_384, "application/json")?.let { parseNantesGardenHours(it, day) }
+        } catch (_: IOException) {
+            null
+        } catch (_: SecurityException) {
+            null
+        }
+    }
+
     fun canCheck(scope: DayPreviewContext?, destination: String): Boolean {
         if (scope == null || !destination.trim().equals("Nantes, France", ignoreCase = true) ||
             scope.date != nantesKey.localDate || scope.zone != nantesKey.zone
@@ -52,7 +63,7 @@ internal class NantesPreviewRuntime(
 internal val LocalNantesPreviewRuntime = staticCompositionLocalOf { NantesPreviewRuntime() }
 
 private fun readNantesPage(uri: URI, limit: Int, type: String): String? {
-    if (uri !in setOf(cityListing, eventPage, hoursPage)) return null
+    if (uri !in setOf(cityListing, eventPage, hoursPage, nantesGardenDataset)) return null
     val connection = uri.toURL().openConnection() as? HttpsURLConnection ?: return null
     return try {
         connection.connectTimeout = 4_000

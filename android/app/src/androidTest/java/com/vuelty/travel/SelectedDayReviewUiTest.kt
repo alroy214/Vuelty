@@ -1022,6 +1022,61 @@ class SelectedDayReviewUiTest {
         }
     }
 
+    @Test
+    fun nantesGardenUsesOneOptInReadAndDoesNotWriteTheCalendar() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val dbName = "nantes-garden-${UUID.randomUUID()}.db"
+        val gardenDay = LocalDate.of(2026, 12, 13)
+        val trip = this.trip.copy(destinations = "Nantes, France", start = gardenDay, end = gardenDay)
+        val fixedNow = Instant.parse("2026-12-13T08:00:00Z")
+        val reads = AtomicInteger()
+        val runtime = NantesPreviewRuntime(now = { fixedNow }) { uri, _, _ ->
+            assertEquals(nantesGardenDataset, uri)
+            reads.incrementAndGet()
+            nantesGardenHoursFixture()
+        }
+        try {
+            withDatabase(context, dbName) { database ->
+                val dao = database.travelDao()
+                dao.create(TripRow(trip.id, trip.title, trip.destinations, gardenDay.toString(), gardenDay.toString(),
+                    trip.travelers, trip.budget, trip.currency, trip.interests, trip.pace, false), emptyList(), emptyList())
+                assertTrue(dao.writeConfirmedDayZone(trip.id, gardenDay, 0, "Europe/Paris"))
+                withCalendar(database, ParisGardenReviewRuntime({ fixedNow }) {
+                    error("Nantes must not consult Paris sources")
+                }, selectedTrip = trip, nantesRuntime = runtime) {
+                    await(R.string.itinerary_preview_open).performClick()
+                    await(R.string.itinerary_ask_open).performScrollTo().performClick()
+                    val input = compose.onNodeWithTag("saved-day-question-input")
+                    input.performScrollTo().performTextReplacement("Do I have 30 minutes free after 10:00?")
+                    input.performImeAction()
+                    val check = await(R.string.nantes_garden_check_gap).performScrollTo().assertIsDisplayed()
+                    assertEquals(0, reads.get())
+                    check.performClick()
+                    awaitText(context.getString(R.string.nantes_garden_gap_fit,
+                        "10:00 +01:00", "10:30 +01:00")).assertExists()
+                    await(R.string.nantes_garden_gap_limits).assertExists()
+                    assertEquals(1, reads.get())
+                    assertEquals(1L, dao.trip(trip.id)?.revision)
+                    assertEquals(emptyList<EventRow>(), dao.events(trip.id))
+                }
+            }
+        } finally {
+            context.deleteDatabase(dbName)
+        }
+    }
+
+    private fun nantesGardenHoursFixture(): String {
+        val rows = listOf("lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche")
+            .joinToString(",") { day ->
+                """{"id_lieu":"E1016","id_obj":"1016","nom_complet":"Jardin des Plantes","categorie":"Parc",
+                "periode":"Basse saison","type_horaire":"Ouverture normale","h24":"Non","rdv":"Non",
+                "jour_exception":null,"info_complementaire_periode":null,
+                "info_complementaire":"Fermeture exceptionnelle  les 24 et 31 décembre à 17h",
+                "datedebut":"2026-11-01","datefin":"2027-03-14","jour":"$day","heuredebut":"08:30","heurefin":"18:00"}"""
+            }
+        return """{"total_count":7,"results":[$rows]}"""
+    }
+
     private fun chooseReview(context: Context) {
         compose.onNodeWithTag("selected-day-review-list").performScrollToNode(
             hasText(context.getString(R.string.itinerary_approve_review))
@@ -1061,6 +1116,7 @@ class SelectedDayReviewUiTest {
         walkSources: ParisWalkReviewSources = ParisWalkReviewSources(),
         monceauReader: (LocalDate) -> PublishedMonceauHours? = { null },
         palaisReader: (LocalDate) -> PublishedPalaisRoyalHours? = { null },
+        nantesRuntime: NantesPreviewRuntime = NantesPreviewRuntime(),
         block: () -> Unit,
     ) {
         val repository = TripRepository(database.travelDao())
@@ -1074,6 +1130,7 @@ class SelectedDayReviewUiTest {
                             LocalParisWalkReviewSources provides walkSources,
                             LocalMonceauHoursReader provides monceauReader,
                             LocalPalaisRoyalHoursReader provides palaisReader,
+                            LocalNantesPreviewRuntime provides nantesRuntime,
                         ) {
                             TripCalendar(activity, repository, selectedTrip, onTrips = {})
                         }
