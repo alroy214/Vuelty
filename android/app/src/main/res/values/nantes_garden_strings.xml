@@ -24,4 +24,7 @@
     <string name="nantes_night_note">Listed in the official French hotel registry. No room availability or prices were checked, and nothing was booked.</string>
     <string name="nantes_night_hotel">%1$s · %2$d-star classification</string>
     <string name="nantes_night_source">Open the hotel registry</string>
+    <string name="nantes_auto_day_zone_explanation">Use Nantes time to find a gap for activities on this day. This does not move any events or bookings.</string>
+    <string name="nantes_auto_day_confirm_zone">Use Nantes time</string>
+    <string name="nantes_auto_day_zone_changed">Could not confirm the time zone. Reopen this day and try again.</string>
 </resources>

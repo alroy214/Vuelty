@@ -211,7 +211,21 @@ class MainActivity:ComponentActivity(){
                         {
                             val nantes = LocalNantesPreviewRuntime.current
                             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                                if (discoveryScope != null) NantesAutoDayCard(repository, discoveryScope, workspace.trip, nantes)
+                                if (discoveryScope != null) {
+                                    NantesAutoDayCard(repository, discoveryScope, workspace.trip, nantes)
+                                } else if (data == SelectedDayReviewData.ZoneMissing &&
+                                    canPlanNantesActivity(day, nantes.now())
+                                ) {
+                                    val failure = stringResource(R.string.nantes_auto_day_zone_changed)
+                                    Text(stringResource(R.string.nantes_auto_day_zone_explanation))
+                                    OutlinedButton(enabled = !busy, onClick = {
+                                        val selectedDate = day
+                                        model.confirmPlannerZone(selectedDate, snapshot.revision, failure) {
+                                            repository.setConfirmedDayZone(workspace.trip.id, selectedDate,
+                                                snapshot.revision, nantesGardenZone.id)
+                                        }
+                                    }) { Text(stringResource(R.string.nantes_auto_day_confirm_zone)) }
+                                }
                                 NantesNightSuggestionsCard(repository, workspace, day, nantes)
                             }
                         }

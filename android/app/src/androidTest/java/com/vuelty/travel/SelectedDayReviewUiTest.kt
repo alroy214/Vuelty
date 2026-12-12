@@ -1189,7 +1189,7 @@ class SelectedDayReviewUiTest {
     }
 
     @Test
-    fun plannerSuggestsActivitiesAroundTheSavedCalendarWithoutWriting() {
+    fun plannerUsesExplicitNantesTimeAndSuggestsActivitiesWithoutEditingBookings() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val name = "nantes-day-planner-${UUID.randomUUID()}.db"
         val gardenDay = LocalDate.of(2026, 12, 13)
@@ -1212,12 +1212,19 @@ class SelectedDayReviewUiTest {
                 dao.create(TripRow(trip.id, trip.title, trip.destinations, gardenDay.toString(), gardenDay.toString(),
                     trip.travelers, trip.budget, trip.currency, trip.interests, trip.pace, false),
                     listOf(protected), emptyList())
-                assertTrue(dao.writeConfirmedDayZone(trip.id, gardenDay, 0, "Europe/Paris"))
+                assertNull(dao.readConfirmedDayZone(trip.id, gardenDay, 0))
                 withCalendar(database, ParisGardenReviewRuntime({ now }) {
                     error("Nantes must not consult Paris sources")
                 }, selectedTrip = trip, nantesRuntime = runtime) {
                     await(R.string.itinerary_preview_open).performClick()
+                    val confirmTime = await(R.string.nantes_auto_day_confirm_zone)
+                    compose.onNodeWithText(context.getString(R.string.nantes_auto_day_action)).assertDoesNotExist()
+                    assertEquals(0L, dao.trip(trip.id)?.revision)
+                    assertEquals(0, requests.get())
+                    confirmTime.performScrollTo().performClick()
                     val suggest = await(R.string.nantes_auto_day_action)
+                    assertEquals(nantesGardenZone, dao.readConfirmedDayZone(trip.id, gardenDay, 1))
+                    assertEquals(listOf(protected), dao.events(trip.id))
                     assertEquals(0, requests.get())
                     suggest.performScrollTo().performClick()
                     awaitText(context.getString(R.string.nantes_auto_day_option,

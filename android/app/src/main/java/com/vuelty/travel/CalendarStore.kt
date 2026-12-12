@@ -23,6 +23,15 @@ class CalendarStore(initial: CalendarSnapshot, private val persist: (CalendarSna
     val canUndo get() = undoStack.isNotEmpty()
     val canRedo get() = redoStack.isNotEmpty()
 
+    /** The selected day gained a zone; events and their undo history have not changed. */
+    internal fun acceptMetadataRevision(next: CalendarSnapshot): Boolean {
+        if (snapshot.revision == Long.MAX_VALUE || next.revision != snapshot.revision + 1 ||
+            next.events != snapshot.events
+        ) return false
+        snapshot = next.copy(events = next.events.toList())
+        return true
+    }
+
     fun apply(change: CalendarChangeSet): CalendarResult = apply(change, persist)
 
     internal fun apply(change: CalendarChangeSet, write: (CalendarSnapshot, Set<String>) -> Boolean): CalendarResult {

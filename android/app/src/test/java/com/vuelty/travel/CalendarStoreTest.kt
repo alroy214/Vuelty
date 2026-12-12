@@ -61,4 +61,21 @@ class CalendarStoreTest {
         assertTrue(store.redo(5) is CalendarResult.Applied)
         assertTrue(store.apply(CalendarChangeSet(6,listOf(a.copy(title="new")))) is CalendarResult.Applied);assertFalse(store.canRedo)
     }
+
+    @Test fun aDayZoneMetadataRevisionKeepsUndoAndRejectsEventChanges() {
+        val booking = event("protected", 10, true)
+        val item = event("editable", 12)
+        val store = CalendarStore(CalendarSnapshot(0, listOf(booking, item)), { _, _ -> true })
+        val renamed = item.copy(title = "Updated")
+        assertTrue(store.apply(CalendarChangeSet(0, listOf(renamed))) is CalendarResult.Applied)
+        assertFalse(store.acceptMetadataRevision(CalendarSnapshot(2, listOf(renamed))))
+        assertFalse(store.acceptMetadataRevision(CalendarSnapshot(3, listOf(booking, renamed))))
+        assertTrue(store.acceptMetadataRevision(CalendarSnapshot(2, listOf(booking, renamed))))
+        assertTrue(store.canUndo)
+        assertTrue(store.undo(2) is CalendarResult.Applied)
+        assertEquals(listOf(booking, item), store.snapshot.events)
+        assertTrue(store.canRedo)
+        assertTrue(store.redo(3) is CalendarResult.Applied)
+        assertEquals(listOf(booking, renamed), store.snapshot.events)
+    }
 }

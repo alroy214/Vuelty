@@ -182,6 +182,36 @@ class CalendarViewModel(
         }
     }
 
+    /** Runs only after an explicit choice of the selected day's local time. */
+    internal fun confirmPlannerZone(date: LocalDate, revision: Long, failure: String, persist: () -> Boolean) {
+        val previous = state.value
+        val workspace = previous.workspace ?: return
+        if (previous.busy || previous.loadError || workspace.calendar.revision != revision ||
+            date !in workspace.trip.start..workspace.trip.end
+        ) return
+        mutableState.value = previous.copy(busy = true, notice = null, completion = null)
+        viewModelScope.launch {
+            try {
+                val (saved, fresh) = withContext(io) { persist() to repository.workspace(tripId) }
+                if (store?.snapshot != fresh.calendar &&
+                    (!saved || store?.acceptMetadataRevision(fresh.calendar) != true)
+                ) store = newStore(fresh.calendar)
+                mutableState.value = state.value.copy(
+                    workspace = fresh,
+                    canUndo = store?.canUndo == true,
+                    canRedo = store?.canRedo == true,
+                    notice = if (saved) null else failure,
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                mutableState.value = state.value.copy(notice = failure)
+            } finally {
+                mutableState.value = state.value.copy(busy = false)
+            }
+        }
+    }
+
     fun saveStay(stay:Stay)=changeStay(CalendarAction.SAVE_STAY){repository.saveStay(tripId,stay)}
     fun deleteStay(id:String)=changeStay(CalendarAction.DELETE_STAY){repository.deleteStay(tripId,id)}
     private fun changeStay(action:CalendarAction,operation:()->Boolean){

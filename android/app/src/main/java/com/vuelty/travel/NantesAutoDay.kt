@@ -28,6 +28,9 @@ import kotlinx.coroutines.withContext
 private const val VISIT_MINUTES = 30
 private const val RESULT_LIFETIME_SECONDS = 600L
 
+internal fun canPlanNantesActivity(day: LocalDate, now: Instant): Boolean =
+    isNantesGardenDateReviewed(day) && day >= now.atZone(nantesGardenZone).toLocalDate()
+
 internal enum class NantesCandidate(val label: String, val published: URI) {
     Botanical("Jardin des Plantes", nantesGardenPublishedSource),
     Moat("Jardin des douves du Château", nantesMoatPublishedSource),
@@ -72,7 +75,7 @@ internal fun NantesAutoDayCard(
     runtime: NantesPreviewRuntime,
 ) {
     if (context.zone != nantesGardenZone || !trip.destinations.trim().equals("Nantes, France", ignoreCase = true) ||
-        trip.demo || !isNantesGardenDateReviewed(context.date)
+        trip.demo || !canPlanNantesActivity(context.date, runtime.now())
     ) return
     var state by remember(repository, context, trip, runtime) { mutableStateOf<NantesAutoState>(NantesAutoState.Ready) }
     val scope = rememberCoroutineScope()
