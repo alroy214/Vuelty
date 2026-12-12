@@ -67,7 +67,7 @@ internal data class ParisEventFeed(
             return primary.occurrences
         }
         val early = try {
-            readWeek(weekRequest(first, middle), first, middle)
+            readWeek(earlyWeekRequest(first, middle), first, middle)
         } catch (e: IOException) {
             if (primary.occurrences.isEmpty()) throw e
             return primary.occurrences
@@ -118,10 +118,19 @@ internal data class ParisEventFeed(
 
         fun weekRequest(first: LocalDate, last: LocalDate): URI {
             require(last >= first && last <= first.plusDays(6))
-            val filter = "date_start <= date'${last.plusDays(1)}' AND date_end >= date'$first'"
+            return listingRequest("date_start <= date'${last.plusDays(1)}' AND date_end >= date'$first'")
+        }
+
+        fun earlyWeekRequest(first: LocalDate, last: LocalDate): URI {
+            require(last >= first && last <= first.plusDays(3))
+            // A full boundary day would crowd out the dates this supplementary page is for.
+            return listingRequest("date_start < date'${last.plusDays(1)}' AND date_end >= date'$first'")
+        }
+
+        private fun listingRequest(filter: String): URI {
             val query = URLEncoder.encode(filter, "UTF-8")
             return URI("$endpoint?where=$query&select=id,title,url,address_city,lat_lon,occurrences" +
-                "&order_by=date_start%20DESC,id&limit=30")
+                "&order_by=date_start%20DESC,id&limit=$pageSize")
         }
 
         fun parse(body: String, date: LocalDate, retrievedAt: Instant): ParisEventPage {

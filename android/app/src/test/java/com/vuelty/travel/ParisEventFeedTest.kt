@@ -97,7 +97,8 @@ class ParisEventFeedTest {
         })
         val results = feed.fetchWeek(date, date.plusDays(6))
         assertEquals(listOf(ParisEventFeed.weekRequest(date, date.plusDays(6)),
-            ParisEventFeed.weekRequest(date, date.plusDays(3))), requests)
+            ParisEventFeed.earlyWeekRequest(date, date.plusDays(3))), requests)
+        assertTrue(requests.last().query.contains("date_start+<+date'2026-12-14'"))
         assertEquals(listOf("late", "early"), results.map { it.sourceId })
     }
 

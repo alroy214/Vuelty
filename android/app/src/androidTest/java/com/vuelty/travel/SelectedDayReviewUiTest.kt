@@ -1467,8 +1467,9 @@ class SelectedDayReviewUiTest {
         val detailCalls = AtomicInteger()
         val feed = ParisEventFeed(now = { now }, get = { uri ->
             val call = calls.incrementAndGet()
-            val last = date.plusDays(if (call == 4) 3 else 6)
-            assertEquals(ParisEventFeed.weekRequest(date, last), uri)
+            val expected = if (call == 4) ParisEventFeed.earlyWeekRequest(date, date.plusDays(3))
+            else ParisEventFeed.weekRequest(date, date.plusDays(6))
+            assertEquals(expected, uri)
             when (call) {
                 1 -> throw java.net.SocketTimeoutException("Fixture timeout")
                 2 -> """{"total_count":0,"results":[]}"""
