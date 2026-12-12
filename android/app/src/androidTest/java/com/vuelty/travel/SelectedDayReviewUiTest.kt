@@ -10,6 +10,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -88,6 +89,50 @@ class SelectedDayReviewUiTest {
                     }
                     assertEquals(emptyList<EventRow>(), dao.events(trip.id))
                     assertEquals(0L, dao.trip(trip.id)?.revision)
+                }
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
+    @Test
+    fun lateSlotOpensAndSavesOnlyAfterConfirmation() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "late-local-slot-${UUID.randomUUID()}.db"
+        try {
+            withDatabase(context, name) { database ->
+                val dao = database.travelDao()
+                dao.create(
+                    TripRow(trip.id, trip.title, trip.destinations, day.toString(), bookingDate.toString(),
+                        trip.travelers, trip.budget, trip.currency, trip.interests, trip.pace, false),
+                    listOf(booking), emptyList(),
+                )
+                withCalendar(database, ParisGardenReviewRuntime(clock::instant) {
+                    error("Local editing must not read external sources")
+                }) {
+                    awaitText("Dec 11 – Dec 12").assertIsDisplayed()
+                    fun openLateSlot() {
+                        compose.onNodeWithContentDescription("Add event at $day 23:30")
+                            .performScrollTo().assertIsDisplayed().performClick()
+                        awaitText("Event editor").assertIsDisplayed()
+                        compose.onNodeWithTag("event-edit-start").performScrollTo()
+                            .assertTextContains("23:30")
+                    }
+                    openLateSlot()
+                    compose.onNodeWithTag("event-edit-title").performScrollTo().performTextReplacement("Discard me")
+                    awaitText("Cancel").performScrollTo().assertIsDisplayed().performClick()
+                    assertUnchanged(dao)
+                    openLateSlot()
+                    compose.onNodeWithTag("event-edit-title").performScrollTo().performTextReplacement("Late local plan")
+                    awaitText("Save event").performScrollTo().assertIsDisplayed().performClick()
+                    compose.waitUntil(12_000) { compose.onAllNodesWithText("Event editor").fetchSemanticsNodes().isEmpty() }
+                    val event = dao.events(trip.id).single { it.title == "Late local plan" }
+                    assertEquals(day.toString(), event.date)
+                    assertEquals("23:30", event.start)
+                    assertNull(event.end)
+                    assertEquals(booking, dao.event(trip.id, booking.id))
+                    assertEquals(1L, dao.trip(trip.id)?.revision)
                 }
             }
         } finally {
