@@ -532,7 +532,7 @@ private fun CalendarDateJump(
                 }
             }
             HorizontalDivider(color=slate)
-            Row(Modifier.weight(1f).fillMaxWidth().pointerInput(Unit){
+            Row(Modifier.weight(1f).fillMaxWidth().testTag("calendar-grid-body").pointerInput(Unit){
                 awaitEachGesture{
                     awaitFirstDown(requireUnconsumed=false)
                     do{
@@ -549,7 +549,7 @@ private fun CalendarDateJump(
                 }
                 days.forEachIndexed{dayIndex,d->
                     Box(Modifier.width(colWidth).height(hourHeight*hours).border(.5.dp,slate)){
-                        Column{
+                        Column(Modifier.pageFromEmptyCalendarSlots { currentPage(it) }){
                             repeat(hours*2){slot->
                                 val t=LocalTime.of(firstHour+slot/2,(slot%2)*30)
                                 Box(Modifier.fillMaxWidth().height(hourHeight/2).clickable(enabled=d in trip.start..trip.end){onSlot(d,t)}.semantics{contentDescription="Add event at $d $t"}){

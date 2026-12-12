@@ -23,7 +23,9 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.test.swipeUp
 import androidx.room.Room
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -267,7 +269,11 @@ class SelectedDayReviewUiTest {
                 }, sixDays) {
                     awaitText("Dec 11 – Dec 14").assertIsDisplayed()
                     compose.onNodeWithContentDescription("Previous dates").assertIsNotEnabled()
-                    compose.onNodeWithContentDescription("Next dates").assertIsEnabled().performClick()
+                    compose.onNodeWithContentDescription("Next dates").assertIsEnabled()
+                    val grid = compose.onNodeWithTag("calendar-grid-body")
+                    grid.performTouchInput { swipeUp() }
+                    awaitText("Dec 11 – Dec 14").assertIsDisplayed()
+                    grid.performTouchInput { swipeLeft() }
                     awaitText("Dec 15 – Dec 16").assertIsDisplayed()
                     awaitText("Tue, Dec 15").assertIsDisplayed()
                     awaitText("16").performClick()
