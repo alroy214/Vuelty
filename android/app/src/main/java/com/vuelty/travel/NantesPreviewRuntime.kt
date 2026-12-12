@@ -31,6 +31,18 @@ internal class NantesPreviewRuntime(
             readPublishedHours(nantesMoatDataset) { parseNantesMoatHours(it, day) }
         } else null
 
+    /** Reuse one official response per source during a single explicit week request. */
+    fun forSingleWeekCheck(): NantesPreviewRuntime {
+        val responses = mutableMapOf<URI, String?>()
+        return NantesPreviewRuntime(now) { uri, limit, type ->
+            if (uri !in responses) {
+                responses[uri] = try { read(uri, limit, type) } catch (_: IOException) { null }
+                    catch (_: SecurityException) { null }
+            }
+            responses[uri]
+        }
+    }
+
     private fun readPublishedHours(uri: URI, parse: (String) -> NantesGardenHours?): NantesGardenHours? = try {
         read(uri, 16_384, "application/json")?.let(parse)
     } catch (_: IOException) {

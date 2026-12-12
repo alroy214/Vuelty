@@ -39,4 +39,10 @@
     <string name="calendar_assistant_stay_unsupported">I don’t have a lodging source for this trip.</string>
     <string name="calendar_assistant_stay_outside">Choose a night that is still ahead and inside this trip.</string>
     <string name="calendar_assistant_stay_covered">You already have a stay saved for that night.</string>
+    <string name="calendar_assistant_week_span">%1$s – %2$s</string>
+    <string name="calendar_assistant_week_no_source">I don’t have a verified activity source for this destination yet.</string>
+    <string name="calendar_assistant_week_no_activity">I couldn’t verify an activity that fits these dates.</string>
+    <string name="calendar_assistant_week_activity_note">Suggested visits in Nantes local time. Published hours checked; admission and travel time aren’t confirmed. Choose what to add.</string>
+    <string name="calendar_assistant_week_expired">These suggestions expired. Ask again for updated times.</string>
+    <string name="calendar_assistant_week_add">Add selected visits</string>
 </resources>

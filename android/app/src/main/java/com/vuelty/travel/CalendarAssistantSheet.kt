@@ -10,6 +10,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -48,6 +49,7 @@ private sealed interface AssistantAnswer {
     data class Plan(val day: LocalDate, val options: List<NantesDayOption>, val needsZone: Boolean) : AssistantAnswer
     data class Draft(val value: CalendarAssistantDraft) : AssistantAnswer
     data class Stay(val night: LocalDate) : AssistantAnswer
+    data class WeekActivities(val draft: AssistantWeekActivities) : AssistantAnswer
     data class Week(val days: List<AssistantDayGrid>) : AssistantAnswer
     data class Replan(val date: LocalDate, val changes: List<AssistantChange>) : AssistantAnswer
     data class Route(val checked: AssistantCheckedRoute?) : AssistantAnswer
@@ -63,6 +65,7 @@ internal fun CalendarAssistantSheet(
     sourceEnabled: Boolean,
     onClose: () -> Unit,
     onApply: (List<AssistantChange>) -> Unit,
+    onApplyWeek: (List<AssistantChange>) -> Unit,
 ) {
     var input by remember(workspace.trip.id, day) { mutableStateOf("") }
     var answer by remember(workspace.trip.id, workspace.calendar.revision, day) {
@@ -86,6 +89,28 @@ internal fun CalendarAssistantSheet(
                 throw cancelled
             } catch (_: Exception) {
                 AssistantAnswer.Plan(date, emptyList(), false)
+            }
+        }
+    }
+    fun week(range: AssistantHorizonRequest.Week) {
+        val nantesTrip = workspace.trip.destinations.trim().equals("Nantes, France", ignoreCase = true)
+        if (!range.activities && !nantesTrip) {
+            answer = AssistantAnswer.Week(assistantWeek(workspace, range.first))
+            return
+        }
+        answer = AssistantAnswer.Planning
+        scope.launch {
+            answer = try {
+                val first = maxOf(range.first, nantes.now().atZone(nantesGardenZone).toLocalDate())
+                AssistantAnswer.WeekActivities(withContext(Dispatchers.IO) {
+                    buildAssistantWeekActivities(repository, workspace, first, nantes, sourceEnabled)
+                })
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                AssistantAnswer.WeekActivities(AssistantWeekActivities(
+                    assistantWeek(workspace, range.first), emptyList(), nantesTrip, false, nantes.now(),
+                ))
             }
         }
     }
@@ -128,7 +153,7 @@ internal fun CalendarAssistantSheet(
             AssistantHorizonRequest.ClarifyDate -> answer = AssistantAnswer.ClarifyDate
             is AssistantHorizonRequest.Day -> plan(range.date)
             is AssistantHorizonRequest.Stay -> answer = AssistantAnswer.Stay(range.night)
-            is AssistantHorizonRequest.Week -> answer = AssistantAnswer.Week(assistantWeek(workspace, range.first))
+            is AssistantHorizonRequest.Week -> week(range)
             is AssistantHorizonRequest.Break -> answer = when {
                 range.date < today || range.date !in workspace.trip.start..workspace.trip.end -> AssistantAnswer.OutsideTrip
                 else -> AssistantAnswer.Draft(assistantBreak(range, workspace, breakTitle, earliest(range.date)))
@@ -200,6 +225,8 @@ internal fun CalendarAssistantSheet(
                         else -> NantesNightSuggestionsCard(repository, workspace, result.night, nantes)
                     }
                 }
+                is AssistantAnswer.WeekActivities -> AssistantWeekActivitiesReview(result.draft, nantes.now,
+                    onApplyWeek, onDiscard = { answer = AssistantAnswer.None })
                 is AssistantAnswer.Week -> AssistantWeekSummary(result.days)
                 is AssistantAnswer.Draft -> AssistantDraftReview(result.value, { onApply(listOf(it)) }) {
                     answer = AssistantAnswer.None
@@ -289,6 +316,61 @@ private fun AssistantDraftReview(
     }
 }
 
+
+@Composable
+private fun AssistantWeekActivitiesReview(
+    draft: AssistantWeekActivities,
+    now: () -> java.time.Instant,
+    onApply: (List<AssistantChange>) -> Unit,
+    onDiscard: () -> Unit,
+) {
+    Text(stringResource(R.string.calendar_assistant_week_review), style = MaterialTheme.typography.titleMedium)
+    if (draft.days.isEmpty()) {
+        Text(stringResource(R.string.calendar_assistant_outside_trip))
+        return
+    }
+    val format = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
+    Text(stringResource(R.string.calendar_assistant_week_span,
+        draft.days.first().day.format(format), draft.days.last().day.format(format)))
+    if (draft.options.isEmpty()) {
+        Text(stringResource(when {
+            !draft.supported -> R.string.calendar_assistant_week_no_source
+            draft.missingLocalTime -> R.string.calendar_assistant_needs_time
+            else -> R.string.calendar_assistant_week_no_activity
+        }))
+        return
+    }
+    var selected by remember(draft) { mutableStateOf(draft.options.map { it.change.after.id }.toSet()) }
+    var expired by remember(draft) { mutableStateOf(false) }
+    val uri = LocalUriHandler.current
+    Text(stringResource(R.string.calendar_assistant_week_activity_note))
+    draft.options.forEach { option ->
+        val event = option.change.after
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            val label = stringResource(R.string.nantes_auto_day_option, event.title, event.start.toString(), event.end.toString())
+            Checkbox(checked = event.id in selected,
+                onCheckedChange = { selected = if (it) selected + event.id else selected - event.id },
+                modifier = Modifier.testTag("week-option-${option.candidate.name}"))
+            Column {
+                Text(event.date.format(format))
+                Text(label)
+                TextButton(onClick = { runCatching { uri.openUri(option.candidate.published.toString()) } }) {
+                    Text(stringResource(R.string.nantes_garden_open_source))
+                }
+            }
+        }
+    }
+    if (expired) Text(stringResource(R.string.calendar_assistant_week_expired))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TextButton(onClick = onDiscard) { Text(stringResource(R.string.calendar_assistant_discard)) }
+        Button(enabled = selected.isNotEmpty() && !expired, onClick = {
+            val instant = now()
+            val accepted = draft.options.filter { it.change.after.id in selected }
+            if (!draft.isFresh(instant) || accepted.any { it.startsAt <= instant }) expired = true
+            else onApply(accepted.map { it.change })
+        }) { Text(stringResource(R.string.calendar_assistant_week_add)) }
+    }
+}
 
 @Composable
 private fun AssistantWeekSummary(days: List<AssistantDayGrid>) {

@@ -253,6 +253,17 @@ class MainActivity:ComponentActivity(){
     if (showAssistant) {
         CalendarAssistantSheet(repository, workspace, day, LocalNantesPreviewRuntime.current, parisDaySourceEnabled,
             onClose = { showAssistant = false },
+            onApplyWeek = { changes ->
+                val events = changes.map { it.after }
+                if (!busy && events.isNotEmpty() &&
+                    changes.all { it.before == null && it.revision == snapshot.revision } &&
+                    events.none { event -> snapshot.events.any { it.id == event.id } }
+                ) {
+                    commit(CalendarChangeSet(snapshot.revision, upserts = events),
+                        CalendarAction.EDIT, events.minOf { it.date })
+                    showAssistant = false
+                }
+            },
             onApply = { changes ->
                 val after = changes.map { it.after }
                 val target = after.map { it.date }.distinct().singleOrNull()

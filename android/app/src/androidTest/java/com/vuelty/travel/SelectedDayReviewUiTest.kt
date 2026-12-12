@@ -1392,6 +1392,71 @@ class SelectedDayReviewUiTest {
     }
 
     @Test
+    fun calendarAssistantFillsWeekWithDatedActivitiesOnlyAfterApproval() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "ask-activities-week-${UUID.randomUUID()}.db"
+        val first = LocalDate.of(2026, 12, 13)
+        val second = first.plusDays(1)
+        val trip = this.trip.copy(destinations = "Nantes, France", start = first.minusDays(4), end = first.plusDays(6))
+        val preserve = booking.copy(date = first.toString(), start = "08:00", end = "10:00",
+            travelTiming = "1|${first}T08:00|Europe/Paris|+01:00|${first}T10:00|Europe/Paris|+01:00")
+        val now = Instant.parse("2026-12-13T07:15:00Z")
+        val reads = AtomicInteger()
+        val runtime = NantesPreviewRuntime({ now }) { uri, _, _ ->
+            reads.incrementAndGet()
+            when (uri) {
+                nantesGardenDataset -> nantesGardenHoursFixture()
+                nantesMoatDataset -> nantesGardenHoursFixture().replace("E1016", "E4576")
+                    .replace("1016", "4576").replace("Jardin des Plantes", "Jardin des douves du Château")
+                    .replace("08:30", "08:00").replace("18:00", "19:00")
+                    .replace("2026-11-01", "2026-09-01").replace("2027-03-14", "2027-06-30")
+                    .replace("Fermeture exceptionnelle  les 24 et 31 décembre à 17h",
+                        "Ouverture tous les jours de 8h à 19h. Du 1er juillet au 31 août : tous les jours de 8h à 20h")
+                else -> error("Unexpected source")
+            }
+        }
+        try {
+            withDatabase(context, name) { database ->
+                val dao = database.travelDao()
+                dao.create(TripRow(trip.id, trip.title, trip.destinations, trip.start.toString(), trip.end.toString(),
+                    trip.travelers, trip.budget, trip.currency, trip.interests, trip.pace, false), listOf(preserve), emptyList())
+                assertTrue(dao.writeConfirmedDayZone(trip.id, first, 0, nantesGardenZone.id))
+                assertTrue(dao.writeConfirmedDayZone(trip.id, second, 1, nantesGardenZone.id))
+                withCalendar(database, ParisGardenReviewRuntime({ now }) { error("No Paris source") },
+                    selectedTrip = trip, nantesRuntime = runtime) {
+                    compose.onNodeWithTag("calendar-assistant-open").performClick()
+                    assertEquals(0, reads.get())
+                    val input = compose.onNodeWithTag("calendar-assistant-input")
+                    fun ask() {
+                        input.performTextReplacement("fill my week with activities")
+                        input.performImeAction()
+                    }
+                    ask()
+                    awaitText(context.getString(R.string.nantes_auto_day_option, "Jardin des Plantes", "10:00", "10:30"))
+                        .assertExists()
+                    awaitText(context.getString(R.string.nantes_auto_day_option, "Jardin des douves du Château", "08:00", "08:30"))
+                        .assertExists()
+                    await(R.string.calendar_assistant_discard).performScrollTo().performClick()
+                    assertEquals(listOf(preserve), dao.events(trip.id))
+                    assertEquals(2, reads.get())
+                    input.performScrollTo()
+                    ask()
+                    await(R.string.calendar_assistant_week_add).performScrollTo().performClick()
+                    compose.waitUntil(timeoutMillis = 12_000) { dao.events(trip.id).size == 3 }
+                    val saved = dao.events(trip.id).filterNot { it.id == preserve.id }
+                    assertEquals(setOf(first.toString(), second.toString()), saved.map { it.date }.toSet())
+                    assertTrue(saved.all { it.notes.contains("https://metropole.nantes.fr/lieu/") })
+                    assertEquals(preserve, dao.event(trip.id, preserve.id))
+                    assertEquals(3L, dao.trip(trip.id)?.revision)
+                    assertEquals(4, reads.get())
+                }
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
+    @Test
     fun calendarAssistantPlansWeekAndSavesFutureBreakOnlyAfterApproval() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val file = "vuelty-assistant-range-${UUID.randomUUID()}.db"

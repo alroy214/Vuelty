@@ -43,6 +43,15 @@ class CalendarAssistantHorizonTest {
         assertNull(assistantHorizonRequest("Add Hotel Paris at 14:00", selected, today))
     }
 
+    @Test fun interpretsActivityWeekRequestsWithoutStartingInThePast() {
+        assertEquals(AssistantHorizonRequest.Week(today, activities = true),
+            assistantHorizonRequest("fill my week with activities", selected.minusDays(4), today))
+        assertEquals(AssistantHorizonRequest.Week(today.plusWeeks(1), activities = true),
+            assistantHorizonRequest("fill next week with activities", selected, today))
+        assertEquals(AssistantHorizonRequest.Week(selected, activities = true),
+            assistantHorizonRequest("תמלא לי את השבוע בפעילויות", selected, today))
+    }
+
     @Test fun pausesAfterABookingAndNeverWritesByItself() {
         val fixed = event("train", "Train", "10:00", "11:00", Category.TRANSIT).copy(locked = true)
         val read = workspace(fixed)

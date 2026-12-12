@@ -9,7 +9,7 @@ internal sealed interface AssistantHorizonRequest {
     data object ClarifyDate : AssistantHorizonRequest
     data class Day(val date: LocalDate) : AssistantHorizonRequest
     data class Stay(val night: LocalDate) : AssistantHorizonRequest
-    data class Week(val first: LocalDate) : AssistantHorizonRequest
+    data class Week(val first: LocalDate, val activities: Boolean = false) : AssistantHorizonRequest
     data class Break(val date: LocalDate, val minutes: Long, val after: LocalTime?) : AssistantHorizonRequest
     data class Replan(val date: LocalDate, val route: Boolean) : AssistantHorizonRequest
 }
@@ -28,6 +28,7 @@ private val todayWord = Regex("""\btoday\b|היום""")
 private val tomorrowWord = Regex("""\btomorrow\b|מחר""")
 private val minutes = Regex("""(\d{1,3})\s*[-־]?\s*(?:minutes?|mins?|דקות|דקה)(?!\p{L})""")
 private val explicitTime = Regex("""(?<!\d)([01]?\d|2[0-3]):([0-5]\d)(?!\d)""")
+private val activityWeek = Regex("""\bfill\s+(?:(?:my|the|this|next)\s+)?week\s+with\s+activities\b|\b(?:find|suggest)\s+activities\s+(?:for|this|next)\b.*\bweek\b|מלא.{0,32}שבוע.{0,20}פעילויות|פעילויות.{0,22}שבוע""")
 private val forWeek = Regex("""\bweek\b|שבוע""")
 private val breaks = Regex("""\bbreak\b|הפסקה""")
 private val plans = Regex("""\bplan\b|תכנ|תכנון|לתכנן""")
@@ -44,7 +45,8 @@ internal fun assistantHorizonRequest(
     val s = prompt.trim().lowercase(Locale.ROOT)
     val wantsBreak = breaks.containsMatchIn(s)
     val wantsReplan = replans.containsMatchIn(s)
-    val wantsPlan = plans.containsMatchIn(s) || wantsReplan
+    val wantsActivities = activityWeek.containsMatchIn(s)
+    val wantsPlan = plans.containsMatchIn(s) || wantsReplan || wantsActivities
     val wantsStay = stays.containsMatchIn(s)
     if (!wantsBreak && !wantsPlan && !wantsStay) return null
     val dateBase = if (wantsStay) stayToday else today
@@ -75,6 +77,7 @@ internal fun assistantHorizonRequest(
         return AssistantHorizonRequest.Break(date, duration, times.singleOrNull())
     }
     if (wantsReplan) return AssistantHorizonRequest.Replan(date, routeWords.containsMatchIn(s))
+    if (wantsActivities) return AssistantHorizonRequest.Week(dates.singleOrNull() ?: maxOf(selected, today), true)
     if (forWeek.containsMatchIn(s)) return AssistantHorizonRequest.Week(date)
     return AssistantHorizonRequest.Day(date).takeIf { dates.isNotEmpty() }
 }
