@@ -16,6 +16,7 @@ class NantesCastleOrganizerTest {
     private val event = """
         <link rel="canonical" href="${NantesCastleOrganizer.eventUrl}" />
         <h1 >Grandir comme la rivière</h1>
+        <h5 class="collapsible_title" data-id="1060462">Cet événement est programmé aux dates suivantes</h5>
         <div class="collapsible_content" id="cc_1060462">Samedi 12 Décembre 2026<br/>Dimanche 13 Décembre 2026<br/></div>
     """.trimIndent()
     private val hours = """
@@ -36,6 +37,16 @@ class NantesCastleOrganizerTest {
         assertEquals(LocalTime.of(18, 0), s.visitEndsBy)
         assertEquals(LocalTime.of(17, 30), s.ticketCutoff)
         assertEquals(DiscoveryReservation.NotStated, s.reservation)
+    }
+
+    @Test fun acceptsChangingWidgetIdButRejectsUnboundOrDuplicateSchedules() {
+        val newer = event.replace("1060462", "3590107")
+        assertEquals(LocalTime.of(10, 0), NantesCastleOrganizer.parse(key, newer, now, hours, now, now)?.doorsOpen)
+        assertNull(NantesCastleOrganizer.parse(key, newer.replace("cc_3590107", "cc_123"), now, hours, now, now))
+        assertNull(NantesCastleOrganizer.parse(key, newer.replace("Cet événement est programmé aux dates suivantes",
+            "Événements recommandés"), now, hours, now, now))
+        val duplicate = newer.substringAfter("<h1 >Grandir comme la rivière</h1>")
+        assertNull(NantesCastleOrganizer.parse(key, newer + duplicate, now, hours, now, now))
     }
 
     @Test fun refusesChangedPublisherWitnessesAndUnmatchedDate() {
