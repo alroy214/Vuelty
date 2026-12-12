@@ -1291,6 +1291,51 @@ class SelectedDayReviewUiTest {
         }
     }
 
+    @Test
+    fun calendarAssistantHandlesADayPlanAndEditableDraftsAboveTheCalendar() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "ask-vuelty-${UUID.randomUUID()}.db"
+        val trip = this.trip.copy(destinations = "Example City")
+        val fixed = booking.copy(date = day.toString(), title = "Train")
+        try {
+            withDatabase(context, name) { db ->
+                val dao = db.travelDao()
+                dao.create(TripRow(trip.id, trip.title, trip.destinations, day.toString(),
+                    bookingDate.toString(), trip.travelers, trip.budget, trip.currency,
+                    trip.interests, trip.pace, false), listOf(fixed), emptyList())
+                withCalendar(db, ParisGardenReviewRuntime(clock::instant) { error("No provider request") },
+                    selectedTrip = trip) {
+                    val open = compose.onNodeWithTag("calendar-assistant-open")
+                    open.performClick()
+                    val input = compose.onNodeWithTag("calendar-assistant-input")
+                    fun ask(prompt: String) {
+                        input.performTextReplacement(prompt)
+                        input.performImeAction()
+                    }
+                    ask("plan my day")
+                    await(R.string.calendar_assistant_no_changes).assertExists()
+                    assertEquals(listOf(fixed), dao.events(trip.id))
+                    ask("Move Train to 15:00")
+                    await(R.string.calendar_assistant_protected).assertExists()
+                    ask("Add Coffee at 14:00")
+                    await(R.string.calendar_assistant_review).assertExists()
+                    assertEquals(listOf(fixed), dao.events(trip.id))
+                    await(R.string.calendar_assistant_discard).performScrollTo().performClick()
+                    assertEquals(0L, dao.trip(trip.id)?.revision)
+                    ask("Add Coffee at 14:00")
+                    await(R.string.calendar_assistant_apply).performScrollTo().performClick()
+                    compose.waitUntil(timeoutMillis = 12_000) {
+                        dao.events(trip.id).any { it.title == "Coffee" && it.start == "14:00" && it.end == "14:30" }
+                    }
+                    assertEquals(fixed, dao.event(trip.id, fixed.id))
+                    assertEquals(1L, dao.trip(trip.id)?.revision)
+                }
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
     private fun nantesGardenHoursFixture(): String {
         val rows = listOf("lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche")
             .joinToString(",") { day ->

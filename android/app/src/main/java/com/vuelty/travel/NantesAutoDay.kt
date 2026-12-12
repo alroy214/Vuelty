@@ -59,7 +59,7 @@ internal fun nantesDayOptions(
     }.sortedWith(compareBy({ it.slot.start.toInstant() }, { it.candidate.ordinal }))
 }
 
-private sealed interface NantesAutoState {
+internal sealed interface NantesAutoState {
     data object Ready : NantesAutoState
     data object Loading : NantesAutoState
     data object NoOption : NantesAutoState
@@ -116,7 +116,7 @@ internal fun NantesAutoDayCard(
     }
 }
 
-private fun loadNantesDayOptions(
+internal fun loadNantesDayOptions(
     repository: TripRepository,
     context: DayPreviewContext,
     trip: Trip,

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="calendar_assistant_open">Ask Vuelty</string>
+    <string name="calendar_assistant_close">Close</string>
+    <string name="calendar_assistant_input">What would you like to do?</string>
+    <string name="calendar_assistant_send">Send</string>
+    <string name="calendar_assistant_plan">Plan my day</string>
+    <string name="calendar_assistant_examples">Try “Plan my day”, “Add coffee at 14:00”, or “Move coffee to 15:00”. Times refer to the selected day.</string>
+    <string name="calendar_assistant_empty">There are no events on this day yet.</string>
+    <string name="calendar_assistant_events">%1$d scheduled · %2$d protected</string>
+    <string name="calendar_assistant_found">Activities that fit the saved day</string>
+    <string name="calendar_assistant_needs_time">Use Nantes time in Review selected day, then ask again for verified activities.</string>
+    <string name="calendar_assistant_no_activity">No activity was verified for this destination and date. You can still plan your own stops here.</string>
+    <string name="calendar_assistant_windows">Gaps based on the visible calendar</string>
+    <string name="calendar_assistant_window">%1$s–%2$s</string>
+    <string name="calendar_assistant_no_changes">Nothing was added or booked.</string>
+    <string name="calendar_assistant_review">Review before saving</string>
+    <string name="calendar_assistant_before">Before: %1$s · %2$s–%3$s</string>
+    <string name="calendar_assistant_after">After: %1$s · %2$s–%3$s</string>
+    <string name="calendar_assistant_discard">Discard</string>
+    <string name="calendar_assistant_apply">Apply change</string>
+    <string name="calendar_assistant_not_found">That event was not found on the selected day. Try its exact title.</string>
+    <string name="calendar_assistant_ambiguous">Several events have that title. Edit the right one in the calendar.</string>
+    <string name="calendar_assistant_protected">This event is protected or explicitly time-zoned. It was not moved.</string>
+    <string name="calendar_assistant_conflict">That time overlaps another event or runs past midnight. Try a different time.</string>
+    <string name="calendar_assistant_unclear">An event has incomplete timing. Check its details before making this change.</string>
+</resources>

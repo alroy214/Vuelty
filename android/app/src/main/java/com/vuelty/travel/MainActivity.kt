@@ -78,6 +78,7 @@ class MainActivity:ComponentActivity(){
     LaunchedEffect(model){model.load()}
     val workspace=ui.workspace
     var showDayReview by rememberSaveable(trip.id) { mutableStateOf(false) }
+    var showAssistant by remember(trip.id) { mutableStateOf(false) }
     val gridState = key(trip.id) { rememberSaveableStateHolder() }
     if(workspace==null||ui.loadError){
         Column(Modifier.fillMaxSize().background(navy).systemBarsPadding().padding(24.dp)){
@@ -249,6 +250,18 @@ class MainActivity:ComponentActivity(){
         }
         return
     }
+    if (showAssistant) {
+        CalendarAssistantSheet(repository, workspace, day, LocalNantesPreviewRuntime.current, parisDaySourceEnabled,
+            onClose = { showAssistant = false },
+            onApply = { change ->
+                val after = change.after
+                if (!busy && change.revision == snapshot.revision && after.date == day) {
+                    commit(CalendarChangeSet(change.revision, upserts = listOf(after)), CalendarAction.EDIT, after.date)
+                    showAssistant = false
+                }
+            },
+        )
+    }
     if (dateJumpOpen) {
         CalendarDateJump(trip.start, trip.end, day, onDismiss = { dateJumpOpen = false }) {
             day = it
@@ -309,6 +322,15 @@ class MainActivity:ComponentActivity(){
                         IconButton(onClick={sheet="History:redo"},enabled=ui.canRedo&&!busy,modifier=Modifier.size(36.dp)){Icon(Icons.Default.Redo,"Redo",Modifier.size(18.dp))}
                     }
                     if (!workspace.trip.demo && day in workspace.trip.start..workspace.trip.end) {
+                        OutlinedButton(
+                            onClick = { showAssistant = true }, enabled = !busy,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp)
+                                .testTag("calendar-assistant-open"),
+                        ) {
+                            Icon(Icons.Default.AutoAwesome, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(stringResource(R.string.calendar_assistant_open))
+                        }
                         Row(
                             Modifier.fillMaxWidth().padding(horizontal = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
