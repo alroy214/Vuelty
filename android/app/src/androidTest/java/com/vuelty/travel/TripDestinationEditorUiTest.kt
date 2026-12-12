@@ -6,7 +6,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -15,7 +14,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -41,19 +39,11 @@ class TripDestinationEditorUiTest {
             }
         }
         fun togglePreferences() {
-            val button = compose.onNodeWithText("Trip preferences (optional)").performScrollTo()
-            compose.waitForIdle()
-            // Exercise the button's accessibility action without depending on the bottom
-            // sheet's moving coordinates immediately after a focused field scrolls.
-            button.assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
+            compose.onNodeWithText("Trip preferences (optional)")
+                .performScrollTo().assertIsDisplayed().performClick()
         }
         compose.onNodeWithText("Interests (optional)").assertDoesNotExist()
         compose.onNodeWithText("Trip name").performScrollTo().performTextReplacement("Nantes weekend")
-        compose.onNodeWithContentDescription("Choose start date").performScrollTo().performClick()
-        compose.onNodeWithTag("trip-date-cancel").assertIsDisplayed().performClick()
-        compose.onNodeWithContentDescription("Choose end date").performScrollTo().performClick()
-        compose.onNodeWithTag("trip-date-confirm").assertIsDisplayed().performClick()
-        compose.runOnIdle { assertTrue(saved.isEmpty()) }
         togglePreferences()
         compose.onNodeWithText("Interests (optional)").performScrollTo().performTextReplacement("Museums")
         togglePreferences()
@@ -63,6 +53,24 @@ class TripDestinationEditorUiTest {
         compose.runOnIdle {
             assertEquals(listOf(draft.copy(title = "Nantes weekend", interests = "Museums")), saved)
         }
+    }
+
+    @Test fun datePickerRequiresExplicitTripSave() {
+        val start = LocalDate.of(2026, 12, 11)
+        val draft = Trip(title = "Nantes weekend", destinations = "Nantes, France", start = start, end = start.plusDays(2))
+        val saved = mutableListOf<Trip>()
+        compose.setContent {
+            MaterialTheme {
+                TripEditor(draft, busy = false, onDismiss = {}, onSave = { saved += it }, externalError = "")
+            }
+        }
+        compose.onNodeWithContentDescription("Choose start date").performScrollTo().performClick()
+        compose.onNodeWithTag("trip-date-cancel").assertIsDisplayed().performClick()
+        compose.onNodeWithContentDescription("Choose end date").performScrollTo().performClick()
+        compose.onNodeWithTag("trip-date-confirm").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertTrue(saved.isEmpty()) }
+        compose.onNodeWithText("Open trip calendar").performScrollTo().assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(listOf(draft), saved) }
     }
 
     @Test fun shortcutFillsOnlyAfterTapAndOtherDestinationsStayEditable() {
