@@ -24,23 +24,23 @@ internal fun fitNantesGardenGap(
 }
 
 /** Freezes a locally verified window for a future explicit approval; performs no writes. */
-internal class ReviewedNantesGardenSlot private constructor(
-    val day: DayPreviewContext,
-    val window: SavedDayAvailability.Slot,
-    val visit: NantesOutdoorVisit,
+class ReviewedNantesGardenSlot private constructor(
+    internal val day: DayPreviewContext,
+    private val window: SavedDayAvailability.Slot,
+    internal val visit: NantesOutdoorVisit,
     private val hours: NantesGardenHours,
 ) {
-    fun stillMatches(current: DayPreviewContext, now: Instant): Boolean =
+    internal fun stillMatches(current: DayPreviewContext, now: Instant): Boolean =
         current == day && visit.checked <= now &&
             now < nantesGardenEvidenceExpiry(visit.checked, window.start.toInstant()) &&
             fitNantesGardenGap(day, window, hours, visit.checked) == visit
 
-    fun timing(): TravelInterval = TravelInterval(
+    internal fun timing(): TravelInterval = TravelInterval(
         TravelEndpoint.resolve(visit.start.toLocalDateTime(), day.zone, visit.start.offset),
         TravelEndpoint.resolve(visit.end.toLocalDateTime(), day.zone, visit.end.offset),
     )
 
-    fun event(): Event = Event(
+    internal fun event(): Event = Event(
         id = nantesReviewedEventId(day.date),
         title = "Jardin des Plantes",
         date = day.date,
@@ -53,7 +53,7 @@ internal class ReviewedNantesGardenSlot private constructor(
     )
 
     companion object {
-        fun freeze(
+        internal fun freeze(
             day: DayPreviewContext, window: SavedDayAvailability.Slot,
             hours: NantesGardenHours, checked: Instant,
         ): ReviewedNantesGardenSlot? =
