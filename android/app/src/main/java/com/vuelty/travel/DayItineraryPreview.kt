@@ -31,8 +31,8 @@ internal fun SelectedTripDayReviewScreen(
     onBack: () -> Unit,
     calendarQuestion: (@Composable () -> Unit)? = null,
     discovery: List<TitledDiscoveryOccurrence> = emptyList(),
-    sourceContent: (@Composable () -> Unit)? = null,
     plannerContent: (@Composable () -> Unit)? = null,
+    sourceContent: (@Composable () -> Unit)? = null,
 ) {
     BackHandler(onBack = onBack)
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
