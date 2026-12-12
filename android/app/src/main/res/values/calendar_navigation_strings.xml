@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="calendar_jump_to_date">Jump to date</string>
+    <string name="calendar_jump_to_hour">Jump to hour</string>
 </resources>
