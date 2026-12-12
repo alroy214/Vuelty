@@ -24,6 +24,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
@@ -47,7 +48,8 @@ private sealed interface AssistantAnswer {
     data class Plan(val day: LocalDate, val options: List<NantesDayOption>, val needsZone: Boolean) : AssistantAnswer
     data class Draft(val value: CalendarAssistantDraft) : AssistantAnswer
     data class Week(val days: List<AssistantDayGrid>) : AssistantAnswer
-    data class Replan(val date: LocalDate, val route: Boolean, val changes: List<AssistantChange>) : AssistantAnswer
+    data class Replan(val date: LocalDate, val changes: List<AssistantChange>) : AssistantAnswer
+    data class Route(val checked: AssistantCheckedRoute?) : AssistantAnswer
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -68,6 +70,8 @@ internal fun CalendarAssistantSheet(
     val scope = rememberCoroutineScope()
     val keyboard = LocalSoftwareKeyboardController.current
     val breakTitle = stringResource(R.string.calendar_assistant_break)
+    val paris = LocalParisGardenReviewRuntime.current
+    val routes = LocalParisWalkReviewSources.current
     fun plan(date: LocalDate) {
         if (date !in workspace.trip.start..workspace.trip.end) {
             answer = AssistantAnswer.OutsideTrip
@@ -81,6 +85,24 @@ internal fun CalendarAssistantSheet(
                 throw cancelled
             } catch (_: Exception) {
                 AssistantAnswer.Plan(date, emptyList(), false)
+            }
+        }
+    }
+    fun route(date: LocalDate) {
+        if (!sourceEnabled) {
+            answer = AssistantAnswer.Route(null)
+            return
+        }
+        answer = AssistantAnswer.Planning
+        scope.launch {
+            answer = try {
+                AssistantAnswer.Route(withContext(Dispatchers.IO) {
+                    readCalendarAssistantRoute(repository, workspace, date, paris.now, routes)
+                })
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                AssistantAnswer.Route(null)
             }
         }
     }
@@ -108,10 +130,12 @@ internal fun CalendarAssistantSheet(
                 range.date < today || range.date !in workspace.trip.start..workspace.trip.end -> AssistantAnswer.OutsideTrip
                 else -> AssistantAnswer.Draft(assistantBreak(range, workspace, breakTitle, earliest(range.date)))
             }
-            is AssistantHorizonRequest.Replan -> answer = when {
-                range.date < today || range.date !in workspace.trip.start..workspace.trip.end -> AssistantAnswer.OutsideTrip
-                else -> AssistantAnswer.Replan(range.date, range.route,
-                    if (range.route) emptyList() else assistantReplan(workspace, range.date, earliest(range.date)))
+            is AssistantHorizonRequest.Replan -> when {
+                range.date < today || range.date !in workspace.trip.start..workspace.trip.end ->
+                    answer = AssistantAnswer.OutsideTrip
+                range.route -> route(range.date)
+                else -> answer = AssistantAnswer.Replan(range.date,
+                    assistantReplan(workspace, range.date, earliest(range.date)))
             }
             null -> when (val intent = calendarAssistantIntent(raw)) {
                 CalendarAssistantIntent.Plan -> plan(day)
@@ -164,6 +188,7 @@ internal fun CalendarAssistantSheet(
                     answer = AssistantAnswer.None
                 }
                 is AssistantAnswer.Replan -> AssistantReplanReview(result, onApply) { answer = AssistantAnswer.None }
+                is AssistantAnswer.Route -> AssistantRouteReview(result.checked, onApply) { answer = AssistantAnswer.None }
             }
         }
     }
@@ -273,10 +298,6 @@ private fun AssistantReplanReview(
     onDiscard: () -> Unit,
 ) {
     Text(plan.date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL)))
-    if (plan.route) {
-        Text(stringResource(R.string.calendar_assistant_route_not_verified))
-        return
-    }
     if (plan.changes.isEmpty()) {
         Text(stringResource(R.string.calendar_assistant_no_replan))
         return
@@ -290,5 +311,31 @@ private fun AssistantReplanReview(
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         TextButton(onClick = onDiscard) { Text(stringResource(R.string.calendar_assistant_discard)) }
         Button(onClick = { onApply(plan.changes) }) { Text(stringResource(R.string.calendar_assistant_apply)) }
+    }
+}
+
+
+@Composable
+private fun AssistantRouteReview(
+    result: AssistantCheckedRoute?,
+    onApply: (List<AssistantChange>) -> Unit,
+    onDiscard: () -> Unit,
+) {
+    if (result == null) {
+        Text(stringResource(R.string.calendar_assistant_route_not_verified))
+        return
+    }
+    val uri = LocalUriHandler.current
+    Text(stringResource(R.string.calendar_assistant_route_minutes, result.pair.first.title,
+        result.pair.second.title, result.minutes), style = MaterialTheme.typography.titleMedium)
+    Text(stringResource(R.string.calendar_assistant_route_caveat))
+    TextButton(onClick = { runCatching { uri.openUri(result.evidence.request.toString()) } }) {
+        Text(stringResource(R.string.calendar_assistant_route_source))
+    }
+    when (val fit = result.fit) {
+        AssistantRouteFit.ExistingSchedule -> Text(stringResource(R.string.calendar_assistant_route_fits))
+        AssistantRouteFit.NoSafeMove -> Text(stringResource(R.string.calendar_assistant_route_conflict))
+        is AssistantRouteFit.Proposed -> AssistantDraftReview(CalendarAssistantDraft.Ready(fit.change),
+            { onApply(listOf(it)) }, onDiscard)
     }
 }

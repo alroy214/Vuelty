@@ -31,4 +31,9 @@
     <string name="calendar_assistant_moved">%1$s: %2$s → %3$s–%4$s</string>
     <string name="calendar_assistant_no_replan">No flexible event can move earlier without changing another event. Nothing was changed.</string>
     <string name="calendar_assistant_route_not_verified">I do not have verified directions for a new route between these stops. No stops or bookings were changed.</string>
+    <string name="calendar_assistant_route_minutes">%1$s to %2$s · about %3$d min walking</string>
+    <string name="calendar_assistant_route_caveat">This estimate covers the checked public approaches only. It does not confirm access or opening hours.</string>
+    <string name="calendar_assistant_route_source">Open official route data</string>
+    <string name="calendar_assistant_route_fits">The walking time fits before the next stop. Nothing was changed.</string>
+    <string name="calendar_assistant_route_conflict">I could not safely fit the walk in this schedule. No event was moved.</string>
 </resources>

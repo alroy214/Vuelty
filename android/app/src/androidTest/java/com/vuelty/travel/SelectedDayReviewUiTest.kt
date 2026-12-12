@@ -1380,6 +1380,54 @@ class SelectedDayReviewUiTest {
         }
     }
 
+    @Test
+    fun askVueltyChecksPinnedParisRouteAndStagesOnlyTheSecondStop() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val file = "vuelty-route-ask-${UUID.randomUUID()}.db"
+        val first = booking.copy(id = "first", date = day.toString(), title = "Jardin Nelson Mandela",
+            start = "10:00", end = "10:30", category = Category.SIGHTSEEING.name, travelTiming = null)
+        val second = booking.copy(id = "second", date = day.toString(), title = "Jardin des Tuileries",
+            start = "10:40", end = "11:10", category = Category.SIGHTSEEING.name, locked = false, travelTiming = null)
+        val calls = AtomicInteger()
+        val walks = ParisWalkReviewSources(route = { from, to ->
+            assertEquals(IgnRoutePoint(2.342577, 48.862258), from)
+            assertEquals(IgnRoutePoint(2.330183, 48.864231), to)
+            calls.incrementAndGet()
+            IgnWalkingRouteResult.Available(1081.1, 1075.3, listOf(
+                IgnRoutePoint(2.342493, 48.862278), IgnRoutePoint(2.342488, 48.862269),
+                IgnRoutePoint(2.330249, 48.864192), IgnRoutePoint(2.330172, 48.864217),
+            ), java.net.URI("https://cartes.gouv.fr"), "IGN BD TOPO", day.minusDays(1).toString(), now)
+        })
+        try {
+            withDatabase(context, file) { db ->
+                val dao = db.travelDao()
+                dao.create(TripRow(trip.id, trip.title, trip.destinations, day.toString(), bookingDate.toString(),
+                    trip.travelers, trip.budget, trip.currency, trip.interests, trip.pace, false),
+                    listOf(first, second), emptyList())
+                assertTrue(dao.writeConfirmedDayZone(trip.id, day, 0, "Europe/Paris"))
+                withCalendar(db, ParisGardenReviewRuntime(clock::instant) { error("No garden hours requested") },
+                    walkSources = walks, nantesRuntime = NantesPreviewRuntime(clock::instant)) {
+                    compose.onNodeWithTag("calendar-assistant-open").performClick()
+                    assertEquals(0, calls.get())
+                    val input = compose.onNodeWithTag("calendar-assistant-input")
+                    input.performTextReplacement("Replan my route")
+                    input.performImeAction()
+                    awaitText(context.getString(R.string.calendar_assistant_route_minutes, first.title, second.title, 18))
+                        .assertExists()
+                    awaitText(context.getString(R.string.calendar_assistant_after, second.title, "10:48", "11:18"))
+                        .assertExists()
+                    assertEquals(1, calls.get())
+                    assertEquals(first, dao.event(trip.id, first.id))
+                    assertEquals(second, dao.event(trip.id, second.id))
+                    await(R.string.calendar_assistant_discard).performScrollTo().performClick()
+                    assertEquals(1L, dao.trip(trip.id)?.revision)
+                }
+            }
+        } finally {
+            context.deleteDatabase(file)
+        }
+    }
+
     private fun nantesGardenHoursFixture(): String {
         val rows = listOf("lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche")
             .joinToString(",") { day ->
