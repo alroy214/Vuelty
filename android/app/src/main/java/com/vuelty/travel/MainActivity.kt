@@ -31,7 +31,10 @@ import java.util.Locale
 import kotlin.math.roundToInt
 import kotlin.math.abs
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -92,6 +95,7 @@ class MainActivity:ComponentActivity(){
     var timeline by rememberSaveable{mutableStateOf(false)}
     val dateSaver=remember{androidx.compose.runtime.saveable.Saver<LocalDate,Long>(save={it.toEpochDay()},restore={LocalDate.ofEpochDay(it)})}
     var day by rememberSaveable(trip.id,stateSaver=dateSaver){mutableStateOf(trip.start)}
+    var dateJumpOpen by rememberSaveable(trip.id) { mutableStateOf(false) }
     var moveProposal by remember{mutableStateOf<Event?>(null)}
     var resizeProposal by remember(trip.id) { mutableStateOf<Pair<Long, Event>?>(null) }
     var detail by remember{mutableStateOf<Event?>(null)}
@@ -203,6 +207,12 @@ class MainActivity:ComponentActivity(){
         }
         return
     }
+    if (dateJumpOpen) {
+        CalendarDateJump(trip.start, trip.end, day, onDismiss = { dateJumpOpen = false }) {
+            day = it
+            dateJumpOpen = false
+        }
+    }
     Scaffold(containerColor=navy,bottomBar={
         Surface(color=navy,shadowElevation=0.dp){
             Row(Modifier.fillMaxWidth().navigationBarsPadding().height(54.dp),verticalAlignment=Alignment.CenterVertically){
@@ -236,7 +246,21 @@ class MainActivity:ComponentActivity(){
                     Row(Modifier.fillMaxWidth().height(42.dp).padding(horizontal=4.dp),verticalAlignment=Alignment.CenterVertically){
                         IconButton(onClick={page(-1)},enabled=pageTarget(-1)!=day,modifier=Modifier.size(36.dp)){Icon(Icons.Default.ChevronLeft,"Previous dates",Modifier.size(20.dp))}
                         val dateFormat=DateTimeFormatter.ofPattern("MMM d",Locale.ENGLISH)
-                        Text(if(timeline)day.format(dateFormat) else visibleDays.first().format(dateFormat)+" – "+visibleDays.last().format(dateFormat),fontSize=13.sp,fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f))
+                        Row(
+                            Modifier.weight(1f).fillMaxHeight().testTag("calendar-date-jump")
+                                .clickable(role = Role.Button, onClickLabel = stringResource(R.string.calendar_jump_to_date)) {
+                                    dateJumpOpen = true
+                                },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                if (timeline) day.format(dateFormat)
+                                else visibleDays.first().format(dateFormat) + " – " + visibleDays.last().format(dateFormat),
+                                fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+                            )
+                            Icon(Icons.Default.ArrowDropDown, null, Modifier.size(16.dp), tint = muted)
+                        }
                         IconButton(onClick={page(1)},enabled=pageTarget(1)!=day,modifier=Modifier.size(36.dp)){Icon(Icons.Default.ChevronRight,"Next dates",Modifier.size(20.dp))}
                         TextButton(onClick={timeline=!timeline},contentPadding=PaddingValues(horizontal=8.dp,vertical=0.dp)){Text(if(timeline)"Day" else "4 days",fontSize=12.sp);Icon(Icons.Default.ArrowDropDown,null,Modifier.size(16.dp))}
                         IconButton(onClick={sheet="History:undo"},enabled=ui.canUndo&&!busy,modifier=Modifier.size(36.dp)){Icon(Icons.Default.Undo,"Undo",Modifier.size(18.dp))}
@@ -424,6 +448,38 @@ class MainActivity:ComponentActivity(){
         Column{Text(e.start.toString()+(e.end?.let{"–"+it}.orEmpty()),fontSize=10.sp,color=c,maxLines=1);Text(e.title,fontSize=12.sp,fontWeight=FontWeight.SemiBold,maxLines=3);if(e.location.isNotBlank())Text(e.location,color=muted,fontSize=10.sp,maxLines=1)}
     }
 }
+@Composable
+private fun CalendarDateJump(
+    start: LocalDate, end: LocalDate, selected: LocalDate,
+    onDismiss: () -> Unit, onSelect: (LocalDate) -> Unit,
+) {
+    val count = (end.toEpochDay() - start.toEpochDay() + 1L).coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+    val initial = (selected.toEpochDay() - start.toEpochDay()).coerceIn(0L, count - 1L).toInt()
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = initial)
+    val formatter = remember { DateTimeFormatter.ofPattern("EEE, MMM d, yyyy", Locale.getDefault()) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.calendar_jump_to_date)) },
+        text = {
+            LazyColumn(Modifier.heightIn(max = 320.dp).testTag("calendar-date-options"), state = listState) {
+                items(count) { index ->
+                    val date = start.plusDays(index.toLong())
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            .testTag("calendar-date-option-$date")
+                            .selectable(selected = date == selected, role = Role.RadioButton) { onSelect(date) }
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(date.format(formatter))
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(android.R.string.cancel)) } },
+    )
+}
+
 @Composable private fun CalendarGrid(days:List<LocalDate>,events:List<Event>,stays:List<Stay>,trip:Trip,onEvent:(Event)->Unit,onStay:(Stay)->Unit,onDay:(LocalDate)->Unit,onSlot:(LocalDate,LocalTime)->Unit,onPage:(Long)->Unit,onMove:(Event)->Unit,
     timingRecords: Set<String>, onResize: (Event) -> Unit,
 ){
