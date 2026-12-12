@@ -123,7 +123,14 @@ internal fun NantesGardenGapCard(
                         confirmButton = {
                             TextButton(enabled = !saving, onClick = {
                                 reviewing = false
-                                if (current.approval.stillMatches(context, runtime.now())) onApproved(current.approval)
+                                val clickedAt = runtime.now()
+                                when {
+                                    clickedAt >= slot.start.toInstant() ->
+                                        status = NantesGapStatus.WindowStarted
+                                    current.approval.stillMatches(context, clickedAt) ->
+                                        onApproved(current.approval)
+                                    else -> status = NantesGapStatus.Expired
+                                }
                             }) { Text(stringResource(R.string.nantes_garden_confirm_save)) }
                         },
                         dismissButton = {
