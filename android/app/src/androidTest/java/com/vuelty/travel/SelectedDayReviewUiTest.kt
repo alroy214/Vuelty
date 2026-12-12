@@ -59,7 +59,7 @@ class SelectedDayReviewUiTest {
     )
 
     @Test
-    fun gridAllowsMidnightAndLateSlotsWithoutExistingEvents() {
+    fun gridAllowsMidnightAndLateSlotsAndRemembersPositionAfterDayView() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val name = "full-day-grid-${UUID.randomUUID()}.db"
         try {
@@ -75,6 +75,11 @@ class SelectedDayReviewUiTest {
                     for (time in listOf("00:00", "23:30")) {
                         compose.onNodeWithContentDescription("Add event at $day $time")
                             .performScrollTo().assertIsDisplayed()
+                        awaitText("4 days").performClick()
+                        awaitText("No events").assertIsDisplayed()
+                        awaitText("Day").performClick()
+                        compose.onNodeWithContentDescription("Add event at $day $time")
+                            .assertIsDisplayed()
                     }
                     assertEquals(emptyList<EventRow>(), dao.events(trip.id))
                     assertEquals(0L, dao.trip(trip.id)?.revision)
