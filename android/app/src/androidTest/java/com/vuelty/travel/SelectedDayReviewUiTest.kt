@@ -7,6 +7,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -323,12 +324,14 @@ class SelectedDayReviewUiTest {
                     grid.performTouchInput { swipeLeft() }
                     awaitText("Dec 15 – Dec 16").assertIsDisplayed()
                     awaitText("Tue, Dec 15").assertIsDisplayed()
-                    awaitText("16").performClick()
+                    compose.onNodeWithTag("calendar-grid-date-${day.plusDays(4)}").assertIsSelected()
+                    compose.onNodeWithTag("calendar-grid-date-${sixDays.end}").performClick()
                     awaitText("Wed, Dec 16").assertIsDisplayed()
                     awaitText("Day").performClick()
                     awaitText("Dec 15 – Dec 16").assertIsDisplayed()
                     compose.onNodeWithContentDescription("Next dates").assertIsNotEnabled()
                     compose.onNodeWithContentDescription("Previous dates").assertIsEnabled()
+                    compose.onNodeWithTag("calendar-grid-date-${sixDays.end}").assertIsSelected()
                     awaitText("Wed, Dec 16").assertIsDisplayed()
                     awaitText("4 days").performClick()
                     compose.onNodeWithContentDescription("Next dates").assertIsNotEnabled()

@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 import java.util.Locale
 import kotlin.math.roundToInt
 import kotlin.math.abs
@@ -305,7 +306,7 @@ class MainActivity:ComponentActivity(){
                     }else{
                         Box(Modifier.weight(1f)){
                             gridState.SaveableStateProvider("four-day-grid") {
-                                CalendarGrid(visibleDays,events,stays,trip,{detail=it},{stayDraft=it},
+                                CalendarGrid(visibleDays,day,events,stays,trip,{detail=it},{stayDraft=it},
                                     onDay={if(it in trip.start..trip.end){day=it;timeline=true}},onSlot={d,t->if(d in trip.start..trip.end){day=d;newEvent(d,t)}},
                                     onPage={page(it)},onMove={candidate->
                                         val problem=validate(candidate,events)
@@ -496,7 +497,7 @@ private fun CalendarDateJump(
     )
 }
 
-@Composable private fun CalendarGrid(days:List<LocalDate>,events:List<Event>,stays:List<Stay>,trip:Trip,onEvent:(Event)->Unit,onStay:(Stay)->Unit,onDay:(LocalDate)->Unit,onSlot:(LocalDate,LocalTime)->Unit,onPage:(Long)->Unit,onMove:(Event)->Unit,
+@Composable private fun CalendarGrid(days:List<LocalDate>,selectedDay:LocalDate,events:List<Event>,stays:List<Stay>,trip:Trip,onEvent:(Event)->Unit,onStay:(Stay)->Unit,onDay:(LocalDate)->Unit,onSlot:(LocalDate,LocalTime)->Unit,onPage:(Long)->Unit,onMove:(Event)->Unit,
     timingRecords: Set<String>, onResize: (Event) -> Unit,
 ){
     val density=LocalDensity.current
@@ -524,9 +525,24 @@ private fun CalendarDateJump(
             },verticalAlignment=Alignment.CenterVertically){
                 Box(Modifier.width(rail),contentAlignment=Alignment.Center){Text("Local",fontSize=8.sp,color=muted)}
                 days.forEach{d->
-                    Column(Modifier.width(colWidth).fillMaxHeight().clickable{onDay(d)},horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
-                        Text(d.dayOfWeek.name.take(3),color=muted,fontSize=10.sp,lineHeight=12.sp)
-                        Text(d.dayOfMonth.toString(),fontWeight=FontWeight.SemiBold,fontSize=18.sp,lineHeight=20.sp)
+                    val selected = d == selectedDay
+                    val fullDate = d.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL))
+                    val accent = Color(0xFFC7D2FE)
+                    Column(
+                        Modifier.width(colWidth).fillMaxHeight()
+                            .padding(horizontal = 3.dp, vertical = 2.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (selected) Color(0xFF272B54) else Color.Transparent)
+                            .selectable(selected, role = Role.Tab, onClick = { onDay(d) })
+                            .semantics { contentDescription = fullDate }
+                            .testTag("calendar-grid-date-$d"),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Text(d.dayOfWeek.name.take(3), color = if (selected) accent else muted,
+                            fontSize = 10.sp, lineHeight = 12.sp)
+                        Text(d.dayOfMonth.toString(), color = if (selected) accent else Color.White,
+                            fontWeight = FontWeight.SemiBold, fontSize = 18.sp, lineHeight = 20.sp)
                     }
                 }
             }
