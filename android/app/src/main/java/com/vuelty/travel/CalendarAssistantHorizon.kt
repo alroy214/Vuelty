@@ -1,0 +1,129 @@
+package com.vuelty.travel
+
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.temporal.ChronoUnit
+import java.util.Locale
+
+internal sealed interface AssistantHorizonRequest {
+    data object ClarifyDate : AssistantHorizonRequest
+    data class Day(val date: LocalDate) : AssistantHorizonRequest
+    data class Week(val first: LocalDate) : AssistantHorizonRequest
+    data class Break(val date: LocalDate, val minutes: Long, val after: LocalTime?) : AssistantHorizonRequest
+    data class Replan(val date: LocalDate, val route: Boolean) : AssistantHorizonRequest
+}
+
+internal data class AssistantDayGrid(
+    val day: LocalDate, val events: List<Event>, val choices: List<AssistantWindow>,
+)
+
+private val isoDay = Regex("""(?<![\d-])\d{4}-\d{2}-\d{2}(?![\d-])""")
+private val inDays = Regex("""(?:\bin\s+|בעוד\s+)(\d{1,3})\s*(?:days?|ימים|יום)""")
+private val inMonths = Regex("""(?:\bin\s+|בעוד\s+)(\d{1,2})\s*(?:months?|חודשים|חודש)""")
+private val month = Regex("""\bin (?:a|one) month\b|בעוד חודש(?!\p{L})""")
+private val nextWeek = Regex("""\bnext week\b|בשבוע הבא|את השבוע הבא""")
+private val thisWeek = Regex("""\bthis week\b|השבוע הזה""")
+private val todayWord = Regex("""\btoday\b|היום""")
+private val tomorrowWord = Regex("""\btomorrow\b|מחר""")
+private val minutes = Regex("""(\d{1,3})\s*[-־]?\s*(?:minutes?|mins?|דקות|דקה)(?!\p{L})""")
+private val explicitTime = Regex("""(?<!\d)([01]?\d|2[0-3]):([0-5]\d)(?!\d)""")
+private val forWeek = Regex("""\bweek\b|שבוע""")
+private val breaks = Regex("""\bbreak\b|הפסקה""")
+private val plans = Regex("""\bplan\b|תכנ|תכנון|לתכנן""")
+private val replans = Regex("""\bre[ -]?plan\b|\brearrange\b|\breschedule\b|מחדש|סדר מחדש""")
+private val routeWords = Regex("""\broute\b|מסלול""")
+
+internal fun assistantHorizonRequest(prompt: String, selected: LocalDate, today: LocalDate): AssistantHorizonRequest? {
+    if (prompt.length > 180 || prompt.any(Char::isISOControl)) return null
+    val s = prompt.trim().lowercase(Locale.ROOT)
+    val wantsBreak = breaks.containsMatchIn(s)
+    val wantsReplan = replans.containsMatchIn(s)
+    val wantsPlan = plans.containsMatchIn(s) || wantsReplan
+    if (!wantsBreak && !wantsPlan) return null
+    val dates = mutableSetOf<LocalDate>()
+    isoDay.findAll(s).forEach { match ->
+        dates.add(runCatching { LocalDate.parse(match.value) }.getOrNull() ?: return AssistantHorizonRequest.ClarifyDate)
+    }
+    inDays.findAll(s).forEach { dates.add(today.plusDays(it.groupValues[1].toLong())) }
+    inMonths.findAll(s).forEach { dates.add(today.plusMonths(it.groupValues[1].toLong())) }
+    if (month.containsMatchIn(s)) dates.add(today.plusMonths(1))
+    if (todayWord.containsMatchIn(s)) dates.add(today)
+    if (tomorrowWord.containsMatchIn(s)) dates.add(today.plusDays(1))
+    if (nextWeek.containsMatchIn(s)) dates.add(today.plusWeeks(1))
+    if (thisWeek.containsMatchIn(s)) dates.add(today)
+    if (dates.size > 1) return AssistantHorizonRequest.ClarifyDate
+    val date = dates.singleOrNull() ?: selected
+    if (wantsBreak) {
+        val specified = minutes.findAll(s).map { it.groupValues[1].toLong() }.toList()
+        val times = explicitTime.findAll(s).map { LocalTime.of(it.groupValues[1].toInt(), it.groupValues[2].toInt()) }.toList()
+        if (specified.size > 1 || times.size > 1 || (':' in prompt && times.isEmpty())) return AssistantHorizonRequest.ClarifyDate
+        val duration = specified.singleOrNull() ?: 30
+        if (duration !in 5..180) return null
+        return AssistantHorizonRequest.Break(date, duration, times.singleOrNull())
+    }
+    if (wantsReplan) return AssistantHorizonRequest.Replan(date, routeWords.containsMatchIn(s))
+    if (forWeek.containsMatchIn(s)) return AssistantHorizonRequest.Week(date)
+    return AssistantHorizonRequest.Day(date).takeIf { dates.isNotEmpty() }
+}
+
+internal fun assistantWeek(workspace: CalendarWorkspace, first: LocalDate): List<AssistantDayGrid> =
+    (0L..6L).map(first::plusDays).filter { it in workspace.trip.start..workspace.trip.end }.map { day ->
+        val events = workspace.calendar.events.filter { it.date == day }.sortedBy(Event::start)
+        AssistantDayGrid(day, events, if (workspace.eventsWithTimingRecord.isEmpty()) assistantWindows(day, events) else emptyList())
+    }
+
+internal fun assistantBreak(
+    request: AssistantHorizonRequest.Break, workspace: CalendarWorkspace, title: String,
+    earliest: LocalTime,
+): CalendarAssistantDraft {
+    if (request.date !in workspace.trip.start..workspace.trip.end || workspace.trip.demo) {
+        return CalendarAssistantDraft.Rejected.NoRoom
+    }
+    val events = workspace.calendar.events.filter { it.date == request.date }.sortedBy(Event::start)
+    var cursor = maxOf(request.after ?: earliest, earliest)
+    for (event in events) {
+        val candidate = cursor.plusMinutes(request.minutes)
+        if (candidate > cursor && candidate <= event.start) break
+        val end = event.end?.takeIf { it > event.start } ?: return CalendarAssistantDraft.Rejected.UnclearTiming
+        cursor = maxOf(cursor, end)
+    }
+    val end = cursor.plusMinutes(request.minutes)
+    if (end <= cursor) return CalendarAssistantDraft.Rejected.NoRoom
+    return assistantChange(CalendarAssistantIntent.Add(title, cursor, end), workspace, request.date)
+}
+
+/** Reorganizes only ordinary same-day items; never computes or claims a travel route. */
+internal fun assistantReplan(
+    workspace: CalendarWorkspace, date: LocalDate, notBefore: LocalTime,
+): List<AssistantChange> {
+    if (date !in workspace.trip.start..workspace.trip.end || workspace.trip.demo) return emptyList()
+    val events = workspace.calendar.events.filter { it.date == date }.sortedBy(Event::start)
+    if (events.isEmpty() || events.any { it.end == null || it.end <= it.start }) return emptyList()
+    val flexible = events.filter { !it.locked && it.id !in workspace.eventsWithTimingRecord &&
+        it.category !in setOf(Category.TRANSIT, Category.STAY) && it.start >= notBefore }
+    if (flexible.isEmpty()) return emptyList()
+    var next = maxOf(notBefore, events.first().start)
+    val occupied = events.toMutableList()
+    val changes = mutableListOf<AssistantChange>()
+    for (event in flexible) {
+        val duration = ChronoUnit.NANOS.between(event.start, checkNotNull(event.end))
+        // The first fitting earlier position wins; other original events are treated as occupied.
+        var start = next
+        val others = occupied.filter { it.id != event.id }.sortedBy(Event::start)
+        for (other in others) {
+            if (start.plusNanos(duration) > start && start.plusNanos(duration) <= other.start) break
+            start = maxOf(start, checkNotNull(other.end))
+        }
+        val end = start.plusNanos(duration)
+        val updated = event.copy(start = start, end = end)
+        if (start < event.start && end > start && validate(updated, others) == null) {
+            changes.add(AssistantChange(event, updated, workspace.calendar.revision))
+            occupied.removeAll { it.id == event.id }
+            occupied.add(updated)
+            next = end
+        } else {
+            next = maxOf(next, checkNotNull(event.end))
+        }
+    }
+    return changes
+}

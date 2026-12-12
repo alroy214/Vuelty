@@ -1336,6 +1336,50 @@ class SelectedDayReviewUiTest {
         }
     }
 
+    @Test
+    fun calendarAssistantPlansWeekAndSavesFutureBreakOnlyAfterApproval() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val file = "vuelty-assistant-range-${UUID.randomUUID()}.db"
+        val now = Instant.parse("2026-12-11T12:00:00Z")
+        val date = now.atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+        val future = date.plusMonths(1)
+        val trip = this.trip.copy(destinations = "Example City", start = date, end = future.plusDays(2))
+        val protected = booking.copy(date = future.toString(), title = "Train",
+            travelTiming = "1|${future}T11:00|Europe/Paris|+01:00|${future}T11:30|Europe/Paris|+01:00")
+        try {
+            withDatabase(context, file) { db ->
+                val dao = db.travelDao()
+                dao.create(TripRow(trip.id, trip.title, trip.destinations, date.toString(), trip.end.toString(),
+                    trip.travelers, trip.budget, trip.currency, trip.interests, trip.pace, false), listOf(protected), emptyList())
+                withCalendar(db, ParisGardenReviewRuntime({ now }) { error("No online sources for Example City") },
+                    selectedTrip = trip, nantesRuntime = NantesPreviewRuntime({ now }) { _, _, _ -> error("No provider") }) {
+                    compose.onNodeWithTag("calendar-assistant-open").performClick()
+                    val input = compose.onNodeWithTag("calendar-assistant-input")
+                    fun ask(prompt: String) {
+                        input.performTextReplacement(prompt)
+                        input.performImeAction()
+                    }
+                    ask("Can you plan this week?")
+                    await(R.string.calendar_assistant_week_review).assertExists()
+                    assertEquals(0L, dao.trip(trip.id)?.revision)
+                    ask("add a break today or in a month")
+                    await(R.string.calendar_assistant_one_date).assertExists()
+                    ask("add a 20-minute break in a month after 11:15")
+                    await(R.string.calendar_assistant_review).assertExists()
+                    assertEquals(listOf(protected), dao.events(trip.id))
+                    await(R.string.calendar_assistant_apply).performScrollTo().performClick()
+                    compose.waitUntil(timeoutMillis = 12_000) {
+                        dao.events(trip.id).any { it.date == future.toString() && it.start == "11:30" && it.end == "11:50" }
+                    }
+                    assertEquals(protected, dao.event(trip.id, protected.id))
+                    assertEquals(1L, dao.trip(trip.id)?.revision)
+                }
+            }
+        } finally {
+            context.deleteDatabase(file)
+        }
+    }
+
     private fun nantesGardenHoursFixture(): String {
         val rows = listOf("lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche")
             .joinToString(",") { day ->

@@ -29,6 +29,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import kotlinx.coroutines.CancellationException
@@ -40,8 +42,12 @@ private sealed interface AssistantAnswer {
     data object None : AssistantAnswer
     data object Unsupported : AssistantAnswer
     data object Planning : AssistantAnswer
-    data class Plan(val options: List<NantesDayOption>, val needsZone: Boolean) : AssistantAnswer
+    data object ClarifyDate : AssistantAnswer
+    data object OutsideTrip : AssistantAnswer
+    data class Plan(val day: LocalDate, val options: List<NantesDayOption>, val needsZone: Boolean) : AssistantAnswer
     data class Draft(val value: CalendarAssistantDraft) : AssistantAnswer
+    data class Week(val days: List<AssistantDayGrid>) : AssistantAnswer
+    data class Replan(val date: LocalDate, val route: Boolean, val changes: List<AssistantChange>) : AssistantAnswer
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -53,7 +59,7 @@ internal fun CalendarAssistantSheet(
     nantes: NantesPreviewRuntime,
     sourceEnabled: Boolean,
     onClose: () -> Unit,
-    onApply: (AssistantChange) -> Unit,
+    onApply: (List<AssistantChange>) -> Unit,
 ) {
     var input by remember(workspace.trip.id, day) { mutableStateOf("") }
     var answer by remember(workspace.trip.id, workspace.calendar.revision, day) {
@@ -61,24 +67,57 @@ internal fun CalendarAssistantSheet(
     }
     val scope = rememberCoroutineScope()
     val keyboard = LocalSoftwareKeyboardController.current
+    val breakTitle = stringResource(R.string.calendar_assistant_break)
+    fun plan(date: LocalDate) {
+        if (date !in workspace.trip.start..workspace.trip.end) {
+            answer = AssistantAnswer.OutsideTrip
+            return
+        }
+        answer = AssistantAnswer.Planning
+        scope.launch {
+            answer = try {
+                withContext(Dispatchers.IO) { makeAssistantPlan(repository, workspace, date, nantes, sourceEnabled) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                AssistantAnswer.Plan(date, emptyList(), false)
+            }
+        }
+    }
     fun submit(raw: String) {
         if (raw.isBlank() || answer == AssistantAnswer.Planning) return
         keyboard?.hide()
-        when (val intent = calendarAssistantIntent(raw)) {
-            CalendarAssistantIntent.Plan -> {
-                answer = AssistantAnswer.Planning
-                scope.launch {
-                    answer = try {
-                        withContext(Dispatchers.IO) { makeAssistantPlan(repository, workspace, day, nantes, sourceEnabled) }
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        AssistantAnswer.Plan(emptyList(), false)
-                    }
-                }
+        val direct = calendarAssistantIntent(raw)
+        if (direct is CalendarAssistantIntent.Move ||
+            (direct is CalendarAssistantIntent.Add && assistantHorizonRequest(raw, day, day) !is AssistantHorizonRequest.Break)
+        ) {
+            answer = AssistantAnswer.Draft(assistantChange(direct, workspace, day))
+            return
+        }
+        // The device date interprets “today”; it never sets the time zone of a trip or a booking.
+        val now = nantes.now().atZone(ZoneId.systemDefault())
+        val today = now.toLocalDate()
+        fun earliest(date: LocalDate) = if (date == today) now.toLocalTime().plusMinutes(1)
+            .withSecond(0).withNano(0).let { if (it < now.toLocalTime()) LocalTime.MAX else it }
+            else LocalTime.MIDNIGHT
+        when (val range = assistantHorizonRequest(raw, day, today)) {
+            AssistantHorizonRequest.ClarifyDate -> answer = AssistantAnswer.ClarifyDate
+            is AssistantHorizonRequest.Day -> plan(range.date)
+            is AssistantHorizonRequest.Week -> answer = AssistantAnswer.Week(assistantWeek(workspace, range.first))
+            is AssistantHorizonRequest.Break -> answer = when {
+                range.date < today || range.date !in workspace.trip.start..workspace.trip.end -> AssistantAnswer.OutsideTrip
+                else -> AssistantAnswer.Draft(assistantBreak(range, workspace, breakTitle, earliest(range.date)))
             }
-            null -> answer = AssistantAnswer.Unsupported
-            else -> answer = AssistantAnswer.Draft(assistantChange(intent, workspace, day))
+            is AssistantHorizonRequest.Replan -> answer = when {
+                range.date < today || range.date !in workspace.trip.start..workspace.trip.end -> AssistantAnswer.OutsideTrip
+                else -> AssistantAnswer.Replan(range.date, range.route,
+                    if (range.route) emptyList() else assistantReplan(workspace, range.date, earliest(range.date)))
+            }
+            null -> when (val intent = calendarAssistantIntent(raw)) {
+                CalendarAssistantIntent.Plan -> plan(day)
+                null -> answer = AssistantAnswer.Unsupported
+                else -> answer = AssistantAnswer.Draft(assistantChange(intent, workspace, day))
+            }
         }
     }
     ModalBottomSheet(onDismissRequest = onClose) {
@@ -117,8 +156,14 @@ internal fun CalendarAssistantSheet(
                 AssistantAnswer.None, AssistantAnswer.Unsupported ->
                     Text(stringResource(R.string.calendar_assistant_examples))
                 AssistantAnswer.Planning -> Text(stringResource(R.string.itinerary_preview_loading))
-                is AssistantAnswer.Plan -> AssistantPlanSummary(workspace, day, result)
-                is AssistantAnswer.Draft -> AssistantDraftReview(result.value, onApply) { answer = AssistantAnswer.None }
+                AssistantAnswer.ClarifyDate -> Text(stringResource(R.string.calendar_assistant_one_date))
+                AssistantAnswer.OutsideTrip -> Text(stringResource(R.string.calendar_assistant_outside_trip))
+                is AssistantAnswer.Plan -> AssistantPlanSummary(workspace, result.day, result)
+                is AssistantAnswer.Week -> AssistantWeekSummary(result.days)
+                is AssistantAnswer.Draft -> AssistantDraftReview(result.value, { onApply(listOf(it)) }) {
+                    answer = AssistantAnswer.None
+                }
+                is AssistantAnswer.Replan -> AssistantReplanReview(result, onApply) { answer = AssistantAnswer.None }
             }
         }
     }
@@ -133,14 +178,14 @@ private fun makeAssistantPlan(
 ): AssistantAnswer.Plan {
     if (!sourceEnabled || !workspace.trip.destinations.trim().equals("Nantes, France", ignoreCase = true) ||
         !canPlanNantesActivity(day, nantes.now())
-    ) return AssistantAnswer.Plan(emptyList(), false)
+    ) return AssistantAnswer.Plan(day, emptyList(), false)
     val snapshot = repository.savedDayQuestionSnapshot(workspace.trip.id, day, workspace.calendar.revision)
-        ?: return AssistantAnswer.Plan(emptyList(), false)
-    if (snapshot.confirmedZone == null) return AssistantAnswer.Plan(emptyList(), true)
-    if (snapshot.confirmedZone != nantesGardenZone) return AssistantAnswer.Plan(emptyList(), false)
+        ?: return AssistantAnswer.Plan(day, emptyList(), false)
+    if (snapshot.confirmedZone == null) return AssistantAnswer.Plan(day, emptyList(), true)
+    if (snapshot.confirmedZone != nantesGardenZone) return AssistantAnswer.Plan(day, emptyList(), false)
     val context = DayPreviewContext(workspace.trip.id, workspace.calendar.revision, day, nantesGardenZone)
     val options = loadNantesDayOptions(repository, context, workspace.trip, nantes) as? NantesAutoState.Options
-    return AssistantAnswer.Plan(options?.options.orEmpty(), false)
+    return AssistantAnswer.Plan(day, options?.options.orEmpty(), false)
 }
 
 @Composable
@@ -192,11 +237,58 @@ private fun AssistantDraftReview(
                 Text(stringResource(R.string.calendar_assistant_before, it.title, it.start.toString(), it.end.toString()))
             }
             val after = change.after
+            Text(after.date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL)))
             Text(stringResource(R.string.calendar_assistant_after, after.title, after.start.toString(), after.end.toString()))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(onClick = onDiscard) { Text(stringResource(R.string.calendar_assistant_discard)) }
                 Button(onClick = { onApply(change) }) { Text(stringResource(R.string.calendar_assistant_apply)) }
             }
         }
+    }
+}
+
+
+@Composable
+private fun AssistantWeekSummary(days: List<AssistantDayGrid>) {
+    if (days.isEmpty()) {
+        Text(stringResource(R.string.calendar_assistant_outside_trip))
+        return
+    }
+    Text(stringResource(R.string.calendar_assistant_week_review), style = MaterialTheme.typography.titleMedium)
+    val date = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
+    days.forEach { item ->
+        Text(item.day.format(date), style = MaterialTheme.typography.titleSmall)
+        Text(stringResource(R.string.calendar_assistant_events, item.events.size, item.events.count(Event::locked)))
+        item.choices.firstOrNull()?.let { gap ->
+            Text(stringResource(R.string.calendar_assistant_window, gap.from.toString(), gap.until?.toString() ?: "24:00"))
+        }
+    }
+    Text(stringResource(R.string.calendar_assistant_no_changes))
+}
+
+@Composable
+private fun AssistantReplanReview(
+    plan: AssistantAnswer.Replan,
+    onApply: (List<AssistantChange>) -> Unit,
+    onDiscard: () -> Unit,
+) {
+    Text(plan.date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL)))
+    if (plan.route) {
+        Text(stringResource(R.string.calendar_assistant_route_not_verified))
+        return
+    }
+    if (plan.changes.isEmpty()) {
+        Text(stringResource(R.string.calendar_assistant_no_replan))
+        return
+    }
+    Text(stringResource(R.string.calendar_assistant_review), style = MaterialTheme.typography.titleMedium)
+    plan.changes.forEach {
+        val original = checkNotNull(it.before)
+        Text(stringResource(R.string.calendar_assistant_moved, original.title, original.start.toString(),
+            it.after.start.toString(), it.after.end.toString()))
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TextButton(onClick = onDiscard) { Text(stringResource(R.string.calendar_assistant_discard)) }
+        Button(onClick = { onApply(plan.changes) }) { Text(stringResource(R.string.calendar_assistant_apply)) }
     }
 }

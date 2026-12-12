@@ -5,7 +5,7 @@
     <string name="calendar_assistant_input">What would you like to do?</string>
     <string name="calendar_assistant_send">Send</string>
     <string name="calendar_assistant_plan">Plan my day</string>
-    <string name="calendar_assistant_examples">Try “Plan my day”, “Add coffee at 14:00”, or “Move coffee to 15:00”. Times refer to the selected day.</string>
+    <string name="calendar_assistant_examples">Try “Plan my week”, “Add a 20-minute break tomorrow”, or “Move coffee to 15:00”.</string>
     <string name="calendar_assistant_empty">There are no events on this day yet.</string>
     <string name="calendar_assistant_events">%1$d scheduled · %2$d protected</string>
     <string name="calendar_assistant_found">Activities that fit the saved day</string>
@@ -24,4 +24,11 @@
     <string name="calendar_assistant_protected">This event is protected or explicitly time-zoned. It was not moved.</string>
     <string name="calendar_assistant_conflict">That time overlaps another event or runs past midnight. Try a different time.</string>
     <string name="calendar_assistant_unclear">An event has incomplete timing. Check its details before making this change.</string>
+    <string name="calendar_assistant_break">Break</string>
+    <string name="calendar_assistant_one_date">Which date do you mean? Ask for one date or one week.</string>
+    <string name="calendar_assistant_outside_trip">That date is outside this trip or has already passed. Pick a date in this trip.</string>
+    <string name="calendar_assistant_week_review">Seven-day view from the requested date</string>
+    <string name="calendar_assistant_moved">%1$s: %2$s → %3$s–%4$s</string>
+    <string name="calendar_assistant_no_replan">No flexible event can move earlier without changing another event. Nothing was changed.</string>
+    <string name="calendar_assistant_route_not_verified">I do not have verified directions for a new route between these stops. No stops or bookings were changed.</string>
 </resources>
