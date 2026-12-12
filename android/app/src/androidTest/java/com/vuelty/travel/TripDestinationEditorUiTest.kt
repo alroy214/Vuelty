@@ -9,6 +9,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -39,6 +41,11 @@ class TripDestinationEditorUiTest {
         fun preferences() = compose.onNodeWithText("Trip preferences (optional)").performScrollTo()
         assertTrue(compose.onAllNodesWithText("Interests (optional)").fetchSemanticsNodes().isEmpty())
         compose.onNodeWithText("Trip name").performScrollTo().performTextReplacement("Nantes weekend")
+        compose.onNodeWithContentDescription("Choose start date").performScrollTo().performClick()
+        compose.onNodeWithTag("trip-date-cancel").assertIsDisplayed().performClick()
+        compose.onNodeWithContentDescription("Choose end date").performScrollTo().performClick()
+        compose.onNodeWithTag("trip-date-confirm").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertTrue(saved.isEmpty()) }
         preferences().performClick()
         compose.onNodeWithText("Interests (optional)").performScrollTo().performTextReplacement("Museums")
         preferences().performClick()

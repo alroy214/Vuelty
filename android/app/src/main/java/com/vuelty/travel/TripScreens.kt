@@ -13,6 +13,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -21,7 +22,9 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.runtime.saveable.rememberSaveable
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneOffset
 import java.util.Locale
 
 @Composable
@@ -116,14 +119,15 @@ internal fun TripDestinationField(destination: String, enabled: Boolean, onDesti
     var interests by rememberSaveable(trip.id){mutableStateOf(trip.interests)}
     var pace by rememberSaveable(trip.id){mutableStateOf(trip.pace)}
     var showPreferences by rememberSaveable(trip.id) { mutableStateOf(trip.title.isNotBlank()) }
+    var dateField by rememberSaveable(trip.id) { mutableStateOf<TripDateField?>(null) }
     var error by rememberSaveable(trip.id){mutableStateOf("")}
     ModalBottomSheet(onDismissRequest=onDismiss){
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp).navigationBarsPadding(),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text("Plan your trip",fontSize=24.sp,fontWeight=FontWeight.Bold)
             TripDestinationField(destinations, enabled = !busy) { destinations = it }
             OutlinedTextField(title,{title=it},label={Text("Trip name")},modifier=Modifier.fillMaxWidth())
-            OutlinedTextField(start,{start=it},label={Text("Start (YYYY-MM-DD)")},modifier=Modifier.fillMaxWidth())
-            OutlinedTextField(end,{end=it},label={Text("End (YYYY-MM-DD)")},modifier=Modifier.fillMaxWidth())
+            TripDateInput(TripDateField.Start, start, !busy, { start = it }) { dateField = TripDateField.Start }
+            TripDateInput(TripDateField.End, end, !busy, { end = it }) { dateField = TripDateField.End }
             val preferencesState = stringResource(
                 if (showPreferences) R.string.trip_preferences_expanded else R.string.trip_preferences_collapsed
             )
@@ -151,6 +155,70 @@ internal fun TripDestinationField(destination: String, enabled: Boolean, onDesti
                 else {error=validateTrip(candidate).orEmpty();if(error.isEmpty())onSave(candidate)}
             },modifier=Modifier.fillMaxWidth()){Text(if(busy)"Saving…" else "Open trip calendar")}
         }
+    }
+    dateField?.let { field ->
+        val draft = if (field == TripDateField.Start) start else end
+        TripDatePicker(field, draft, onDismiss = { dateField = null }) {
+            if (field == TripDateField.Start) start = it.toString() else end = it.toString()
+            dateField = null
+        }
+    }
+}
+
+private enum class TripDateField(val label: Int, val pickLabel: Int) {
+    Start(R.string.trip_setup_start, R.string.trip_setup_pick_start),
+    End(R.string.trip_setup_end, R.string.trip_setup_pick_end),
+}
+
+@Composable
+private fun TripDateInput(
+    field: TripDateField, date: String, enabled: Boolean, onEdit: (String) -> Unit, onPick: () -> Unit,
+) {
+    OutlinedTextField(
+        value = date,
+        onValueChange = onEdit,
+        enabled = enabled,
+        label = { Text(stringResource(field.label)) },
+        trailingIcon = {
+            IconButton(onClick = onPick, enabled = enabled) {
+                Icon(Icons.Default.CalendarMonth, stringResource(field.pickLabel))
+            }
+        },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TripDatePicker(
+    field: TripDateField, draft: String, onDismiss: () -> Unit, onSelect: (LocalDate) -> Unit,
+) {
+    val initial = runCatching { LocalDate.parse(draft) }.getOrNull()?.takeIf { it.year in 1900..2100 }
+    val state = rememberDatePickerState(
+        initialSelectedDateMillis = initial?.atStartOfDay(ZoneOffset.UTC)?.toInstant()?.toEpochMilli(),
+        yearRange = 1900..2100,
+    )
+    DatePickerDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(
+                enabled = state.selectedDateMillis != null,
+                modifier = Modifier.testTag("trip-date-confirm"),
+                onClick = {
+                    state.selectedDateMillis?.let {
+                        onSelect(Instant.ofEpochMilli(it).atOffset(ZoneOffset.UTC).toLocalDate())
+                    }
+                },
+            ) { Text(stringResource(android.R.string.ok)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.testTag("trip-date-cancel")) {
+                Text(stringResource(android.R.string.cancel))
+            }
+        },
+    ) {
+        DatePicker(state = state, title = { Text(stringResource(field.pickLabel), Modifier.padding(24.dp)) })
     }
 }
 

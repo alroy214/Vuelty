@@ -3,4 +3,8 @@
     <string name="trip_preferences_optional">Trip preferences (optional)</string>
     <string name="trip_preferences_expanded">Expanded</string>
     <string name="trip_preferences_collapsed">Collapsed</string>
+    <string name="trip_setup_start">Start (YYYY-MM-DD)</string>
+    <string name="trip_setup_end">End (YYYY-MM-DD)</string>
+    <string name="trip_setup_pick_start">Choose start date</string>
+    <string name="trip_setup_pick_end">Choose end date</string>
 </resources>
