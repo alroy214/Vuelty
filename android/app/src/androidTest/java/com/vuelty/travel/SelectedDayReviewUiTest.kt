@@ -324,7 +324,14 @@ class SelectedDayReviewUiTest {
                     grid.performTouchInput { swipeLeft() }
                     awaitText("Dec 15 – Dec 16").assertIsDisplayed()
                     awaitText("Tue, Dec 15").assertIsDisplayed()
-                    compose.onNodeWithTag("calendar-grid-date-${day.plusDays(4)}").assertIsSelected()
+                    val header = compose.onNodeWithTag("calendar-grid-dates").fetchSemanticsNode().boundsInRoot
+                    val firstDate = compose.onNodeWithTag("calendar-grid-date-${day.plusDays(4)}").assertIsSelected()
+                    val lastDate = compose.onNodeWithTag("calendar-grid-date-${sixDays.end}")
+                    val firstBounds = firstDate.fetchSemanticsNode().boundsInRoot
+                    val lastBounds = lastDate.fetchSemanticsNode().boundsInRoot
+                    assertTrue(firstBounds.width > header.width * 0.35f)
+                    assertTrue(lastBounds.width > header.width * 0.35f)
+                    assertTrue(lastBounds.right > header.left + header.width * 0.95f)
                     compose.onNodeWithTag("calendar-grid-date-${sixDays.end}").performClick()
                     awaitText("Wed, Dec 16").assertIsDisplayed()
                     awaitText("Day").performClick()
