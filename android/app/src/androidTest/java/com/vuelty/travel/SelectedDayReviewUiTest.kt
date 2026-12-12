@@ -1466,17 +1466,21 @@ class SelectedDayReviewUiTest {
         val calls = AtomicInteger()
         val detailCalls = AtomicInteger()
         val feed = ParisEventFeed(now = { now }, get = { uri ->
-            assertEquals(ParisEventFeed.weekRequest(date, date.plusDays(6)), uri)
-            when (calls.incrementAndGet()) {
+            val call = calls.incrementAndGet()
+            val last = date.plusDays(if (call == 4) 3 else 6)
+            assertEquals(ParisEventFeed.weekRequest(date, last), uri)
+            when (call) {
                 1 -> throw java.net.SocketTimeoutException("Fixture timeout")
                 2 -> """{"total_count":0,"results":[]}"""
-                else -> """{"total_count":2,"results":[
+                3 -> """{"total_count":40,"results":[
                  {"id":"off","title":"Wrong offset fixture","url":"https://www.paris.fr/evenements/offset",
                   "address_city":"Paris","lat_lon":{"lat":48.85,"lon":2.35},
-                  "occurrences":"2026-12-13T10:00:00+02:00_2026-12-13T11:00:00+02:00"},
+                  "occurrences":"2026-12-19T10:00:00+02:00_2026-12-19T11:00:00+02:00"}]}"""
+                4 -> """{"total_count":1,"results":[
                  {"id":"1234","title":"Paris listing fixture","url":"https://www.paris.fr/evenements/show-1234",
                   "address_city":"Paris","lat_lon":{"lat":48.85,"lon":2.35},
                   "occurrences":"2026-12-14T12:00:00+02:00_2026-12-14T13:00:00+02:00"}]}"""
+                else -> error("Unexpected Paris week feed request")
             }
         }, getDetails = { uri ->
             assertEquals("/evenements/show-1234", uri.path)
@@ -1518,7 +1522,7 @@ class SelectedDayReviewUiTest {
                     awaitText(context.getString(R.string.nantes_auto_day_option, "Paris listing fixture", "12:00", "13:00"))
                         .assertExists()
                     compose.onNodeWithTag("week-option-paris-off").assertDoesNotExist()
-                    assertEquals(3, calls.get())
+                    assertEquals(4, calls.get())
                     assertEquals(1, detailCalls.get())
                     assertTrue(dao.events(trip.id).isEmpty())
                     await(R.string.calendar_assistant_week_add).performScrollTo().performClick()
