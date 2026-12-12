@@ -1479,8 +1479,11 @@ class SelectedDayReviewUiTest {
                         input.performTextReplacement(prompt)
                         input.performImeAction()
                     }
-                    ask("Can you plan this week?")
-                    await(R.string.calendar_assistant_week_review).assertExists()
+                    ask("plan my week")
+                    awaitText(context.getString(R.string.calendar_assistant_week_no_source, trip.destinations)).assertExists()
+                    compose.onNodeWithText(context.getString(R.string.calendar_assistant_week_add)).assertDoesNotExist()
+                    ask("Show my week")
+                    await(R.string.calendar_assistant_no_changes).assertExists()
                     assertEquals(0L, dao.trip(trip.id)?.revision)
                     ask("add a break today or in a month")
                     await(R.string.calendar_assistant_one_date).assertExists()

@@ -93,15 +93,16 @@ internal fun CalendarAssistantSheet(
         }
     }
     fun week(range: AssistantHorizonRequest.Week) {
-        val nantesTrip = workspace.trip.destinations.trim().equals("Nantes, France", ignoreCase = true)
-        if (!range.activities && !nantesTrip) {
+        if (!range.activities) {
             answer = AssistantAnswer.Week(assistantWeek(workspace, range.first))
             return
         }
+        val nantesTrip = workspace.trip.destinations.trim().equals("Nantes, France", ignoreCase = true)
         answer = AssistantAnswer.Planning
         scope.launch {
             answer = try {
-                val first = maxOf(range.first, nantes.now().atZone(nantesGardenZone).toLocalDate())
+                // A requested date anchors the seven-day range. Past days are not scheduled.
+                val first = range.first
                 AssistantAnswer.WeekActivities(withContext(Dispatchers.IO) {
                     buildAssistantWeekActivities(repository, workspace, first, nantes, sourceEnabled)
                 })
@@ -225,7 +226,7 @@ internal fun CalendarAssistantSheet(
                         else -> NantesNightSuggestionsCard(repository, workspace, result.night, nantes)
                     }
                 }
-                is AssistantAnswer.WeekActivities -> AssistantWeekActivitiesReview(result.draft, nantes.now,
+                is AssistantAnswer.WeekActivities -> AssistantWeekActivitiesReview(result.draft, workspace.trip.destinations, nantes.now,
                     onApplyWeek, onDiscard = { answer = AssistantAnswer.None })
                 is AssistantAnswer.Week -> AssistantWeekSummary(result.days)
                 is AssistantAnswer.Draft -> AssistantDraftReview(result.value, { onApply(listOf(it)) }) {
@@ -320,6 +321,7 @@ private fun AssistantDraftReview(
 @Composable
 private fun AssistantWeekActivitiesReview(
     draft: AssistantWeekActivities,
+    destination: String,
     now: () -> java.time.Instant,
     onApply: (List<AssistantChange>) -> Unit,
     onDiscard: () -> Unit,
@@ -333,11 +335,13 @@ private fun AssistantWeekActivitiesReview(
     Text(stringResource(R.string.calendar_assistant_week_span,
         draft.days.first().day.format(format), draft.days.last().day.format(format)))
     if (draft.options.isEmpty()) {
-        Text(stringResource(when {
-            !draft.supported -> R.string.calendar_assistant_week_no_source
-            draft.missingLocalTime -> R.string.calendar_assistant_needs_time
-            else -> R.string.calendar_assistant_week_no_activity
-        }))
+        when {
+            !draft.supported && destination.isBlank() ->
+                Text(stringResource(R.string.calendar_assistant_week_no_destination))
+            !draft.supported -> Text(stringResource(R.string.calendar_assistant_week_no_source, destination))
+            draft.missingLocalTime -> Text(stringResource(R.string.calendar_assistant_needs_time))
+            else -> Text(stringResource(R.string.calendar_assistant_week_no_activity))
+        }
         return
     }
     var selected by remember(draft) { mutableStateOf(draft.options.map { it.change.after.id }.toSet()) }

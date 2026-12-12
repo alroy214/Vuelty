@@ -52,6 +52,16 @@ class CalendarAssistantHorizonTest {
             assistantHorizonRequest("תמלא לי את השבוע בפעילויות", selected, today))
     }
 
+    @Test fun distinguishesPlanningFromReadingTheWeek() {
+        val past = today.minusDays(3)
+        assertEquals(AssistantHorizonRequest.Week(today),
+            assistantHorizonRequest("plan my week", past, today))
+        assertEquals(AssistantHorizonRequest.Week(today),
+            assistantHorizonRequest("What should I do this week?", past, today))
+        assertEquals(AssistantHorizonRequest.Week(past, activities = false),
+            assistantHorizonRequest("Show my week", past, today))
+    }
+
     @Test fun pausesAfterABookingAndNeverWritesByItself() {
         val fixed = event("train", "Train", "10:00", "11:00", Category.TRANSIT).copy(locked = true)
         val read = workspace(fixed)
