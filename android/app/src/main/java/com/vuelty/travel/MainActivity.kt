@@ -424,18 +424,20 @@ class MainActivity:ComponentActivity(){
     val density=LocalDensity.current
     var zoom by rememberSaveable{mutableFloatStateOf(1f)}
     val shown=events.filter{it.date in days}
-    val firstHour=minOf(10,shown.minOfOrNull{it.start.hour}?:10)
-    val lastHour=maxOf(22,shown.maxOfOrNull{e->e.end?.let{it.hour+if(it.minute>0)1 else 0}?:minOf(24,e.start.hour+1)}?:22).coerceAtMost(24)
+    val firstHour=0
+    val lastHour=24
     val hours=lastHour-firstHour
+    val initialHour=minOf(10,shown.minOfOrNull{it.start.hour}?:10)
     val rail=36.dp
-    val scroll=rememberScrollState()
     val currentPage by rememberUpdatedState(onPage)
     val currentMove by rememberUpdatedState(onMove)
     val currentResize by rememberUpdatedState(onResize)
     BoxWithConstraints(Modifier.fillMaxSize()){
         val colWidth=(maxWidth-rail)/4
-        val hourHeight=((maxHeight-80.dp)/hours).coerceIn(40.dp,64.dp)*zoom
+        val hourHeight=((maxHeight-80.dp)/12).coerceIn(40.dp,64.dp)*zoom
         val hourPx=with(density){hourHeight.toPx()}
+        // Initial focus is separate from the full scroll range; user scroll is retained.
+        val scroll=rememberScrollState(initial=(hourPx*initialHour).roundToInt())
         val colPx=with(density){colWidth.toPx()}
         Column(Modifier.fillMaxSize()){
             Row(Modifier.fillMaxWidth().background(navy).height(44.dp).testTag("calendar-grid-dates").pointerInput(Unit){

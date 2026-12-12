@@ -59,6 +59,33 @@ class SelectedDayReviewUiTest {
     )
 
     @Test
+    fun gridAllowsMidnightAndLateSlotsWithoutExistingEvents() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "full-day-grid-${UUID.randomUUID()}.db"
+        try {
+            withDatabase(context, name) { database ->
+                val dao = database.travelDao()
+                dao.create(TripRow(trip.id, trip.title, trip.destinations, day.toString(),
+                    bookingDate.toString(), trip.travelers, trip.budget, trip.currency, trip.interests,
+                    trip.pace, false), emptyList(), emptyList())
+                withCalendar(database, ParisGardenReviewRuntime(clock::instant) {
+                    error("Scrolling must not contact any provider")
+                }) {
+                    awaitText("Dec 11 – Dec 12").assertIsDisplayed()
+                    for (time in listOf("00:00", "23:30")) {
+                        compose.onNodeWithContentDescription("Add event at $day $time")
+                            .performScrollTo().assertIsDisplayed()
+                    }
+                    assertEquals(emptyList<EventRow>(), dao.events(trip.id))
+                    assertEquals(0L, dao.trip(trip.id)?.revision)
+                }
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
+    @Test
     fun reviewedFixtureVisitRequiresConfirmationAndTimeEditKeepsHistoricalSourceOffline() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val databaseName = "selected-day-ui-${UUID.randomUUID()}.db"
