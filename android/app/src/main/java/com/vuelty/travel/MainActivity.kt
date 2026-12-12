@@ -108,9 +108,11 @@ class MainActivity:ComponentActivity(){
         edit=Event(title="",date=date,start=time,end=time.plusHours(1).takeIf{it>time},category=Category.SIGHTSEEING)
     }
     val visibleDays = calendarGridDays(trip.start, trip.end, day)
-    fun page(delta: Long) {
-        day = if (timeline) day.plusDays(delta).coerceIn(trip.start, trip.end)
+    fun pageTarget(delta: Long): LocalDate =
+        if (timeline) day.plusDays(delta).coerceIn(trip.start, trip.end)
         else stepCalendarGridDate(trip.start, trip.end, day, delta)
+    fun page(delta: Long) {
+        day = pageTarget(delta)
     }
     fun openMap(location:String){
         try{ctx.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("geo:0,0?q="+Uri.encode(location))))}
@@ -232,10 +234,10 @@ class MainActivity:ComponentActivity(){
                     }
                     HorizontalDivider(color=slate)
                     Row(Modifier.fillMaxWidth().height(42.dp).padding(horizontal=4.dp),verticalAlignment=Alignment.CenterVertically){
-                        IconButton(onClick={page(-1)},modifier=Modifier.size(36.dp)){Icon(Icons.Default.ChevronLeft,"Previous dates",Modifier.size(20.dp))}
+                        IconButton(onClick={page(-1)},enabled=pageTarget(-1)!=day,modifier=Modifier.size(36.dp)){Icon(Icons.Default.ChevronLeft,"Previous dates",Modifier.size(20.dp))}
                         val dateFormat=DateTimeFormatter.ofPattern("MMM d",Locale.ENGLISH)
                         Text(if(timeline)day.format(dateFormat) else visibleDays.first().format(dateFormat)+" – "+visibleDays.last().format(dateFormat),fontSize=13.sp,fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f))
-                        IconButton(onClick={page(1)},modifier=Modifier.size(36.dp)){Icon(Icons.Default.ChevronRight,"Next dates",Modifier.size(20.dp))}
+                        IconButton(onClick={page(1)},enabled=pageTarget(1)!=day,modifier=Modifier.size(36.dp)){Icon(Icons.Default.ChevronRight,"Next dates",Modifier.size(20.dp))}
                         TextButton(onClick={timeline=!timeline},contentPadding=PaddingValues(horizontal=8.dp,vertical=0.dp)){Text(if(timeline)"Day" else "4 days",fontSize=12.sp);Icon(Icons.Default.ArrowDropDown,null,Modifier.size(16.dp))}
                         IconButton(onClick={sheet="History:undo"},enabled=ui.canUndo&&!busy,modifier=Modifier.size(36.dp)){Icon(Icons.Default.Undo,"Undo",Modifier.size(18.dp))}
                         IconButton(onClick={sheet="History:redo"},enabled=ui.canRedo&&!busy,modifier=Modifier.size(36.dp)){Icon(Icons.Default.Redo,"Redo",Modifier.size(18.dp))}
