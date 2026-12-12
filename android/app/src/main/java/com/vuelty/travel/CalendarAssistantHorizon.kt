@@ -8,6 +8,7 @@ import java.util.Locale
 internal sealed interface AssistantHorizonRequest {
     data object ClarifyDate : AssistantHorizonRequest
     data class Day(val date: LocalDate) : AssistantHorizonRequest
+    data class Stay(val night: LocalDate) : AssistantHorizonRequest
     data class Week(val first: LocalDate) : AssistantHorizonRequest
     data class Break(val date: LocalDate, val minutes: Long, val after: LocalTime?) : AssistantHorizonRequest
     data class Replan(val date: LocalDate, val route: Boolean) : AssistantHorizonRequest
@@ -33,26 +34,38 @@ private val plans = Regex("""\bplan\b|תכנ|תכנון|לתכנן""")
 private val replans = Regex("""\bre[ -]?plan\b|\brearrange\b|\breschedule\b|מחדש|סדר מחדש""")
 private val routeWords = Regex("""\broute\b|מסלול""")
 
-internal fun assistantHorizonRequest(prompt: String, selected: LocalDate, today: LocalDate): AssistantHorizonRequest? {
+private val stays = Regex("""^(?:where\s+(?:can|should|do)\s+(?:i|we)\s+(?:sleep|stay)\b|(?:find|suggest)\s+(?:me\s+)?(?:a\s+)?(?:hotel|lodging|place to stay)\b|(?:איפה|היכן)\s+(?:אפשר\s+)?(?:לישון|נישן)|(?:תמצא(?:י)?|חפש(?:י)?|תציע(?:י)?)\s+(?:לי\s+)?(?:מלון|מקום לישון))""")
+private val tonight = Regex("""\btonight\b|הלילה""")
+
+internal fun assistantHorizonRequest(
+    prompt: String, selected: LocalDate, today: LocalDate, stayToday: LocalDate = today,
+): AssistantHorizonRequest? {
     if (prompt.length > 180 || prompt.any(Char::isISOControl)) return null
     val s = prompt.trim().lowercase(Locale.ROOT)
     val wantsBreak = breaks.containsMatchIn(s)
     val wantsReplan = replans.containsMatchIn(s)
     val wantsPlan = plans.containsMatchIn(s) || wantsReplan
-    if (!wantsBreak && !wantsPlan) return null
+    val wantsStay = stays.containsMatchIn(s)
+    if (!wantsBreak && !wantsPlan && !wantsStay) return null
+    val dateBase = if (wantsStay) stayToday else today
     val dates = mutableSetOf<LocalDate>()
     isoDay.findAll(s).forEach { match ->
         dates.add(runCatching { LocalDate.parse(match.value) }.getOrNull() ?: return AssistantHorizonRequest.ClarifyDate)
     }
-    inDays.findAll(s).forEach { dates.add(today.plusDays(it.groupValues[1].toLong())) }
-    inMonths.findAll(s).forEach { dates.add(today.plusMonths(it.groupValues[1].toLong())) }
-    if (month.containsMatchIn(s)) dates.add(today.plusMonths(1))
-    if (todayWord.containsMatchIn(s)) dates.add(today)
-    if (tomorrowWord.containsMatchIn(s)) dates.add(today.plusDays(1))
-    if (nextWeek.containsMatchIn(s)) dates.add(today.plusWeeks(1))
-    if (thisWeek.containsMatchIn(s)) dates.add(today)
+    inDays.findAll(s).forEach { dates.add(dateBase.plusDays(it.groupValues[1].toLong())) }
+    inMonths.findAll(s).forEach { dates.add(dateBase.plusMonths(it.groupValues[1].toLong())) }
+    if (month.containsMatchIn(s)) dates.add(dateBase.plusMonths(1))
+    if (todayWord.containsMatchIn(s)) dates.add(dateBase)
+    if (tomorrowWord.containsMatchIn(s)) dates.add(dateBase.plusDays(1))
+    if (nextWeek.containsMatchIn(s)) dates.add(dateBase.plusWeeks(1))
+    if (thisWeek.containsMatchIn(s)) dates.add(dateBase)
+    if (wantsStay && tonight.containsMatchIn(s)) dates.add(dateBase)
     if (dates.size > 1) return AssistantHorizonRequest.ClarifyDate
     val date = dates.singleOrNull() ?: selected
+    if (wantsStay) {
+        if (forWeek.containsMatchIn(s) || wantsBreak || wantsPlan) return AssistantHorizonRequest.ClarifyDate
+        return AssistantHorizonRequest.Stay(date)
+    }
     if (wantsBreak) {
         val specified = minutes.findAll(s).map { it.groupValues[1].toLong() }.toList()
         val times = explicitTime.findAll(s).map { LocalTime.of(it.groupValues[1].toInt(), it.groupValues[2].toInt()) }.toList()

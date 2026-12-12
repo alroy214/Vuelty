@@ -47,6 +47,7 @@ private sealed interface AssistantAnswer {
     data object OutsideTrip : AssistantAnswer
     data class Plan(val day: LocalDate, val options: List<NantesDayOption>, val needsZone: Boolean) : AssistantAnswer
     data class Draft(val value: CalendarAssistantDraft) : AssistantAnswer
+    data class Stay(val night: LocalDate) : AssistantAnswer
     data class Week(val days: List<AssistantDayGrid>) : AssistantAnswer
     data class Replan(val date: LocalDate, val changes: List<AssistantChange>) : AssistantAnswer
     data class Route(val checked: AssistantCheckedRoute?) : AssistantAnswer
@@ -122,9 +123,11 @@ internal fun CalendarAssistantSheet(
         fun earliest(date: LocalDate) = if (date == today) now.toLocalTime().plusMinutes(1)
             .withSecond(0).withNano(0).let { if (it < now.toLocalTime()) LocalTime.MAX else it }
             else LocalTime.MIDNIGHT
-        when (val range = assistantHorizonRequest(raw, day, today)) {
+        val stayToday = now.withZoneSameInstant(nantesGardenZone).toLocalDate()
+        when (val range = assistantHorizonRequest(raw, day, today, stayToday)) {
             AssistantHorizonRequest.ClarifyDate -> answer = AssistantAnswer.ClarifyDate
             is AssistantHorizonRequest.Day -> plan(range.date)
+            is AssistantHorizonRequest.Stay -> answer = AssistantAnswer.Stay(range.night)
             is AssistantHorizonRequest.Week -> answer = AssistantAnswer.Week(assistantWeek(workspace, range.first))
             is AssistantHorizonRequest.Break -> answer = when {
                 range.date < today || range.date !in workspace.trip.start..workspace.trip.end -> AssistantAnswer.OutsideTrip
@@ -183,6 +186,20 @@ internal fun CalendarAssistantSheet(
                 AssistantAnswer.ClarifyDate -> Text(stringResource(R.string.calendar_assistant_one_date))
                 AssistantAnswer.OutsideTrip -> Text(stringResource(R.string.calendar_assistant_outside_trip))
                 is AssistantAnswer.Plan -> AssistantPlanSummary(workspace, result.day, result)
+                is AssistantAnswer.Stay -> {
+                    val todayInNantes = nantes.now().atZone(nantesGardenZone).toLocalDate()
+                    when {
+                        !sourceEnabled || workspace.trip.demo ||
+                            !workspace.trip.destinations.trim().equals("Nantes, France", ignoreCase = true) ->
+                            Text(stringResource(R.string.calendar_assistant_stay_unsupported))
+                        result.night < todayInNantes ||
+                            result.night < workspace.trip.start || result.night >= workspace.trip.end ->
+                            Text(stringResource(R.string.calendar_assistant_stay_outside))
+                        workspace.stays.any { it.checkIn <= result.night && result.night < it.checkOut } ->
+                            Text(stringResource(R.string.calendar_assistant_stay_covered))
+                        else -> NantesNightSuggestionsCard(repository, workspace, result.night, nantes)
+                    }
+                }
                 is AssistantAnswer.Week -> AssistantWeekSummary(result.days)
                 is AssistantAnswer.Draft -> AssistantDraftReview(result.value, { onApply(listOf(it)) }) {
                     answer = AssistantAnswer.None

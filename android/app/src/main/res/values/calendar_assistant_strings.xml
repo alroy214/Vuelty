@@ -36,4 +36,7 @@
     <string name="calendar_assistant_route_source">Open official route data</string>
     <string name="calendar_assistant_route_fits">The walking time fits before the next stop. Nothing was changed.</string>
     <string name="calendar_assistant_route_conflict">I could not safely fit the walk in this schedule. No event was moved.</string>
+    <string name="calendar_assistant_stay_unsupported">I don’t have a lodging source for this trip.</string>
+    <string name="calendar_assistant_stay_outside">Choose a night that is still ahead and inside this trip.</string>
+    <string name="calendar_assistant_stay_covered">You already have a stay saved for that night.</string>
 </resources>

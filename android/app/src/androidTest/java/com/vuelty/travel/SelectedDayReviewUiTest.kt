@@ -1292,6 +1292,61 @@ class SelectedDayReviewUiTest {
     }
 
     @Test
+    fun calendarAssistantFindsLodgingForAnUncoveredNightOnlyOnRequest() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "ask-lodging-${UUID.randomUUID()}.db"
+        val first = LocalDate.of(2026, 12, 13)
+        val covered = first.plusDays(1)
+        val end = covered.plusDays(1)
+        val trip = this.trip.copy(destinations = "Nantes, France", start = first, end = end)
+        val stay = StayRow(trip.id, "saved-stay", "Existing stay", covered.toString(), end.toString(), "", "")
+        val preserved = booking.copy(date = covered.toString(), travelTiming =
+            "1|${covered}T11:00|Europe/Paris|+01:00|${covered}T11:30|Europe/Paris|+01:00")
+        val calls = AtomicInteger()
+        val now = Instant.parse("2026-12-13T08:00:00Z")
+        try {
+            withDatabase(context, name) { database ->
+                val dao = database.travelDao()
+                dao.create(TripRow(trip.id, trip.title, trip.destinations, first.toString(), end.toString(),
+                    trip.travelers, trip.budget, trip.currency, trip.interests, trip.pace, false),
+                    listOf(preserved), listOf(stay))
+                withCalendar(database, ParisGardenReviewRuntime({ now }) { error("No Paris provider") },
+                    selectedTrip = trip, nantesRuntime = NantesPreviewRuntime({ now }) { _, _, _ ->
+                        error("Finding a stay must not check activity providers")
+                    }, hotelReader = { today ->
+                        assertEquals(first, today)
+                        calls.incrementAndGet()
+                        listOf(NantesHotelListing("Fixture hotel", "1 place des Tests", 3, first.minusDays(1)))
+                    },
+                ) {
+                    compose.onNodeWithTag("calendar-assistant-open").performClick()
+                    val input = compose.onNodeWithTag("calendar-assistant-input")
+                    fun ask(prompt: String) {
+                        input.performTextReplacement(prompt)
+                        input.performImeAction()
+                    }
+                    ask("איפה לישון הלילה?")
+                    val find = await(R.string.nantes_night_check)
+                    assertEquals(0, calls.get())
+                    find.performScrollTo().performClick()
+                    awaitText(context.getString(R.string.nantes_night_hotel, "Fixture hotel", 3)).assertExists()
+                    await(R.string.nantes_night_note).assertExists()
+                    assertEquals(1, calls.get())
+                    ask("Find a hotel on ${covered}")
+                    await(R.string.calendar_assistant_stay_covered).assertExists()
+                    compose.onNodeWithText(context.getString(R.string.nantes_night_check)).assertDoesNotExist()
+                    assertEquals(1, calls.get())
+                    assertEquals(listOf(stay), dao.stays(trip.id))
+                    assertEquals(listOf(preserved), dao.events(trip.id))
+                    assertEquals(0L, dao.trip(trip.id)?.revision)
+                }
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
+    @Test
     fun calendarAssistantHandlesADayPlanAndEditableDraftsAboveTheCalendar() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val name = "ask-vuelty-${UUID.randomUUID()}.db"

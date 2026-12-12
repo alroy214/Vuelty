@@ -28,6 +28,21 @@ class CalendarAssistantHorizonTest {
         assertNull(assistantHorizonRequest("Add coffee at 14:00", selected, today))
     }
 
+    @Test fun interpretsLodgingInDestinationTimeAndRejectsAmbiguousNights() {
+        val nantesToday = today.plusDays(1)
+        assertEquals(AssistantHorizonRequest.Stay(nantesToday),
+            assistantHorizonRequest("איפה לישון הלילה?", selected, today, nantesToday))
+        assertEquals(AssistantHorizonRequest.Stay(nantesToday.plusDays(1)),
+            assistantHorizonRequest("Find a hotel tomorrow", selected, today, nantesToday))
+        assertEquals(AssistantHorizonRequest.Stay(selected),
+            assistantHorizonRequest("Where can I sleep?", selected, today))
+        assertEquals(AssistantHorizonRequest.ClarifyDate,
+            assistantHorizonRequest("Find a hotel tonight or tomorrow", selected, today))
+        assertEquals(AssistantHorizonRequest.ClarifyDate,
+            assistantHorizonRequest("Find a hotel for next week", selected, today))
+        assertNull(assistantHorizonRequest("Add Hotel Paris at 14:00", selected, today))
+    }
+
     @Test fun pausesAfterABookingAndNeverWritesByItself() {
         val fixed = event("train", "Train", "10:00", "11:00", Category.TRANSIT).copy(locked = true)
         val read = workspace(fixed)
