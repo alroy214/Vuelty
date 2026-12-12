@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="nantes_garden_check_gap">Check Jardin des Plantes for this free window</string>
+    <string name="nantes_garden_gap_unverified">No garden visit could be verified for this window.</string>
+    <string name="nantes_garden_gap_fit">Jardin des Plantes · %1$s to %2$s</string>
+    <string name="nantes_garden_gap_limits">Outdoor grounds only. Published municipal hours, not a check of gates, accessibility or travel time. Nothing is added to the calendar.</string>
+</resources>

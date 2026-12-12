@@ -186,7 +186,15 @@ class MainActivity:ComponentActivity(){
                 SelectedTripDayReviewScreen(
                     selection = renderStoredDayReview(trip.id, workspace, day, data),
                     onBack = { showDayReview = false },
-                    calendarQuestion = { SavedDayQuestionCard(repository, workspace, day, gardenRuntime.now) },
+                    calendarQuestion = {
+                        val nantes = LocalNantesPreviewRuntime.current
+                        SavedDayQuestionCard(
+                            repository, workspace, day, gardenRuntime.now,
+                            freeWindowContent = if (!parisDaySourceEnabled || discoveryScope == null) null else {
+                                { slot -> NantesGardenGapCard(repository, workspace, discoveryScope, slot, nantes) }
+                            },
+                        )
+                    },
                     discovery = discovery,
                     sourceContent = if (!parisDaySourceEnabled) null else {
                         {
