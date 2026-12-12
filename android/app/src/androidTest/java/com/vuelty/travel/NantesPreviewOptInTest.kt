@@ -61,6 +61,7 @@ class NantesPreviewOptInTest {
     private fun event() = """
         <link rel="canonical" href="${NantesCastleOrganizer.eventUrl}" />
         <h1 >Grandir comme la rivière</h1>
+        <h5 class="collapsible_title" data-id="1060462">Cet événement est programmé aux dates suivantes</h5>
         <div class="collapsible_content" id="cc_1060462">Dimanche 13 Décembre 2026<br/></div>
     """.trimIndent()
 
