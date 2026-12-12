@@ -11,9 +11,11 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import java.time.LocalDate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -24,6 +26,29 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class TripDestinationEditorUiTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun newTripPreferencesAreOptionalAndRetainEditsWhileCollapsed() {
+        val start = LocalDate.of(2026, 12, 11)
+        val draft = Trip(title = "", destinations = "Nantes, France", start = start, end = start.plusDays(2))
+        val saved = mutableListOf<Trip>()
+        compose.setContent {
+            MaterialTheme {
+                TripEditor(draft, busy = false, onDismiss = {}, onSave = { saved += it }, externalError = "")
+            }
+        }
+        fun preferences() = compose.onNodeWithText("Trip preferences (optional)").performScrollTo()
+        assertTrue(compose.onAllNodesWithText("Interests (optional)").fetchSemanticsNodes().isEmpty())
+        compose.onNodeWithText("Trip name").performScrollTo().performTextReplacement("Nantes weekend")
+        preferences().performClick()
+        compose.onNodeWithText("Interests (optional)").performScrollTo().performTextReplacement("Museums")
+        preferences().performClick()
+        assertTrue(compose.onAllNodesWithText("Interests (optional)").fetchSemanticsNodes().isEmpty())
+        compose.runOnIdle { assertTrue(saved.isEmpty()) }
+        compose.onNodeWithText("Open trip calendar").performScrollTo().performClick()
+        compose.runOnIdle {
+            assertEquals(listOf(draft.copy(title = "Nantes weekend", interests = "Museums")), saved)
+        }
+    }
 
     @Test fun shortcutFillsOnlyAfterTapAndOtherDestinationsStayEditable() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
