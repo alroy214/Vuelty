@@ -8,6 +8,8 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -263,15 +265,24 @@ class SelectedDayReviewUiTest {
                     error("Paging must not contact any provider")
                 }, sixDays) {
                     awaitText("Dec 11 – Dec 14").assertIsDisplayed()
-                    compose.onNodeWithContentDescription("Next dates").performClick()
+                    compose.onNodeWithContentDescription("Previous dates").assertIsNotEnabled()
+                    compose.onNodeWithContentDescription("Next dates").assertIsEnabled().performClick()
                     awaitText("Dec 15 – Dec 16").assertIsDisplayed()
                     awaitText("Tue, Dec 15").assertIsDisplayed()
                     awaitText("16").performClick()
                     awaitText("Wed, Dec 16").assertIsDisplayed()
                     awaitText("Day").performClick()
                     awaitText("Dec 15 – Dec 16").assertIsDisplayed()
-                    compose.onNodeWithContentDescription("Next dates").performClick()
+                    compose.onNodeWithContentDescription("Next dates").assertIsNotEnabled()
+                    compose.onNodeWithContentDescription("Previous dates").assertIsEnabled()
                     awaitText("Wed, Dec 16").assertIsDisplayed()
+                    awaitText("4 days").performClick()
+                    compose.onNodeWithContentDescription("Next dates").assertIsNotEnabled()
+                    compose.onNodeWithContentDescription("Previous dates").assertIsEnabled().performClick()
+                    awaitText("Tue, Dec 15").assertIsDisplayed()
+                    compose.onNodeWithContentDescription("Next dates").assertIsEnabled().performClick()
+                    awaitText("Wed, Dec 16").assertIsDisplayed()
+                    awaitText("Day").performClick()
                     assertTrue(compose.onAllNodesWithText("17").fetchSemanticsNodes().isEmpty())
                     compose.onNodeWithTag("calendar-grid-dates").performTouchInput { swipeRight() }
                     awaitText("Dec 11 – Dec 14").assertIsDisplayed()
