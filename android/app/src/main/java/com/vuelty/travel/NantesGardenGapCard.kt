@@ -1,5 +1,6 @@
 package com.vuelty.travel
 
+import android.widget.Toast
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -10,6 +11,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import java.time.Duration
 import java.time.Instant
@@ -55,6 +58,8 @@ internal fun NantesGardenGapCard(
     var attempted by remember(trip, context, slot, runtime) { mutableStateOf(false) }
     var checking by remember(trip, context, slot, runtime) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val uriHandler = LocalUriHandler.current
+    val androidContext = LocalContext.current
     LaunchedEffect(result, runtime) {
         val fit = result ?: return@LaunchedEffect
         val expiry = minOf(fit.checked.plusSeconds(FRESH_SECONDS), fit.start.toInstant())
@@ -89,6 +94,12 @@ internal fun NantesGardenGapCard(
                 val format = DateTimeFormatter.ofPattern("HH:mm XXX")
                 Text(stringResource(R.string.nantes_garden_gap_fit, fit.start.format(format), fit.end.format(format)))
                 Text(stringResource(R.string.nantes_garden_gap_limits))
+                TextButton(onClick = {
+                    runCatching { uriHandler.openUri(nantesGardenPublishedSource.toString()) }
+                        .onFailure {
+                            Toast.makeText(androidContext, R.string.nantes_garden_open_failed, Toast.LENGTH_SHORT).show()
+                        }
+                }) { Text(stringResource(R.string.nantes_garden_open_source)) }
             }
         }
     }

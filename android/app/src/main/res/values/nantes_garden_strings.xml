@@ -4,4 +4,6 @@
     <string name="nantes_garden_gap_unverified">No garden visit could be verified for this window.</string>
     <string name="nantes_garden_gap_fit">Jardin des Plantes · %1$s to %2$s</string>
     <string name="nantes_garden_gap_limits">Outdoor grounds only. Published municipal hours, not a check of gates, accessibility or travel time. Nothing is added to the calendar.</string>
+    <string name="nantes_garden_open_source">Open municipal hours</string>
+    <string name="nantes_garden_open_failed">Could not open the municipal hours.</string>
 </resources>

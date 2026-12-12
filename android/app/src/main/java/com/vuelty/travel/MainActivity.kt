@@ -645,12 +645,21 @@ private fun CalendarDateJump(
     var notes by remember(e.id){mutableStateOf(e.notes)}
     var error by remember(e.id){mutableStateOf("")}
     val draft=runCatching{e.copy(title=title,date=LocalDate.parse(date),start=LocalTime.parse(start),end=end.takeIf{it.isNotBlank()}?.let{LocalTime.parse(it)},category=category,location=location,notes=notes)}.getOrNull()
-    ModalBottomSheet(onDismissRequest=onClose){
-        Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState()).navigationBarsPadding()){
-            Text("Event editor",fontSize=24.sp,fontWeight=FontWeight.Bold)
-            OutlinedTextField(title,{title=it},label={Text("Title")},modifier=Modifier.fillMaxWidth())
+    ModalBottomSheet(
+        onDismissRequest = onClose,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+        Column(
+            Modifier.fillMaxWidth().navigationBarsPadding().imePadding()
+                .verticalScroll(rememberScrollState()).padding(16.dp),
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Event editor", fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                TextButton(onClick = onClose) { Text(stringResource(android.R.string.cancel)) }
+            }
+            OutlinedTextField(title,{title=it},label={Text("Title")},modifier=Modifier.fillMaxWidth().testTag("event-edit-title"))
             OutlinedTextField(date,{date=it},label={Text("Date (YYYY-MM-DD)")},modifier=Modifier.fillMaxWidth())
-            Row{OutlinedTextField(start,{start=it},label={Text("Start")},modifier=Modifier.weight(1f));Spacer(Modifier.width(8.dp));OutlinedTextField(end,{end=it},label={Text("End (optional)")},modifier=Modifier.weight(1f))}
+            Row{OutlinedTextField(start,{start=it},label={Text("Start")},modifier=Modifier.weight(1f).testTag("event-edit-start"));Spacer(Modifier.width(8.dp));OutlinedTextField(end,{end=it},label={Text("End (optional)")},modifier=Modifier.weight(1f))}
             Row(Modifier.horizontalScroll(rememberScrollState())){Category.entries.forEach{c->FilterChip(category==c,{category=c},{Text(c.name)});Spacer(Modifier.width(4.dp))}}
             OutlinedTextField(location,{location=it},label={Text("Location")},modifier=Modifier.fillMaxWidth())
             OutlinedTextField(notes,{notes=it},label={Text("Notes")},modifier=Modifier.fillMaxWidth())
