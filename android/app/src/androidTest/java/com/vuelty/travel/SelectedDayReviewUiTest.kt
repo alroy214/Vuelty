@@ -81,7 +81,16 @@ class SelectedDayReviewUiTest {
                     error("Scrolling must not contact any provider")
                 }) {
                     awaitText("Dec 11 – Dec 12").assertIsDisplayed()
-                    for (time in listOf("00:00", "23:30")) {
+                    val jump = compose.onNodeWithTag("calendar-hour-jump")
+                    jump.performClick()
+                    awaitText("Jump to hour").assertIsDisplayed()
+                    awaitText("Cancel").performClick()
+                    for ((hour, time) in listOf(0 to "00:00", 23 to "23:30")) {
+                        jump.performClick()
+                        val target = "calendar-hour-option-$hour"
+                        compose.onNodeWithTag("calendar-hour-options").performScrollToNode(hasTestTag(target))
+                        compose.onNodeWithTag(target).performClick()
+                        compose.onNodeWithContentDescription("Add event at $day $time").assertIsDisplayed()
                         compose.onNodeWithContentDescription("Add event at $day $time")
                             .performScrollTo().assertIsDisplayed()
                         awaitText("4 days").performClick()

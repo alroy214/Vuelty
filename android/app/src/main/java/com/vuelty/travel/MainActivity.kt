@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalDate
@@ -497,6 +498,31 @@ private fun CalendarDateJump(
     )
 }
 
+@Composable
+private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: (Int) -> Unit) {
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = currentHour)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.calendar_jump_to_hour)) },
+        text = {
+            LazyColumn(Modifier.heightIn(max = 320.dp).testTag("calendar-hour-options"), state = list) {
+                items(24) { hour ->
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            .testTag("calendar-hour-option-$hour")
+                            .selectable(selected = hour == currentHour, role = Role.RadioButton) { onSelect(hour) }
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("%02d:00".format(hour))
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(android.R.string.cancel)) } },
+    )
+}
+
 @Composable private fun CalendarGrid(days:List<LocalDate>,selectedDay:LocalDate,events:List<Event>,stays:List<Stay>,trip:Trip,onEvent:(Event)->Unit,onStay:(Stay)->Unit,onDay:(LocalDate)->Unit,onSlot:(LocalDate,LocalTime)->Unit,onPage:(Long)->Unit,onMove:(Event)->Unit,
     timingRecords: Set<String>, onResize: (Event) -> Unit,
 ){
@@ -517,13 +543,29 @@ private fun CalendarDateJump(
         val hourPx=with(density){hourHeight.toPx()}
         // Initial focus is separate from the full scroll range; user scroll is retained.
         val scroll=rememberScrollState(initial=(hourPx*initialHour).roundToInt())
+        val scope = rememberCoroutineScope()
+        var hourJumpOpen by remember { mutableStateOf(false) }
+        if (hourJumpOpen) {
+            val currentHour = (scroll.value / hourPx).toInt().coerceIn(firstHour, lastHour - 1)
+            CalendarHourJump(currentHour, { hourJumpOpen = false }) { hour ->
+                hourJumpOpen = false
+                scope.launch { scroll.scrollTo((hourPx * hour).roundToInt()) }
+            }
+        }
         val colPx=with(density){colWidth.toPx()}
         Column(Modifier.fillMaxSize()){
             Row(Modifier.fillMaxWidth().background(navy).height(44.dp).testTag("calendar-grid-dates").pointerInput(Unit){
                 var dx=0f
                 detectHorizontalDragGestures(onDragStart={dx=0f},onDragEnd={if(abs(dx)>60f)currentPage(if(dx<0)1L else -1L)}){change,amount->change.consume();dx+=amount}
             },verticalAlignment=Alignment.CenterVertically){
-                Box(Modifier.width(rail),contentAlignment=Alignment.Center){Text("Local",fontSize=8.sp,color=muted)}
+                val jumpLabel = stringResource(R.string.calendar_jump_to_hour)
+                Box(
+                    Modifier.width(rail).fillMaxHeight().testTag("calendar-hour-jump")
+                        .clickable(role = Role.Button, onClickLabel = jumpLabel) { hourJumpOpen = true },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Default.Schedule, contentDescription = jumpLabel, tint = muted, modifier = Modifier.size(18.dp))
+                }
                 days.forEach{d->
                     val selected = d == selectedDay
                     val fullDate = d.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL))
