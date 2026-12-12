@@ -204,6 +204,9 @@ class MainActivity:ComponentActivity(){
                         )
                     },
                     discovery = discovery,
+                    plannerContent = if (parisDaySourceEnabled && discoveryScope != null) {
+                        { NantesAutoDayCard(repository, discoveryScope, workspace.trip, LocalNantesPreviewRuntime.current) }
+                    } else null,
                     sourceContent = if (!parisDaySourceEnabled) null else {
                         {
                             val nantesPreview = LocalNantesPreviewRuntime.current

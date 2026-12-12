@@ -32,6 +32,7 @@ internal fun SelectedTripDayReviewScreen(
     calendarQuestion: (@Composable () -> Unit)? = null,
     discovery: List<TitledDiscoveryOccurrence> = emptyList(),
     sourceContent: (@Composable () -> Unit)? = null,
+    plannerContent: (@Composable () -> Unit)? = null,
 ) {
     BackHandler(onBack = onBack)
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -46,6 +47,7 @@ internal fun SelectedTripDayReviewScreen(
                 calendarQuestion = if (selection.day != null) calendarQuestion else null,
                 discovery = if (selection.day != null) discovery else emptyList(),
                 sourceContent = sourceContent,
+                plannerContent = if (selection.day != null) plannerContent else null,
             )
         }
     }
@@ -70,6 +72,7 @@ internal fun DayItineraryPreview(
     calendarQuestion: (@Composable () -> Unit)? = null,
     discovery: List<TitledDiscoveryOccurrence> = emptyList(),
     sourceContent: (@Composable () -> Unit)? = null,
+    plannerContent: (@Composable () -> Unit)? = null,
 ) {
     LazyColumn(
         modifier = modifier.fillMaxSize().testTag("selected-day-review-list"),
@@ -88,6 +91,7 @@ internal fun DayItineraryPreview(
             }
             Text(stringResource(R.string.itinerary_preview_read_only), style = MaterialTheme.typography.bodyMedium)
         }
+        if (plannerContent != null) item { plannerContent() }
         if (calendarQuestion != null) item { calendarQuestion() }
         if (discovery.isNotEmpty()) item { SelectedDayDiscoveryCard(discovery) }
         if (sourceContent != null) item { sourceContent() }

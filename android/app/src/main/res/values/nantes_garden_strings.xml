@@ -13,4 +13,8 @@
     <string name="nantes_garden_confirm_title">Add Jardin des Plantes visit?</string>
     <string name="nantes_garden_confirm_body">%1$s · %2$s–%3$s. Adds a plan to your calendar. Published grounds hours only; no booking or live access guarantee.</string>
     <string name="nantes_garden_confirm_save">Add visit</string>
+    <string name="nantes_auto_day_action">Suggest an activity for this day</string>
+    <string name="nantes_auto_day_note">Alternatives that fit the saved calendar. Travel time and entry are not verified. Nothing was added.</string>
+    <string name="nantes_auto_day_option">%1$s · %2$s–%3$s</string>
+    <string name="nantes_auto_day_no_option">No activity could be verified within a free window.</string>
 </resources>

@@ -1188,6 +1188,50 @@ class SelectedDayReviewUiTest {
         }
     }
 
+    @Test
+    fun plannerSuggestsActivitiesAroundTheSavedCalendarWithoutWriting() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "nantes-day-planner-${UUID.randomUUID()}.db"
+        val gardenDay = LocalDate.of(2026, 12, 13)
+        val trip = this.trip.copy(destinations = "Nantes, France", start = gardenDay, end = gardenDay)
+        val now = Instant.parse("2026-12-13T08:00:00Z")
+        val protected = booking.copy(date = gardenDay.toString(), start = "08:45", end = "10:00",
+            travelTiming = "1|${gardenDay}T08:45|Europe/Paris|+01:00|${gardenDay}T10:00|Europe/Paris|+01:00")
+        val requests = AtomicInteger()
+        val runtime = NantesPreviewRuntime({ now }) { uri, _, _ ->
+            requests.incrementAndGet()
+            when (uri) {
+                nantesGardenDataset -> nantesGardenHoursFixture()
+                nantesMoatDataset -> null
+                else -> error("Unexpected source")
+            }
+        }
+        try {
+            withDatabase(context, name) { database ->
+                val dao = database.travelDao()
+                dao.create(TripRow(trip.id, trip.title, trip.destinations, gardenDay.toString(), gardenDay.toString(),
+                    trip.travelers, trip.budget, trip.currency, trip.interests, trip.pace, false),
+                    listOf(protected), emptyList())
+                assertTrue(dao.writeConfirmedDayZone(trip.id, gardenDay, 0, "Europe/Paris"))
+                withCalendar(database, ParisGardenReviewRuntime({ now }) {
+                    error("Nantes must not consult Paris sources")
+                }, selectedTrip = trip, nantesRuntime = runtime) {
+                    await(R.string.itinerary_preview_open).performClick()
+                    val suggest = await(R.string.nantes_auto_day_action)
+                    assertEquals(0, requests.get())
+                    suggest.performScrollTo().performClick()
+                    awaitText(context.getString(R.string.nantes_auto_day_option,
+                        "Jardin des Plantes", "10:00", "10:30")).assertExists()
+                    assertEquals(2, requests.get())
+                    assertEquals(listOf(protected), dao.events(trip.id))
+                    assertEquals(1L, dao.trip(trip.id)?.revision)
+                }
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
     private fun nantesGardenHoursFixture(): String {
         val rows = listOf("lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche")
             .joinToString(",") { day ->
