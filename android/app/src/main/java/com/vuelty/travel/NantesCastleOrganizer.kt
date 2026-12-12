@@ -16,7 +16,10 @@ internal object NantesCastleOrganizer {
     private val zone = ZoneId.of("Europe/Paris")
 
     private val canonical = Regex("""<link rel="canonical" href="([^"]+)"\s*/?>""")
-    private val datedList = Regex("""<div class="collapsible_content" id="cc_1060462">([^<]{0,100}(?:<br\s*/?>[^<]{0,100}){0,64})</div>""")
+    private val datedList = Regex(
+        """<h5 class="collapsible_title" data-id="([0-9]{1,12})">Cet événement est programmé aux dates suivantes</h5>""" +
+            """\s*<div class="collapsible_content" id="cc_\1">([^<]{0,100}(?:<br\s*/?>[^<]{0,100}){0,64})</div>"""
+    )
     private val title = Regex("""<h1\s*>Grandir comme la rivière</h1>""")
     private val hoursBlock = Regex("""<h3[^>]* id="horaires">Horaires</h3>([\s\S]{1,4500}?)<h3[^>]* id="acces">Accès</h3>""")
     private val tags = Regex("<[^>]{1,256}>")
@@ -38,7 +41,7 @@ internal object NantesCastleOrganizer {
             canonical.findAll(hoursHtml).singleOrNull()?.groupValues?.get(1) != hoursUrl ||
             title.findAll(eventHtml).count() != 1
         ) return null
-        val dates = datedList.findAll(eventHtml).singleOrNull()?.groupValues?.get(1) ?: return null
+        val dates = datedList.findAll(eventHtml).singleOrNull()?.groupValues?.get(2) ?: return null
         if (dates.split(Regex("<br\\s*/?>")).map(::plain).count { it == "dimanche 13 décembre 2026" } != 1) return null
         val hours = hoursBlock.findAll(hoursHtml).singleOrNull()?.groupValues?.get(1)?.let(::plain) ?: return null
         if (!hours.contains("intérieurs du château, musée, librairie-boutique et expositions temporaires 10h à 18h, fermé le lundi") ||
