@@ -59,6 +59,29 @@ class ParisEventFeedTest {
         assertEquals(received, page.retrievedAt)
     }
 
+    @Test fun weekReadsOnePageAndOnlyUsesFutureSameDayReliableWindows() {
+        val date = day("2026-12-10")
+        var requests = 0
+        val feed = ParisEventFeed(now = { received }, get = { uri ->
+            requests += 1
+            assertEquals("opendata.paris.fr", uri.host)
+            assertTrue(uri.query.contains("date'2026-12-17'"))
+            assertTrue(uri.query.contains("limit=30"))
+            envelope(
+                listing("yes", "2026-12-10T12:00:00+01:00_2026-12-10T13:30:00+01:00"),
+                listing("offset", "2026-12-10T12:00:00+02:00_2026-12-10T13:30:00+02:00"),
+                listing("overnight", "2026-12-10T23:00:00+01:00_2026-12-11T01:00:00+01:00"),
+                listing("all-day", "2026-12-10T08:00:00+01:00_2026-12-10T18:00:00+01:00"),
+                listing("outside", "2026-12-19T08:00:00+01:00_2026-12-19T10:00:00+01:00"),
+            )
+        })
+        val results = feed.fetchWeek(date, date.plusDays(6))
+        assertEquals(1, requests)
+        assertEquals(4, results.size)
+        assertEquals(listOf("yes"), results.filter { parisWeekCandidateWindow(it, date, received) != null }.map { it.sourceId })
+        assertTrue(results.none { parisWeekCandidateWindow(it, date, received.plusSeconds(172800)) != null })
+    }
+
     @Test(expected = IOException::class)
     fun invalidResponseDoesNotLookLikeNoEvents() {
         ParisEventFeed(now = { received }, get = { "{}" }).fetch(day("2026-12-10"))

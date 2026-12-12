@@ -76,6 +76,7 @@ internal fun CalendarAssistantSheet(
     val breakTitle = stringResource(R.string.calendar_assistant_break)
     val paris = LocalParisGardenReviewRuntime.current
     val routes = LocalParisWalkReviewSources.current
+    val parisWeek = LocalParisWeekEventFeed.current
     fun plan(date: LocalDate) {
         if (date !in workspace.trip.start..workspace.trip.end) {
             answer = AssistantAnswer.OutsideTrip
@@ -98,19 +99,21 @@ internal fun CalendarAssistantSheet(
             return
         }
         val nantesTrip = workspace.trip.destinations.trim().equals("Nantes, France", ignoreCase = true)
+        val parisTrip = isExplicitParisFranceDestination(workspace.trip.destinations)
         answer = AssistantAnswer.Planning
         scope.launch {
             answer = try {
                 // A requested date anchors the seven-day range. Past days are not scheduled.
                 val first = range.first
                 AssistantAnswer.WeekActivities(withContext(Dispatchers.IO) {
-                    buildAssistantWeekActivities(repository, workspace, first, nantes, sourceEnabled)
+                    if (parisTrip) buildParisWeekActivities(repository, workspace, first, paris.now, parisWeek, sourceEnabled)
+                    else buildAssistantWeekActivities(repository, workspace, first, nantes, sourceEnabled)
                 })
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
                 AssistantAnswer.WeekActivities(AssistantWeekActivities(
-                    assistantWeek(workspace, range.first), emptyList(), nantesTrip, false, nantes.now(),
+                    assistantWeek(workspace, range.first), emptyList(), sourceEnabled && (nantesTrip || parisTrip), false, nantes.now(),
                 ))
             }
         }
@@ -226,7 +229,8 @@ internal fun CalendarAssistantSheet(
                         else -> NantesNightSuggestionsCard(repository, workspace, result.night, nantes)
                     }
                 }
-                is AssistantAnswer.WeekActivities -> AssistantWeekActivitiesReview(result.draft, workspace.trip.destinations, nantes.now,
+                is AssistantAnswer.WeekActivities -> AssistantWeekActivitiesReview(result.draft, workspace.trip.destinations,
+                    if (isExplicitParisFranceDestination(workspace.trip.destinations)) paris.now else nantes.now,
                     onApplyWeek, onDiscard = { answer = AssistantAnswer.None })
                 is AssistantAnswer.Week -> AssistantWeekSummary(result.days)
                 is AssistantAnswer.Draft -> AssistantDraftReview(result.value, { onApply(listOf(it)) }) {
@@ -354,11 +358,11 @@ private fun AssistantWeekActivitiesReview(
             val label = stringResource(R.string.nantes_auto_day_option, event.title, event.start.toString(), event.end.toString())
             Checkbox(checked = event.id in selected,
                 onCheckedChange = { selected = if (it) selected + event.id else selected - event.id },
-                modifier = Modifier.testTag("week-option-${option.candidate.name}"))
+                modifier = Modifier.testTag("week-option-${option.key}"))
             Column {
                 Text(event.date.format(format))
                 Text(label)
-                TextButton(onClick = { runCatching { uri.openUri(option.candidate.published.toString()) } }) {
+                TextButton(onClick = { runCatching { uri.openUri(option.published.toString()) } }) {
                     Text(stringResource(R.string.nantes_garden_open_source))
                 }
             }

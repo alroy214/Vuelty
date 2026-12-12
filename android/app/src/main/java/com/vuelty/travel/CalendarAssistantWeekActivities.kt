@@ -1,10 +1,12 @@
 package com.vuelty.travel
 
+import java.net.URI
 import java.time.Instant
 import java.time.LocalDate
 
 internal data class AssistantWeekActivity(
-    val candidate: NantesCandidate,
+    val key: String,
+    val published: URI,
     val change: AssistantChange,
     val startsAt: Instant,
 )
@@ -66,7 +68,7 @@ internal fun buildAssistantWeekActivities(
             notes = "Published grounds hours checked $checked. No reservation or live admission guarantee.\nSource: ${candidate.published}")
         if (validate(after, workspace.calendar.events) != null) continue
         used.add(candidate)
-        proposals.add(AssistantWeekActivity(candidate, AssistantChange(null, after, revision),
+        proposals.add(AssistantWeekActivity(candidate.name, candidate.published, AssistantChange(null, after, revision),
             slot.start.toInstant()))
     }
     val result = AssistantWeekActivities(days, proposals, true, missingLocalTime, checked)

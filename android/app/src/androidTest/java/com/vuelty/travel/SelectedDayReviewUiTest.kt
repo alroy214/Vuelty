@@ -1457,6 +1457,59 @@ class SelectedDayReviewUiTest {
     }
 
     @Test
+    fun calendarAssistantOffersParisListingsAtExactTimesWithoutBooking() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "ask-paris-week-${UUID.randomUUID()}.db"
+        val date = LocalDate.of(2026, 12, 13)
+        val now = Instant.parse("2026-12-13T07:15:00Z")
+        val trip = this.trip.copy(start = date, end = date.plusDays(6))
+        val calls = AtomicInteger()
+        val feed = ParisEventFeed(now = { now }, get = { uri ->
+            assertEquals("opendata.paris.fr", uri.host)
+            calls.incrementAndGet()
+            """{"total_count":2,"results":[
+                 {"id":"off","title":"Wrong offset fixture","url":"https://www.paris.fr/evenements/offset",
+                  "address_city":"Paris","lat_lon":{"lat":48.85,"lon":2.35},
+                  "occurrences":"2026-12-13T10:00:00+02:00_2026-12-13T11:00:00+02:00"},
+                 {"id":"show","title":"Paris listing fixture","url":"https://www.paris.fr/evenements/show",
+                  "address_city":"Paris","lat_lon":{"lat":48.85,"lon":2.35},
+                  "occurrences":"2026-12-14T12:00:00+01:00_2026-12-14T13:00:00+01:00"}]}"""
+        })
+        try {
+            withDatabase(context, name) { db ->
+                val dao = db.travelDao()
+                dao.create(TripRow(trip.id, trip.title, trip.destinations, date.toString(), trip.end.toString(),
+                    trip.travelers, trip.budget, trip.currency, trip.interests, trip.pace, false), emptyList(), emptyList())
+                withCalendar(db, ParisGardenReviewRuntime({ now }) { error("No park source") },
+                    selectedTrip = trip, nantesRuntime = NantesPreviewRuntime({ now }) { _, _, _ ->
+                        error("No Nantes source")
+                    }, parisWeek = feed) {
+                    compose.onNodeWithTag("calendar-assistant-open").performClick()
+                    assertEquals(0, calls.get())
+                    val input = compose.onNodeWithTag("calendar-assistant-input")
+                    input.performTextReplacement("plan my week")
+                    input.performImeAction()
+                    awaitText(context.getString(R.string.nantes_auto_day_option, "Paris listing fixture", "12:00", "13:00"))
+                        .assertExists()
+                    compose.onNodeWithTag("week-option-paris-off").assertDoesNotExist()
+                    assertEquals(1, calls.get())
+                    assertTrue(dao.events(trip.id).isEmpty())
+                    await(R.string.calendar_assistant_week_add).performScrollTo().performClick()
+                    compose.waitUntil(timeoutMillis = 12_000) { dao.events(trip.id).size == 1 }
+                    val saved = dao.events(trip.id).single()
+                    assertEquals("2026-12-14", saved.date)
+                    assertEquals("12:00", saved.start)
+                    assertEquals("13:00", saved.end)
+                    assertFalse(saved.locked)
+                    assertTrue(saved.notes.contains("https://www.paris.fr/evenements/show"))
+                }
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
+    @Test
     fun calendarAssistantPlansWeekAndSavesFutureBreakOnlyAfterApproval() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val file = "vuelty-assistant-range-${UUID.randomUUID()}.db"
@@ -1604,6 +1657,7 @@ class SelectedDayReviewUiTest {
         palaisReader: (LocalDate) -> PublishedPalaisRoyalHours? = { null },
         nantesRuntime: NantesPreviewRuntime = NantesPreviewRuntime(),
         hotelReader: (LocalDate) -> List<NantesHotelListing>? = { error("Unexpected hotel registry read") },
+        parisWeek: ParisEventFeed = ParisEventFeed(get = { error("Unexpected Paris week call") }),
         block: () -> Unit,
     ) {
         val repository = TripRepository(database.travelDao())
@@ -1619,6 +1673,7 @@ class SelectedDayReviewUiTest {
                             LocalPalaisRoyalHoursReader provides palaisReader,
                             LocalNantesPreviewRuntime provides nantesRuntime,
                             LocalNantesHotelReader provides hotelReader,
+                            LocalParisWeekEventFeed provides parisWeek,
                         ) {
                             TripCalendar(activity, repository, selectedTrip, onTrips = {})
                         }

@@ -42,7 +42,7 @@
     <string name="calendar_assistant_week_span">%1$s – %2$s</string>
     <string name="calendar_assistant_week_no_source">I don’t have a verified activity source for %1$s yet. Try “Show my week” to see your schedule instead.</string>
     <string name="calendar_assistant_week_no_activity">I couldn’t verify an activity that fits these dates.</string>
-    <string name="calendar_assistant_week_activity_note">Suggested visits in Nantes local time. Published hours checked; admission and travel time aren’t confirmed. Choose what to add.</string>
+    <string name="calendar_assistant_week_activity_note">Suggested activities in destination time. Listed hours checked; tickets, admission and travel time aren’t confirmed. Choose what to add.</string>
     <string name="calendar_assistant_week_expired">These suggestions expired. Ask again for updated times.</string>
     <string name="calendar_assistant_week_add">Add selected visits</string>
     <string name="calendar_assistant_week_no_destination">Set a destination for this trip before asking for activities.</string>

@@ -4,6 +4,7 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URLEncoder
+import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.OffsetDateTime
@@ -50,6 +51,20 @@ internal data class ParisEventFeed(
         }
     }
 
+    /** At most one page per explicit week request. Published listings are not admission evidence. */
+    @Throws(IOException::class)
+    fun fetchWeek(first: LocalDate, last: LocalDate): List<ParisEventOccurrence> {
+        val response = get(weekRequest(first, last))
+        val checked = now()
+        return try {
+            generateSequence(first) { it.plusDays(1) }.takeWhile { it <= last }
+                .flatMap { parse(response, it, checked).occurrences.asSequence() }
+                .distinctBy { it.sourceId to it.rawStart }.toList()
+        } catch (e: JSONException) {
+            throw IOException("Invalid response from the Paris event feed", e)
+        }
+    }
+
     companion object {
         val attribution = "Ville de Paris • Que Faire à Paris (ODbL)"
         private val paris = ZoneId.of("Europe/Paris")
@@ -65,6 +80,14 @@ internal data class ParisEventFeed(
             val fields = "id,title,url,address_city,lat_lon,occurrences"
             val query = URLEncoder.encode(filter, "UTF-8")
             return URI("$endpoint?where=$query&select=$fields&order_by=id&limit=$pageSize&offset=$offset")
+        }
+
+        fun weekRequest(first: LocalDate, last: LocalDate): URI {
+            require(last >= first && last <= first.plusDays(6))
+            val filter = "date_start <= date'${last.plusDays(1)}' AND date_end >= date'$first'"
+            val query = URLEncoder.encode(filter, "UTF-8")
+            return URI("$endpoint?where=$query&select=id,title,url,address_city,lat_lon,occurrences" +
+                "&order_by=date_start%20DESC,id&limit=30")
         }
 
         fun parse(body: String, date: LocalDate, retrievedAt: Instant): ParisEventPage {
@@ -127,6 +150,19 @@ internal data class ParisEventFeed(
                 it.scheme == "https" && it.host in setOf("paris.fr", "www.paris.fr") &&
                     it.userInfo == null && it.port == -1
             }
+    }
+}
+
+internal fun parisWeekCandidateWindow(event: ParisEventOccurrence, date: LocalDate,
+    now: Instant): ItineraryTimeWindow? {
+    val timing = (event.timing as? ParisEventTiming.Confirmed)?.window ?: return null
+    val start = timing.start.atZone(parisReviewZone)
+    val end = timing.endExclusive.atZone(parisReviewZone)
+    val duration = Duration.between(timing.start, timing.endExclusive)
+    return timing.takeIf {
+        timing.start > now && start.toLocalDate() == date && end.toLocalDate() == date &&
+            start.second == 0 && end.second == 0 && start.nano == 0 && end.nano == 0 &&
+            duration in Duration.ofMinutes(15)..Duration.ofHours(4)
     }
 }
 
