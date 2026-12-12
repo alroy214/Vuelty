@@ -191,7 +191,13 @@ class MainActivity:ComponentActivity(){
                         SavedDayQuestionCard(
                             repository, workspace, day, gardenRuntime.now,
                             freeWindowContent = if (!parisDaySourceEnabled || discoveryScope == null) null else {
-                                { slot -> NantesGardenGapCard(repository, workspace, discoveryScope, slot, nantes) }
+                                { slot ->
+                                    NantesGardenGapCard(repository, workspace, discoveryScope, slot, nantes, busy) { approval ->
+                                        model.applyReviewedNantesGardenSlot(approval) {
+                                            repository.appendReviewedNantesGardenSlot(approval, workspace.trip, nantes.now())
+                                        }
+                                    }
+                                }
                             },
                         )
                     },
@@ -386,7 +392,7 @@ class MainActivity:ComponentActivity(){
                 Text(e.date.toString()+" · "+e.start+" – "+(e.end?:"End unknown"));Text(e.location)
                 if(e.locked)Text("Protected calendar event",color=muted)
                 val paired = e.id in reviewedParisWalkPairIds(e.date)
-                if ((paired || reviewedVenueForEventId(e.id)?.eventId(e.date) == e.id) && e.notes.isNotBlank()) {
+                if ((paired || isNantesReviewedEvent(e.id) || reviewedVenueForEventId(e.id)?.eventId(e.date) == e.id) && e.notes.isNotBlank()) {
                     Text(stringResource(R.string.itinerary_saved_visit_source_heading), fontWeight = FontWeight.SemiBold)
                     Text(e.notes, Modifier.heightIn(max = 160.dp).verticalScroll(rememberScrollState()))
                 }
@@ -396,6 +402,8 @@ class MainActivity:ComponentActivity(){
                     OutlinedButton(enabled = !busy, onClick = { detail = null; sheet = "DeleteWalk:${e.date}" }) {
                         Text(stringResource(R.string.itinerary_walk_remove_open))
                     }
+                } else if (isNantesReviewedEvent(e.id)) {
+                    OutlinedButton(onClick = { detail = null; sheet = "Delete:" + e.id }) { Text("Delete") }
                 } else Row {
                     Button(onClick = {
                         detail = null
@@ -575,7 +583,7 @@ private fun CalendarDateJump(
                                 var dragX by remember(e.id){mutableFloatStateOf(0f)}
                                 var dragY by remember(e.id){mutableFloatStateOf(0f)}
                                 var dragging by remember(e.id){mutableStateOf(false)}
-                                val dragModifier=if(e.locked || isReviewedParisWalkPairEvent(e.id) || reviewedVenueForEventId(e.id) != null)Modifier else Modifier.pointerInput(e,days,hourPx,colPx){
+                                val dragModifier=if(e.locked || isReviewedParisWalkPairEvent(e.id) || isNantesReviewedEvent(e.id) || reviewedVenueForEventId(e.id) != null)Modifier else Modifier.pointerInput(e,days,hourPx,colPx){
                                     detectDragGesturesAfterLongPress(
                                         onDragStart={dragX=0f;dragY=0f;dragging=true},
                                         onDragCancel={dragX=0f;dragY=0f;dragging=false},

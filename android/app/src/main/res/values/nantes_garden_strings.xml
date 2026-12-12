@@ -9,4 +9,8 @@
     <string name="nantes_garden_gap_limits">Outdoor grounds only. Published municipal hours, not a check of gates, accessibility or travel time. Nothing is added to the calendar.</string>
     <string name="nantes_garden_open_source">Open municipal hours</string>
     <string name="nantes_garden_open_failed">Could not open the municipal hours.</string>
+    <string name="nantes_garden_review_save">Review and add visit</string>
+    <string name="nantes_garden_confirm_title">Add Jardin des Plantes visit?</string>
+    <string name="nantes_garden_confirm_body">%1$s · %2$s–%3$s. Adds a plan to your calendar. Published grounds hours only; no booking or live access guarantee.</string>
+    <string name="nantes_garden_confirm_save">Add visit</string>
 </resources>

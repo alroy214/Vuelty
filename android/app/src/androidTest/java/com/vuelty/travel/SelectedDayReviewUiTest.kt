@@ -38,6 +38,7 @@ import java.time.ZoneOffset
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -1073,12 +1074,19 @@ class SelectedDayReviewUiTest {
     @Test
     fun nantesGardenOffersExplicitRetryWithoutWritingTheCalendar() = checkNantesGarden(retry = true)
 
-    private fun checkNantesGarden(retry: Boolean) {
+    @Test
+    fun nantesGardenAddsOnlyAfterExplicitConfirmationAndReopensOffline() =
+        checkNantesGarden(retry = false, save = true)
+
+    private fun checkNantesGarden(retry: Boolean, save: Boolean = false) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val dbName = "nantes-garden-${UUID.randomUUID()}.db"
         val gardenDay = LocalDate.of(2026, 12, 13)
         val trip = this.trip.copy(destinations = "Nantes, France", start = gardenDay, end = gardenDay)
         val fixedNow = Instant.parse("2026-12-13T08:00:00Z")
+        val protected = booking.copy(date = gardenDay.toString(), start = "11:00", end = "11:30",
+            travelTiming = "1|${gardenDay}T11:00|Europe/Paris|+01:00|${gardenDay}T11:30|Europe/Paris|+01:00")
+        val before = if (save) listOf(protected) else emptyList()
         val reads = AtomicInteger()
         val runtime = NantesPreviewRuntime(now = { fixedNow }) { uri, _, _ ->
             assertEquals(nantesGardenDataset, uri)
@@ -1089,7 +1097,7 @@ class SelectedDayReviewUiTest {
             withDatabase(context, dbName) { database ->
                 val dao = database.travelDao()
                 dao.create(TripRow(trip.id, trip.title, trip.destinations, gardenDay.toString(), gardenDay.toString(),
-                    trip.travelers, trip.budget, trip.currency, trip.interests, trip.pace, false), emptyList(), emptyList())
+                    trip.travelers, trip.budget, trip.currency, trip.interests, trip.pace, false), before, emptyList())
                 assertTrue(dao.writeConfirmedDayZone(trip.id, gardenDay, 0, "Europe/Paris"))
                 withCalendar(database, ParisGardenReviewRuntime({ fixedNow }) {
                     error("Nantes must not consult Paris sources")
@@ -1113,8 +1121,31 @@ class SelectedDayReviewUiTest {
                     await(R.string.nantes_garden_open_source).assertExists()
                     assertEquals(if (retry) 2 else 1, reads.get())
                     assertEquals(1L, dao.trip(trip.id)?.revision)
-                    assertEquals(emptyList<EventRow>(), dao.events(trip.id))
+                    assertEquals(before, dao.events(trip.id))
+                    if (save) {
+                        await(R.string.nantes_garden_review_save).performScrollTo().performClick()
+                        await(R.string.nantes_garden_confirm_title).assertIsDisplayed()
+                        awaitText(context.getString(android.R.string.cancel)).performClick()
+                        assertEquals(1L, dao.trip(trip.id)?.revision)
+                        assertEquals(before, dao.events(trip.id))
+                        await(R.string.nantes_garden_review_save).performScrollTo().performClick()
+                        await(R.string.nantes_garden_confirm_save).performClick()
+                        compose.waitUntil(8_000) { dao.events(trip.id).size == 2 }
+                    }
                 }
+            }
+            if (save) withDatabase(context, dbName) { reopened ->
+                val dao = reopened.travelDao()
+                val rows = dao.events(trip.id)
+                assertEquals(protected, rows.single { it.id == protected.id })
+                val visit = rows.single { it.id != protected.id }
+                assertEquals(2L, dao.trip(trip.id)?.revision)
+                assertEquals(nantesReviewedEventId(gardenDay), visit.id)
+                assertEquals("10:00", visit.start)
+                assertEquals("10:30", visit.end)
+                assertTrue(visit.notes.contains(nantesGardenPublishedSource.toString()))
+                assertFalse(visit.locked)
+                assertEquals(1, reads.get())
             }
         } finally {
             context.deleteDatabase(dbName)

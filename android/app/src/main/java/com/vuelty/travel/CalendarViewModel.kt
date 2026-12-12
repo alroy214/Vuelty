@@ -99,6 +99,11 @@ class CalendarViewModel(
         reviewedVisitChange(CalendarAction.REVIEWED_VISIT, approval.day.date, approval.day.revision) { persist(approval) }
     }
 
+    internal fun applyReviewedNantesGardenSlot(approval: ReviewedNantesGardenSlot, persist: () -> ReviewedVisitWrite) {
+        if (approval.day.tripId != tripId) return
+        reviewedVisitChange(CalendarAction.REVIEWED_VISIT, approval.day.date, approval.day.revision, persist)
+    }
+
     internal fun applyImportedBooking(
         approval: ApprovedBookingImport, persist: (ApprovedBookingImport) -> ReviewedVisitWrite,
     ) {
