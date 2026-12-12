@@ -21,6 +21,7 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -35,19 +36,32 @@ class SelectedDayDiscoveryUiTest {
         val day = LocalDate.of(2026, 12, 11)
         val now = Instant.parse("2026-12-11T08:00:00Z")
         val zone = ZoneId.of("Europe/Paris")
-        val trip = Trip("discovery-preview", "Disposable preview trip", "Paris, France", day, day)
+        val trip = Trip("discovery-preview", "Disposable preview trip", "Nantes, France", day, day)
         val existing = EventRow(trip.id, "kept", "Protected fixture", day.toString(), "15:00", "16:00",
             Category.TRANSIT.name, "", "Keep", true)
-        val key = DiscoveryOccurrenceKey("example-occurrence", "example-venue", day, zone)
-        val occurrence = checkNotNull(qualifyDiscoveryOccurrence(
-            PublicDiscoveryListing(key, now.minusSeconds(60), LocalTime.of(10, 0), LocalTime.of(12, 0),
-                DiscoveryListingStatus.Scheduled),
-            ConfirmedDiscoverySchedule(key, now.minusSeconds(15), LocalTime.of(10, 30), LocalTime.of(12, 0),
-                DiscoveryReservation.Required, LocalTime.of(11, 30)),
-            day, zone, now.minusSeconds(300), now,
-        ))
-        val eligible = SelectedDayDiscoveryInput(DayPreviewContext(trip.id, 1, day, zone), now, now.plusSeconds(900),
-            listOf(TitledDiscoveryOccurrence("Disposable published event", occurrence)))
+        val scope = DayPreviewContext(trip.id, 1, day, zone)
+        val key = DiscoveryOccurrenceKey("300001_8", "example-venue", day, zone)
+        val listing = """
+            {"total_count":1,"results":[{"id_agenda_in":"300001_8","date":"$day","ville":"Nantes",
+              "lieu":"Fixture venue","nom":"Disposable published event","heure_debut":"10:00","heure_fin":"12:00",
+              "annule":"non","complet":"non","reporte":"non","date_report":null}]}
+        """.trimIndent()
+        val publisher = ConfirmedDiscoverySchedule(
+            key, now.minusSeconds(15), LocalTime.of(10, 30), LocalTime.of(12, 0),
+            DiscoveryReservation.Required, LocalTime.of(11, 30),
+        )
+        fun prepare(
+            destination: String = trip.destinations,
+            body: String = listing,
+            schedule: ConfirmedDiscoverySchedule = publisher,
+        ) = prepareNantesSelectedDayDiscovery(
+            scope, destination, body, now.minusSeconds(60), "Fixture venue", schedule, now,
+        )
+        assertNull(prepare(destination = "Paris, France"))
+        assertNull(prepare(body = listing.replace("Fixture venue", "Different venue")))
+        assertNull(prepare(schedule = publisher.copy(observedAt = now.minusSeconds(900))))
+        val eligible = checkNotNull(prepare())
+        assertEquals(now.plusSeconds(840), eligible.expiresAt)
         val source = mutableStateOf<SelectedDayDiscoveryInput?>(null)
         val database = Room.inMemoryDatabaseBuilder(context, TravelDatabase::class.java).build()
         try {
