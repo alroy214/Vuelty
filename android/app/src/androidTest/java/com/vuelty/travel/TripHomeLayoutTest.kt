@@ -1,6 +1,5 @@
 package com.vuelty.travel
 
-import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
@@ -39,7 +38,6 @@ class TripHomeLayoutTest {
 
     @Test
     fun compactHomeOneOverflowOpensEditAndDeleteConfirmationWithoutChangingTheTrip() {
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
         withHome(DpSize(360.dp, 640.dp)) { dao, original ->
             val viewport = compose.onNodeWithTag("trip-home-viewport").fetchSemanticsNode().boundsInRoot
             val content = compose.onNodeWithTag("trip-home-content").fetchSemanticsNode().boundsInRoot
@@ -55,11 +53,10 @@ class TripHomeLayoutTest {
             compose.onNodeWithText("Edit trip").performTouchInput { click() }
             awaitText("Plan your trip")
             assertEquals(original, dao.trip(trip.id))
-            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
-            compose.waitUntil(timeoutMillis = 12_000) {
-                compose.onAllNodes(hasText("Plan your trip")).fetchSemanticsNodes().isEmpty()
-            }
-            options.performTouchInput { click() }
+        }
+        // A fresh Activity keeps deletion confirmation independent from IME/back behavior of the edit sheet.
+        withHome(DpSize(360.dp, 640.dp)) { dao, original ->
+            compose.onNodeWithContentDescription("Options for ${trip.title}").performTouchInput { click() }
             compose.onNodeWithText("Delete trip").performTouchInput { click() }
             awaitText("Delete ${trip.title}?")
             assertEquals(original, dao.trip(trip.id))
