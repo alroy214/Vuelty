@@ -44,6 +44,18 @@ internal fun guideDayWindowRequest(raw: String): GuideDayWindowRequest? {
     return GuideDayWindowRequest.Window(start, minutes)
 }
 
+internal data class DatedGuideDayRequest(val target: String, val time: String?)
+private val datedGuideDayPattern = Regex(
+    """^(?:(?:please )?plan (?:(?:my |the )?day )?(?:on )?|(?:תכנן|תתכנן|תכנני|תתכנני)(?: לי)? (?:את היום )?(?:בתאריך )?)(tomorrow|מחר|[0-9]{4}-[0-9]{2}-[0-9]{2})(?: (?:after|אחרי) (.+))?$""",
+    RegexOption.IGNORE_CASE,
+)
+internal fun datedGuideDayRequest(raw: String): DatedGuideDayRequest? {
+    if (raw.length > 180 || raw.any(Char::isISOControl)) return null
+    val match = datedGuideDayPattern.matchEntire(raw.trim().trimEnd('?', '!', '.')
+        .replace(Regex("""\s+"""), " ")) ?: return null
+    return DatedGuideDayRequest(match.groupValues[1], match.groupValues[2].takeIf(String::isNotEmpty))
+}
+
 internal data class AssistantWindow(val from: LocalTime, val until: LocalTime?)
 internal data class AssistantChange(val before: Event?, val after: Event, val revision: Long)
 

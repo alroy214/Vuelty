@@ -138,4 +138,7 @@
     <string name="travel_guide_travel_buffer_review">This plan leaves %1$d minutes free before the second visit. No separate calendar event is added.</string>
     <string name="travel_guide_week_swap_dates">Swap activities between days</string>
     <string name="travel_guide_week_swap_no_room">Both activities could not fit on the other days. Your proposal stayed the same.</string>
+    <string name="travel_guide_day_target">Planning for %1$s</string>
+    <string name="travel_guide_day_trip_clock">Using the saved calendar time zone: %1$s</string>
+    <string name="travel_guide_day_device_clock">No calendar time zone is confirmed for this day. Times use your device: %1$s</string>
 </resources>

@@ -50,6 +50,8 @@ private sealed interface AssistantAnswer {
     data class Plan(
         val day: LocalDate, val options: List<NantesDayOption>, val needsZone: Boolean,
         val requestedWindow: GuideDayWindowRequest.Window? = null,
+        val datedClock: ZoneId? = null,
+        val confirmedDatedClock: Boolean = false,
     ) : AssistantAnswer
     data object InvalidDayWindow : AssistantAnswer
     data class Draft(val value: CalendarAssistantDraft) : AssistantAnswer
@@ -162,7 +164,30 @@ internal fun CalendarAssistantSheet(
         date: LocalDate, page: TravelGuidePage, title: String, timing: GuideActivityTiming,
         returnPlan: AssistantAnswer.Plan? = null,
     ) {
-        answer = AssistantAnswer.GuideDraft(assistantGuideActivity(page, title, timing, workspace, date), returnPlan)
+        val candidate = assistantGuideActivity(page, title, timing, workspace, date)
+        val clock = returnPlan?.datedClock
+        if (clock == null || candidate !is CalendarAssistantDraft.Ready) {
+            answer = AssistantAnswer.GuideDraft(candidate, returnPlan)
+        } else {
+            answer = AssistantAnswer.Planning
+            scope.launch {
+                answer = try {
+                    val result = withContext(Dispatchers.IO) {
+                        val saved = repository.savedDayQuestionSnapshot(workspace.trip.id, date, workspace.calendar.revision)
+                        val event = candidate.change.after
+                        val duration = java.time.Duration.between(event.start, checkNotNull(event.end))
+                        if (saved != null && saved.timeline.trip == workspace.trip &&
+                            assistantSlotFitsClock(event, saved, clock, nantes.now(), duration)
+                        ) candidate else CalendarAssistantDraft.Rejected.UnclearTiming
+                    }
+                    AssistantAnswer.GuideDraft(result, returnPlan)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    AssistantAnswer.GuideDraft(CalendarAssistantDraft.Rejected.UnclearTiming, returnPlan)
+                }
+            }
+        }
     }
     fun planGuidePair(
         date: LocalDate, page: TravelGuidePage, first: String, second: String,
@@ -206,6 +231,27 @@ internal fun CalendarAssistantSheet(
     fun submit(raw: String) {
         if (raw.isBlank() || answer == AssistantAnswer.Planning) return
         keyboard?.hide()
+        datedGuideDayRequest(raw)?.let { request ->
+            val window = request.time?.let { guideDayWindowRequest("Plan my day after $it") }
+            if (request.time != null && window !is GuideDayWindowRequest.Window) {
+                answer = AssistantAnswer.InvalidDayWindow
+            } else {
+                answer = AssistantAnswer.Planning
+                scope.launch {
+                    answer = try {
+                        withContext(Dispatchers.IO) {
+                            makeDatedGuideDayPlan(repository, workspace, day, request,
+                                window as? GuideDayWindowRequest.Window, nantes.now(), ZoneId.systemDefault())
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        AssistantAnswer.Draft(CalendarAssistantDraft.Rejected.UnclearTiming)
+                    }
+                }
+            }
+            return
+        }
         guideDayWindowRequest(raw)?.let { window ->
             answer = when {
                 window !is GuideDayWindowRequest.Window -> AssistantAnswer.InvalidDayWindow
@@ -365,10 +411,10 @@ internal fun CalendarAssistantSheet(
                             requestedWindow = result.requestedWindow,
                             onPlanPair = { page, first, second, timing, minutes, buffer ->
                                 planGuidePair(result.day, page, first, second, timing, minutes, buffer,
-                                    result.takeIf { it.requestedWindow != null })
+                                    result.takeIf { it.requestedWindow != null || it.datedClock != null })
                             }) {
                                 page, title, timing -> planGuideActivity(result.day, page, title, timing,
-                                    result.takeIf { it.requestedWindow != null })
+                                    result.takeIf { it.requestedWindow != null || it.datedClock != null })
                         }
                     } else if (result.requestedWindow != null) {
                         Text(stringResource(if (sourceEnabled && !workspace.trip.demo)
@@ -438,7 +484,12 @@ internal fun CalendarAssistantSheet(
                 is AssistantAnswer.WeekFree -> AssistantWeekFreeSummary(result.minutes, result.days, onOpenDay)
                 is AssistantAnswer.GuideDraft -> {
                     Text(stringResource(R.string.travel_guide_plan_unverified))
-                    AssistantDraftReview(result.value, { onApply(listOf(it)) }) {
+                    AssistantDraftReview(result.value, { change ->
+                        val clock = result.returnPlan?.datedClock
+                        if (clock != null && change.after.date.atTime(change.after.start).atZone(clock).toInstant() <= nantes.now()) {
+                            answer = AssistantAnswer.GuideDraft(CalendarAssistantDraft.Rejected.UnclearTiming, result.returnPlan)
+                        } else onApply(listOf(change))
+                    }) {
                         answer = result.returnPlan ?: AssistantAnswer.Guide(TravelGuideKind.Activities)
                     }
                     if (result.value is CalendarAssistantDraft.Rejected) {
@@ -558,6 +609,33 @@ private fun makeAssistantBreak(
     return AssistantAnswer.BreakDraft(value, displayedZone, confirmedZone != null)
 }
 
+private fun makeDatedGuideDayPlan(
+    repository: TripRepository,
+    workspace: CalendarWorkspace,
+    selected: LocalDate,
+    request: DatedGuideDayRequest,
+    window: GuideDayWindowRequest.Window?,
+    now: java.time.Instant,
+    deviceClock: ZoneId,
+): AssistantAnswer {
+    val trip = workspace.trip
+    val revision = workspace.calendar.revision
+    val invalid = AssistantAnswer.Draft(CalendarAssistantDraft.Rejected.UnclearTiming)
+    fun read(date: LocalDate) = repository.savedDayQuestionSnapshot(trip.id, date, revision)
+        ?.takeIf { it.timeline.trip == trip }
+    val selectedSnapshot = read(selected) ?: return invalid
+    val referenceClock = selectedSnapshot.confirmedZone ?: deviceClock
+    val relative = request.target.equals("tomorrow", ignoreCase = true) || request.target == "מחר"
+    val date = if (relative) now.atZone(referenceClock).toLocalDate().plusDays(1) else
+        runCatching { LocalDate.parse(request.target) }.getOrNull() ?: return AssistantAnswer.ClarifyDate
+    if (date !in trip.start..trip.end) return AssistantAnswer.OutsideTrip
+    val target = if (date == selected) selectedSnapshot else read(date) ?: return invalid
+    val confirmed = target.confirmedZone
+    val zone = confirmed ?: deviceClock
+    if (date < now.atZone(zone).toLocalDate()) return AssistantAnswer.OutsideTrip
+    return AssistantAnswer.Plan(date, emptyList(), false, window, zone, confirmed != null)
+}
+
 private fun makeAssistantPlan(
     repository: TripRepository,
     workspace: CalendarWorkspace,
@@ -579,6 +657,12 @@ private fun makeAssistantPlan(
 
 @Composable
 private fun AssistantPlanSummary(workspace: CalendarWorkspace, day: LocalDate, plan: AssistantAnswer.Plan) {
+    plan.datedClock?.let { zone ->
+        Text(stringResource(R.string.travel_guide_day_target, day.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL))),
+            style = MaterialTheme.typography.titleMedium)
+        Text(stringResource(if (plan.confirmedDatedClock) R.string.travel_guide_day_trip_clock
+            else R.string.travel_guide_day_device_clock, zone.id))
+    }
     val events = workspace.calendar.events.filter { it.date == day }
     if (events.isEmpty()) Text(stringResource(R.string.calendar_assistant_empty))
     else Text(stringResource(R.string.calendar_assistant_events, events.size, events.count(Event::locked)))

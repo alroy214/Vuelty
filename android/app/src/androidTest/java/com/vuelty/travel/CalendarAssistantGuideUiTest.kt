@@ -342,9 +342,15 @@ class CalendarAssistantGuideUiTest {
     @Test fun suggestedTravelBufferFitsAfterProtectedBookingAndDoesNotCreateAnEvent() =
         exerciseGuideActivity(findFreeSlot = true, pair = true, askWindow = true, suggest = true, travelBuffer = true)
 
+    @Test fun datedDayAskKeepsTheExplicitTimeFloorWithoutSearchingUntilRequested() =
+        exerciseGuideActivity(findFreeSlot = true, pair = true, askWindow = true, suggest = true, dated = true)
+
+    @Test fun datedDayAskCannotApplyAfterTheCalendarChanges() =
+        exerciseGuideActivity(findFreeSlot = true, pair = true, stale = true, askWindow = true, dated = true)
+
     private fun exerciseGuideActivity(
         findFreeSlot: Boolean, pair: Boolean = false, stale: Boolean = false, reverseSelect: Boolean = false,
-        askWindow: Boolean = false, suggest: Boolean = false, travelBuffer: Boolean = false,
+        askWindow: Boolean = false, suggest: Boolean = false, travelBuffer: Boolean = false, dated: Boolean = false,
     ) {
         val target = InstrumentationRegistry.getInstrumentation().targetContext
         val date = LocalDate.of(2026, 12, 15)
@@ -367,7 +373,9 @@ class CalendarAssistantGuideUiTest {
                 else -> error("Unexpected travel guide request")
             }
         }
-        val clock = NantesPreviewRuntime({ java.time.Instant.parse("2026-12-14T00:00:00Z") }) { _, _, _ ->
+        val clock = NantesPreviewRuntime({ java.time.Instant.parse(
+            if (dated) "2026-12-14T08:00:00Z" else "2026-12-14T00:00:00Z",
+        ) }) { _, _, _ ->
             error("No extra sources during guide review")
         }
         val dbName = "guide-pair-${java.util.UUID.randomUUID()}.db"
@@ -407,8 +415,30 @@ class CalendarAssistantGuideUiTest {
                 }
                 compose.onNodeWithTag("calendar-assistant-open").performClick()
                 val input = compose.onNodeWithTag("calendar-assistant-input")
-                input.performTextReplacement(if (askWindow) "Plan my day after 10:15 for 45 minutes per activity"
-                    else "Find things to do")
+                if (dated) {
+                    input.performTextReplacement("Plan 2026-12-29 after 14:00")
+                    input.performImeAction()
+                    await(target.getString(R.string.calendar_assistant_outside_trip))
+                    assertEquals(0, calls.get())
+                    assertEquals(originalEvents, dao.events(trip.id))
+                    input.performTextReplacement("Plan my day tomorrow")
+                    input.performImeAction()
+                    await(target.getString(R.string.travel_guide_day_target, date.format(
+                        java.time.format.DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.FULL))))
+                    assertEquals(0, calls.get())
+                    input.performTextReplacement("Plan ${date.plusDays(1)} after 14:00")
+                    input.performImeAction()
+                    await(target.getString(R.string.travel_guide_day_target, date.plusDays(1).format(
+                        java.time.format.DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.FULL))))
+                    await(target.getString(R.string.travel_guide_day_window_floor, "14:00"))
+                    assertEquals(0, calls.get())
+                    assertEquals(originalEvents, dao.events(trip.id))
+                }
+                input.performTextReplacement(when {
+                    dated -> "Plan $date after 10:15 for 45 minutes per activity"
+                    askWindow -> "Plan my day after 10:15 for 45 minutes per activity"
+                    else -> "Find things to do"
+                })
                 input.performImeAction()
                 val search = target.getString(R.string.travel_guide_find_activities)
                 fun review(expectedReads: Int) {
