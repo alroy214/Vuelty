@@ -644,7 +644,7 @@ private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: 
     timingRecords: Set<String>, onResize: (Event) -> Unit,
 ){
     val density=LocalDensity.current
-    var zoom by rememberSaveable{mutableFloatStateOf(1f)}
+    var zoom by rememberSaveable { mutableFloatStateOf(CALENDAR_ZOOM_DEFAULT) }
     val shown=events.filter{it.date in days}
     val firstHour=0
     val lastHour=24
@@ -672,6 +672,7 @@ private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: 
         val colPx=with(density){colWidth.toPx()}
         var dragPreview by remember(trip.id, days, hourPx, colPx) { mutableStateOf<Event?>(null) }
         Column(Modifier.fillMaxSize()){
+            CalendarZoomControls(zoom, onZoom = { zoom = it })
             Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).height(44.dp).testTag("calendar-grid-dates").pointerInput(Unit){
                 var dx=0f
                 detectHorizontalDragGestures(onDragStart={dx=0f},onDragEnd={if(abs(dx)>60f)currentPage(if(dx<0)1L else -1L)}){change,amount->change.consume();dx+=amount}
@@ -729,7 +730,7 @@ private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: 
                     do{
                         val event=awaitPointerEvent()
                         if(event.changes.count{it.pressed}>=2){
-                            zoom=(zoom*event.calculateZoom()).coerceIn(.75f,2f)
+                            zoom = scaleCalendarZoom(zoom, event.calculateZoom())
                             event.changes.forEach{if(it.pressed)it.consume()}
                         }
                     }while(event.changes.any{it.pressed})

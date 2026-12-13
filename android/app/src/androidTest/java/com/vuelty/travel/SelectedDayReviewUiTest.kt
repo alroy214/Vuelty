@@ -7,7 +7,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -25,6 +28,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
@@ -385,6 +390,57 @@ class SelectedDayReviewUiTest {
             } finally {
                 context.deleteDatabase(databaseName)
             }
+        }
+    }
+
+    @Test
+    fun zoomControlsWorkWithKeyboardAndTouchAndKeepEachDisplayModeIntact() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "calendar-scale-${UUID.randomUUID()}.db"
+        try {
+            withDatabase(context, name) { database ->
+                val dao = database.travelDao()
+                dao.create(TripRow(trip.id, trip.title, trip.destinations, day.toString(),
+                    bookingDate.toString(), trip.travelers, trip.budget, trip.currency, trip.interests,
+                    trip.pace, false), listOf(booking), emptyList())
+                withCalendar(database, ParisGardenReviewRuntime(clock::instant) {
+                    error("Changing the calendar scale must not call any provider")
+                }) {
+                    awaitText("Dec 11 – Dec 12").assertIsDisplayed()
+                    val increase = compose.onNodeWithTag("calendar-zoom-in")
+                    val decrease = compose.onNodeWithTag("calendar-zoom-out")
+                    val reset = compose.onNodeWithTag("calendar-zoom-reset")
+                    fun checkPercent(n: Int) = reset.assertTextContains(
+                        java.text.NumberFormat.getPercentInstance(context.resources.configuration.locales[0])
+                            .format(n / 100.0),
+                    )
+                    checkPercent(100).assertIsNotEnabled()
+                    increase.performSemanticsAction(SemanticsActions.RequestFocus)
+                    increase.performKeyInput { keyDown(Key.Enter); keyUp(Key.Enter) }
+                    checkPercent(120).assertIsEnabled()
+                    awaitText("4 days").performClick()
+                    reset.assertDoesNotExist()
+                    awaitText("Day").performClick()
+                    checkPercent(120)
+                    compose.onNodeWithTag("calendar-week-toggle").performClick()
+                    reset.assertDoesNotExist()
+                    awaitText("4 days").performClick()
+                    checkPercent(120)
+
+                    repeat(3) { increase.performTouchInput { click() } }
+                    checkPercent(200)
+                    increase.assertIsNotEnabled()
+                    repeat(6) { decrease.performTouchInput { click() } }
+                    checkPercent(75)
+                    decrease.assertIsNotEnabled()
+                    reset.performClick()
+                    checkPercent(100).assertIsNotEnabled()
+                    compose.onNodeWithTag("calendar-grid-date-$day").assertIsSelected()
+                    assertUnchanged(dao)
+                }
+            }
+        } finally {
+            context.deleteDatabase(name)
         }
     }
 
