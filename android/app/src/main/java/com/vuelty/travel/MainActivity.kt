@@ -311,8 +311,8 @@ class MainActivity:ComponentActivity(){
                 listOf("Schedule","Stays","Places","Import").forEachIndexed{i,label->
                     val selected=tab==i
                     Column(Modifier.weight(1f).fillMaxHeight().clickable(role=Role.Tab){tab=i},horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
-                        Icon(when(i){0->Icons.Default.CalendarMonth;1->Icons.Default.Hotel;2->Icons.Default.Map;else->Icons.Default.AutoAwesome},null,Modifier.size(21.dp),tint=if(selected)MaterialTheme.colorScheme.primaryelse MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(label,fontSize=10.sp,lineHeight=12.sp,color=if(selected)MaterialTheme.colorScheme.primaryelse MaterialTheme.colorScheme.onSurfaceVariant,fontWeight=if(selected)FontWeight.SemiBold else FontWeight.Normal)
+                        Icon(when(i){0->Icons.Default.CalendarMonth;1->Icons.Default.Hotel;2->Icons.Default.Map;else->Icons.Default.AutoAwesome},null,Modifier.size(21.dp),tint=if(selected)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(label,fontSize=10.sp,lineHeight=12.sp,color=if(selected)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,fontWeight=if(selected)FontWeight.SemiBold else FontWeight.Normal)
                     }
                 }
             }
