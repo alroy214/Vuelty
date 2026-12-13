@@ -116,6 +116,8 @@ class MainActivity:ComponentActivity(){
     val dateSaver=remember{androidx.compose.runtime.saveable.Saver<LocalDate,Long>(save={it.toEpochDay()},restore={LocalDate.ofEpochDay(it)})}
     var day by rememberSaveable(trip.id,stateSaver=dateSaver){mutableStateOf(trip.start)}
     var dateJumpOpen by rememberSaveable(trip.id) { mutableStateOf(false) }
+    var tripOptionsOpen by remember(trip.id) { mutableStateOf(false) }
+    var clockRequest by remember(trip.id) { mutableStateOf<TripDayClockRequest?>(null) }
     var moveProposal by remember{mutableStateOf<Event?>(null)}
     var resizeProposal by remember(trip.id) { mutableStateOf<Pair<Long, Event>?>(null) }
     var detail by remember{mutableStateOf<Event?>(null)}
@@ -305,6 +307,31 @@ class MainActivity:ComponentActivity(){
             },
         )
     }
+    clockRequest?.let { request ->
+        val current = request.tripId == workspace.trip.id && request.revision == snapshot.revision &&
+            request.date in workspace.trip.start..workspace.trip.end && !busy
+        val load by produceState<TripDayClockLoad>(TripDayClockLoad.Loading, request) {
+            value = try {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    repository.savedDayQuestionSnapshot(request.tripId, request.date, request.revision)
+                        ?.let { TripDayClockLoad.Current(it.confirmedZone) } ?: TripDayClockLoad.Unavailable
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                TripDayClockLoad.Unavailable
+            }
+        }
+        val failure = stringResource(R.string.trip_day_clock_failed)
+        TripDayClockDialog(request, load, current, onDismiss = { clockRequest = null }) { zone ->
+            if (current && clockRequest == request) {
+                clockRequest = null
+                model.confirmPlannerZone(request.date, request.revision, failure) {
+                    repository.setConfirmedDayZone(request.tripId, request.date, request.revision, zone.id)
+                }
+            }
+        }
+    }
     if (dateJumpOpen) {
         CalendarDateJump(trip.start, trip.end, day, onDismiss = { dateJumpOpen = false }) {
             day = it
@@ -358,8 +385,22 @@ class MainActivity:ComponentActivity(){
                 0->{
                     Row(Modifier.fillMaxWidth().height(50.dp).padding(start=14.dp,end=4.dp),verticalAlignment=Alignment.CenterVertically){
                         Column(Modifier.weight(1f).clickable(enabled=!busy,onClick=onTrips)){
-                            Row(verticalAlignment=Alignment.CenterVertically){Text(trip.title,fontWeight=FontWeight.Bold,fontSize=18.sp,maxLines=1,overflow=TextOverflow.Ellipsis);Icon(Icons.Default.ArrowDropDown,"Trip settings",Modifier.size(18.dp),tint=MaterialTheme.colorScheme.onSurfaceVariant)}
+                            Text(trip.title,fontWeight=FontWeight.Bold,fontSize=18.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
                             Text(if(trip.demo)"Sample itinerary" else labels.range(trip.start, trip.end, showYear = true),color=MaterialTheme.colorScheme.onSurfaceVariant,fontSize=10.sp,lineHeight=12.sp)
+                        }
+                        if (!trip.demo) Box {
+                            IconButton(onClick = { tripOptionsOpen = true }, enabled = !busy,
+                                modifier = Modifier.size(44.dp).testTag("trip-day-clock-settings")) {
+                                Icon(Icons.Default.ArrowDropDown, stringResource(R.string.trip_day_clock_settings))
+                            }
+                            DropdownMenu(expanded = tripOptionsOpen, onDismissRequest = { tripOptionsOpen = false }) {
+                                DropdownMenuItem(text = { Text(stringResource(R.string.trip_day_clock_menu_item)) },
+                                    enabled = !busy && day in workspace.trip.start..workspace.trip.end,
+                                    onClick = {
+                                        tripOptionsOpen = false
+                                        clockRequest = TripDayClockRequest(workspace.trip.id, day, snapshot.revision)
+                                    })
+                            }
                         }
                         IconButton(onClick={tab=1},modifier=Modifier.size(44.dp)){Icon(Icons.Default.Hotel,"Accommodation",Modifier.size(21.dp))}
                         FilledTonalIconButton(onClick={newEvent()},modifier=Modifier.size(40.dp)){Icon(Icons.Default.Add,"Add event")}

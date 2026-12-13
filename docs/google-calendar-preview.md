@@ -25,8 +25,11 @@ To test the connection when Google provisioning is approved:
    Verify one secondary calendar named Vuelty, no changes to other calendars, and
    no event writes. Tap **Review Google changes** to preview possible additions
    for the selected trip using Google's supplied clock. Add selected rows only when the
-   destination day already has a confirmed time zone matching both of Google’s timestamps;
-   a missing or different zone stays review-only. Dismissing never changes either calendar.
+   destination day already has a confirmed time zone matching both of Google’s timestamps.
+   To set a day’s clock, select the day in Schedule, tap **Trip settings → Time zone for
+   this day**, and explicitly choose and save a named zone. This works offline and does not
+   move any event or booking.
+   A missing or different zone stays review-only. Dismissing never changes either calendar.
    Apply creates local events only, without touching Google or an existing local event.
    Use **Review an event to send** to separately select an ordinary sightseeing event,
    review the exact title, confirmed clock, chosen account and separate Vuelty calendar,
@@ -42,6 +45,5 @@ To test the connection when Google provisioning is approved:
    Do not clear the test app's data to bypass that guard.
 
 Remaining before active sync: signed-device consent and transfer verification,
-setting a trip-day time zone from every supported destination,
 sync checkpoint persistence and
 account-removal/recovery UX. No background sync is running.
