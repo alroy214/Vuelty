@@ -40,7 +40,7 @@ class GoogleCalendarInboundApplyTest {
         val otherDay = candidate("no-clock", day.plusDays(1))
         val preview = GoogleCalendarMergePreview(listOf(approved, otherDay), 2, emptyMap())
         try {
-            open().use { db ->
+            withDb(open()) { db ->
                 val dao = db.travelDao()
                 seed(dao)
                 val repo = TripRepository(dao)
@@ -81,7 +81,7 @@ class GoogleCalendarInboundApplyTest {
                 assertEquals(booking, dao.event(trip.id, booking.id))
                 assertEquals(2, dao.events(trip.id).size)
             }
-            open().use { db ->
+            withDb(open()) { db ->
                 val rows = db.travelDao().events(trip.id)
                 assertEquals(booking, rows.first())
                 val saved = rows.single { it.id == stableGoogleInboundId(source, "allowed") }
@@ -99,7 +99,7 @@ class GoogleCalendarInboundApplyTest {
     @Test
     fun roomRejectsStaleAndProtectedEditsEvenIfClientSendsForgedSnapshot() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        Room.inMemoryDatabaseBuilder(context, TravelDatabase::class.java).build().use { db ->
+        withDb(Room.inMemoryDatabaseBuilder(context, TravelDatabase::class.java).build()) { db ->
             val dao = db.travelDao()
             seed(dao)
             val repo = TripRepository(dao)
@@ -120,6 +120,9 @@ class GoogleCalendarInboundApplyTest {
             assertTrue(dao.events(other.id).isEmpty())
         }
     }
+
+    private inline fun <T> withDb(db: TravelDatabase, block: (TravelDatabase) -> T): T =
+        try { block(db) } finally { db.close() }
 
     private fun seed(dao: TravelDao) {
         dao.create(TripRow(trip.id, trip.title, trip.destinations, day.toString(), trip.end.toString(),
