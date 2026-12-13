@@ -1,25 +1,24 @@
 <h1 align="center">Vuelty</h1>
-<p align="center"><strong>A trip planner built around your calendar.</strong></p>
+<p align="center"><strong>Discover. Plan. Experience.</strong></p>
 <p align="center">Native Android · Kotlin · Jetpack Compose</p>
 
 <p align="center">
   <img src="./docs/graphics/calendar-first.svg" alt="Illustration of a Vuelty trip calendar, with a saved train departure and a museum idea to review." width="880">
 </p>
 
-**Plan the trip in the same place you’ll use it.** Tell Vuelty what you want to do, review suggestions, and see how the day fits together in an editable calendar.
+**An automatic itinerary planner, a travel assistant, and an editable calendar in one.** Tell Vuelty what you’re after: “I have a week, I want salsa and nature, and I’ve already booked the first two nights.” Vuelty is designed to turn those preferences and bookings into a practical schedule, not a list of places to copy into another app.
 
-| | |
+| | What Vuelty is designed to do |
 | --- | --- |
-| **Calendar first** | Move between days, see the full 24-hour timeline and keep booked plans separate from ideas. |
-| **Ask in your own words** | Start with a day or a week, ask about a free slot, or look for something to do. |
-| **Find places online** | Explore activities and places to stay for your destination. Guide listings are clearly distinguished from verified hours and availability. |
-| **You decide what changes** | Review proposed changes before they enter the calendar. Existing bookings are protected. |
+| **Discover** | Find experiences, events, places to stay, and transport options that match your interests, dates, and budget. You don’t have to start with a fixed destination. |
+| **Plan** | Build a day, a week, or a multi-city route around real opening hours, travel time, breaks, and bookings you’ve already made. Compare options directly on the calendar. |
+| **Experience** | Use the same calendar during the trip. Ask for a break, a place to stay, or a new route when plans change. Review proposed changes before applying them; confirmed bookings stay put unless you approve a change. |
 
 ## Try the Android preview
 
-The working features above are being developed in Preview branches. To see what’s currently being tested, start with the [consolidated Android Preview](https://github.com/alroy214/Vuelty/pull/134) and its linked checks. The [default branch](https://github.com/alroy214/Vuelty/tree/main) holds the early app baseline.
+The [consolidated Android Preview](https://github.com/alroy214/Vuelty/pull/134) includes an editable 24-hour calendar, **Ask Vuelty** for day and week planning, and online travel-guide browsing for activities and stays. Guide listings are marked separately from verified opening hours and availability.
 
-Vuelty helps you plan. It does not book tickets or stays.
+The [default branch](https://github.com/alroy214/Vuelty/tree/main) is the early app baseline. Vuelty does not purchase tickets or book stays.
 
 ## Project layout
 
