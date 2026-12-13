@@ -184,13 +184,16 @@ class CalendarAssistantGuideUiTest {
             }
             if (pair && !stale) {
                 db.close()
-                Room.databaseBuilder(target, TravelDatabase::class.java, dbName).build().use { reopened ->
+                val reopened = Room.databaseBuilder(target, TravelDatabase::class.java, dbName).build()
+                try {
                     val saved = reopened.travelDao().events(trip.id)
                     assertEquals(originalEvents.single(), saved.single { it.id == booking.id })
                     assertEquals(setOf("Jaffa Clock Tower", "Jaffa Port"),
                         saved.filter { it.id != booking.id }.map { it.title }.toSet())
                     assertEquals(1L, reopened.travelDao().trip(trip.id)?.revision)
                     assertEquals(4, calls.get())
+                } finally {
+                    reopened.close()
                 }
             }
         } finally {
