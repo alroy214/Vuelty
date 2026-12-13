@@ -128,4 +128,7 @@
     <string name="travel_guide_day_window_floor">Look for activities starting at %1$s or later.</string>
     <string name="travel_guide_day_window_duration">%1$d minutes per activity to start with.</string>
     <string name="travel_guide_day_window_invalid">Enter a time like “Plan my day after 14:00”, or add “for 45 minutes per activity”.</string>
+    <string name="travel_guide_day_suggest">Suggest two activities</string>
+    <string name="travel_guide_day_suggest_note">Uses the first two listings in this guide and your requested times. You can review or change the order.</string>
+    <string name="travel_guide_day_suggest_too_few">This guide needs two different listings to suggest a pair.</string>
 </resources>

@@ -126,6 +126,20 @@ internal fun OnlineTravelGuideCard(
                         Text(stringResource(R.string.travel_guide_shortlist, GUIDE_LISTING_LIMIT),
                             style = MaterialTheme.typography.bodySmall)
                     }
+                    val minutes = requestedWindow?.minutesPerActivity
+                    if (kind == TravelGuideKind.Activities && onPlanPair != null && minutes != null && requestedWindow != null) {
+                        val suggestions = firstGuideDaySuggestions(found)
+                        if (suggestions.size == 2) {
+                            Text(stringResource(R.string.travel_guide_day_suggest_note), style = MaterialTheme.typography.bodySmall)
+                            TextButton(onClick = {
+                                onPlanPair(page, suggestions[0], suggestions[1],
+                                    GuideActivityTiming.FreeSlot(requestedWindow.notBefore, minutes), minutes)
+                            }) { Text(stringResource(R.string.travel_guide_day_suggest)) }
+                        } else {
+                            Text(stringResource(R.string.travel_guide_day_suggest_too_few),
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
                     found.forEach { place ->
                         TextButton(onClick = { reviewedPlace = place }) { Text(place) }
                     }

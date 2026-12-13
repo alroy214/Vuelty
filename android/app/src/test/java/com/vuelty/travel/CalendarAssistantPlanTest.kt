@@ -17,6 +17,13 @@ class CalendarAssistantPlanTest {
     private fun draft(prompt: String, workspace: CalendarWorkspace) =
         assistantChange(checkNotNull(calendarAssistantIntent(prompt)), workspace, day)
 
+    @Test fun automaticDaySuggestionsUseOnlyTwoDistinctLoadedListingsInSourceOrder() {
+        assertEquals(listOf("Clock Tower", "Port"),
+            firstGuideDaySuggestions(listOf("Clock Tower", " clock tower ", "Port", "Another listing")))
+        assertEquals(listOf("Clock Tower"), firstGuideDaySuggestions(listOf("Clock Tower", "Clock tower")))
+        assertEquals(emptyList<String>(), firstGuideDaySuggestions(emptyList()))
+    }
+
     @Test fun preservesAnExplicitDayWindowWithoutInventingADurationOrDate() {
         assertEquals(GuideDayWindowRequest.Window(time("14:00"), null),
             guideDayWindowRequest("Plan my day after 14:00"))

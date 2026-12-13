@@ -302,9 +302,12 @@ class CalendarAssistantGuideUiTest {
     @Test fun askDayWindowCarriesExplicitTimeAndDurationThroughCancelAndApprovedGuidePlan() =
         exerciseGuideActivity(findFreeSlot = true, pair = true, askWindow = true)
 
+    @Test fun suggestTwoUsesOnlyAlreadyLoadedGuideListingsAndStillRequiresApproval() =
+        exerciseGuideActivity(findFreeSlot = true, pair = true, askWindow = true, suggest = true)
+
     private fun exerciseGuideActivity(
         findFreeSlot: Boolean, pair: Boolean = false, stale: Boolean = false, reverseSelect: Boolean = false,
-        askWindow: Boolean = false,
+        askWindow: Boolean = false, suggest: Boolean = false,
     ) {
         val target = InstrumentationRegistry.getInstrumentation().targetContext
         val date = LocalDate.of(2026, 12, 15)
@@ -322,7 +325,7 @@ class CalendarAssistantGuideUiTest {
                 1 -> {
                     assertEquals("action=parse&prop=wikitext&format=json&formatversion=2&page=Tel_Aviv/Jaffa",
                         uri.query)
-                    """{"parse":{"title":"Tel Aviv/Jaffa","wikitext":"* {{see | name=Jaffa Clock Tower }}\n* {{see | name=Jaffa Port }}"}}"""
+                    """{"parse":{"title":"Tel Aviv/Jaffa","wikitext":"* {{see | name=Jaffa Clock Tower }}\n* {{see | name=Jaffa Port }}\n* {{see | name=Third place }}"}}"""
                 }
                 else -> error("Unexpected travel guide request")
             }
@@ -373,13 +376,29 @@ class CalendarAssistantGuideUiTest {
                         await(target.getString(R.string.travel_guide_day_window_duration, 45L))
                     }
                     assertEquals(expectedReads - 2, calls.get())
+                    val suggestLabel = target.getString(R.string.travel_guide_day_suggest)
+                    if (suggest) compose.onNodeWithText(suggestLabel).assertDoesNotExist()
                     compose.onNodeWithText(search).performScrollTo().performClick()
                     await("Tel Aviv/Jaffa")
                     assertEquals(expectedReads - 1, calls.get())
+                    if (suggest) compose.onNodeWithText(suggestLabel).assertDoesNotExist()
                     compose.onNodeWithText("Tel Aviv/Jaffa").performScrollTo().performClick()
                     await("Jaffa Clock Tower")
                     await(target.getString(R.string.travel_guide_verify))
                     assertEquals(expectedReads, calls.get())
+                    if (suggest) {
+                        await("Third place")
+                        await(suggestLabel)
+                        compose.onNodeWithText(suggestLabel).performScrollTo().performClick()
+                        await(target.getString(R.string.travel_guide_plan_unverified))
+                        await("11:00–11:45 · Jaffa Clock Tower")
+                        await("11:45–12:30 · Jaffa Port")
+                        compose.onNodeWithTag("guide-day-choice-Third place").assertDoesNotExist()
+                        assertEquals(originalEvents, dao.events(trip.id))
+                        assertEquals(0L, dao.trip(trip.id)?.revision)
+                        assertEquals(expectedReads, calls.get())
+                        return
+                    }
                     compose.onNodeWithText("Jaffa Clock Tower").performScrollTo().performClick()
                     if (pair) {
                         val mode = target.getString(R.string.travel_guide_plan_two)

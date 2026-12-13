@@ -5,6 +5,10 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 
+/** A deterministic shortlist from the already-open guide, never a search or relevance ranking. */
+internal fun firstGuideDaySuggestions(listings: List<String>): List<String> =
+    listings.map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }.take(2)
+
 internal data class GuideDayActivity(val title: String, val minutes: Long)
 internal data class GuideDayOrder(
     val page: TravelGuidePage, val date: LocalDate, val notBefore: LocalTime,
