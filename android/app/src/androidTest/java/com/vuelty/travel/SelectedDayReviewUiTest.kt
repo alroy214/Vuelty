@@ -7,11 +7,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.input.key.Key
+import android.view.KeyEvent
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
@@ -28,7 +29,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
-import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
@@ -393,7 +393,6 @@ class SelectedDayReviewUiTest {
         }
     }
 
-    @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
     @Test
     fun zoomControlsWorkWithKeyboardAndTouchAndKeepEachDisplayModeIntact() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -416,8 +415,12 @@ class SelectedDayReviewUiTest {
                             .format(n / 100.0),
                     )
                     checkPercent(100).assertIsNotEnabled()
-                    increase.performSemanticsAction(SemanticsActions.RequestFocus)
-                    increase.performKeyInput { keyDown(Key.Enter); keyUp(Key.Enter) }
+                    val instrumentation = InstrumentationRegistry.getInstrumentation()
+                    // A physical Tab exits Android touch mode before requesting keyboard focus.
+                    instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_TAB)
+                    increase.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+                    instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_ENTER)
+                    compose.waitForIdle()
                     checkPercent(120).assertIsEnabled()
                     awaitText("4 days").performClick()
                     reset.assertDoesNotExist()
