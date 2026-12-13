@@ -19,14 +19,14 @@ jobs:
           gradle-version: '8.9'
       - run: gradle --no-daemon testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest
       - name: Prepare standalone APK
-        run: |
-          mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk dist/Vuelty-Preview.apk
-          sha256sum dist/Vuelty-Preview.apk
+        id: package
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: bash ../scripts/package-preview-apk.sh
       - uses: actions/upload-artifact@v4
         with:
           name: Vuelty-Preview
-          path: android/dist/Vuelty-Preview.apk
+          path: android/dist/${{ steps.package.outputs.apk_name }}
           if-no-files-found: error
   publish:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'

@@ -7,6 +7,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.*
@@ -43,7 +44,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -54,10 +54,6 @@ import org.json.JSONObject
 import java.time.LocalDate
 import java.time.LocalTime
 
-private val navy=Color(0xFF0F172A)
-private val slate=Color(0xFF1E293B)
-private val muted=Color(0xFF94A3B8)
-private fun Category.tint()=when(this){Category.STAY->Color(0xFF6366F1);Category.TRANSIT->Color(0xFF3B82F6);Category.SIGHTSEEING->Color(0xFF14B8A6);Category.FOOD->Color(0xFFD97706);Category.SOCIAL->Color(0xFFC026D3);Category.OTHER->muted}
 private fun LocalTime.minutes()=hour*60+minute
 internal fun loadLegacy(ctx:Context):List<Event>? {
     val raw=ctx.getSharedPreferences("vuelty",0).getString("events",null)?:return null
@@ -66,8 +62,28 @@ internal fun loadLegacy(ctx:Context):List<Event>? {
 }
 class MainActivity:ComponentActivity(){
     override fun onCreate(savedInstanceState:Bundle?){
-        super.onCreate(savedInstanceState);enableEdgeToEdge()
-        setContent{MaterialTheme(colorScheme=darkColorScheme(primary=Color(0xFF818CF8),background=navy,surface=slate,onSurface=Color.White)){TripHome(this)}}
+        super.onCreate(savedInstanceState)
+        val appearance = AppearancePreferences(this)
+        setAppearanceBars(appearance.darkMode)
+        setContent {
+            var darkMode by remember { mutableStateOf(appearance.darkMode) }
+            VueltyAppearance(darkMode) {
+                TripHome(this, darkMode) { enabled ->
+                    appearance.darkMode = enabled
+                    darkMode = enabled
+                    setAppearanceBars(enabled)
+                }
+            }
+        }
+    }
+
+    private fun setAppearanceBars(darkMode: Boolean) {
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.auto(
+                android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT
+            ) { darkMode },
+            navigationBarStyle = SystemBarStyle.auto(0xE6FFFFFF.toInt(), 0x801B1B1B.toInt()) { darkMode }
+        )
     }
 }
 @OptIn(ExperimentalMaterial3Api::class)
@@ -81,7 +97,7 @@ class MainActivity:ComponentActivity(){
     var showAssistant by remember(trip.id) { mutableStateOf(false) }
     val gridState = key(trip.id) { rememberSaveableStateHolder() }
     if(workspace==null||ui.loadError){
-        Column(Modifier.fillMaxSize().background(navy).systemBarsPadding().padding(24.dp)){
+        Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).systemBarsPadding().padding(24.dp)){
             if(ui.loadError){Text(ui.notice?:"Could not open this trip.",color=MaterialTheme.colorScheme.error);Button(onClick={model.load()},enabled=!ui.busy){Text("Retry")}}
             else LinearProgressIndicator(Modifier.fillMaxWidth())
             TextButton(onClick=onTrips,enabled=!ui.busy){Text("Your trips")}
@@ -289,14 +305,14 @@ class MainActivity:ComponentActivity(){
             dateJumpOpen = false
         }
     }
-    Scaffold(containerColor=navy,bottomBar={
-        Surface(color=navy,shadowElevation=0.dp){
+    Scaffold(containerColor=MaterialTheme.colorScheme.background,bottomBar={
+        Surface(color=MaterialTheme.colorScheme.background,shadowElevation=0.dp){
             Row(Modifier.fillMaxWidth().navigationBarsPadding().height(54.dp),verticalAlignment=Alignment.CenterVertically){
                 listOf("Schedule","Stays","Places","Import").forEachIndexed{i,label->
                     val selected=tab==i
                     Column(Modifier.weight(1f).fillMaxHeight().clickable(role=Role.Tab){tab=i},horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
-                        Icon(when(i){0->Icons.Default.CalendarMonth;1->Icons.Default.Hotel;2->Icons.Default.Map;else->Icons.Default.AutoAwesome},null,Modifier.size(21.dp),tint=if(selected)Color(0xFFA5B4FC)else muted)
-                        Text(label,fontSize=10.sp,lineHeight=12.sp,color=if(selected)Color(0xFFA5B4FC)else muted,fontWeight=if(selected)FontWeight.SemiBold else FontWeight.Normal)
+                        Icon(when(i){0->Icons.Default.CalendarMonth;1->Icons.Default.Hotel;2->Icons.Default.Map;else->Icons.Default.AutoAwesome},null,Modifier.size(21.dp),tint=if(selected)MaterialTheme.colorScheme.primaryelse MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(label,fontSize=10.sp,lineHeight=12.sp,color=if(selected)MaterialTheme.colorScheme.primaryelse MaterialTheme.colorScheme.onSurfaceVariant,fontWeight=if(selected)FontWeight.SemiBold else FontWeight.Normal)
                     }
                 }
             }
@@ -312,13 +328,13 @@ class MainActivity:ComponentActivity(){
                 0->{
                     Row(Modifier.fillMaxWidth().height(50.dp).padding(start=14.dp,end=4.dp),verticalAlignment=Alignment.CenterVertically){
                         Column(Modifier.weight(1f).clickable(enabled=!busy,onClick=onTrips)){
-                            Row(verticalAlignment=Alignment.CenterVertically){Text(trip.title,fontWeight=FontWeight.Bold,fontSize=18.sp,maxLines=1,overflow=TextOverflow.Ellipsis);Icon(Icons.Default.ArrowDropDown,"Trip settings",Modifier.size(18.dp),tint=muted)}
-                            Text(if(trip.demo)"Sample itinerary" else trip.start.toString()+" – "+trip.end,color=muted,fontSize=10.sp,lineHeight=12.sp)
+                            Row(verticalAlignment=Alignment.CenterVertically){Text(trip.title,fontWeight=FontWeight.Bold,fontSize=18.sp,maxLines=1,overflow=TextOverflow.Ellipsis);Icon(Icons.Default.ArrowDropDown,"Trip settings",Modifier.size(18.dp),tint=MaterialTheme.colorScheme.onSurfaceVariant)}
+                            Text(if(trip.demo)"Sample itinerary" else trip.start.toString()+" – "+trip.end,color=MaterialTheme.colorScheme.onSurfaceVariant,fontSize=10.sp,lineHeight=12.sp)
                         }
                         IconButton(onClick={tab=1},modifier=Modifier.size(44.dp)){Icon(Icons.Default.Hotel,"Accommodation",Modifier.size(21.dp))}
                         FilledTonalIconButton(onClick={newEvent()},modifier=Modifier.size(40.dp)){Icon(Icons.Default.Add,"Add event")}
                     }
-                    HorizontalDivider(color=slate)
+                    HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
                     Row(Modifier.fillMaxWidth().height(42.dp).padding(horizontal=4.dp),verticalAlignment=Alignment.CenterVertically){
                         IconButton(onClick={page(-1)},enabled=pageTarget(-1)!=day,modifier=Modifier.size(36.dp)){Icon(Icons.Default.ChevronLeft,"Previous dates",Modifier.size(20.dp))}
                         val dateFormat=DateTimeFormatter.ofPattern("MMM d",Locale.ENGLISH)
@@ -335,7 +351,7 @@ class MainActivity:ComponentActivity(){
                                 fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
                                 overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
                             )
-                            Icon(Icons.Default.ArrowDropDown, null, Modifier.size(16.dp), tint = muted)
+                            Icon(Icons.Default.ArrowDropDown, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         IconButton(onClick={page(1)},enabled=pageTarget(1)!=day,modifier=Modifier.size(36.dp)){Icon(Icons.Default.ChevronRight,"Next dates",Modifier.size(20.dp))}
                         TextButton(onClick={timeline=!timeline},contentPadding=PaddingValues(horizontal=8.dp,vertical=0.dp)){Text(if(timeline)"Day" else "4 days",fontSize=12.sp);Icon(Icons.Default.ArrowDropDown,null,Modifier.size(16.dp))}
@@ -361,7 +377,7 @@ class MainActivity:ComponentActivity(){
                             }
                             Text(
                                 day.format(DateTimeFormatter.ofPattern("EEE, MMM d", Locale.ENGLISH)),
-                                color = muted,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 fontSize = 12.sp,
                                 modifier = Modifier.padding(start = 10.dp),
                             )
@@ -369,9 +385,9 @@ class MainActivity:ComponentActivity(){
                     }
                     if(timeline){
                         Column(Modifier.weight(1f).padding(horizontal=10.dp).verticalScroll(rememberScrollState())){
-                            Text(day.format(DateTimeFormatter.ofPattern("EEEE, MMMM d",Locale.ENGLISH)),fontSize=14.sp,color=muted,modifier=Modifier.padding(vertical=10.dp))
+                            Text(day.format(DateTimeFormatter.ofPattern("EEEE, MMMM d",Locale.ENGLISH)),fontSize=14.sp,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.padding(vertical=10.dp))
                             events.filter{it.date==day}.sortedBy{it.start}.forEach{e->EventCard(e,Modifier.fillMaxWidth().padding(vertical=4.dp).heightIn(min=64.dp)){detail=e}}
-                            if(events.none{it.date==day})Text("No events",color=muted)
+                            if(events.none{it.date==day})Text("No events",color=MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }else{
                         Box(Modifier.weight(1f)){
@@ -395,7 +411,7 @@ class MainActivity:ComponentActivity(){
                 1->{
                     Column(Modifier.fillMaxSize().padding(12.dp).verticalScroll(rememberScrollState())){
                         Row(verticalAlignment=Alignment.CenterVertically){Text("Accommodation",fontSize=22.sp,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f));Button(enabled=!busy,onClick={stayDraft=Stay(name="",checkIn=day,checkOut=day.plusDays(1))}){Text("+ Stay")}}
-                        if(stays.isEmpty())Text("No stays yet. Add your hotel or hostel to see it on the calendar.",color=muted,modifier=Modifier.padding(vertical=12.dp))
+                        if(stays.isEmpty())Text("No stays yet. Add your hotel or hostel to see it on the calendar.",color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.padding(vertical=12.dp))
                         stays.forEach{stay->
                             ElevatedCard(modifier=Modifier.fillMaxWidth().padding(vertical=5.dp)){
                                 Column(Modifier.padding(12.dp)){
@@ -414,11 +430,11 @@ class MainActivity:ComponentActivity(){
                     }
                 }
                 2->{
-                    Text("Trip places",fontSize=24.sp,fontWeight=FontWeight.Bold,modifier=Modifier.padding(horizontal=12.dp));Text("Your saved accommodation and activities",color=muted,modifier=Modifier.padding(horizontal=12.dp))
+                    Text("Trip places",fontSize=24.sp,fontWeight=FontWeight.Bold,modifier=Modifier.padding(horizontal=12.dp));Text("Your saved accommodation and activities",color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.padding(horizontal=12.dp))
                     Column(Modifier.verticalScroll(rememberScrollState())){
                         stays.filter{it.address.isNotBlank()}.forEach{stay->ListItem(headlineContent={Text(stay.name)},supportingContent={Text(stay.address)},leadingContent={Icon(Icons.Default.Hotel,null)},trailingContent={IconButton(onClick={openMap(stay.address)}){Icon(Icons.Default.Directions,"Directions")}})}
                         events.sortedWith(compareBy({it.date},{it.start})).filter{it.location.isNotBlank()}.forEach{e->ListItem(headlineContent={Text(e.title)},supportingContent={Text(e.location)},leadingContent={Icon(Icons.Default.LocationOn,null,tint=e.category.tint())},trailingContent={IconButton(onClick={openMap(e.location)}){Icon(Icons.Default.Directions,"Directions")}},modifier=Modifier.clickable{detail=e})}
-                        if(stays.none{it.address.isNotBlank()}&&events.none{it.location.isNotBlank()})Text("Add locations to activities or stays to see them here.",color=muted,modifier=Modifier.padding(12.dp))
+                        if(stays.none{it.address.isNotBlank()}&&events.none{it.location.isNotBlank()})Text("Add locations to activities or stays to see them here.",color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.padding(12.dp))
                     }
                 }
                 else->{
@@ -461,13 +477,13 @@ class MainActivity:ComponentActivity(){
             Column(Modifier.fillMaxWidth().padding(20.dp).navigationBarsPadding()){
                 Text(e.category.name,color=e.category.tint());Text(e.title,fontSize=26.sp,fontWeight=FontWeight.Bold)
                 Text(e.date.toString()+" · "+e.start+" – "+(e.end?:"End unknown"));Text(e.location)
-                if(e.locked)Text("Protected calendar event",color=muted)
+                if(e.locked)Text("Protected calendar event",color=MaterialTheme.colorScheme.onSurfaceVariant)
                 val paired = e.id in reviewedParisWalkPairIds(e.date)
                 if ((paired || isNantesReviewedEvent(e.id) || reviewedVenueForEventId(e.id)?.eventId(e.date) == e.id) && e.notes.isNotBlank()) {
                     Text(stringResource(R.string.itinerary_saved_visit_source_heading), fontWeight = FontWeight.SemiBold)
                     Text(e.notes, Modifier.heightIn(max = 160.dp).verticalScroll(rememberScrollState()))
                 }
-                Text("No authentic ticket attached",Modifier.padding(vertical=14.dp),color=muted)
+                Text("No authentic ticket attached",Modifier.padding(vertical=14.dp),color=MaterialTheme.colorScheme.onSurfaceVariant)
                 if (paired) {
                     Text(stringResource(R.string.itinerary_walk_saved_group))
                     OutlinedButton(enabled = !busy, onClick = { detail = null; sheet = "DeleteWalk:${e.date}" }) {
@@ -532,7 +548,7 @@ class MainActivity:ComponentActivity(){
 @Composable private fun EventCard(e:Event,modifier:Modifier,onClick:()->Unit){
     val c=e.category.tint()
     Box(modifier.background(c.copy(alpha=.23f),RoundedCornerShape(7.dp)).border(1.dp,c.copy(alpha=.65f),RoundedCornerShape(7.dp)).clickable(onClick=onClick).padding(5.dp)){
-        Column{Text(e.start.toString()+(e.end?.let{"–"+it}.orEmpty()),fontSize=10.sp,color=c,maxLines=1);Text(e.title,fontSize=12.sp,fontWeight=FontWeight.SemiBold,maxLines=3);if(e.location.isNotBlank())Text(e.location,color=muted,fontSize=10.sp,maxLines=1)}
+        Column{Text(e.start.toString()+(e.end?.let{"–"+it}.orEmpty()),fontSize=10.sp,color=MaterialTheme.colorScheme.onSurface,maxLines=1);Text(e.title,fontSize=12.sp,fontWeight=FontWeight.SemiBold,maxLines=3);if(e.location.isNotBlank())Text(e.location,color=MaterialTheme.colorScheme.onSurface,fontSize=10.sp,maxLines=1)}
     }
 }
 @Composable
@@ -623,7 +639,7 @@ private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: 
         }
         val colPx=with(density){colWidth.toPx()}
         Column(Modifier.fillMaxSize()){
-            Row(Modifier.fillMaxWidth().background(navy).height(44.dp).testTag("calendar-grid-dates").pointerInput(Unit){
+            Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).height(44.dp).testTag("calendar-grid-dates").pointerInput(Unit){
                 var dx=0f
                 detectHorizontalDragGestures(onDragStart={dx=0f},onDragEnd={if(abs(dx)>60f)currentPage(if(dx<0)1L else -1L)}){change,amount->change.consume();dx+=amount}
             },verticalAlignment=Alignment.CenterVertically){
@@ -633,32 +649,31 @@ private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: 
                         .clickable(role = Role.Button, onClickLabel = jumpLabel) { hourJumpOpen = true },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Default.Schedule, contentDescription = jumpLabel, tint = muted, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Default.Schedule, contentDescription = jumpLabel, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                 }
                 days.forEach{d->
                     val selected = d == selectedDay
                     val fullDate = d.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL))
-                    val accent = Color(0xFFC7D2FE)
                     Column(
                         Modifier.width(colWidth).fillMaxHeight()
                             .padding(horizontal = 3.dp, vertical = 2.dp)
                             .clip(RoundedCornerShape(8.dp))
-                            .background(if (selected) Color(0xFF272B54) else Color.Transparent)
+                            .background(if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
                             .selectable(selected, role = Role.Tab, onClick = { onDay(d) })
                             .semantics { contentDescription = fullDate }
                             .testTag("calendar-grid-date-$d"),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
-                        Text(d.dayOfWeek.name.take(3), color = if (selected) accent else muted,
+                        Text(d.dayOfWeek.name.take(3), color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 10.sp, lineHeight = 12.sp)
-                        Text(d.dayOfMonth.toString(), color = if (selected) accent else Color.White,
+                        Text(d.dayOfMonth.toString(), color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onBackground,
                             fontWeight = FontWeight.SemiBold, fontSize = 18.sp, lineHeight = 20.sp)
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth().height(30.dp).background(navy),verticalAlignment=Alignment.CenterVertically){
-                Box(Modifier.width(rail),contentAlignment=Alignment.Center){Icon(Icons.Default.Hotel,"Stays",Modifier.size(15.dp),tint=muted)}
+            Row(Modifier.fillMaxWidth().height(30.dp).background(MaterialTheme.colorScheme.background),verticalAlignment=Alignment.CenterVertically){
+                Box(Modifier.width(rail),contentAlignment=Alignment.Center){Icon(Icons.Default.Hotel,"Stays",Modifier.size(15.dp),tint=MaterialTheme.colorScheme.onSurfaceVariant)}
                 var i=0
                 while(i<days.size){
                     val d=days[i]
@@ -667,14 +682,14 @@ private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: 
                     if(stay!=null)while(i+span<days.size&&days[i+span]>=stay.checkIn&&days[i+span]<stay.checkOut)span++
                     val label=stay
                     Box(Modifier.width(colWidth*span).fillMaxHeight().padding(horizontal=1.dp,vertical=2.dp)){
-                        if(label!=null)Box(Modifier.fillMaxSize().clip(RoundedCornerShape(5.dp)).background(Color(0xFF403A80)).clickable{onStay(label)}.padding(horizontal=4.dp),contentAlignment=Alignment.Center){
-                            Text(label.name,fontSize=10.sp,lineHeight=12.sp,fontWeight=FontWeight.SemiBold,color=Color(0xFFE0E7FF),maxLines=1,overflow=TextOverflow.Ellipsis)
+                        if(label!=null)Box(Modifier.fillMaxSize().clip(RoundedCornerShape(5.dp)).background(MaterialTheme.colorScheme.primaryContainer).clickable{onStay(label)}.padding(horizontal=4.dp),contentAlignment=Alignment.Center){
+                            Text(label.name,fontSize=10.sp,lineHeight=12.sp,fontWeight=FontWeight.SemiBold,color=MaterialTheme.colorScheme.onPrimaryContainer,maxLines=1,overflow=TextOverflow.Ellipsis)
                         }
                     }
                     i+=span
                 }
             }
-            HorizontalDivider(color=slate)
+            HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
             Row(Modifier.weight(1f).fillMaxWidth().testTag("calendar-grid-body").pointerInput(Unit){
                 awaitEachGesture{
                     awaitFirstDown(requireUnconsumed=false)
@@ -688,15 +703,15 @@ private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: 
                 }
             }.verticalScroll(scroll)){
                 Box(Modifier.width(rail).height(hourHeight*hours)){
-                    (firstHour until lastHour).forEach{hr->Text("%02d:00".format(hr),fontSize=9.sp,lineHeight=11.sp,color=muted,modifier=Modifier.offset(y=hourHeight*(hr-firstHour)).padding(top=2.dp,end=4.dp).align(Alignment.TopEnd))}
+                    (firstHour until lastHour).forEach{hr->Text("%02d:00".format(hr),fontSize=9.sp,lineHeight=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.offset(y=hourHeight*(hr-firstHour)).padding(top=2.dp,end=4.dp).align(Alignment.TopEnd))}
                 }
                 days.forEachIndexed{dayIndex,d->
-                    Box(Modifier.width(colWidth).height(hourHeight*hours).border(.5.dp,slate)){
+                    Box(Modifier.width(colWidth).height(hourHeight*hours).border(.5.dp,MaterialTheme.colorScheme.outlineVariant)){
                         Column(Modifier.pageFromEmptyCalendarSlots { currentPage(it) }){
                             repeat(hours*2){slot->
                                 val t=LocalTime.of(firstHour+slot/2,(slot%2)*30)
                                 Box(Modifier.fillMaxWidth().height(hourHeight/2).clickable(enabled=d in trip.start..trip.end){onSlot(d,t)}.semantics{contentDescription="Add event at $d $t"}){
-                                    HorizontalDivider(color=if(slot%2==0)slate else slate.copy(alpha=.35f),thickness=.5.dp)
+                                    HorizontalDivider(color=if(slot%2==0)MaterialTheme.colorScheme.outlineVariant else MaterialTheme.colorScheme.outlineVariant.copy(alpha=.35f),thickness=.5.dp)
                                 }
                             }
                         }
@@ -727,11 +742,11 @@ private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: 
                                         }
                                     ){change,amount->change.consume();dragX+=amount.x;dragY+=amount.y}
                                 }
-                                Box(Modifier.offset(y=hourHeight*((start-firstHour*60)/60f)).padding(horizontal=1.dp).width(colWidth-2.dp).height(cardHeight).then(dragModifier).clip(RoundedCornerShape(5.dp)).background(c.copy(alpha=if(dragging).45f else .25f)).border(.8.dp,c.copy(alpha=.75f),RoundedCornerShape(5.dp)).clickable{onEvent(e)}.padding(horizontal=4.dp,vertical=if(short)1.dp else 4.dp)){
+                                Box(Modifier.offset(y=hourHeight*((start-firstHour*60)/60f)).padding(horizontal=1.dp).width(colWidth-2.dp).height(cardHeight).then(dragModifier).clip(RoundedCornerShape(5.dp)).background(c.copy(alpha=if(dragging).40f else .25f)).border(.8.dp,c.copy(alpha=.75f),RoundedCornerShape(5.dp)).clickable{onEvent(e)}.padding(horizontal=4.dp,vertical=if(short)1.dp else 4.dp)){
                                     Column{
-                                        Text(e.title,fontSize=if(short)10.sp else 11.sp,lineHeight=if(short)11.sp else 13.sp,fontWeight=FontWeight.SemiBold,maxLines=if(short)1 else 3,overflow=TextOverflow.Ellipsis,color=Color(0xFFF1F5F9))
-                                        if(!short)Text(e.start.toString()+(e.end?.let{"–"+it}.orEmpty()),fontSize=9.sp,lineHeight=11.sp,color=Color(0xFFCBD5E1),maxLines=1,overflow=TextOverflow.Ellipsis)
-                                        if(cardHeight>90.dp&&e.location.isNotBlank())Text(e.location,fontSize=10.sp,lineHeight=12.sp,color=Color(0xFFB6C3D7),maxLines=3,overflow=TextOverflow.Ellipsis,modifier=Modifier.padding(top=3.dp))
+                                        Text(e.title,fontSize=if(short)10.sp else 11.sp,lineHeight=if(short)11.sp else 13.sp,fontWeight=FontWeight.SemiBold,maxLines=if(short)1 else 3,overflow=TextOverflow.Ellipsis,color=MaterialTheme.colorScheme.onSurface)
+                                        if(!short)Text(e.start.toString()+(e.end?.let{"–"+it}.orEmpty()),fontSize=9.sp,lineHeight=11.sp,color=MaterialTheme.colorScheme.onSurface,maxLines=1,overflow=TextOverflow.Ellipsis)
+                                        if(cardHeight>90.dp&&e.location.isNotBlank())Text(e.location,fontSize=10.sp,lineHeight=12.sp,color=MaterialTheme.colorScheme.onSurface,maxLines=3,overflow=TextOverflow.Ellipsis,modifier=Modifier.padding(top=3.dp))
                                     }
                                     if (!trip.demo && cardHeight >= 32.dp &&
                                         canResizeLocalCalendarEvent(e, e.id in timingRecords)
@@ -798,7 +813,7 @@ private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: 
             Row(Modifier.horizontalScroll(rememberScrollState())){Category.entries.forEach{c->FilterChip(category==c,{category=c},{Text(c.name)});Spacer(Modifier.width(4.dp))}}
             OutlinedTextField(location,{location=it},label={Text("Location")},modifier=Modifier.fillMaxWidth())
             OutlinedTextField(notes,{notes=it},label={Text("Notes")},modifier=Modifier.fillMaxWidth())
-            Text("Live preview",Modifier.padding(top=12.dp),color=muted);draft?.let{EventCard(it,Modifier.fillMaxWidth().height(80.dp)) {}}
+            Text("Live preview",Modifier.padding(top=12.dp),color=MaterialTheme.colorScheme.onSurfaceVariant);draft?.let{EventCard(it,Modifier.fillMaxWidth().height(80.dp)) {}}
             if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
             Button(onClick={if(draft==null)error="Check date and time formats." else{val problem=validate(draft,events);if(problem!=null)error=problem else onSave(draft)}},modifier=Modifier.fillMaxWidth().padding(top=12.dp)){Text("Save event")}
         }

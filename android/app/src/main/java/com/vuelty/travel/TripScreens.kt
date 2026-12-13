@@ -14,6 +14,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -28,7 +29,12 @@ import java.time.ZoneOffset
 import java.util.Locale
 
 @Composable
-fun TripHome(context: Context) {
+fun TripHome(
+    context: Context,
+    darkMode: Boolean = false,
+    onDarkModeChange: ((Boolean) -> Unit)? = null,
+) {
+    var appearanceOpen by rememberSaveable { mutableStateOf(false) }
     val repository=remember(context){TripRepository(context)}
     val model:TripHomeViewModel=viewModel(factory=TripHomeViewModel.factory(context,repository))
     val ui by model.state.collectAsStateWithLifecycle()
@@ -49,6 +55,11 @@ fun TripHome(context: Context) {
         Column(Modifier.fillMaxSize().padding(padding).padding(horizontal=20.dp)){
             Row(Modifier.fillMaxWidth().padding(vertical=14.dp),verticalAlignment=Alignment.CenterVertically){
                 Column(Modifier.weight(1f)){Text("vuelty.",fontSize=29.sp,fontWeight=FontWeight.Bold);Text("Your trips",color=MaterialTheme.colorScheme.onSurfaceVariant)}
+                if (onDarkModeChange != null) {
+                    IconButton(onClick = { appearanceOpen = true }, modifier = Modifier.testTag("appearance-open")) {
+                        Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.appearance_open))
+                    }
+                }
                 FilledTonalIconButton(onClick={model.newTrip()},enabled=trips!=null&&!busy){Icon(Icons.Default.Add,"Create trip")}
             }
             if(error.isNotBlank()){Text(error,color=MaterialTheme.colorScheme.error);TextButton(onClick={model.refresh()},enabled=!busy){Text("Retry")}}
@@ -75,6 +86,26 @@ fun TripHome(context: Context) {
                 TextButton(onClick={model.createSample()},enabled=!busy){Text("Explore an optional sample trip")}
             }
         }
+    }
+    if (appearanceOpen && onDarkModeChange != null) {
+        AlertDialog(
+            onDismissRequest = { appearanceOpen = false },
+            title = { Text(stringResource(R.string.appearance_title)) },
+            text = {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.appearance_dark_mode), Modifier.weight(1f))
+                    Switch(
+                        checked = darkMode,
+                        onCheckedChange = onDarkModeChange,
+                        modifier = Modifier.testTag("appearance-dark-mode")
+                            .semantics { contentDescription = context.getString(R.string.appearance_dark_mode) },
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { appearanceOpen = false }) { Text(stringResource(R.string.appearance_done)) }
+            },
+        )
     }
     draft?.let{trip->
         TripEditor(trip,busy,onDismiss={model.dismissDraft()},onSave={model.save(it)},externalError=error)
