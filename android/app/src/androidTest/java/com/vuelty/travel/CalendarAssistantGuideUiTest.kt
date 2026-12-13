@@ -156,7 +156,10 @@ class CalendarAssistantGuideUiTest {
     @Test fun swappingAStaleWeekProposalDoesNotWriteAnything() =
         exerciseEditableGuideWeek(stale = true, swap = true)
 
-    private fun exerciseEditableGuideWeek(stale: Boolean, suggest: Boolean = false, swap: Boolean = false) {
+    @Test fun askForATimedWeekKeepsTheFloorAndUsesOnlyChosenTripDates() =
+        exerciseEditableGuideWeek(stale = false, suggest = true, timed = true)
+
+    private fun exerciseEditableGuideWeek(stale: Boolean, suggest: Boolean = false, swap: Boolean = false, timed: Boolean = false) {
         val target = InstrumentationRegistry.getInstrumentation().targetContext
         val date = LocalDate.of(2026, 12, 15)
         val later = date.plusDays(1)
@@ -215,7 +218,17 @@ class CalendarAssistantGuideUiTest {
                 }
                 compose.onNodeWithTag("calendar-assistant-open").performClick()
                 val input = compose.onNodeWithTag("calendar-assistant-input")
-                input.performTextReplacement("Plan my week")
+                if (timed) {
+                    input.performTextReplacement("Plan my week after 25:00")
+                    input.performImeAction()
+                    await(target.getString(R.string.travel_guide_week_window_invalid))
+                    input.performTextReplacement("תכנני את השבוע אחרי 11:15 למשך 45 דקות לפעילות")
+                    input.performImeAction()
+                    await(target.getString(R.string.travel_guide_week_window_floor, "11:15"))
+                    assertEquals(0, calls.get())
+                }
+                input.performTextReplacement(if (timed) "Plan my week after 11:15 for 45 minutes per activity"
+                    else "Plan my week")
                 input.performImeAction()
                 val search = target.getString(R.string.travel_guide_find_activities)
                 await(search)
@@ -232,12 +245,23 @@ class CalendarAssistantGuideUiTest {
                     click(auto)
                     await(review)
                     compose.onNodeWithText(review).assertIsNotEnabled()
+                    if (timed) {
+                        compose.onNodeWithTag("guide-week-auto-start").assertTextContains("11:15")
+                        compose.onNodeWithTag("guide-week-auto-first-minutes").assertTextContains("45")
+                        compose.onNodeWithTag("guide-week-auto-second-minutes").assertTextContains("45")
+                    }
                     compose.onNodeWithTag("guide-week-auto-start").performScrollTo().performTextReplacement("11:15")
                     compose.onNodeWithTag("guide-week-auto-first-$date").performScrollTo().performClick().assertIsSelected()
                     compose.onNodeWithTag("guide-week-auto-first-minutes").performScrollTo().performTextReplacement("45")
                     compose.onNodeWithTag("guide-week-auto-second-$date").assertIsNotEnabled()
                     compose.onNodeWithTag("guide-week-auto-second-$later").performScrollTo().performClick().assertIsSelected()
                     compose.onNodeWithTag("guide-week-auto-second-minutes").performScrollTo().performTextReplacement("60")
+                    if (timed) {
+                        compose.onNodeWithTag("guide-week-auto-first-${date.minusDays(1)}").assertDoesNotExist()
+                        compose.onNodeWithTag("guide-week-auto-start").performScrollTo().performTextReplacement("11:14")
+                        compose.onNodeWithText(review).assertIsNotEnabled()
+                        compose.onNodeWithTag("guide-week-auto-start").performTextReplacement("11:15")
+                    }
                 } else {
                     click("Kiyomizu Temple")
                     click(target.getString(R.string.travel_guide_week_two))
@@ -268,7 +292,14 @@ class CalendarAssistantGuideUiTest {
                 compose.onNodeWithTag("guide-week-visit-$date").performScrollTo().performClick().assertIsOff()
                 if (!swap) {
                     compose.onNodeWithTag("guide-week-edit-$later").performScrollTo().performClick()
-                    compose.onNodeWithTag("guide-week-edit-time").performScrollTo().performTextReplacement("14:30")
+                    val editor = compose.onNodeWithTag("guide-week-edit-time")
+                    if (timed) {
+                        editor.performScrollTo().performTextReplacement("11:14")
+                        click(target.getString(R.string.travel_guide_week_refit))
+                        await(target.getString(R.string.travel_guide_week_edit_no_room))
+                        assertEquals(0L, dao.trip(trip.id)?.revision)
+                    }
+                    editor.performScrollTo().performTextReplacement("14:30")
                 }
                 if (stale) {
                     val before = repository.workspace(trip.id).calendar

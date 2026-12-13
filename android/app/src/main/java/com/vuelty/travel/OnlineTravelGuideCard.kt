@@ -48,6 +48,7 @@ internal fun OnlineTravelGuideCard(
     onPlanPair: ((TravelGuidePage, String, String, GuideActivityTiming.FreeSlot, Long, Long) -> Unit)? = null,
     requestedWindow: GuideDayWindowRequest.Window? = null,
     weekDays: List<LocalDate> = emptyList(),
+    weekWindow: GuideDayWindowRequest.Window? = null,
     onPlanWeek: ((GuideWeekSelection) -> Unit)? = null,
     onPlan: ((TravelGuidePage, String, GuideActivityTiming) -> Unit)? = null,
 ) {
@@ -182,7 +183,7 @@ internal fun OnlineTravelGuideCard(
         val suggestions = firstGuideDaySuggestions(places.orEmpty())
         val days = weekDays.distinct()
         if (page != null && matchesSavedActivityGuide(page, lookup) && suggestions.size == 2 && days.size >= 2) {
-            GuideWeekSuggestionDialog(page, suggestions, days, onDismiss = { suggestWeek = false }) {
+            GuideWeekSuggestionDialog(page, suggestions, days, weekWindow, onDismiss = { suggestWeek = false }) {
                 suggestWeek = false
                 onPlanWeek(it)
             }
@@ -191,11 +192,11 @@ internal fun OnlineTravelGuideCard(
     selected?.let { page ->
         reviewedPlace?.let { place ->
             var start by remember(page, place, planDay, requestedWindow) {
-                mutableStateOf(requestedWindow?.notBefore?.toString().orEmpty())
+                mutableStateOf((weekWindow ?: requestedWindow)?.notBefore?.toString().orEmpty())
             }
             var end by remember(page, place, planDay) { mutableStateOf("") }
             var duration by remember(page, place, planDay, requestedWindow) {
-                mutableStateOf(requestedWindow?.minutesPerActivity?.toString().orEmpty())
+                mutableStateOf((weekWindow ?: requestedWindow)?.minutesPerActivity?.toString().orEmpty())
             }
             var findFreeSlot by remember(page, place, planDay) { mutableStateOf(false) }
             var pairBuffer by remember(page, place, planDay) { mutableStateOf("") }
@@ -203,9 +204,9 @@ internal fun OnlineTravelGuideCard(
             var pairing by remember(page, place, planDay) { mutableStateOf(false) }
             var second by remember(page, place, planDay) { mutableStateOf<String?>(null) }
             var secondDuration by remember(page, place, planDay, requestedWindow) {
-                mutableStateOf(requestedWindow?.minutesPerActivity?.toString().orEmpty())
+                mutableStateOf((weekWindow ?: requestedWindow)?.minutesPerActivity?.toString().orEmpty())
             }
-            var inWeek by remember(page, place, planDay) { mutableStateOf(false) }
+            var inWeek by remember(page, place, planDay, weekWindow) { mutableStateOf(weekWindow != null) }
             var firstDate by remember(page, place, weekDays) { mutableStateOf<LocalDate?>(null) }
             var secondDate by remember(page, place, weekDays) { mutableStateOf<LocalDate?>(null) }
             val alternatives = places.orEmpty().filterNot { it.equals(place, ignoreCase = true) }
@@ -213,11 +214,13 @@ internal fun OnlineTravelGuideCard(
             val timing = guideActivityTiming(start, if (free) duration else end, free)
             val secondMinutes = guideActivityTiming(start, secondDuration, true)
                 .let { (it as? GuideActivityTiming.FreeSlot)?.minutes }
-            val earlierThanRequested = requestedWindow != null && timing is GuideActivityTiming.FreeSlot &&
-                timing.notBefore < requestedWindow.notBefore
+            val activeWindow = if (inWeek) weekWindow else requestedWindow
+            val earlierThanRequested = activeWindow != null && timing is GuideActivityTiming.FreeSlot &&
+                timing.notBefore < activeWindow.notBefore
             val valid = timing != null && !earlierThanRequested && (!pairing || buffer != null) && (!(pairing || inWeek) || (second != null && secondMinutes != null)) &&
                 (!inWeek || (firstDate != null && secondDate != null && firstDate != secondDate))
-            val canPlan = kind == TravelGuideKind.Activities && planDay != null && onPlan != null
+            val canPlan = kind == TravelGuideKind.Activities && planDay != null &&
+                (onPlan != null || (weekWindow != null && onPlanWeek != null))
             AlertDialog(
                 onDismissRequest = { reviewedPlace = null },
                 title = { Text(place) },
@@ -249,7 +252,7 @@ internal fun OnlineTravelGuideCard(
                                         else R.string.travel_guide_plan_two))
                                 }
                             }
-                            if (onPlanWeek != null && weekDays.size >= 2 && alternatives.isNotEmpty()) {
+                            if (onPlanWeek != null && weekWindow == null && weekDays.size >= 2 && alternatives.isNotEmpty()) {
                                 TextButton(onClick = { inWeek = !inWeek; pairing = false }) {
                                     Text(stringResource(if (inWeek) R.string.travel_guide_plan_one else R.string.travel_guide_week_two))
                                 }
@@ -260,8 +263,8 @@ internal fun OnlineTravelGuideCard(
                                 label = { Text(stringResource(if (free) R.string.travel_guide_plan_not_before
                                     else R.string.travel_guide_plan_start)) },
                                 modifier = Modifier.testTag("guide-activity-start"))
-                            if (earlierThanRequested && requestedWindow != null) {
-                                Text(stringResource(R.string.travel_guide_day_window_floor, requestedWindow.notBefore.toString()))
+                            if (earlierThanRequested && activeWindow != null) {
+                                Text(stringResource(R.string.travel_guide_day_window_floor, activeWindow.notBefore.toString()))
                             }
                             if (free) {
                                 OutlinedTextField(duration, { if (it.length <= 4) duration = it }, singleLine = true,
@@ -341,16 +344,18 @@ private fun GuideWeekSuggestionDialog(
     page: TravelGuidePage,
     suggestions: List<String>,
     days: List<LocalDate>,
+    window: GuideDayWindowRequest.Window?,
     onDismiss: () -> Unit,
     onReview: (GuideWeekSelection) -> Unit,
 ) {
     var firstDate by remember(page, suggestions, days) { mutableStateOf<LocalDate?>(null) }
     var secondDate by remember(page, suggestions, days) { mutableStateOf<LocalDate?>(null) }
-    var start by remember(page, suggestions, days) { mutableStateOf("") }
-    var firstMinutes by remember(page, suggestions, days) { mutableStateOf("") }
-    var secondMinutes by remember(page, suggestions, days) { mutableStateOf("") }
+    var start by remember(page, suggestions, days, window) { mutableStateOf(window?.notBefore?.toString().orEmpty()) }
+    var firstMinutes by remember(page, suggestions, days, window) { mutableStateOf(window?.minutesPerActivity?.toString().orEmpty()) }
+    var secondMinutes by remember(page, suggestions, days, window) { mutableStateOf(window?.minutesPerActivity?.toString().orEmpty()) }
     val one = guideActivityTiming(start, firstMinutes, true) as? GuideActivityTiming.FreeSlot
     val two = guideActivityTiming(start, secondMinutes, true) as? GuideActivityTiming.FreeSlot
+    val respectsFloor = window == null || (one != null && one.notBefore >= window.notBefore)
     val first = firstDate?.takeIf { it in days }
     val second = secondDate?.takeIf { it in days && it != first }
     AlertDialog(
@@ -359,6 +364,7 @@ private fun GuideWeekSuggestionDialog(
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.travel_guide_week_suggest_note))
+                if (window != null) Text(stringResource(R.string.travel_guide_week_window_floor, window.notBefore.toString()))
                 OutlinedTextField(start, { if (it.length <= 5) start = it }, singleLine = true,
                     label = { Text(stringResource(R.string.travel_guide_plan_not_before)) },
                     modifier = Modifier.testTag("guide-week-auto-start"))
@@ -379,8 +385,8 @@ private fun GuideWeekSuggestionDialog(
             }
         },
         confirmButton = {
-            TextButton(enabled = first != null && second != null && one != null && two != null, onClick = {
-                if (first != null && second != null && one != null && two != null) {
+            TextButton(enabled = first != null && second != null && one != null && two != null && respectsFloor, onClick = {
+                if (first != null && second != null && one != null && two != null && respectsFloor) {
                     onReview(GuideWeekSelection(page, listOf(
                         GuideWeekVisit(suggestions[0], first, one), GuideWeekVisit(suggestions[1], second, two))))
                 }

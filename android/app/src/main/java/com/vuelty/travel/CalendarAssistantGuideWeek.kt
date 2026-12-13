@@ -11,7 +11,9 @@ internal data class GuideWeekOption(
     val change: AssistantChange, val startsAt: Instant, val zone: ZoneId,
     val page: TravelGuidePage, val visit: GuideWeekVisit,
 )
-internal data class GuideWeekDraft(val options: List<GuideWeekOption>, val checkedAt: Instant) {
+internal data class GuideWeekDraft(
+    val options: List<GuideWeekOption>, val checkedAt: Instant, val requestedFloor: LocalTime? = null,
+) {
     fun isFresh(now: Instant): Boolean = now >= checkedAt && now < checkedAt.plusSeconds(600)
 }
 
@@ -23,12 +25,13 @@ internal fun assistantGuideWeek(
     selectedDay: LocalDate,
     now: Instant,
     deviceZone: ZoneId,
+    floor: LocalTime? = null,
     read: (LocalDate) -> SavedDayQuestionSnapshot?,
 ): GuideWeekDraft {
-    val empty = GuideWeekDraft(emptyList(), now)
+    val empty = GuideWeekDraft(emptyList(), now, floor)
     val visits = selection.visits
     if (visits.size != 2 || visits.map { it.date }.toSet().size != 2 ||
-        visits.any { it.date !in allowedDays } || visits[0].title.equals(visits[1].title, ignoreCase = true)
+        visits.any { it.date !in allowedDays || (floor != null && it.timing.notBefore < floor) } || visits[0].title.equals(visits[1].title, ignoreCase = true)
     ) return empty
     fun readExact(date: LocalDate) = read(date)?.takeIf {
         it.timeline.trip == workspace.trip && it.timeline.revision == workspace.calendar.revision
@@ -39,7 +42,7 @@ internal fun assistantGuideWeek(
         val zone = snapshot.confirmedZone ?: reference.confirmedZone ?: deviceZone
         fitGuideWeekVisit(selection.page, visit, workspace, snapshot, zone, now) ?: return empty
     }
-    return GuideWeekDraft(options, now)
+    return GuideWeekDraft(options, now, floor)
 }
 
 internal sealed interface GuideWeekRefit {
@@ -60,6 +63,7 @@ internal fun refitGuideWeekOption(
         snapshot == null || snapshot.timeline.trip != workspace.trip ||
         snapshot.timeline.revision != option.change.revision
     ) return GuideWeekRefit.Stale
+    if (draft.requestedFloor?.let { notBefore < it } == true) return GuideWeekRefit.NoRoom
     val visit = option.visit.copy(timing = option.visit.timing.copy(notBefore = notBefore))
     val replacement = fitGuideWeekVisit(option.page, visit, workspace, snapshot, option.zone, now)
         ?: return GuideWeekRefit.NoRoom

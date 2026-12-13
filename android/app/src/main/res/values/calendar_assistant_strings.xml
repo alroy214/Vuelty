@@ -150,4 +150,7 @@
     <string name="travel_guide_day_break_ask_intent">Choose two activities. The proposal will also look for a %1$d-minute break after the last visit.</string>
     <string name="travel_guide_day_break_ask_clarify">Open the day you want in the calendar, then ask for a day plan with one break of 5–180 minutes. The break will go after the last activity.</string>
     <string name="travel_guide_day_break_ask_single">This review is for one visit only. Go back and choose two activities to include the requested break.</string>
+    <string name="travel_guide_week_window_invalid">Give a time such as 14:00 and, optionally, a duration of 1–180 minutes per activity.</string>
+    <string name="travel_guide_week_window_floor">Activities will start at or after %1$s on each chosen day.</string>
+    <string name="travel_guide_week_window_need_days">There are fewer than two available trip dates in this seven-day view. Open a day to plan activities there.</string>
 </resources>

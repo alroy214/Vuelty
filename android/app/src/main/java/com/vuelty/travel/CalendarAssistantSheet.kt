@@ -68,6 +68,8 @@ private sealed interface AssistantAnswer {
     data class Guide(val kind: TravelGuideKind) : AssistantAnswer
     data class Stay(val night: LocalDate) : AssistantAnswer
     data class WeekActivities(val draft: AssistantWeekActivities) : AssistantAnswer
+    data class TimedGuideWeek(val days: List<LocalDate>, val window: GuideDayWindowRequest.Window) : AssistantAnswer
+    data object InvalidWeekWindow : AssistantAnswer
     data class ParisWeekUnavailable(val range: AssistantHorizonRequest.Week) : AssistantAnswer
     data class WeekFree(val minutes: Long, val days: List<AssistantWeekFreeDay>) : AssistantAnswer
     data class Week(val days: List<AssistantDayGrid>) : AssistantAnswer
@@ -220,12 +222,12 @@ internal fun CalendarAssistantSheet(
             }
         }
     }
-    fun planGuideWeek(selection: GuideWeekSelection, days: Set<LocalDate>) {
+    fun planGuideWeek(selection: GuideWeekSelection, days: Set<LocalDate>, floor: LocalTime? = null) {
         answer = AssistantAnswer.Planning
         scope.launch {
             answer = try {
                 AssistantAnswer.GuideWeek(withContext(Dispatchers.IO) {
-                    assistantGuideWeek(selection, days, workspace, day, nantes.now(), ZoneId.systemDefault()) {
+                    assistantGuideWeek(selection, days, workspace, day, nantes.now(), ZoneId.systemDefault(), floor) {
                         repository.savedDayQuestionSnapshot(workspace.trip.id, it, workspace.calendar.revision)
                     }
                 })
@@ -239,6 +241,31 @@ internal fun CalendarAssistantSheet(
     fun submit(raw: String) {
         if (raw.isBlank() || answer == AssistantAnswer.Planning) return
         keyboard?.hide()
+        guideWeekWindowRequest(raw)?.let { request ->
+            if (request !is GuideDayWindowRequest.Window) {
+                answer = AssistantAnswer.InvalidWeekWindow
+            } else {
+                answer = AssistantAnswer.Planning
+                scope.launch {
+                    answer = try {
+                        withContext(Dispatchers.IO) {
+                            val snapshot = repository.savedDayQuestionSnapshot(workspace.trip.id, day, workspace.calendar.revision)
+                                ?.takeIf { it.timeline.trip == workspace.trip }
+                                ?: return@withContext AssistantAnswer.Draft(CalendarAssistantDraft.Rejected.UnclearTiming)
+                            val now = nantes.now().atZone(snapshot.confirmedZone ?: ZoneId.systemDefault())
+                            val first = maxOf(day, now.toLocalDate())
+                            val days = assistantWeek(workspace, first).map { it.day }
+                            if (days.isEmpty()) AssistantAnswer.OutsideTrip else AssistantAnswer.TimedGuideWeek(days, request)
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        AssistantAnswer.Draft(CalendarAssistantDraft.Rejected.UnclearTiming)
+                    }
+                }
+            }
+            return
+        }
         guideDayBreakRequest(raw)?.let { request ->
             answer = when {
                 request !is GuideDayBreakRequest.Plan -> AssistantAnswer.ClarifyDayBreak
@@ -473,6 +500,31 @@ internal fun CalendarAssistantSheet(
                         result.night in workspace.trip.start..<workspace.trip.end &&
                         workspace.stays.none { it.checkIn <= result.night && result.night < it.checkOut }
                     ) OnlineTravelGuideCard(workspace.trip.destinations, TravelGuideKind.Lodging)
+                }
+                AssistantAnswer.InvalidWeekWindow ->
+                    Text(stringResource(R.string.travel_guide_week_window_invalid))
+                is AssistantAnswer.TimedGuideWeek -> {
+                    val format = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
+                    Text(stringResource(R.string.calendar_assistant_week_span,
+                        result.days.first().format(format), result.days.last().format(format)),
+                        style = MaterialTheme.typography.titleMedium)
+                    Text(stringResource(R.string.travel_guide_week_window_floor, result.window.notBefore.toString()))
+                    result.window.minutesPerActivity?.let {
+                        Text(stringResource(R.string.travel_guide_day_window_duration, it))
+                    }
+                    when {
+                        result.days.size < 2 -> Text(stringResource(R.string.travel_guide_week_window_need_days))
+                        !sourceEnabled || workspace.trip.demo ->
+                            Text(stringResource(R.string.calendar_assistant_guide_unavailable))
+                        !canSearchOnlineTravelGuide(workspace.trip.destinations) ->
+                            Text(stringResource(R.string.calendar_assistant_week_no_destination))
+                        else -> {
+                            Text(stringResource(R.string.travel_guide_week_intro))
+                            OnlineTravelGuideCard(workspace.trip.destinations, TravelGuideKind.Activities, result.days.first(),
+                                weekDays = result.days, weekWindow = result.window,
+                                onPlanWeek = { planGuideWeek(it, result.days.toSet(), result.window.notBefore) })
+                        }
+                    }
                 }
                 is AssistantAnswer.WeekActivities -> {
                     AssistantWeekActivitiesReview(result.draft, workspace.trip.destinations,
@@ -911,6 +963,7 @@ private fun AssistantGuideWeekReview(
     val scope = rememberCoroutineScope()
     val format = DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL)
     Text(stringResource(R.string.travel_guide_week_review), style = MaterialTheme.typography.titleMedium)
+    draft.requestedFloor?.let { Text(stringResource(R.string.travel_guide_week_window_floor, it.toString())) }
     if (options.isEmpty()) {
         Text(stringResource(R.string.travel_guide_week_no_room))
     } else {

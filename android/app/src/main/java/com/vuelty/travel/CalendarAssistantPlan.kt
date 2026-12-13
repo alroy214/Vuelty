@@ -75,6 +75,17 @@ internal fun guideDayBreakRequest(raw: String): GuideDayBreakRequest? {
     return GuideDayBreakRequest.Plan(window, minutes)
 }
 
+private val timedGuideWeek = Regex(
+    """^(?:please )?(?:plan (?:my |the |this )?week after|(?:תכנן|תתכנן|תכנני|תתכנני)(?: לי)? את השבוע אחרי)\s+(.+)$""",
+    RegexOption.IGNORE_CASE,
+)
+internal fun guideWeekWindowRequest(raw: String): GuideDayWindowRequest? {
+    if (raw.length > 180 || raw.any(Char::isISOControl)) return null
+    val prompt = raw.trim().trimEnd('?', '!', '.').replace(Regex("""\s+"""), " ")
+    val details = timedGuideWeek.matchEntire(prompt)?.groupValues?.get(1) ?: return null
+    return guideDayWindowRequest("Plan my day after $details") ?: GuideDayWindowRequest.Invalid
+}
+
 internal data class DatedGuideDayRequest(val target: String, val time: String?)
 private val datedGuideDayPattern = Regex(
     """^(?:(?:please )?plan (?:(?:my |the )?day )?(?:on )?|(?:תכנן|תתכנן|תכנני|תתכנני)(?: לי)? (?:את היום )?(?:בתאריך )?)(tomorrow|מחר|[0-9]{4}-[0-9]{2}-[0-9]{2})(?: (?:after|אחרי) (.+))?$""",
