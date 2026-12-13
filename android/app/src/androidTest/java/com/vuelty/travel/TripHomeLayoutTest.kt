@@ -18,7 +18,6 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.room.Room
 import androidx.test.core.app.ActivityScenario
-import androidx.test.espresso.Espresso.pressBack
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.time.LocalDate
@@ -75,7 +74,10 @@ class TripHomeLayoutTest {
             compose.onNodeWithContentDescription("Options for ${trip.title}").performTouchInput { click() }
             compose.onNodeWithText("Edit trip").performTouchInput { click() }
             awaitText("Plan your trip")
-            pressBack()
+            InstrumentationRegistry.getInstrumentation().uiAutomation
+                .executeShellCommand("input keyevent KEYCODE_BACK").use { fd ->
+                    android.os.ParcelFileDescriptor.AutoCloseInputStream(fd).readBytes()
+                }
             compose.waitUntil(timeoutMillis = 12_000) {
                 compose.onAllNodes(hasText("Plan your trip")).fetchSemanticsNodes().isEmpty()
             }
