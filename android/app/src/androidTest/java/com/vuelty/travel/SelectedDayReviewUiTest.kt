@@ -403,7 +403,7 @@ class SelectedDayReviewUiTest {
                 )
                 withCalendar(database, runtime) {
                     awaitText("4 days").assertIsDisplayed()
-                    fun drag(title: String, direction: Int) {
+                    fun holdAndDrag(title: String, direction: Int) {
                         val card = awaitText(title)
                         var column = 0f
                         compose.onNodeWithTag("calendar-grid-dates").performTouchInput { column = width / 4f }
@@ -412,7 +412,6 @@ class SelectedDayReviewUiTest {
                         card.performTouchInput {
                             advanceEventTime(700)
                             for (step in 1..6) moveBy(Offset(direction * column / 6f, 0f), 16)
-                            up()
                         }
                         compose.waitForIdle()
                     }
@@ -421,16 +420,33 @@ class SelectedDayReviewUiTest {
                         assertEquals(ordinary, dao.event(trip.id, ordinary.id))
                         assertEquals(booking, dao.event(trip.id, booking.id))
                     }
-                    drag(booking.title, -1)
+                    holdAndDrag(booking.title, -1)
+                    compose.onNodeWithTag("calendar-drag-preview").assertDoesNotExist()
+                    awaitText(booking.title).performTouchInput { up() }
                     assertTrue(compose.onAllNodesWithText("Move event?").fetchSemanticsNodes().isEmpty())
                     unchanged()
-                    drag(ordinary.title, 1)
+
+                    val preview = context.getString(R.string.calendar_drag_preview_range,
+                        bookingDate.toString(), ordinary.start, ordinary.end)
+                    holdAndDrag(ordinary.title, 1)
+                    awaitText(preview).assertIsDisplayed()
+                    unchanged()
+                    awaitText(ordinary.title).performTouchInput { cancel() }
+                    compose.onNodeWithTag("calendar-drag-preview").assertDoesNotExist()
+                    assertTrue(compose.onAllNodesWithText("Move event?").fetchSemanticsNodes().isEmpty())
+                    unchanged()
+
+                    holdAndDrag(ordinary.title, 1)
+                    awaitText(preview).assertIsDisplayed()
+                    awaitText(ordinary.title).performTouchInput { up() }
                     awaitText("Move event?").assertIsDisplayed()
                     awaitText("${ordinary.title}\n$bookingDate · ${ordinary.start}").assertIsDisplayed()
                     unchanged()
                     awaitText("Cancel").performClick()
                     unchanged()
-                    drag(ordinary.title, 1)
+                    holdAndDrag(ordinary.title, 1)
+                    awaitText(preview).assertIsDisplayed()
+                    awaitText(ordinary.title).performTouchInput { up() }
                     awaitText("Move").performClick()
                     compose.waitUntil(timeoutMillis = 12_000) { dao.trip(trip.id)?.revision == 1L }
                     assertEquals(ordinary.copy(date = bookingDate.toString()), dao.event(trip.id, ordinary.id))

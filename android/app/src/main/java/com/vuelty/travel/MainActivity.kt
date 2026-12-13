@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -638,6 +639,7 @@ private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: 
             }
         }
         val colPx=with(density){colWidth.toPx()}
+        var dragPreview by remember(trip.id, days, hourPx, colPx) { mutableStateOf<Event?>(null) }
         Column(Modifier.fillMaxSize()){
             Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).height(44.dp).testTag("calendar-grid-dates").pointerInput(Unit){
                 var dx=0f
@@ -722,25 +724,35 @@ private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: 
                                 val cardHeight=hourHeight*((end-start)/60f)
                                 val short=cardHeight<42.dp
                                 val c=e.category.tint()
-                                var dragX by remember(e.id){mutableFloatStateOf(0f)}
-                                var dragY by remember(e.id){mutableFloatStateOf(0f)}
-                                var dragging by remember(e.id){mutableStateOf(false)}
-                                val dragModifier=if(e.locked || isReviewedParisWalkPairEvent(e.id) || isNantesReviewedEvent(e.id) || reviewedVenueForEventId(e.id) != null)Modifier else Modifier.pointerInput(e,days,hourPx,colPx){
+                                var dragging by remember(e.id) { mutableStateOf(false) }
+                                val dragModifier = if (e.locked || isReviewedParisWalkPairEvent(e.id) ||
+                                    isNantesReviewedEvent(e.id) || reviewedVenueForEventId(e.id) != null
+                                ) Modifier else Modifier.pointerInput(e, days, hourPx, colPx) {
+                                    var dx = 0f
+                                    var dy = 0f
                                     detectDragGesturesAfterLongPress(
-                                        onDragStart={dragX=0f;dragY=0f;dragging=true},
-                                        onDragCancel={dragX=0f;dragY=0f;dragging=false},
-                                        onDragEnd={
-                                            val targetDay=(dayIndex+(dragX/colPx).roundToInt()).coerceIn(0,days.lastIndex)
-                                            val shift=((dragY/hourPx*60)/15).roundToInt()*15
-                                            val duration=e.end?.let{it.minutes()-start}
-                                            val latest=if(duration==null)1439 else 1439-duration
-                                            val newStart=(start+shift).coerceIn(0,latest.coerceAtLeast(0))
-                                            val newTime=LocalTime.of(newStart/60,newStart%60)
-                                            val candidate=e.copy(date=days[targetDay],start=newTime,end=duration?.let{newTime.plusMinutes(it.toLong())})
-                                            dragX=0f;dragY=0f;dragging=false
-                                            if(candidate!=e)currentMove(candidate)
-                                        }
-                                    ){change,amount->change.consume();dragX+=amount.x;dragY+=amount.y}
+                                        onDragStart = {
+                                            dx = 0f
+                                            dy = 0f
+                                            dragging = true
+                                            dragPreview = snappedCalendarDrag(e, days, dayIndex, dx, dy, colPx, hourPx)
+                                        },
+                                        onDragCancel = {
+                                            dragPreview = null
+                                            dragging = false
+                                        },
+                                        onDragEnd = {
+                                            val candidate = snappedCalendarDrag(e, days, dayIndex, dx, dy, colPx, hourPx)
+                                            dragPreview = null
+                                            dragging = false
+                                            if (candidate != null && candidate != e) currentMove(candidate)
+                                        },
+                                    ) { change, amount ->
+                                        change.consume()
+                                        dx += amount.x
+                                        dy += amount.y
+                                        dragPreview = snappedCalendarDrag(e, days, dayIndex, dx, dy, colPx, hourPx)
+                                    }
                                 }
                                 Box(Modifier.offset(y=hourHeight*((start-firstHour*60)/60f)).padding(horizontal=1.dp).width(colWidth-2.dp).height(cardHeight).then(dragModifier).clip(RoundedCornerShape(5.dp)).background(c.copy(alpha=if(dragging).40f else .25f)).border(.8.dp,c.copy(alpha=.75f),RoundedCornerShape(5.dp)).clickable{onEvent(e)}.padding(horizontal=4.dp,vertical=if(short)1.dp else 4.dp)){
                                     Column{
@@ -778,8 +790,36 @@ private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: 
                                 }
                             }
                         }
+                        dragPreview?.takeIf { it.date == d }?.let { candidate ->
+                            val offset = candidate.start.minutes() - firstHour * 60
+                            val duration = (candidate.end?.minutes() ?: minOf(candidate.start.minutes() + 30, 1440)) -
+                                candidate.start.minutes()
+                            Box(
+                                Modifier.offset(y = hourHeight * (offset / 60f))
+                                    .fillMaxWidth().height(hourHeight * (duration / 60f)).zIndex(1f)
+                                    .padding(horizontal = 1.dp)
+                                    .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(5.dp))
+                                    .border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(5.dp)),
+                            )
+                        }
                     }
                 }
+            }
+        }
+        dragPreview?.let { candidate ->
+            Box(
+                Modifier.align(Alignment.BottomCenter).padding(8.dp).testTag("calendar-drag-preview")
+                    .background(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.shapes.medium),
+            ) {
+                Text(
+                    if (candidate.end == null) stringResource(R.string.calendar_drag_preview_start,
+                        candidate.date.toString(), candidate.start.toString())
+                    else stringResource(R.string.calendar_drag_preview_range,
+                        candidate.date.toString(), candidate.start.toString(), candidate.end.toString()),
+                    Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    style = MaterialTheme.typography.labelMedium,
+                )
             }
         }
     }
