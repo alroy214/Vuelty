@@ -351,9 +351,13 @@ class CalendarAssistantGuideUiTest {
     @Test fun sameDayProposalBreakFitsAfterTheFinalActivityAndProtectedBooking() =
         exerciseGuideActivity(findFreeSlot = true, pair = true, askWindow = true, suggest = true, stagedBreak = true)
 
+    @Test fun askStagesOneRequestedBreakAfterBothActivitiesWithoutImplicitSearchOrWrites() =
+        exerciseGuideActivity(findFreeSlot = true, pair = true, askWindow = true, suggest = true,
+            stagedBreak = true, combined = true)
+
     private fun exerciseGuideActivity(
         findFreeSlot: Boolean, pair: Boolean = false, stale: Boolean = false, reverseSelect: Boolean = false,
-        askWindow: Boolean = false, suggest: Boolean = false, travelBuffer: Boolean = false, dated: Boolean = false, stagedBreak: Boolean = false,
+        askWindow: Boolean = false, suggest: Boolean = false, travelBuffer: Boolean = false, dated: Boolean = false, stagedBreak: Boolean = false, combined: Boolean = false,
     ) {
         val target = InstrumentationRegistry.getInstrumentation().targetContext
         val date = LocalDate.of(2026, 12, 15)
@@ -439,7 +443,18 @@ class CalendarAssistantGuideUiTest {
                     assertEquals(0, calls.get())
                     assertEquals(originalEvents, dao.events(trip.id))
                 }
+                if (combined) {
+                    input.performTextReplacement("Plan my day tomorrow with a 30-minute break")
+                    input.performImeAction()
+                    await(target.getString(R.string.travel_guide_day_break_ask_clarify))
+                    input.performTextReplacement("תכנני את היום אחרי 10:15 למשך 45 דקות לפעילות עם הפסקה של 30 דקות אחרי הפעילויות")
+                    input.performImeAction()
+                    await(target.getString(R.string.travel_guide_day_break_ask_intent, 30L))
+                    assertEquals(0, calls.get())
+                    assertEquals(originalEvents, dao.events(trip.id))
+                }
                 input.performTextReplacement(when {
+                    combined -> "Plan my day after 10:15 for 45 minutes per activity with a 30-minute break"
                     dated -> "Plan $date after 10:15 for 45 minutes per activity"
                     askWindow -> "Plan my day after 10:15 for 45 minutes per activity"
                     else -> "Find things to do"
@@ -477,7 +492,7 @@ class CalendarAssistantGuideUiTest {
                         if (travelBuffer) await(target.getString(R.string.travel_guide_travel_buffer_review, 20L))
                         await("11:00–11:45 · Jaffa Clock Tower")
                         await(if (travelBuffer) "12:50–13:35 · Jaffa Port" else "11:45–12:30 · Jaffa Port")
-                        if (stagedBreak) {
+                        if (stagedBreak && !combined) {
                             compose.onNodeWithText(target.getString(R.string.travel_guide_day_add_break, "Jaffa Port"))
                                 .performScrollTo().performClick()
                             val evaluate = compose.onNodeWithText(target.getString(R.string.travel_guide_day_review_break))
@@ -486,8 +501,8 @@ class CalendarAssistantGuideUiTest {
                             evaluate.assertIsNotEnabled()
                             length.performTextReplacement("30")
                             evaluate.performScrollTo().performClick()
-                            await(target.getString(R.string.travel_guide_day_break_slot, "13:30", "14:00"))
                         }
+                        if (stagedBreak) await(target.getString(R.string.travel_guide_day_break_slot, "13:30", "14:00"))
                         compose.onNodeWithTag("guide-day-choice-Third place").assertDoesNotExist()
                         assertEquals(originalEvents, dao.events(trip.id))
                         assertEquals(0L, dao.trip(trip.id)?.revision)

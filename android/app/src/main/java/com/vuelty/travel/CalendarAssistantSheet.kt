@@ -50,6 +50,7 @@ private sealed interface AssistantAnswer {
     data class Plan(
         val day: LocalDate, val options: List<NantesDayOption>, val needsZone: Boolean,
         val requestedWindow: GuideDayWindowRequest.Window? = null,
+        val requestedBreakMinutes: Long? = null,
         val datedClock: ZoneId? = null,
         val confirmedDatedClock: Boolean = false,
     ) : AssistantAnswer
@@ -59,7 +60,10 @@ private sealed interface AssistantAnswer {
         val confirmedZone: Boolean) : AssistantAnswer
     data class MoveDraft(val value: CalendarAssistantDraft, val zone: ZoneId, val confirmed: Boolean) : AssistantAnswer
     data class GuideDraft(val value: CalendarAssistantDraft, val returnPlan: Plan? = null) : AssistantAnswer
-    data class GuidePair(val draft: GuideDayOrderDraft, val returnPlan: Plan? = null) : AssistantAnswer
+    data class GuidePair(
+        val draft: GuideDayOrderDraft, val returnPlan: Plan? = null, val suggestedBreak: GuideDayBreak? = null,
+    ) : AssistantAnswer
+    data object ClarifyDayBreak : AssistantAnswer
     data class GuideWeek(val draft: GuideWeekDraft) : AssistantAnswer
     data class Guide(val kind: TravelGuideKind) : AssistantAnswer
     data class Stay(val night: LocalDate) : AssistantAnswer
@@ -198,13 +202,17 @@ internal fun CalendarAssistantSheet(
         answer = AssistantAnswer.Planning
         scope.launch {
             answer = try {
-                val draft = withContext(Dispatchers.IO) {
+                withContext(Dispatchers.IO) {
                     val snapshot = repository.savedDayQuestionSnapshot(workspace.trip.id, date, workspace.calendar.revision)
-                        ?: return@withContext null
-                    fitGuideDayOrder(order, workspace, snapshot, nantes.now(), snapshot.confirmedZone ?: ZoneId.systemDefault())
+                        ?: return@withContext AssistantAnswer.Draft(CalendarAssistantDraft.Rejected.UnclearTiming)
+                    val instant = nantes.now()
+                    val draft = fitGuideDayOrder(order, workspace, snapshot, instant,
+                        snapshot.confirmedZone ?: ZoneId.systemDefault())
+                    val pause = returnPlan?.requestedBreakMinutes?.let { duration ->
+                        fitGuideDayBreak(draft, breakTitle, duration, workspace, snapshot, instant)
+                    }
+                    AssistantAnswer.GuidePair(draft, returnPlan, pause)
                 }
-                if (draft == null) AssistantAnswer.Draft(CalendarAssistantDraft.Rejected.UnclearTiming)
-                else AssistantAnswer.GuidePair(draft, returnPlan)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -231,6 +239,14 @@ internal fun CalendarAssistantSheet(
     fun submit(raw: String) {
         if (raw.isBlank() || answer == AssistantAnswer.Planning) return
         keyboard?.hide()
+        guideDayBreakRequest(raw)?.let { request ->
+            answer = when {
+                request !is GuideDayBreakRequest.Plan -> AssistantAnswer.ClarifyDayBreak
+                day !in workspace.trip.start..workspace.trip.end -> AssistantAnswer.OutsideTrip
+                else -> AssistantAnswer.Plan(day, emptyList(), false, request.window, requestedBreakMinutes = request.minutes)
+            }
+            return
+        }
         datedGuideDayRequest(raw)?.let { request ->
             val window = request.time?.let { guideDayWindowRequest("Plan my day after $it") }
             if (request.time != null && window !is GuideDayWindowRequest.Window) {
@@ -399,6 +415,7 @@ internal fun CalendarAssistantSheet(
                 }
                 AssistantAnswer.Planning -> Text(stringResource(R.string.itinerary_preview_loading))
                 AssistantAnswer.ClarifyDate -> Text(stringResource(R.string.calendar_assistant_one_date))
+                AssistantAnswer.ClarifyDayBreak -> Text(stringResource(R.string.travel_guide_day_break_ask_clarify))
                 AssistantAnswer.OutsideTrip -> Text(stringResource(R.string.calendar_assistant_outside_trip))
                 AssistantAnswer.InvalidDayWindow ->
                     Text(stringResource(R.string.travel_guide_day_window_invalid))
@@ -411,10 +428,10 @@ internal fun CalendarAssistantSheet(
                             requestedWindow = result.requestedWindow,
                             onPlanPair = { page, first, second, timing, minutes, buffer ->
                                 planGuidePair(result.day, page, first, second, timing, minutes, buffer,
-                                    result.takeIf { it.requestedWindow != null || it.datedClock != null })
+                                    result.takeIf { it.requestedWindow != null || it.datedClock != null || it.requestedBreakMinutes != null })
                             }) {
                                 page, title, timing -> planGuideActivity(result.day, page, title, timing,
-                                    result.takeIf { it.requestedWindow != null || it.datedClock != null })
+                                    result.takeIf { it.requestedWindow != null || it.datedClock != null || it.requestedBreakMinutes != null })
                         }
                     } else if (result.requestedWindow != null) {
                         Text(stringResource(if (sourceEnabled && !workspace.trip.demo)
@@ -484,6 +501,9 @@ internal fun CalendarAssistantSheet(
                 is AssistantAnswer.WeekFree -> AssistantWeekFreeSummary(result.minutes, result.days, onOpenDay)
                 is AssistantAnswer.GuideDraft -> {
                     Text(stringResource(R.string.travel_guide_plan_unverified))
+                    if (result.returnPlan?.requestedBreakMinutes != null) {
+                        Text(stringResource(R.string.travel_guide_day_break_ask_single))
+                    }
                     AssistantDraftReview(result.value, { change ->
                         val clock = result.returnPlan?.datedClock
                         if (clock != null && change.after.date.atTime(change.after.start).atZone(clock).toInstant() <= nantes.now()) {
@@ -499,7 +519,8 @@ internal fun CalendarAssistantSheet(
                     }
                 }
                 is AssistantAnswer.GuidePair ->
-                    AssistantGuideDayOrderReview(result.draft, repository, workspace, nantes.now, onApply) {
+                    AssistantGuideDayOrderReview(result.draft, repository, workspace, nantes.now, onApply,
+                        result.returnPlan?.requestedBreakMinutes, result.suggestedBreak) {
                         answer = result.returnPlan ?: AssistantAnswer.Guide(TravelGuideKind.Activities)
                     }
                 is AssistantAnswer.BreakDraft -> {
@@ -633,7 +654,7 @@ private fun makeDatedGuideDayPlan(
     val confirmed = target.confirmedZone
     val zone = confirmed ?: deviceClock
     if (date < now.atZone(zone).toLocalDate()) return AssistantAnswer.OutsideTrip
-    return AssistantAnswer.Plan(date, emptyList(), false, window, zone, confirmed != null)
+    return AssistantAnswer.Plan(date, emptyList(), false, window, datedClock = zone, confirmedDatedClock = confirmed != null)
 }
 
 private fun makeAssistantPlan(
@@ -657,9 +678,11 @@ private fun makeAssistantPlan(
 
 @Composable
 private fun AssistantPlanSummary(workspace: CalendarWorkspace, day: LocalDate, plan: AssistantAnswer.Plan) {
-    plan.datedClock?.let { zone ->
+    if (plan.datedClock != null || plan.requestedBreakMinutes != null) {
         Text(stringResource(R.string.travel_guide_day_target, day.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL))),
             style = MaterialTheme.typography.titleMedium)
+    }
+    plan.datedClock?.let { zone ->
         Text(stringResource(if (plan.confirmedDatedClock) R.string.travel_guide_day_trip_clock
             else R.string.travel_guide_day_device_clock, zone.id))
     }
@@ -667,6 +690,9 @@ private fun AssistantPlanSummary(workspace: CalendarWorkspace, day: LocalDate, p
     if (events.isEmpty()) Text(stringResource(R.string.calendar_assistant_empty))
     else Text(stringResource(R.string.calendar_assistant_events, events.size, events.count(Event::locked)))
     val window = plan.requestedWindow
+    if (plan.requestedBreakMinutes != null) {
+        Text(stringResource(R.string.travel_guide_day_break_ask_intent, plan.requestedBreakMinutes))
+    }
     when {
         window != null -> {
             Text(stringResource(R.string.travel_guide_day_window_floor, window.notBefore.toString()))
@@ -735,17 +761,18 @@ private fun AssistantDraftReview(
 @Composable
 private fun AssistantGuideDayOrderReview(
     original: GuideDayOrderDraft, repository: TripRepository, workspace: CalendarWorkspace,
-    now: () -> java.time.Instant, onApply: (List<AssistantChange>) -> Unit, onDiscard: () -> Unit,
+    now: () -> java.time.Instant, onApply: (List<AssistantChange>) -> Unit,
+    requestedBreakMinutes: Long?, suggestedBreak: GuideDayBreak?, onDiscard: () -> Unit,
 ) {
     var draft by remember(original) { mutableStateOf(original) }
     var selected by remember(original) { mutableStateOf(original.changes.map { it.after.title }.toSet()) }
     var busy by remember(original) { mutableStateOf(false) }
     var expired by remember(original) { mutableStateOf(false) }
     var noRoom by remember(original) { mutableStateOf(false) }
-    var breakOpen by remember(original) { mutableStateOf(false) }
-    var breakMinutes by remember(original) { mutableStateOf("") }
-    var breakSlot by remember(original) { mutableStateOf<GuideDayBreak?>(null) }
-    var breakNotFit by remember(original) { mutableStateOf(false) }
+    var breakOpen by remember(original) { mutableStateOf(requestedBreakMinutes != null) }
+    var breakMinutes by remember(original) { mutableStateOf(requestedBreakMinutes?.toString().orEmpty()) }
+    var breakSlot by remember(original) { mutableStateOf(suggestedBreak) }
+    var breakNotFit by remember(original) { mutableStateOf(requestedBreakMinutes != null && suggestedBreak == null) }
     val breakTitle = stringResource(R.string.calendar_assistant_break)
     val scope = rememberCoroutineScope()
     Text(original.order.date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL)))

@@ -44,6 +44,37 @@ internal fun guideDayWindowRequest(raw: String): GuideDayWindowRequest? {
     return GuideDayWindowRequest.Window(start, minutes)
 }
 
+internal sealed interface GuideDayBreakRequest {
+    data class Plan(val window: GuideDayWindowRequest.Window?, val minutes: Long) : GuideDayBreakRequest
+    data object Clarify : GuideDayBreakRequest
+}
+
+private val potentialGuideDayBreak = Regex(
+    """^(?:please )?(?:plan (?:(?:my |the |this |the selected )?day\b|tomorrow\b|today\b|(?:on )?[0-9]{4}-)|(?:תכנן|תתכנן|תכנני|תתכנני)(?: לי)? (?:את היום|מחר|בתאריך|[0-9]{4}-)).*(?:\bbreak\b|הפסקה)""",
+    RegexOption.IGNORE_CASE,
+)
+private val guideDayBreakTail = Regex(
+    """(?: with (?:a )?([0-9]{1,3})[- ]minutes? break(?: after the activities)?| עם הפסקה(?: של)? ([0-9]{1,3}) דקות(?: אחרי הפעילויות)?)$""",
+    RegexOption.IGNORE_CASE,
+)
+private val selectedDayWords = Regex(
+    """^(?:please )?(?:plan (?:my |the |this |the selected )?day|(?:תכנן|תתכנן|תכנני|תתכנני)(?: לי)? את היום)$""",
+    RegexOption.IGNORE_CASE,
+)
+
+internal fun guideDayBreakRequest(raw: String): GuideDayBreakRequest? {
+    if (raw.length > 180 || raw.any(Char::isISOControl)) return null
+    val prompt = raw.trim().trimEnd('?', '!', '.').replace(Regex("""\s+"""), " ")
+    if (!potentialGuideDayBreak.containsMatchIn(prompt)) return null
+    val tail = guideDayBreakTail.find(prompt) ?: return GuideDayBreakRequest.Clarify
+    val minutes = (tail.groupValues[1].ifEmpty { tail.groupValues[2] }).toLongOrNull()
+        ?.takeIf { it in 5..180 } ?: return GuideDayBreakRequest.Clarify
+    val day = prompt.substring(0, tail.range.first)
+    if (selectedDayWords.matches(day)) return GuideDayBreakRequest.Plan(null, minutes)
+    val window = guideDayWindowRequest(day) as? GuideDayWindowRequest.Window ?: return GuideDayBreakRequest.Clarify
+    return GuideDayBreakRequest.Plan(window, minutes)
+}
+
 internal data class DatedGuideDayRequest(val target: String, val time: String?)
 private val datedGuideDayPattern = Regex(
     """^(?:(?:please )?plan (?:(?:my |the )?day )?(?:on )?|(?:תכנן|תתכנן|תכנני|תתכנני)(?: לי)? (?:את היום )?(?:בתאריך )?)(tomorrow|מחר|[0-9]{4}-[0-9]{2}-[0-9]{2})(?: (?:after|אחרי) (.+))?$""",
