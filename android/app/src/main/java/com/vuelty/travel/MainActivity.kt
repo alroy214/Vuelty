@@ -544,7 +544,7 @@ class MainActivity:ComponentActivity(){
     }
     edit?.let{e->
         val revision=remember(e.id){snapshot.revision}
-        EventEditor(e,events,onClose={edit=null},onSave={changed->
+        EventEditor(e,events,workspace.trip.start..workspace.trip.end,onClose={edit=null},onSave={changed->
         if(e.locked&&changed!=e){edit=null;detail=null;notice="Protected event: changes not applied."}
         else commit(CalendarChangeSet(revision,upserts=listOf(changed)),CalendarAction.EDIT,changed.date)
     })}
@@ -856,7 +856,10 @@ private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: 
     }
 }
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable private fun EventEditor(e:Event,events:List<Event>,onClose:()->Unit,onSave:(Event)->Unit){
+@Composable private fun EventEditor(
+    e: Event, events: List<Event>, allowedDates: ClosedRange<LocalDate>,
+    onClose: () -> Unit, onSave: (Event) -> Unit,
+) {
     var title by remember(e.id){mutableStateOf(e.title)}
     var date by remember(e.id){mutableStateOf(e.date.toString())}
     var start by remember(e.id){mutableStateOf(e.start.toString())}
@@ -865,6 +868,10 @@ private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: 
     var location by remember(e.id){mutableStateOf(e.location)}
     var notes by remember(e.id){mutableStateOf(e.notes)}
     var error by remember(e.id){mutableStateOf("")}
+    var picker by remember(e.id) { mutableStateOf<EventPickerField?>(null) }
+    val dateLabel = stringResource(R.string.event_picker_date)
+    val startLabel = stringResource(R.string.event_picker_start)
+    val endLabel = stringResource(R.string.event_picker_end)
     val draft=runCatching{e.copy(title=title,date=LocalDate.parse(date),start=LocalTime.parse(start),end=end.takeIf{it.isNotBlank()}?.let{LocalTime.parse(it)},category=category,location=location,notes=notes)}.getOrNull()
     ModalBottomSheet(
         onDismissRequest = onClose,
@@ -879,8 +886,39 @@ private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: 
                 TextButton(onClick = onClose) { Text(stringResource(android.R.string.cancel)) }
             }
             OutlinedTextField(title,{title=it},label={Text("Title")},modifier=Modifier.fillMaxWidth().testTag("event-edit-title"))
-            OutlinedTextField(date,{date=it},label={Text("Date (YYYY-MM-DD)")},modifier=Modifier.fillMaxWidth())
-            Row{OutlinedTextField(start,{start=it},label={Text("Start")},modifier=Modifier.weight(1f).testTag("event-edit-start"));Spacer(Modifier.width(8.dp));OutlinedTextField(end,{end=it},label={Text("End (optional)")},modifier=Modifier.weight(1f))}
+            OutlinedTextField(
+                date, { date = it }, label = { Text("Date (YYYY-MM-DD)") },
+                modifier = Modifier.fillMaxWidth().testTag("event-edit-date"),
+                trailingIcon = {
+                    IconButton(onClick = { picker = EventPickerField.DATE }, enabled = !e.locked,
+                        modifier = Modifier.testTag("event-picker-open-date")) {
+                        Icon(Icons.Default.DateRange, dateLabel)
+                    }
+                },
+            )
+            Row {
+                OutlinedTextField(
+                    start, { start = it }, label = { Text("Start") },
+                    modifier = Modifier.weight(1f).testTag("event-edit-start"),
+                    trailingIcon = {
+                        IconButton(onClick = { picker = EventPickerField.START }, enabled = !e.locked,
+                            modifier = Modifier.testTag("event-picker-open-start")) {
+                            Icon(Icons.Default.Schedule, startLabel)
+                        }
+                    },
+                )
+                Spacer(Modifier.width(8.dp))
+                OutlinedTextField(
+                    end, { end = it }, label = { Text("End (optional)") },
+                    modifier = Modifier.weight(1f).testTag("event-edit-end"),
+                    trailingIcon = {
+                        IconButton(onClick = { picker = EventPickerField.END }, enabled = !e.locked,
+                            modifier = Modifier.testTag("event-picker-open-end")) {
+                            Icon(Icons.Default.Schedule, endLabel)
+                        }
+                    },
+                )
+            }
             Row(Modifier.horizontalScroll(rememberScrollState())){Category.entries.forEach{c->FilterChip(category==c,{category=c},{Text(c.name)});Spacer(Modifier.width(4.dp))}}
             OutlinedTextField(location,{location=it},label={Text("Location")},modifier=Modifier.fillMaxWidth())
             OutlinedTextField(notes,{notes=it},label={Text("Notes")},modifier=Modifier.fillMaxWidth())
@@ -888,5 +926,21 @@ private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: 
             if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
             Button(onClick={if(draft==null)error="Check date and time formats." else{val problem=validate(draft,events);if(problem!=null)error=problem else onSave(draft)}},modifier=Modifier.fillMaxWidth().padding(top=12.dp)){Text("Save event")}
         }
+    }
+    picker?.let { field ->
+        EventEditorPicker(
+            field, fieldLabel = when (field) {
+                EventPickerField.DATE -> dateLabel
+                EventPickerField.START -> startLabel
+                EventPickerField.END -> endLabel
+            },
+            draftDate = date, fallbackDate = e.date, draftStart = start, draftEnd = end,
+            fallbackStart = e.start, dates = allowedDates, onDismiss = { picker = null },
+            onDate = { date = it.toString(); error = ""; picker = null },
+            onTime = {
+                if (field == EventPickerField.START) start = it.toString() else end = it.toString()
+                error = ""; picker = null
+            },
+        )
     }
 }

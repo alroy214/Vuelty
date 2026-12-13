@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="event_picker_date">Choose event date</string>
+    <string name="event_picker_start">Choose start time</string>
+    <string name="event_picker_end">Choose end time</string>
+    <string name="event_picker_keyboard">Use keyboard</string>
+    <string name="event_picker_clock">Use clock</string>
+</resources>
