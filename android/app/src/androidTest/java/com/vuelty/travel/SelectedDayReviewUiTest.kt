@@ -1712,12 +1712,12 @@ class SelectedDayReviewUiTest {
         val trip = this.trip.copy(destinations = "Example City", start = today, end = future.plusDays(1))
         val train = booking.copy(date = today.toString(), title = "Protected train", start = "09:00",
             end = "10:00", travelTiming = null, locked = true)
-        val coffee = train.copy(id = "coffee", title = "Coffee with Alex", start = "10:00", end = "10:30",
+        val coffee = train.copy(id = "coffee", title = "Coffee break with Alex", start = "10:00", end = "10:30",
             category = Category.FOOD.name, locked = false, notes = "Keep the window table")
         val walk = coffee.copy(id = "walk1", title = "Morning walk", start = "11:00", end = "11:30")
         val walk2 = walk.copy(id = "walk2", start = "12:00", end = "12:30")
         val originals = listOf(train, coffee, walk, walk2)
-        val futureMove = "Move Coffee with Alex to 15:30 on $future"
+        val futureMove = "Move Coffee break with Alex to 15:30 on $future"
         val after = context.getString(R.string.calendar_assistant_after, coffee.title, "15:30", "16:00")
         val nantes = NantesPreviewRuntime({ now }) { _, _, _ -> error("No online sources") }
         val paris = ParisGardenReviewRuntime({ now }) { error("No online sources") }
@@ -1747,7 +1747,7 @@ class SelectedDayReviewUiTest {
                     await(R.string.calendar_assistant_protected).assertExists()
                     ask("Move Morning walk to 15:30 on $future")
                     await(R.string.calendar_assistant_ambiguous).assertExists()
-                    ask("Move Coffee with Alex to 22:30 today")
+                    ask("Move Coffee break with Alex to 22:30 today")
                     awaitText(context.getString(R.string.calendar_assistant_after, coffee.title, "22:30", "23:00"))
                         .assertExists()
                     await(R.string.calendar_assistant_discard).performScrollTo().performClick()

@@ -183,9 +183,12 @@ internal fun CalendarAssistantSheet(
             }
             return
         }
+        val direct = calendarAssistantIntent(raw)
         // A break uses the trip calendar’s confirmed clock, if one is available for the selected day.
         // Never infer a trip time zone from a destination name or contact an online source.
-        if (assistantHorizonRequest(raw, day, day) is AssistantHorizonRequest.Break) {
+        if (direct !is CalendarAssistantIntent.Move &&
+            assistantHorizonRequest(raw, day, day) is AssistantHorizonRequest.Break
+        ) {
             answer = AssistantAnswer.Planning
             scope.launch {
                 answer = try {
@@ -200,7 +203,6 @@ internal fun CalendarAssistantSheet(
             }
             return
         }
-        val direct = calendarAssistantIntent(raw)
         if (direct is CalendarAssistantIntent.Move && direct.destination != MoveDestination.Selected) {
             answer = AssistantAnswer.Planning
             scope.launch {
