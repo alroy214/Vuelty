@@ -153,4 +153,10 @@
     <string name="travel_guide_week_window_invalid">Give a time such as 14:00 and, optionally, a duration of 1–180 minutes per activity.</string>
     <string name="travel_guide_week_window_floor">Activities will start at or after %1$s on each chosen day.</string>
     <string name="travel_guide_week_window_need_days">There are fewer than two available trip dates in this seven-day view. Open a day to plan activities there.</string>
+    <string name="travel_guide_day_delay_action">Running late? Move the proposal later</string>
+    <string name="travel_guide_day_delay_after">Enter a time after %1$s on this day.</string>
+    <string name="travel_guide_day_delay_refit">Review later times</string>
+    <string name="travel_guide_day_delay_no_room">The full proposal no longer fits on this day. Nothing changed.</string>
+    <string name="travel_guide_day_delay_comparison">Review the new times</string>
+    <string name="travel_guide_day_delay_previous">Before: %1$s–%2$s</string>
 </resources>
