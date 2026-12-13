@@ -567,6 +567,7 @@ class CalendarAssistantGuideUiTest {
                             await(leg)
                             assertEquals(if (expectedReads == 2) 0 else 1, handoffLinks.size)
                             compose.onNodeWithText(guideSource).performScrollTo().performClick()
+                            compose.waitUntil(5_000) { handoffLinks.size == if (expectedReads == 2) 1 else 2 }
                             assertEquals("https://en.wikivoyage.org/wiki/Tel_Aviv/Jaffa", handoffLinks.last())
                             assertEquals(if (expectedReads == 2) 1 else 2, handoffLinks.size)
                         }

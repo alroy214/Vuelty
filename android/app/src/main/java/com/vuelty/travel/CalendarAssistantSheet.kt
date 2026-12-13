@@ -98,6 +98,7 @@ internal fun CalendarAssistantSheet(
         mutableStateOf<AssistantAnswer>(AssistantAnswer.None)
     }
     val scope = rememberCoroutineScope()
+    val openGuideSource = LocalUriHandler.current::openUri
     val keyboard = LocalSoftwareKeyboardController.current
     val breakTitle = stringResource(R.string.calendar_assistant_break)
     val paris = LocalParisGardenReviewRuntime.current
@@ -572,7 +573,7 @@ internal fun CalendarAssistantSheet(
                 }
                 is AssistantAnswer.GuidePair ->
                     AssistantGuideDayOrderReview(result.draft, repository, workspace, nantes.now, onApply,
-                        result.returnPlan?.requestedBreakMinutes, result.suggestedBreak) {
+                        result.returnPlan?.requestedBreakMinutes, result.suggestedBreak, openGuideSource) {
                         answer = result.returnPlan ?: AssistantAnswer.Guide(TravelGuideKind.Activities)
                     }
                 is AssistantAnswer.BreakDraft -> {
@@ -814,7 +815,8 @@ private fun AssistantDraftReview(
 private fun AssistantGuideDayOrderReview(
     original: GuideDayOrderDraft, repository: TripRepository, workspace: CalendarWorkspace,
     now: () -> java.time.Instant, onApply: (List<AssistantChange>) -> Unit,
-    requestedBreakMinutes: Long?, suggestedBreak: GuideDayBreak?, onDiscard: () -> Unit,
+    requestedBreakMinutes: Long?, suggestedBreak: GuideDayBreak?,
+    openGuideSource: (String) -> Unit, onDiscard: () -> Unit,
 ) {
     var draft by remember(original) { mutableStateOf(original) }
     var selected by remember(original) { mutableStateOf(original.changes.map { it.after.title }.toSet()) }
@@ -870,7 +872,7 @@ private fun AssistantGuideDayOrderReview(
             TextButton(onClick = { handoffOpen = !handoffOpen }) {
                 Text(stringResource(if (handoffOpen) R.string.travel_guide_day_hide_checks else R.string.travel_guide_day_show_checks))
             }
-            if (handoffOpen) GuideDayHandoff(draft, selectedVisits, workspace.calendar.events)
+            if (handoffOpen) GuideDayHandoff(draft, selectedVisits, workspace.calendar.events, openGuideSource)
         }
         val finalVisit = draft.changes.last().after.title
         if (finalVisit in selected) {
@@ -1042,13 +1044,14 @@ private fun AssistantGuideDayOrderReview(
 }
 
 @Composable
-private fun GuideDayHandoff(draft: GuideDayOrderDraft, visits: List<Event>, saved: List<Event>) {
-    val uri = LocalUriHandler.current
+private fun GuideDayHandoff(
+    draft: GuideDayOrderDraft, visits: List<Event>, saved: List<Event>, openGuideSource: (String) -> Unit,
+) {
     Text(stringResource(R.string.travel_guide_day_handoff_source_note), style = MaterialTheme.typography.bodySmall)
     visits.forEach { visit ->
         Text(stringResource(R.string.travel_guide_day_handoff_place, visit.title))
     }
-    TextButton(onClick = { uri.openUri(draft.order.page.source.toString()) }) {
+    TextButton(onClick = { openGuideSource(draft.order.page.source.toString()) }) {
         Text(stringResource(R.string.travel_guide_open, draft.order.page.title))
     }
     visits.zipWithNext().forEach { (first, second) ->
