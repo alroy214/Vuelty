@@ -17,7 +17,7 @@ internal class GoogleCalendarReviewSnapshot private constructor(
         if (!changes.fullSnapshot && origin != sourceCalendarId) throw IOException("Calendar changed during review")
         val all = if (changes.fullSnapshot) linkedMapOf() else LinkedHashMap(entries)
         changes.entries.forEach { all[it.id] = it }
-        if (all.size > 1200) throw IOException("Too many entries to review safely")
+        if (all.size > GOOGLE_REVIEW_CACHE_MAX_ROWS) throw IOException("Too many entries to review safely")
         return GoogleCalendarReviewSnapshot(all, origin)
     }
     companion object {

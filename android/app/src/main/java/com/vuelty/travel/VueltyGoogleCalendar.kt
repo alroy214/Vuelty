@@ -61,6 +61,12 @@ internal class VueltyGoogleCalendarSession private constructor(
     }
 
     @Synchronized
+    internal fun resumeReviewFrom(storedCursor: String?) {
+        check(accessToken != null && calendarId != null) { "No bound calendar" }
+        cursor = storedCursor
+    }
+
+    @Synchronized
     internal fun verifiedCalendarId(): String? = calendarId.takeIf { accessToken != null }
 
     @Synchronized

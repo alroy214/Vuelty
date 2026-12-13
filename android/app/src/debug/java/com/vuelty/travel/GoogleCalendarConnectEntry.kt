@@ -73,6 +73,9 @@ private fun GoogleCalendarConnectDialog(
     val store = remember(context) {
         GoogleCalendarConnectionCoordinator(DeviceGoogleCalendarBindingStore(context.applicationContext.noBackupFilesDir))
     }
+    val checkpointStore = remember(context) {
+        DeviceGoogleCalendarReviewCheckpointStore(context.applicationContext.noBackupFilesDir)
+    }
     val task = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var review by remember { mutableStateOf<GoogleCalendarReview?>(null) }
@@ -213,21 +216,48 @@ private fun GoogleCalendarConnectDialog(
             message = R.string.google_calendar_consent_failed
         }
     }
+    fun forgetConnectedReview(result: Int) {
+        session = null
+        confirmedAccount = null
+        currentRemote = null
+        clocks = emptyMap()
+        clockRevision = -1L
+        readFailed = false
+        message = result
+    }
+
+    fun disconnectHere() {
+        if (busy || reading || saving || outboundBusy) return
+        val current = session ?: return
+        val account = confirmedAccount ?: return
+        reading = true
+        task.launch {
+            try {
+                withContext(Dispatchers.IO) { disconnectGoogleCalendarReview(account, current, store, checkpointStore) }
+                if (validCallback && session === current) forgetConnectedReview(R.string.google_calendar_disconnected)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (validCallback && session === current) forgetConnectedReview(R.string.google_calendar_disconnect_cache_failed)
+            } finally {
+                reading = false
+            }
+        }
+    }
+
     fun reviewChanges() {
         if (busy || reading || saving) return
         val live = session ?: return
-        val existing = currentRemote ?: GoogleCalendarReviewSnapshot.empty()
+        val account = confirmedAccount ?: return
         val reviewedCalendar = workspace.calendar
         reading = true
         readFailed = false
         task.launch {
             try {
                 val (merged, dayZones) = withContext(Dispatchers.IO) {
-                    var result = existing
                     var zones = emptyMap<LocalDate, ZoneId>()
-                    live.readChangesAfterApproval(true) {
-                        result = existing.merge(it)
-                        val proposal = previewGoogleCalendarMerge(result, workspace.trip.id,
+                    val result = refreshGoogleCalendarReview(true, account, live, store, checkpointStore) { remote ->
+                        val proposal = previewGoogleCalendarMerge(remote, workspace.trip.id,
                             workspace.trip.start..workspace.trip.end, reviewedCalendar.events)
                         zones = readDayZones(proposal.additions.mapTo(linkedSetOf()) { add -> add.start.toLocalDate() },
                             reviewedCalendar.revision)
@@ -241,6 +271,11 @@ private fun GoogleCalendarConnectDialog(
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (_: GoogleCalendarReviewAccessLost) {
+                if (validCallback && session === live) {
+                    live.disconnect()
+                    forgetConnectedReview(R.string.google_calendar_review_access_lost)
+                }
             } catch (_: Exception) {
                 if (validCallback && session === live) readFailed = true
             } finally {
@@ -374,16 +409,9 @@ private fun GoogleCalendarConnectDialog(
                             if (clockRevision != localCalendar.revision)
                                 Text(stringResource(R.string.google_calendar_apply_stale))
                         }
-                        TextButton(enabled = !reading && !saving, onClick = {
-                            session?.disconnect()
-                            session = null
-                            confirmedAccount = null
-                            currentRemote = null
-                            clocks = emptyMap()
-                            clockRevision = -1L
-                            readFailed = false
-                            message = R.string.google_calendar_disconnected
-                        }) { Text(stringResource(R.string.google_calendar_disconnect)) }
+                        TextButton(enabled = !reading && !saving, onClick = ::disconnectHere) {
+                            Text(stringResource(R.string.google_calendar_disconnect))
+                        }
                     }
                 }
             } else Text(when {

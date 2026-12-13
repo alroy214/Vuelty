@@ -54,4 +54,6 @@
     <string name="google_calendar_outbound_conflict">Google already has a different version. Vuelty left it unchanged.</string>
     <string name="google_calendar_outbound_connection_changed">The Google account or calendar changed. Nothing was sent.</string>
     <string name="google_calendar_outbound_unknown">Couldn’t confirm the upload. Check your separate Vuelty calendar before trying again. A retry cannot replace an existing event.</string>
+    <string name="google_calendar_review_access_lost">Google Calendar access is no longer available. Reconnect the same account to review again.</string>
+    <string name="google_calendar_disconnect_cache_failed">Disconnected here, but couldn’t clear the saved review. Nothing will be shown without reconnecting and checking with Google.</string>
 </resources>

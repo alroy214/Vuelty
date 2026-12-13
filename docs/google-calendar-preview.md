@@ -35,15 +35,18 @@ To test the connection when Google provisioning is approved:
    review the exact title, confirmed clock, chosen account and separate Vuelty calendar,
    then explicitly Send. No notes, bookings or invitations are sent; a replay cannot
    duplicate an event, and any differing existing Google version is left unchanged.
-   A second check reads incremental changes while the session remains open. Restart and
+   A later explicit check can reuse the last complete server cursor and review
+   after reconnecting the same account on this device. The bounded cache keeps event
+   IDs, titles and times plus the incremental cursor in app-private no-backup storage;
+   it never stores the OAuth token or raw account/calendar identity. Nothing is
+   displayed from it until an authorized Google lookup succeeds. Restart and
    reconnect the same account; verify no duplicate.
    Declining and returning should leave the app usable offline.
 4. **Disconnect here** closes the on-screen access session but retains its device-private
-   binding to prevent duplicate creation. Revoke the app in Google Account settings
+   binding to prevent duplicate creation and clears the saved review. Revoke the app in Google Account settings
    if you want to remove its Google grant. Nothing deletes the Google calendar.
    If creation was interrupted after submission, Vuelty will not retry blindly.
    Do not clear the test app's data to bypass that guard.
 
 Remaining before active sync: signed-device consent and transfer verification,
-sync checkpoint persistence and
 account-removal/recovery UX. No background sync is running.
