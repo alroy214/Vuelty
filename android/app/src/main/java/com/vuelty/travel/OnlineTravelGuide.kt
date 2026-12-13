@@ -1,0 +1,106 @@
+package com.vuelty.travel
+
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URI
+import java.net.URLEncoder
+import org.json.JSONException
+import org.json.JSONObject
+
+internal enum class TravelGuideKind(val templateNames: String) {
+    Activities("see|do"), Lodging("sleep")
+}
+
+internal data class TravelGuidePage(val title: String, val description: String?, val key: String) {
+    val source: URI get() = URI.create("https://en.wikivoyage.org/wiki/${key.split('/').joinToString("/", transform = ::guideEncode)}")
+}
+
+internal class OnlineTravelGuide(private val read: (URI) -> String = ::readGuide) {
+    fun search(destination: String): List<TravelGuidePage> {
+        val query = destination.trim()
+        require(query.length in 2..100 && query.none(Char::isISOControl))
+        val city = query.substringBefore(',').trim()
+        require(city.length >= 2)
+        val uri = URI.create("https://en.wikivoyage.org/w/rest.php/v1/search/title?q=${guideEncode(city)}&limit=5")
+        return decodeGuide { parseGuidePages(read(uri)) }
+    }
+
+    fun places(page: TravelGuidePage, kind: TravelGuideKind): List<String> {
+        val uri = URI.create("https://en.wikivoyage.org/w/api.php?action=parse&prop=wikitext&format=json&formatversion=2&page=${guideEncode(page.key)}")
+        return decodeGuide {
+            val article = JSONObject(read(uri)).getJSONObject("parse")
+            val expected = page.title.replace('_', ' ')
+            if (article.getString("title").replace('_', ' ') != expected)
+                throw IOException("Selected travel guide did not match")
+            parseGuidePlaces(article.getString("wikitext"), kind)
+        }
+    }
+}
+
+private inline fun <T> decodeGuide(block: () -> T): T = try {
+    block()
+} catch (e: JSONException) {
+    throw IOException("Invalid travel guide result", e)
+}
+
+internal fun parseGuidePages(json: String): List<TravelGuidePage> {
+    val items = JSONObject(json).getJSONArray("pages")
+    return (0 until minOf(5, items.length())).mapNotNull { i ->
+        val o = items.optJSONObject(i) ?: return@mapNotNull null
+        val key = o.optString("key")
+        val title = o.optString("title")
+        if (key.length !in 1..160 || key.any { it.isISOControl() || it in ":#?%\\|" } ||
+            key.split('/').any { it.isBlank() || it == "." || it == ".." } ||
+            title.length !in 1..160 || title.any(Char::isISOControl)
+        ) return@mapNotNull null
+        val description = o.optString("description", "").takeIf {
+            it.length in 1..160 && it != "null" && it.none(Char::isISOControl)
+        }
+        TravelGuidePage(title, description, key)
+    }.distinctBy(TravelGuidePage::key)
+}
+
+internal fun parseGuidePlaces(wiki: String, kind: TravelGuideKind): List<String> {
+    if (wiki.length > 320_000) return emptyList()
+    val listing = Regex("""(?im)^\s*\*\s*\{\{\s*(?:${kind.templateNames})\s*\|""")
+    val nameField = Regex("""(?im)^\s*\|?\s*name\s*=\s*([^|{}<>\[\]\r\n]+)""")
+    return listing.findAll(wiki).take(60).mapNotNull { hit ->
+        val from = hit.range.last + 1
+        val prefix = wiki.substring(from, minOf(from + 800, wiki.length))
+            .substringBefore("}}").substringBefore("{{")
+        nameField.find(prefix)?.groupValues?.get(1)?.trim()?.takeIf {
+            it.length in 2..100 && it.none(Char::isISOControl)
+        }
+    }.distinctBy { it.lowercase() }.take(8).toList()
+}
+
+private fun guideEncode(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
+
+private fun readGuide(uri: URI): String {
+    require(uri.scheme == "https" && uri.rawAuthority == "en.wikivoyage.org")
+    val c = uri.toURL().openConnection() as HttpURLConnection
+    try {
+        c.instanceFollowRedirects = false
+        c.connectTimeout = 4_000
+        c.readTimeout = 4_000
+        c.setRequestProperty("Accept", "application/json")
+        c.setRequestProperty("User-Agent", "Vuelty/0.3 (https://github.com/alroy214/Vuelty)")
+        if (c.responseCode != 200 || !c.contentType.orEmpty().startsWith("application/json", ignoreCase = true))
+            throw IOException("Travel guide unavailable")
+        return c.inputStream.bufferedReader().use { reader ->
+            val deadline = System.nanoTime() + 6_000_000_000L
+            val result = StringBuilder()
+            val buffer = CharArray(4096)
+            while (true) {
+                if (System.nanoTime() - deadline >= 0) throw IOException("Travel guide timeout")
+                val count = reader.read(buffer)
+                if (count < 0) break
+                if (result.length + count > 450_000) throw IOException("Travel guide response too large")
+                result.append(buffer, 0, count)
+            }
+            result.toString()
+        }
+    } finally {
+        c.disconnect()
+    }
+}

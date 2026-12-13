@@ -1,0 +1,102 @@
+package com.vuelty.travel
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.IOException
+
+internal val LocalOnlineTravelGuide = staticCompositionLocalOf { OnlineTravelGuide() }
+
+@Composable
+internal fun OnlineTravelGuideCard(destination: String, kind: TravelGuideKind) {
+    val lookup = destination.trim()
+    if (lookup.length !in 2..100 || lookup.substringBefore(',').trim().length < 2 ||
+        lookup.any(Char::isISOControl)
+    ) return
+    val scope = rememberCoroutineScope()
+    val guide = LocalOnlineTravelGuide.current
+    val links = LocalUriHandler.current
+    var pages by remember(lookup, kind) { mutableStateOf<List<TravelGuidePage>?>(null) }
+    var selected by remember(lookup, kind) { mutableStateOf<TravelGuidePage?>(null) }
+    var places by remember(lookup, kind) { mutableStateOf<List<String>?>(null) }
+    var busy by remember(lookup, kind) { mutableStateOf(false) }
+    var failed by remember(lookup, kind) { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        TextButton(enabled = !busy, onClick = {
+            busy = true
+            failed = false
+            selected = null
+            places = null
+            pages = null
+            scope.launch {
+                try {
+                    pages = withContext(Dispatchers.IO) { guide.search(lookup) }
+                } catch (_: IOException) {
+                    failed = true
+                } finally {
+                    busy = false
+                }
+            }
+        }) {
+            Text(stringResource(if (kind == TravelGuideKind.Activities)
+                R.string.travel_guide_find_activities else R.string.travel_guide_find_lodging))
+        }
+        if (busy) Text(stringResource(R.string.itinerary_preview_loading))
+        if (failed) Text(stringResource(R.string.travel_guide_unavailable))
+        val results = pages
+        if (!busy && results != null) {
+            if (results.isEmpty()) Text(stringResource(R.string.travel_guide_no_destination, lookup))
+            else Text(stringResource(R.string.travel_guide_choose_destination, lookup))
+            results.forEach { page ->
+                TextButton(onClick = {
+                    busy = true
+                    failed = false
+                    selected = page
+                    places = null
+                    scope.launch {
+                        try {
+                            places = withContext(Dispatchers.IO) { guide.places(page, kind) }
+                        } catch (_: IOException) {
+                            failed = true
+                        } finally {
+                            busy = false
+                        }
+                    }
+                }) {
+                    Column {
+                        Text(page.title)
+                        page.description?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    }
+                }
+            }
+        }
+        selected?.let { page ->
+            val found = places
+            if (!busy && found != null) {
+                if (found.isEmpty()) Text(stringResource(R.string.travel_guide_no_listings))
+                else {
+                    Text(stringResource(R.string.travel_guide_verify), style = MaterialTheme.typography.bodySmall)
+                    found.forEach { Text(it) }
+                }
+            }
+            TextButton(onClick = { links.openUri(page.source.toString()) }) {
+                Text(stringResource(R.string.travel_guide_open, page.title))
+            }
+        }
+    }
+}

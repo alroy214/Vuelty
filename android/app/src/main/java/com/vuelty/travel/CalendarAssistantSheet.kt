@@ -217,7 +217,12 @@ internal fun CalendarAssistantSheet(
                 AssistantAnswer.Planning -> Text(stringResource(R.string.itinerary_preview_loading))
                 AssistantAnswer.ClarifyDate -> Text(stringResource(R.string.calendar_assistant_one_date))
                 AssistantAnswer.OutsideTrip -> Text(stringResource(R.string.calendar_assistant_outside_trip))
-                is AssistantAnswer.Plan -> AssistantPlanSummary(workspace, result.day, result)
+                is AssistantAnswer.Plan -> {
+                    AssistantPlanSummary(workspace, result.day, result)
+                    if (sourceEnabled && !workspace.trip.demo) {
+                        OnlineTravelGuideCard(workspace.trip.destinations, TravelGuideKind.Activities)
+                    }
+                }
                 is AssistantAnswer.Stay -> {
                     val todayInNantes = nantes.now().atZone(nantesGardenZone).toLocalDate()
                     when {
@@ -231,10 +236,19 @@ internal fun CalendarAssistantSheet(
                             Text(stringResource(R.string.calendar_assistant_stay_covered))
                         else -> NantesNightSuggestionsCard(repository, workspace, result.night, nantes)
                     }
+                    if (sourceEnabled && !workspace.trip.demo && result.night >= todayInNantes &&
+                        result.night in workspace.trip.start..<workspace.trip.end &&
+                        workspace.stays.none { it.checkIn <= result.night && result.night < it.checkOut }
+                    ) OnlineTravelGuideCard(workspace.trip.destinations, TravelGuideKind.Lodging)
                 }
-                is AssistantAnswer.WeekActivities -> AssistantWeekActivitiesReview(result.draft, workspace.trip.destinations,
-                    if (isExplicitParisFranceDestination(workspace.trip.destinations)) paris.now else nantes.now,
-                    onApplyWeek, onDiscard = { answer = AssistantAnswer.None })
+                is AssistantAnswer.WeekActivities -> {
+                    AssistantWeekActivitiesReview(result.draft, workspace.trip.destinations,
+                        if (isExplicitParisFranceDestination(workspace.trip.destinations)) paris.now else nantes.now,
+                        onApplyWeek, onDiscard = { answer = AssistantAnswer.None })
+                    if (sourceEnabled && !workspace.trip.demo) {
+                        OnlineTravelGuideCard(workspace.trip.destinations, TravelGuideKind.Activities)
+                    }
+                }
                 is AssistantAnswer.ParisWeekUnavailable -> {
                     Text(stringResource(R.string.calendar_assistant_paris_unavailable))
                     TextButton(onClick = { week(result.range) }) {

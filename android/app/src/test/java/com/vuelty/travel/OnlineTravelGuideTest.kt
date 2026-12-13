@@ -1,0 +1,45 @@
+package com.vuelty.travel
+
+import java.net.URI
+import java.net.URLDecoder
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class OnlineTravelGuideTest {
+    @Test fun destinationSearchUsesCityOnlyAndRequiresExplicitPageSelection() {
+        val hitUris = mutableListOf<URI>()
+        val guide = OnlineTravelGuide { uri ->
+            hitUris += uri
+            """{"pages":[
+              {"title":"Tel Aviv/Jaffa","key":"Tel_Aviv/Jaffa","description":"district in Israel"},
+              {"title":"Invalid","key":"../wrong"}]}"""
+        }
+        val page = guide.search("Tel Aviv, Israel").single()
+        assertEquals("Tel Aviv/Jaffa", page.title)
+        assertEquals("en.wikivoyage.org", hitUris.single().host)
+        assertEquals("q=Tel Aviv&limit=5", URLDecoder.decode(hitUris.single().rawQuery, "UTF-8"))
+        assertEquals("https://en.wikivoyage.org/wiki/Tel_Aviv/Jaffa", page.source.toString())
+    }
+
+    @Test fun guideShowsRealNamedListingsByKindAndDoesNotEvaluateMarkup() {
+        val wiki = """
+            * {{see | name=Clock Tower | url=https://example.com}}
+            * {{do
+            | name = Local Market
+            | content = Details}}
+            * {{do | name=Clock Tower}}
+            * {{see | name=[[Unknown]]}}
+            * {{sleep | name=Harbour Hotel | price=100}}
+        """.trimIndent()
+        assertEquals(listOf("Clock Tower", "Local Market"), parseGuidePlaces(wiki, TravelGuideKind.Activities))
+        assertEquals(listOf("Harbour Hotel"), parseGuidePlaces(wiki, TravelGuideKind.Lodging))
+        assertTrue(parseGuidePlaces("No listings here", TravelGuideKind.Activities).isEmpty())
+    }
+
+    @Test(expected = java.io.IOException::class)
+    fun responseMustMatchTheSelectedPage() {
+        OnlineTravelGuide { """{"parse":{"title":"Another City","wikitext":""}}""" }
+            .places(TravelGuidePage("Tel Aviv", null, "Tel_Aviv"), TravelGuideKind.Activities)
+    }
+}
