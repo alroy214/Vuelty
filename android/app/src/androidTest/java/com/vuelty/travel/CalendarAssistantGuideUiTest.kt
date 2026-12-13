@@ -147,7 +147,10 @@ class CalendarAssistantGuideUiTest {
     @Test fun editingAStaleWeekProposalAndDiscardingDoesNotWriteAnything() =
         exerciseEditableGuideWeek(stale = true)
 
-    private fun exerciseEditableGuideWeek(stale: Boolean) {
+    @Test fun suggestTwoWeekDatesUsesLoadedListingsAndRetainsTheEditableApprovalFlow() =
+        exerciseEditableGuideWeek(stale = false, suggest = true)
+
+    private fun exerciseEditableGuideWeek(stale: Boolean, suggest: Boolean = false) {
         val target = InstrumentationRegistry.getInstrumentation().targetContext
         val date = LocalDate.of(2026, 12, 15)
         val later = date.plusDays(1)
@@ -161,7 +164,7 @@ class CalendarAssistantGuideUiTest {
                 }
                 1 -> {
                     assertEquals("action=parse&prop=wikitext&format=json&formatversion=2&page=Kyoto/Higashiyama", uri.query)
-                    """{"parse":{"title":"Kyoto/Higashiyama","wikitext":"* {{see | name=Kiyomizu Temple }}\n* {{see | name=Kyoto National Museum }}"}}"""
+                    """{"parse":{"title":"Kyoto/Higashiyama","wikitext":"* {{see | name=Kiyomizu Temple }}\n* {{see | name=Kyoto National Museum }}\n* {{see | name=Third known listing }}"}}"""
                 }
                 else -> error("No hidden guide calls")
             }
@@ -211,24 +214,41 @@ class CalendarAssistantGuideUiTest {
                 val search = target.getString(R.string.travel_guide_find_activities)
                 await(search)
                 assertEquals(0, calls.get())
-                click(search)
-                click("Kyoto/Higashiyama")
-                click("Kiyomizu Temple")
-                click(target.getString(R.string.travel_guide_week_two))
+                val auto = target.getString(R.string.travel_guide_week_suggest)
                 val review = target.getString(R.string.travel_guide_week_review)
-                await(review)
-                compose.onNodeWithText(review).assertIsNotEnabled()
-                compose.onNodeWithTag("guide-week-first-$date").performScrollTo().performClick().assertIsSelected()
-                compose.onNodeWithTag("guide-activity-start").performScrollTo().performTextReplacement("11:15")
-                compose.onNodeWithTag("guide-activity-start").assertTextContains("11:15")
-                compose.onNodeWithTag("guide-activity-duration").performScrollTo().performTextReplacement("45")
-                compose.onNodeWithTag("guide-activity-duration").assertTextContains("45")
-                compose.onNodeWithTag("guide-activity-second-Kyoto National Museum").performScrollTo().performClick()
-                compose.onNodeWithText("✓ Kyoto National Museum").assertExists()
-                compose.onNodeWithTag("guide-week-second-$date").assertIsNotEnabled()
-                compose.onNodeWithTag("guide-week-second-$later").performScrollTo().performClick().assertIsSelected()
-                compose.onNodeWithTag("guide-activity-second-duration").performScrollTo().performTextReplacement("60")
-                compose.onNodeWithTag("guide-activity-second-duration").assertTextContains("60")
+                if (suggest) compose.onNodeWithText(auto).assertDoesNotExist()
+                click(search)
+                if (suggest) compose.onNodeWithText(auto).assertDoesNotExist()
+                click("Kyoto/Higashiyama")
+                if (suggest) {
+                    await("Third known listing")
+                    assertEquals(2, calls.get())
+                    click(auto)
+                    await(review)
+                    compose.onNodeWithText(review).assertIsNotEnabled()
+                    compose.onNodeWithTag("guide-week-auto-start").performScrollTo().performTextReplacement("11:15")
+                    compose.onNodeWithTag("guide-week-auto-first-$date").performScrollTo().performClick().assertIsSelected()
+                    compose.onNodeWithTag("guide-week-auto-first-minutes").performScrollTo().performTextReplacement("45")
+                    compose.onNodeWithTag("guide-week-auto-second-$date").assertIsNotEnabled()
+                    compose.onNodeWithTag("guide-week-auto-second-$later").performScrollTo().performClick().assertIsSelected()
+                    compose.onNodeWithTag("guide-week-auto-second-minutes").performScrollTo().performTextReplacement("60")
+                } else {
+                    click("Kiyomizu Temple")
+                    click(target.getString(R.string.travel_guide_week_two))
+                    await(review)
+                    compose.onNodeWithText(review).assertIsNotEnabled()
+                    compose.onNodeWithTag("guide-week-first-$date").performScrollTo().performClick().assertIsSelected()
+                    compose.onNodeWithTag("guide-activity-start").performScrollTo().performTextReplacement("11:15")
+                    compose.onNodeWithTag("guide-activity-start").assertTextContains("11:15")
+                    compose.onNodeWithTag("guide-activity-duration").performScrollTo().performTextReplacement("45")
+                    compose.onNodeWithTag("guide-activity-duration").assertTextContains("45")
+                    compose.onNodeWithTag("guide-activity-second-Kyoto National Museum").performScrollTo().performClick()
+                    compose.onNodeWithText("✓ Kyoto National Museum").assertExists()
+                    compose.onNodeWithTag("guide-week-second-$date").assertIsNotEnabled()
+                    compose.onNodeWithTag("guide-week-second-$later").performScrollTo().performClick().assertIsSelected()
+                    compose.onNodeWithTag("guide-activity-second-duration").performScrollTo().performTextReplacement("60")
+                    compose.onNodeWithTag("guide-activity-second-duration").assertTextContains("60")
+                }
                 try {
                     compose.onNodeWithText(review).assertIsEnabled().performClick()
                     await(target.getString(R.string.nantes_auto_day_option, "Kiyomizu Temple", "12:00", "12:45"))

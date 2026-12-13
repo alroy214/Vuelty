@@ -60,6 +60,7 @@ internal fun OnlineTravelGuideCard(
     var selected by remember(lookup, kind) { mutableStateOf<TravelGuidePage?>(null) }
     var places by remember(lookup, kind) { mutableStateOf<List<String>?>(null) }
     var reviewedPlace by remember(lookup, kind) { mutableStateOf<String?>(null) }
+    var suggestWeek by remember(lookup, kind) { mutableStateOf(false) }
     var busy by remember(lookup, kind) { mutableStateOf(false) }
     var failed by remember(lookup, kind) { mutableStateOf(false) }
     fun choose(page: TravelGuidePage) {
@@ -67,6 +68,7 @@ internal fun OnlineTravelGuideCard(
         failed = false
         selected = page
         reviewedPlace = null
+        suggestWeek = false
         places = null
         scope.launch {
             try {
@@ -89,6 +91,7 @@ internal fun OnlineTravelGuideCard(
             failed = false
             selected = null
             reviewedPlace = null
+            suggestWeek = false
             places = null
             pages = null
             scope.launch {
@@ -140,6 +143,14 @@ internal fun OnlineTravelGuideCard(
                                 style = MaterialTheme.typography.bodySmall)
                         }
                     }
+                    if (kind == TravelGuideKind.Activities && onPlanWeek != null &&
+                        weekDays.distinct().size >= 2 && matchesSavedActivityGuide(page, lookup) &&
+                        firstGuideDaySuggestions(found).size == 2
+                    ) {
+                        TextButton(onClick = { suggestWeek = true }) {
+                            Text(stringResource(R.string.travel_guide_week_suggest))
+                        }
+                    }
                     found.forEach { place ->
                         TextButton(onClick = { reviewedPlace = place }) { Text(place) }
                     }
@@ -159,6 +170,17 @@ internal fun OnlineTravelGuideCard(
             }
             TextButton(onClick = { links.openUri(page.source.toString()) }) {
                 Text(stringResource(R.string.travel_guide_open, page.title))
+            }
+        }
+    }
+    if (suggestWeek && onPlanWeek != null) {
+        val page = selected
+        val suggestions = firstGuideDaySuggestions(places.orEmpty())
+        val days = weekDays.distinct()
+        if (page != null && matchesSavedActivityGuide(page, lookup) && suggestions.size == 2 && days.size >= 2) {
+            GuideWeekSuggestionDialog(page, suggestions, days, onDismiss = { suggestWeek = false }) {
+                suggestWeek = false
+                onPlanWeek(it)
             }
         }
     }
@@ -305,6 +327,62 @@ internal fun OnlineTravelGuideCard(
             )
         }
     }
+}
+
+@Composable
+private fun GuideWeekSuggestionDialog(
+    page: TravelGuidePage,
+    suggestions: List<String>,
+    days: List<LocalDate>,
+    onDismiss: () -> Unit,
+    onReview: (GuideWeekSelection) -> Unit,
+) {
+    var firstDate by remember(page, suggestions, days) { mutableStateOf<LocalDate?>(null) }
+    var secondDate by remember(page, suggestions, days) { mutableStateOf<LocalDate?>(null) }
+    var start by remember(page, suggestions, days) { mutableStateOf("") }
+    var firstMinutes by remember(page, suggestions, days) { mutableStateOf("") }
+    var secondMinutes by remember(page, suggestions, days) { mutableStateOf("") }
+    val one = guideActivityTiming(start, firstMinutes, true) as? GuideActivityTiming.FreeSlot
+    val two = guideActivityTiming(start, secondMinutes, true) as? GuideActivityTiming.FreeSlot
+    val first = firstDate?.takeIf { it in days }
+    val second = secondDate?.takeIf { it in days && it != first }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.travel_guide_week_suggest)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.travel_guide_week_suggest_note))
+                OutlinedTextField(start, { if (it.length <= 5) start = it }, singleLine = true,
+                    label = { Text(stringResource(R.string.travel_guide_plan_not_before)) },
+                    modifier = Modifier.testTag("guide-week-auto-start"))
+                Text(suggestions[0], style = MaterialTheme.typography.titleSmall)
+                GuideWeekDates(R.string.travel_guide_week_first_day, "auto-first", days, firstDate, secondDate) {
+                    firstDate = it
+                }
+                OutlinedTextField(firstMinutes, { if (it.length <= 4) firstMinutes = it }, singleLine = true,
+                    label = { Text(stringResource(R.string.travel_guide_plan_duration)) },
+                    modifier = Modifier.testTag("guide-week-auto-first-minutes"))
+                Text(suggestions[1], style = MaterialTheme.typography.titleSmall)
+                GuideWeekDates(R.string.travel_guide_week_second_day, "auto-second", days, secondDate, firstDate) {
+                    secondDate = it
+                }
+                OutlinedTextField(secondMinutes, { if (it.length <= 4) secondMinutes = it }, singleLine = true,
+                    label = { Text(stringResource(R.string.travel_guide_plan_second_duration)) },
+                    modifier = Modifier.testTag("guide-week-auto-second-minutes"))
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = first != null && second != null && one != null && two != null, onClick = {
+                if (first != null && second != null && one != null && two != null) {
+                    onReview(GuideWeekSelection(page, listOf(
+                        GuideWeekVisit(suggestions[0], first, one), GuideWeekVisit(suggestions[1], second, two))))
+                }
+            }) { Text(stringResource(R.string.travel_guide_week_review)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.travel_guide_close_listing)) }
+        },
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)

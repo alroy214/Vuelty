@@ -3,6 +3,7 @@ package com.vuelty.travel
 import java.net.URI
 import java.net.URLDecoder
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -50,6 +51,15 @@ class OnlineTravelGuideTest {
         assertTrue(districtGuideAlternatives(city, pages, savedCity = "Kyoto").isEmpty())
         assertEquals(listOf(district), districtGuideAlternatives(city, pages, savedCity = " barcelona "))
         assertTrue(districtGuideAlternatives(city, listOf(unrelated, misleading)).isEmpty())
+    }
+
+    @Test fun automaticGuideSuggestionRequiresTheSavedCityAndExcludesAnAirport() {
+        assertTrue(matchesSavedActivityGuide(TravelGuidePage("Kyoto", null, "Kyoto"), "Kyoto, Japan"))
+        assertTrue(matchesSavedActivityGuide(TravelGuidePage("Kyoto/Higashiyama", "ward of Kyoto",
+            "Kyoto/Higashiyama"), "Kyoto, Japan"))
+        assertFalse(matchesSavedActivityGuide(TravelGuidePage("Osaka", null, "Osaka"), "Kyoto, Japan"))
+        assertFalse(matchesSavedActivityGuide(TravelGuidePage("Kyoto Airport", "airport",
+            "Kyoto/Airport"), "Kyoto, Japan"))
     }
 
     @Test(expected = java.io.IOException::class)

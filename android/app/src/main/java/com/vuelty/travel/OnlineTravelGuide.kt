@@ -22,6 +22,15 @@ private val airportWord = Regex("""\bairports?\b""", RegexOption.IGNORE_CASE)
 private fun cityGuideName(value: String): String = value.trim().replace('_', ' ')
     .replace(Regex("""\s+"""), " ")
 
+/** Automatic suggestions need an exact saved-city guide or a direct district of that guide. */
+internal fun matchesSavedActivityGuide(page: TravelGuidePage, destination: String): Boolean =
+    page.key.count { it == '/' } <= 1 &&
+        cityGuideName(page.key.substringBefore('/')).equals(cityGuideName(destination.substringBefore(',')),
+            ignoreCase = true) &&
+        !airportWord.containsMatchIn(cityGuideName(page.key.substringAfter('/'))) &&
+        !airportWord.containsMatchIn(cityGuideName(page.title)) &&
+        !airportWord.containsMatchIn(page.description.orEmpty())
+
 /** Reuse only direct district subpages of the saved city's exact overview in the existing result set. */
 internal fun districtGuideAlternatives(
     city: TravelGuidePage, pages: List<TravelGuidePage>, savedCity: String = city.title,
