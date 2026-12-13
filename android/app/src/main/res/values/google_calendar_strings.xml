@@ -12,7 +12,22 @@
     <string name="google_calendar_connect_failed">Couldn’t complete the calendar connection. No events were transferred. You can keep using the local calendar.</string>
     <string name="google_calendar_wrong_account">This device is linked to a different Google account. Choose the original account to reconnect.</string>
     <string name="google_calendar_uncertain">Google didn’t confirm whether the separate calendar was created. To avoid duplicates, Vuelty won’t create another copy.</string>
-    <string name="google_calendar_connected">The separate Vuelty calendar is connected for this screen. Event sync is not available in this Preview yet.</string>
+    <string name="google_calendar_connected">The separate Vuelty calendar is connected for this screen. Review possible additions without changing either calendar.</string>
     <string name="google_calendar_disconnect">Disconnect here</string>
     <string name="google_calendar_disconnected">Disconnected here. The Vuelty calendar remains in Google. To revoke Vuelty’s access, remove it in your Google Account settings.</string>
+    <string name="google_calendar_review_account">Google account: %1$s</string>
+    <string name="google_calendar_review_action">Review Google changes</string>
+    <string name="google_calendar_review_refresh">Check for changes again</string>
+    <string name="google_calendar_review_loading">Checking only your separate Vuelty calendar…</string>
+    <string name="google_calendar_review_failed">Couldn’t check Google Calendar. The last review, if any, is unchanged.</string>
+    <string name="google_calendar_review_title">Possible additions from Google</string>
+    <string name="google_calendar_review_no_writes">This is a review only. Nothing is added, moved, or removed.</string>
+    <string name="google_calendar_review_clock">Times below come from Google. They have not been converted to your trip’s clock.</string>
+    <string name="google_calendar_review_count">Showing %1$d of %2$d possible additions.</string>
+    <string name="google_calendar_review_slot">%1$s · %2$s–%3$s (%4$s)</string>
+    <string name="google_calendar_review_no_additions">No new timed events to propose for this trip.</string>
+    <string name="google_calendar_review_existing">Already present or linked: %1$d kept unchanged.</string>
+    <string name="google_calendar_review_cancellations">Google cancellations: %1$d not applied.</string>
+    <string name="google_calendar_review_overlaps">Overlapping or incomplete calendar times: %1$d not proposed.</string>
+    <string name="google_calendar_review_unsupported">Recurring, all-day, or unclear entries: %1$d not proposed.</string>
 </resources>

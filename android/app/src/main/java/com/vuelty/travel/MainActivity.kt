@@ -489,7 +489,7 @@ class MainActivity:ComponentActivity(){
                 }
                 else->{
                     Column(Modifier.fillMaxSize()) {
-                        if (!trip.demo) GoogleCalendarConnectEntry()
+                        if (!trip.demo) GoogleCalendarConnectEntry(workspace)
                         BookingTextPreview(workspace, busy) { approval ->
                             model.applyImportedBooking(approval, repository::appendImportedBooking)
                         }

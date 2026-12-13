@@ -2,8 +2,9 @@
 
 The ordinary Preview is deliberately unconfigured. Import → Google Calendar explains
 that local calendar and file import continue to work. Release has no connection UI
-or Google Identity dependency. This slice only connects a separate calendar; there
-is no event synchronization or live certification in this build.
+or Google Identity dependency. This connects a separate calendar with an explicit,
+read-only review of Google changes. There is no event application,
+background synchronization, or live certification in this build.
 
 To test the connection when Google provisioning is approved:
 
@@ -22,7 +23,10 @@ To test the connection when Google provisioning is approved:
    On an isolated test device with Play Services, pick an approved test Google
    account in the app, review the requested creation, and approve in Google's UI.
    Verify one secondary calendar named Vuelty, no changes to other calendars, and
-   no event transfers. Restart and reconnect the same account; verify no duplicate.
+   no event writes. Tap **Review Google changes** to preview possible additions
+   for the selected trip using Google's supplied clock; dismissing never changes either calendar.
+   A second check reads incremental changes while the session remains open. Restart and
+   reconnect the same account; verify no duplicate.
    Declining and returning should leave the app usable offline.
 4. **Disconnect here** closes the on-screen access session but retains its device-private
    binding to prevent duplicate creation. Revoke the app in Google Account settings
@@ -31,5 +35,6 @@ To test the connection when Google provisioning is approved:
    Do not clear the test app's data to bypass that guard.
 
 Remaining before active sync: signed-device consent verification, a reviewed
-outbound selection and inbound/conflict workflow, sync checkpoint persistence and
+outbound selection and actual application of approved inbound changes, validated trip clocks,
+sync checkpoint persistence and
 account-removal/recovery UX. No background sync is running.

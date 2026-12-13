@@ -72,7 +72,9 @@ internal class VueltyGoogleCalendarSession private constructor(
      * events. Commit the cursor only after every page is validated; 410 re-lists only the cloud copy.
      */
     @Synchronized
-    fun readChangesAfterApproval(approved: Boolean): GoogleCalendarChanges {
+    fun readChangesAfterApproval(
+        approved: Boolean, stage: (GoogleCalendarChanges) -> Unit = {},
+    ): GoogleCalendarChanges {
         check(approved) { "Read needs approval" }
         val initial = cursor
         return try {
@@ -80,7 +82,11 @@ internal class VueltyGoogleCalendarSession private constructor(
         } catch (failure: GoogleCalendarFailure) {
             if (failure.status != 410 || initial == null) throw failure
             pages(null)
-        }.also { cursor = it.cursor }
+        }.also {
+            // Never advance past data the caller could not safely stage for review.
+            stage(it)
+            cursor = it.cursor
+        }
     }
 
     /**
@@ -112,7 +118,7 @@ internal class VueltyGoogleCalendarSession private constructor(
         repeat(12) {
             val query = buildString {
                 append("?showDeleted=true&singleEvents=false&maxResults=100")
-                append("&fields=items(id,etag,status,summary,start,end),nextPageToken,nextSyncToken")
+                append("&fields=items(id,etag,status,summary,start,end,recurrence,recurringEventId),nextPageToken,nextSyncToken")
                 if (initial != null) append("&syncToken=${googleSegment(initial)}")
                 page?.let { append("&pageToken=${googleSegment(it)}") }
             }
@@ -128,6 +134,8 @@ internal class VueltyGoogleCalendarSession private constructor(
                     etag = row.optional("etag"), title = row.optional("summary"),
                     start = row.optJSONObject("start")?.optional("dateTime"),
                     end = row.optJSONObject("end")?.optional("dateTime"),
+                    recurring = (row.optJSONArray("recurrence")?.length() ?: 0) > 0 ||
+                        row.optional("recurringEventId") != null,
                 )
             }
             page = body.optional("nextPageToken")
@@ -158,6 +166,7 @@ internal class VueltyGoogleCalendarSession private constructor(
 
 internal data class GoogleCalendarChange(
     val id: String, val cancelled: Boolean, val etag: String?, val title: String?, val start: String?, val end: String?,
+    val recurring: Boolean = false,
 )
 internal data class GoogleCalendarChanges(
     val entries: List<GoogleCalendarChange>, val fullSnapshot: Boolean, internal val cursor: String,
@@ -190,13 +199,17 @@ internal class GoogleCalendarVisit private constructor(
             val start = toOffset(event.date, event.start, confirmedZone) ?: return null
             val end = toOffset(event.date, event.end, confirmedZone) ?: return null
             if (end <= start) return null
-            val digest = MessageDigest.getInstance("SHA-256")
-                .digest("${event.tripId.length}:${event.tripId}${event.id}".toByteArray(Charsets.UTF_8))
-            // Hex is contained in Google's base32hex alphabet. Do not export the local IDs themselves.
-            val stable = "ca1" + digest.joinToString("") { "%02x".format(it.toInt() and 255) }
-            return GoogleCalendarVisit(stable, exactCalendarRevision, event.title, start, end, confirmedZone)
+            return GoogleCalendarVisit(stableVueltyGoogleEventId(event.tripId, event.id), exactCalendarRevision,
+                event.title, start, end, confirmedZone)
         }
     }
+}
+
+internal fun stableVueltyGoogleEventId(tripId: String, eventId: String): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+        .digest("${tripId.length}:$tripId$eventId".toByteArray(Charsets.UTF_8))
+    // Hex is contained in Google's base32hex alphabet. Do not export the local IDs themselves.
+    return "ca1" + digest.joinToString("") { "%02x".format(it.toInt() and 255) }
 }
 
 private fun toOffset(date: String, time: String, zone: ZoneId): OffsetDateTime? {
