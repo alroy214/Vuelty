@@ -310,8 +310,9 @@ class MainActivity:ComponentActivity(){
     clockRequest?.let { request ->
         val current = request.tripId == workspace.trip.id && request.revision == snapshot.revision &&
             request.date in workspace.trip.start..workspace.trip.end && !busy
-        val load by produceState<TripDayClockLoad>(TripDayClockLoad.Loading, request) {
-            value = try {
+        var load by remember(request) { mutableStateOf<TripDayClockLoad>(TripDayClockLoad.Loading) }
+        LaunchedEffect(request) {
+            val loaded = try {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     repository.savedDayQuestionSnapshot(request.tripId, request.date, request.revision)
                         ?.let { TripDayClockLoad.Current(it.confirmedZone) } ?: TripDayClockLoad.Unavailable
@@ -321,6 +322,7 @@ class MainActivity:ComponentActivity(){
             } catch (_: Exception) {
                 TripDayClockLoad.Unavailable
             }
+            load = loaded
         }
         val failure = stringResource(R.string.trip_day_clock_failed)
         TripDayClockDialog(request, load, current, onDismiss = { clockRequest = null }) { zone ->
