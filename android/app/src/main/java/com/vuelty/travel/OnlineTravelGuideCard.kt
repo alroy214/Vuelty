@@ -75,8 +75,8 @@ internal fun OnlineTravelGuideCard(
     val results = pages.orEmpty()
     val detailNotice = if (kind == TravelGuideKind.Lodging) R.string.travel_guide_lodging_verify
         else R.string.travel_guide_verify
-    val districts = selected?.takeIf { !busy && places?.isEmpty() == true }
-        ?.let { districtGuideAlternatives(it, results) }.orEmpty()
+    val districts = selected?.takeIf { !busy && places?.size?.let { size -> size <= THIN_GUIDE_LISTING_LIMIT } == true }
+        ?.let { districtGuideAlternatives(it, results, lookup.substringBefore(',')) }.orEmpty()
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         TextButton(enabled = !busy, onClick = {
             busy = true
@@ -114,20 +114,27 @@ internal fun OnlineTravelGuideCard(
                 }
             }
             if (!busy && found != null) {
+                if (found.isNotEmpty()) {
+                    Text(stringResource(detailNotice), style = MaterialTheme.typography.bodySmall)
+                    if (found.size == GUIDE_LISTING_LIMIT) {
+                        Text(stringResource(R.string.travel_guide_shortlist, GUIDE_LISTING_LIMIT),
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                    found.forEach { place ->
+                        TextButton(onClick = { reviewedPlace = place }) { Text(place) }
+                    }
+                } else if (districts.isEmpty()) {
+                    Text(stringResource(R.string.travel_guide_no_listings))
+                }
                 if (districts.isNotEmpty()) {
-                    Text(stringResource(R.string.travel_guide_try_district, page.title))
+                    val message = if (found.isEmpty()) R.string.travel_guide_try_district
+                        else R.string.travel_guide_few_try_district
+                    Text(stringResource(message, page.title), style = MaterialTheme.typography.titleSmall)
                     districts.forEach { district -> GuideChoice(district, onClick = { choose(district) }) }
                     TextButton(onClick = {
                         selected = null
                         places = null
                     }) { Text(stringResource(R.string.travel_guide_choose_another)) }
-                } else if (found.isEmpty()) {
-                    Text(stringResource(R.string.travel_guide_no_listings))
-                } else {
-                    Text(stringResource(detailNotice), style = MaterialTheme.typography.bodySmall)
-                    found.forEach { place ->
-                        TextButton(onClick = { reviewedPlace = place }) { Text(place) }
-                    }
                 }
             }
             TextButton(onClick = { links.openUri(page.source.toString()) }) {

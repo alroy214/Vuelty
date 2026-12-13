@@ -15,11 +15,26 @@ internal data class TravelGuidePage(val title: String, val description: String?,
     val source: URI get() = URI.create("https://en.wikivoyage.org/wiki/${key.split('/').joinToString("/", transform = ::guideEncode)}")
 }
 
-/** Only reuse explicitly returned subpages under the chosen city's canonical guide key. */
-internal fun districtGuideAlternatives(city: TravelGuidePage, pages: List<TravelGuidePage>): List<TravelGuidePage> {
-    if ('/' in city.key) return emptyList()
-    return pages.filter { '/' in it.key && it.key.substringBefore('/') == city.key }
-        .distinctBy(TravelGuidePage::key)
+internal const val GUIDE_LISTING_LIMIT = 8
+internal const val THIN_GUIDE_LISTING_LIMIT = 2
+private val airportWord = Regex("""\bairports?\b""", RegexOption.IGNORE_CASE)
+
+private fun cityGuideName(value: String): String = value.trim().replace('_', ' ')
+    .replace(Regex("""\s+"""), " ")
+
+/** Reuse only direct district subpages of the saved city's exact overview in the existing result set. */
+internal fun districtGuideAlternatives(
+    city: TravelGuidePage, pages: List<TravelGuidePage>, savedCity: String = city.title,
+): List<TravelGuidePage> {
+    if ('/' in city.key || !cityGuideName(city.key).equals(cityGuideName(savedCity), ignoreCase = true)) {
+        return emptyList()
+    }
+    return pages.filter {
+        it.key.count { character -> character == '/' } == 1 && it.key.substringBefore('/') == city.key &&
+            !airportWord.containsMatchIn(cityGuideName(it.key.substringAfter('/'))) &&
+            !airportWord.containsMatchIn(cityGuideName(it.title)) &&
+            !airportWord.containsMatchIn(it.description.orEmpty())
+    }.distinctBy(TravelGuidePage::key)
 }
 
 internal class OnlineTravelGuide(private val read: (URI) -> String = ::readGuide) {
@@ -78,7 +93,7 @@ internal fun parseGuidePlaces(wiki: String, kind: TravelGuideKind): List<String>
         nameField.find(prefix)?.groupValues?.get(1)?.trim()?.takeIf {
             it.length in 2..100 && it.none(Char::isISOControl)
         }
-    }.distinctBy { it.lowercase() }.take(8).toList()
+    }.distinctBy { it.lowercase() }.take(GUIDE_LISTING_LIMIT).toList()
 }
 
 private fun guideEncode(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")

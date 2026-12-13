@@ -62,6 +62,70 @@ class OnlineTravelGuideUiTest {
         assertEquals(1, loaded.get())
     }
 
+    @Test fun thinKyotoOverviewSuggestsOnlySameCityDistrictsAndRetriesOnDemand() {
+        val calls = AtomicInteger()
+        val runtime = OnlineTravelGuide { uri ->
+            when (calls.getAndIncrement()) {
+                0 -> {
+                    assertEquals("q=Kyoto&limit=5", uri.query)
+                    """{"pages":[
+                        {"title":"Kyoto","key":"Kyoto"},
+                        {"title":"Kyoto/Higashiyama","key":"Kyoto/Higashiyama"},
+                        {"title":"Kyoto/Airport","key":"Kyoto/Airport","description":"international airport"},
+                        {"title":"Osaka/Central","key":"Osaka/Central"},
+                        {"title":"Kyoto/Higashiyama/Hotels","key":"Kyoto/Higashiyama/Hotels"}
+                    ]}"""
+                }
+                1 -> {
+                    assertEquals("action=parse&prop=wikitext&format=json&formatversion=2&page=Kyoto", uri.query)
+                    """{"parse":{"title":"Kyoto","wikitext":"* {{see | name=Funaoka Onsen }}\n* {{do | name=Toei Kyoto Studio Park }}"}}"""
+                }
+                2, 3 -> {
+                    assertEquals("action=parse&prop=wikitext&format=json&formatversion=2&page=Kyoto/Higashiyama", uri.query)
+                    if (calls.get() == 3) throw java.io.IOException("Selected district unavailable")
+                    org.json.JSONObject().put("parse", org.json.JSONObject()
+                        .put("title", "Kyoto/Higashiyama")
+                        .put("wikitext", (1..9).joinToString("\n") { "* {{see | name=District activity $it }}" }))
+                        .toString()
+                }
+                else -> error("Unexpected guide request")
+            }
+        }
+        val target = InstrumentationRegistry.getInstrumentation().targetContext
+        fun await(value: String) = compose.waitUntil(10_000) {
+            compose.onAllNodesWithText(value).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.setContent {
+            MaterialTheme {
+                CompositionLocalProvider(LocalOnlineTravelGuide provides runtime) {
+                    OnlineTravelGuideCard("Kyoto, Japan", TravelGuideKind.Activities)
+                }
+            }
+        }
+        assertEquals(0, calls.get())
+        compose.onNodeWithText(target.getString(R.string.travel_guide_find_activities)).performClick()
+        await("Kyoto")
+        assertEquals(1, calls.get())
+        compose.onNodeWithText("Kyoto").performClick()
+        await(target.getString(R.string.travel_guide_few_try_district, "Kyoto"))
+        compose.onNodeWithText("Funaoka Onsen").assertExists()
+        compose.onNodeWithText("Toei Kyoto Studio Park").assertExists()
+        compose.onNodeWithText("Kyoto/Higashiyama").assertExists()
+        compose.onNodeWithText("Kyoto/Airport").assertDoesNotExist()
+        compose.onNodeWithText("Osaka/Central").assertDoesNotExist()
+        compose.onNodeWithText("Kyoto/Higashiyama/Hotels").assertDoesNotExist()
+        assertEquals(2, calls.get())
+        compose.onNodeWithText("Kyoto/Higashiyama").performClick()
+        await(target.getString(R.string.travel_guide_listings_unavailable, "Kyoto/Higashiyama"))
+        assertEquals(3, calls.get())
+        compose.onNodeWithText(target.getString(R.string.travel_guide_retry_listings)).performClick()
+        await(target.getString(R.string.travel_guide_shortlist, 8))
+        compose.onNodeWithText("District activity 1").assertExists()
+        compose.onNodeWithText("District activity 8").assertExists()
+        compose.onNodeWithText("District activity 9").assertDoesNotExist()
+        assertEquals(4, calls.get())
+    }
+
     @Test fun emptyCityOverviewPromptsForAnExplicitDistrictChoice() {
         val calls = AtomicInteger()
         val runtime = OnlineTravelGuide { uri ->

@@ -42,9 +42,13 @@ class OnlineTravelGuideTest {
         val district = TravelGuidePage("Ciutat Vella", null, "Barcelona/Ciutat_Vella")
         val unrelated = TravelGuidePage("Barcelona Province", null, "Barcelona_Province/Barcelona")
         val misleading = TravelGuidePage("Barcelona/Old Town", null, "Lisbon/Alfama")
-        val pages = listOf(city, unrelated, district, misleading, district)
+        val airport = TravelGuidePage("Barcelona/Airport", "international airport", "Barcelona/Airport")
+        val nested = TravelGuidePage("Barcelona/Ciutat Vella/Hostels", null, "Barcelona/Ciutat_Vella/Hostels")
+        val pages = listOf(city, unrelated, district, misleading, airport, nested, district)
         assertEquals(listOf(district), districtGuideAlternatives(city, pages))
         assertTrue(districtGuideAlternatives(district, pages).isEmpty())
+        assertTrue(districtGuideAlternatives(city, pages, savedCity = "Kyoto").isEmpty())
+        assertEquals(listOf(district), districtGuideAlternatives(city, pages, savedCity = " barcelona "))
         assertTrue(districtGuideAlternatives(city, listOf(unrelated, misleading)).isEmpty())
     }
 

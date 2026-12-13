@@ -92,4 +92,6 @@
     <string name="travel_guide_listings_unavailable">Couldn’t load listings from the %1$s guide.</string>
     <string name="travel_guide_retry_listings">Retry this guide</string>
     <string name="travel_guide_lodging_verify">From Wikivoyage. These are guide listings, not live room availability or prices.</string>
+    <string name="travel_guide_few_try_district">The %1$s overview has only a few listings. Try a district guide for more.</string>
+    <string name="travel_guide_shortlist">Up to %1$d listings shown. See the guide for details.</string>
 </resources>
