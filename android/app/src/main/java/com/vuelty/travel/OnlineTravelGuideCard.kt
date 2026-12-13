@@ -2,8 +2,8 @@ package com.vuelty.travel
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -281,14 +281,15 @@ internal fun OnlineTravelGuideCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun GuideWeekDates(
     label: Int, tag: String, days: List<LocalDate>, selected: LocalDate?, unavailable: LocalDate?,
     onSelect: (LocalDate) -> Unit,
 ) {
     Text(stringResource(label))
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        items(days) { date ->
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        days.forEach { date ->
             FilterChip(selected = date == selected, enabled = date != unavailable, onClick = { onSelect(date) },
                 label = { Text(date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))) },
                 modifier = Modifier.testTag("guide-week-$tag-$date"))
