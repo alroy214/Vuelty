@@ -9,6 +9,9 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
@@ -210,8 +213,12 @@ class CalendarAssistantGuideUiTest {
                 compose.onNodeWithTag("guide-week-second-$date").assertIsNotEnabled()
                 compose.onNodeWithTag("guide-week-second-$later").performScrollTo().performClick()
                 compose.onNodeWithTag("guide-activity-second-duration").performScrollTo().performTextReplacement("60")
-                compose.onNodeWithText(review).performClick()
-                await(target.getString(R.string.nantes_auto_day_option, "Kiyomizu Temple", "12:00", "12:45"))
+                compose.onNodeWithText(review).assertIsEnabled().performClick()
+                try {
+                    await(target.getString(R.string.nantes_auto_day_option, "Kiyomizu Temple", "12:00", "12:45"))
+                } catch (failure: Throwable) {
+                    throw AssertionError("Week review did not show the first slot:\n" + compose.onRoot().printToString(), failure)
+                }
                 await(target.getString(R.string.nantes_auto_day_option, "Kyoto National Museum", "13:00", "14:00"))
                 assertEquals(original, dao.events(trip.id).toSet())
                 assertEquals(0L, dao.trip(trip.id)?.revision)
