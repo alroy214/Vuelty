@@ -50,6 +50,7 @@ private sealed interface AssistantAnswer {
     data class Plan(val day: LocalDate, val options: List<NantesDayOption>, val needsZone: Boolean) : AssistantAnswer
     data class Draft(val value: CalendarAssistantDraft) : AssistantAnswer
     data class GuideDraft(val value: CalendarAssistantDraft) : AssistantAnswer
+    data class GuidePair(val date: LocalDate, val changes: List<AssistantChange>) : AssistantAnswer
     data class Guide(val kind: TravelGuideKind) : AssistantAnswer
     data class Stay(val night: LocalDate) : AssistantAnswer
     data class WeekActivities(val draft: AssistantWeekActivities) : AssistantAnswer
@@ -144,6 +145,13 @@ internal fun CalendarAssistantSheet(
     fun planGuideActivity(date: LocalDate, page: TravelGuidePage, title: String, timing: GuideActivityTiming) {
         answer = AssistantAnswer.GuideDraft(assistantGuideActivity(page, title, timing, workspace, date))
     }
+    fun planGuidePair(
+        date: LocalDate, page: TravelGuidePage, first: String, second: String,
+        timing: GuideActivityTiming.FreeSlot, secondMinutes: Long,
+    ) {
+        answer = AssistantAnswer.GuidePair(date,
+            assistantGuidePair(page, first, second, timing.notBefore, timing.minutes, secondMinutes, workspace, date))
+    }
     fun submit(raw: String) {
         if (raw.isBlank() || answer == AssistantAnswer.Planning) return
         keyboard?.hide()
@@ -229,7 +237,10 @@ internal fun CalendarAssistantSheet(
                 is AssistantAnswer.Plan -> {
                     AssistantPlanSummary(workspace, result.day, result)
                     if (sourceEnabled && !workspace.trip.demo) {
-                        OnlineTravelGuideCard(workspace.trip.destinations, TravelGuideKind.Activities, result.day) {
+                        OnlineTravelGuideCard(workspace.trip.destinations, TravelGuideKind.Activities, result.day,
+                            onPlanPair = { page, first, second, timing, minutes ->
+                                planGuidePair(result.day, page, first, second, timing, minutes)
+                            }) {
                                 page, title, timing -> planGuideActivity(result.day, page, title, timing)
                         }
                     }
@@ -243,7 +254,10 @@ internal fun CalendarAssistantSheet(
                             Text(stringResource(R.string.calendar_assistant_week_no_destination))
                         else -> {
                             Text(stringResource(R.string.calendar_assistant_guide_for, destination))
-                            OnlineTravelGuideCard(destination, result.kind, day) { page, title, timing ->
+                            OnlineTravelGuideCard(destination, result.kind, day,
+                                onPlanPair = { page, first, second, timing, minutes ->
+                                    planGuidePair(day, page, first, second, timing, minutes)
+                                }) { page, title, timing ->
                                 planGuideActivity(day, page, title, timing)
                             }
                         }
@@ -272,7 +286,10 @@ internal fun CalendarAssistantSheet(
                         if (isExplicitParisFranceDestination(workspace.trip.destinations)) paris.now else nantes.now,
                         onApplyWeek, onDiscard = { answer = AssistantAnswer.None })
                     if (sourceEnabled && !workspace.trip.demo) {
-                        OnlineTravelGuideCard(workspace.trip.destinations, TravelGuideKind.Activities, day) { page, title, timing ->
+                        OnlineTravelGuideCard(workspace.trip.destinations, TravelGuideKind.Activities, day,
+                            onPlanPair = { page, first, second, timing, minutes ->
+                                planGuidePair(day, page, first, second, timing, minutes)
+                            }) { page, title, timing ->
                             planGuideActivity(day, page, title, timing)
                         }
                     }
@@ -292,6 +309,23 @@ internal fun CalendarAssistantSheet(
                     if (result.value is CalendarAssistantDraft.Rejected) {
                         TextButton(onClick = { answer = AssistantAnswer.Guide(TravelGuideKind.Activities) }) {
                             Text(stringResource(R.string.travel_guide_choose_another))
+                        }
+                    }
+                }
+                is AssistantAnswer.GuidePair -> {
+                    Text(result.date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL)))
+                    Text(stringResource(R.string.travel_guide_plan_unverified))
+                    if (result.changes.isEmpty()) Text(stringResource(R.string.travel_guide_plan_pair_no_room))
+                    else result.changes.forEach {
+                        val event = it.after
+                        Text("${event.start}–${event.end} · ${event.title}")
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = { answer = AssistantAnswer.Guide(TravelGuideKind.Activities) }) {
+                            Text(stringResource(R.string.calendar_assistant_discard))
+                        }
+                        if (result.changes.isNotEmpty()) Button(onClick = { onApply(result.changes) }) {
+                            Text(stringResource(R.string.calendar_assistant_apply))
                         }
                     }
                 }

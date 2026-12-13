@@ -71,4 +71,10 @@
     <string name="travel_guide_plan_exact">Enter an exact time instead</string>
     <string name="travel_guide_plan_not_before">Not before (HH:mm)</string>
     <string name="travel_guide_plan_duration">Duration (minutes)</string>
+    <string name="travel_guide_plan_two">Plan two activities together</string>
+    <string name="travel_guide_plan_one">Plan just this activity</string>
+    <string name="travel_guide_plan_pick_second">Choose the second activity from this guide</string>
+    <string name="travel_guide_plan_second_duration">Second activity duration (minutes)</string>
+    <string name="travel_guide_plan_review_two">Review both activities</string>
+    <string name="travel_guide_plan_pair_no_room">Both activities couldn’t be fit safely on this day. Nothing was added. Try different times or durations.</string>
 </resources>

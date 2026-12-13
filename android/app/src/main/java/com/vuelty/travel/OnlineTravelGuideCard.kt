@@ -42,6 +42,7 @@ internal fun OnlineTravelGuideCard(
     destination: String,
     kind: TravelGuideKind,
     planDay: LocalDate? = null,
+    onPlanPair: ((TravelGuidePage, String, String, GuideActivityTiming.FreeSlot, Long) -> Unit)? = null,
     onPlan: ((TravelGuidePage, String, GuideActivityTiming) -> Unit)? = null,
 ) {
     if (!canSearchOnlineTravelGuide(destination)) return
@@ -132,7 +133,15 @@ internal fun OnlineTravelGuideCard(
             var end by remember(page, place, planDay) { mutableStateOf("") }
             var duration by remember(page, place, planDay) { mutableStateOf("") }
             var findFreeSlot by remember(page, place, planDay) { mutableStateOf(false) }
-            val timing = guideActivityTiming(start, if (findFreeSlot) duration else end, findFreeSlot)
+            var pairing by remember(page, place, planDay) { mutableStateOf(false) }
+            var second by remember(page, place, planDay) { mutableStateOf<String?>(null) }
+            var secondDuration by remember(page, place, planDay) { mutableStateOf("") }
+            val alternatives = places.orEmpty().filterNot { it.equals(place, ignoreCase = true) }
+            val free = findFreeSlot || pairing
+            val timing = guideActivityTiming(start, if (free) duration else end, free)
+            val secondMinutes = guideActivityTiming(start, secondDuration, true)
+                .let { (it as? GuideActivityTiming.FreeSlot)?.minutes }
+            val valid = timing != null && (!pairing || (second != null && secondMinutes != null))
             val canPlan = kind == TravelGuideKind.Activities && planDay != null && onPlan != null
             AlertDialog(
                 onDismissRequest = { reviewedPlace = null },
@@ -145,15 +154,23 @@ internal fun OnlineTravelGuideCard(
                         if (canPlan && planDay != null) {
                             Text(stringResource(R.string.travel_guide_plan_day,
                                 planDay.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL))))
-                            TextButton(onClick = { findFreeSlot = !findFreeSlot }) {
-                                Text(stringResource(if (findFreeSlot) R.string.travel_guide_plan_exact
-                                    else R.string.travel_guide_plan_find_slot))
+                            if (!pairing) {
+                                TextButton(onClick = { findFreeSlot = !findFreeSlot }) {
+                                    Text(stringResource(if (findFreeSlot) R.string.travel_guide_plan_exact
+                                        else R.string.travel_guide_plan_find_slot))
+                                }
+                            }
+                            if (onPlanPair != null && alternatives.isNotEmpty()) {
+                                TextButton(onClick = { pairing = !pairing }) {
+                                    Text(stringResource(if (pairing) R.string.travel_guide_plan_one
+                                        else R.string.travel_guide_plan_two))
+                                }
                             }
                             OutlinedTextField(start, { if (it.length <= 5) start = it }, singleLine = true,
-                                label = { Text(stringResource(if (findFreeSlot) R.string.travel_guide_plan_not_before
+                                label = { Text(stringResource(if (free) R.string.travel_guide_plan_not_before
                                     else R.string.travel_guide_plan_start)) },
                                 modifier = Modifier.testTag("guide-activity-start"))
-                            if (findFreeSlot) {
+                            if (free) {
                                 OutlinedTextField(duration, { if (it.length <= 4) duration = it }, singleLine = true,
                                     label = { Text(stringResource(R.string.travel_guide_plan_duration)) },
                                     modifier = Modifier.testTag("guide-activity-duration"))
@@ -161,6 +178,19 @@ internal fun OnlineTravelGuideCard(
                                 OutlinedTextField(end, { if (it.length <= 5) end = it }, singleLine = true,
                                     label = { Text(stringResource(R.string.travel_guide_plan_end)) },
                                     modifier = Modifier.testTag("guide-activity-end"))
+                            }
+                            if (pairing) {
+                                Text(stringResource(R.string.travel_guide_plan_pick_second))
+                                alternatives.forEach { other ->
+                                    TextButton(onClick = { second = other },
+                                        modifier = Modifier.testTag("guide-activity-second-$other")) {
+                                        Text(if (second == other) "✓ $other" else other)
+                                    }
+                                }
+                                OutlinedTextField(secondDuration, { if (it.length <= 4) secondDuration = it },
+                                    singleLine = true,
+                                    label = { Text(stringResource(R.string.travel_guide_plan_second_duration)) },
+                                    modifier = Modifier.testTag("guide-activity-second-duration"))
                             }
                             TextButton(onClick = { links.openUri(page.source.toString()) }) {
                                 Text(stringResource(R.string.travel_guide_open, page.title))
@@ -170,12 +200,18 @@ internal fun OnlineTravelGuideCard(
                 },
                 confirmButton = {
                     if (canPlan) {
-                        TextButton(enabled = timing != null, onClick = {
-                            timing?.let {
+                        TextButton(enabled = valid, onClick = {
+                            if (valid && timing != null) {
                                 reviewedPlace = null
-                                onPlan?.invoke(page, place, it)
+                                if (pairing && timing is GuideActivityTiming.FreeSlot) {
+                                    val other = second
+                                    if (other != null && secondMinutes != null) {
+                                        onPlanPair?.invoke(page, place, other, timing, secondMinutes)
+                                    }
+                                } else onPlan?.invoke(page, place, timing)
                             }
-                        }) { Text(stringResource(R.string.travel_guide_plan_review)) }
+                        }) { Text(stringResource(if (pairing) R.string.travel_guide_plan_review_two
+                            else R.string.travel_guide_plan_review)) }
                     } else {
                         TextButton(onClick = { links.openUri(page.source.toString()) }) {
                             Text(stringResource(R.string.travel_guide_open, page.title))

@@ -148,3 +148,24 @@ internal fun assistantGuideActivity(
         notes = "Wikivoyage guide listing. Tentative calendar slot; hours, availability and travel unverified.\nSource: ${page.source}",
     )))
 }
+
+/** Both listings fit in chosen order or nothing is offered for approval. */
+internal fun assistantGuidePair(
+    page: TravelGuidePage,
+    first: String,
+    second: String,
+    from: LocalTime,
+    firstMinutes: Long,
+    secondMinutes: Long,
+    workspace: CalendarWorkspace,
+    day: LocalDate,
+): List<AssistantChange> {
+    if (first.equals(second, ignoreCase = true)) return emptyList()
+    val one = (assistantGuideActivity(page, first, GuideActivityTiming.FreeSlot(from, firstMinutes),
+        workspace, day) as? CalendarAssistantDraft.Ready)?.change ?: return emptyList()
+    val occupied = workspace.copy(calendar = workspace.calendar.copy(events = workspace.calendar.events + one.after))
+    val two = (assistantGuideActivity(page, second,
+        GuideActivityTiming.FreeSlot(checkNotNull(one.after.end), secondMinutes),
+        occupied, day) as? CalendarAssistantDraft.Ready)?.change ?: return emptyList()
+    return listOf(one, two)
+}
