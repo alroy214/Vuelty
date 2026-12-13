@@ -661,7 +661,7 @@ private fun AssistantGuideDayOrderReview(
     val scope = rememberCoroutineScope()
     Text(original.order.date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL)))
     Text(stringResource(R.string.travel_guide_plan_unverified))
-    if (draft.order.travelBufferMinutes > 0) {
+    if (draft.changes.isNotEmpty() && draft.order.travelBufferMinutes > 0) {
         Text(stringResource(R.string.travel_guide_travel_buffer_review, draft.order.travelBufferMinutes))
     }
     if (draft.changes.isEmpty()) Text(stringResource(R.string.travel_guide_plan_pair_no_room))
