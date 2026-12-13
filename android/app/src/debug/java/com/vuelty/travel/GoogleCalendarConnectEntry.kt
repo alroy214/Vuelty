@@ -145,6 +145,7 @@ private fun GoogleCalendarConnectDialog(onDismiss: () -> Unit) {
         }
     }
     fun requestConsent(approval: GoogleCalendarReview) {
+        if (busy || review != approval) return
         review = null
         pending = approval
         busy = true
