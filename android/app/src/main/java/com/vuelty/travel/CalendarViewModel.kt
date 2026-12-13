@@ -57,6 +57,16 @@ class CalendarViewModel(
     fun apply(change:CalendarChangeSet,action:CalendarAction,date:LocalDate?=null){
         transact(action,date){current->current.apply(change)}
     }
+    internal fun applyGoogleCalendarInbound(
+        approval: GoogleCalendarInboundApproval, write: (CalendarSnapshot) -> Boolean,
+    ) {
+        val active = state.value.workspace ?: return
+        if (active.trip != approval.trip || active.calendar.revision != approval.revision) return
+        val change = CalendarChangeSet(approval.revision, upserts = approval.events)
+        transact(CalendarAction.EDIT, approval.events.minOfOrNull { it.date }) { current ->
+            current.apply(change) { next, protectedIds -> protectedIds.isEmpty() && write(next) }
+        }
+    }
     internal fun applyLocalResize(change: CalendarChangeSet, write: (CalendarSnapshot) -> Boolean) {
         transact(CalendarAction.RESIZE, null) { current ->
             current.apply(change) { next, protectedIds -> protectedIds.isEmpty() && write(next) }

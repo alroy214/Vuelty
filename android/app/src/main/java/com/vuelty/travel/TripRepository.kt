@@ -186,6 +186,24 @@ abstract class TravelDao {
         check(events(tripId).associateBy{it.id}==rows.associateBy{it.id})
         return true
     }
+    /** A Google review can insert only its exact selected rows, never update another event or booking. */
+    @Transaction open fun writeGoogleCalendarInbound(approval: GoogleCalendarInboundApproval, next: CalendarSnapshot): Boolean {
+        val row = trip(approval.trip.id) ?: return false
+        if (row.model() != approval.trip || row.revision != approval.revision || row.demo ||
+            approval.revision == Long.MAX_VALUE || next.revision != approval.revision + 1) return false
+        val current = events(row.id).map { it.model() }
+        val zones = approval.dayZones.mapValues { (day, _) ->
+            meta(ConfirmedDayZone.key(row.id, day))?.let(ConfirmedDayZone::parse) ?: return false
+        }
+        if (zones != approval.dayZones) return false
+        val fresh = prepareGoogleCalendarInbound(CalendarWorkspace(approval.trip,
+            CalendarSnapshot(row.revision, current), emptyList()), approval.selections, zones) ?: return false
+        if (fresh.events != approval.events) return false
+        val exact = current + fresh.events
+        if (next.events.size != exact.size || next.events.associateBy(Event::id) != exact.associateBy(Event::id)) return false
+        return writeCalendar(row.id, next, emptySet())
+    }
+
     /** Only this existing ordinary, unzoned row may change, and only its local end. */
     @Transaction open fun writeLocalCalendarResize(tripId: String, eventId: String, next: CalendarSnapshot): Boolean {
         val trip = trip(tripId) ?: return false
@@ -563,6 +581,8 @@ class TripRepository internal constructor(private val dao:TravelDao):CalendarWor
         dao.writeConfirmedDayZone(tripId, date, expectedRevision, zoneId)
     override fun workspace(id:String)=dao.readWorkspace(id)
     override fun stays(id:String)=dao.stays(id).map{it.model()}
+    internal fun persistGoogleCalendarInbound(approval: GoogleCalendarInboundApproval, snapshot: CalendarSnapshot) =
+        dao.writeGoogleCalendarInbound(approval, snapshot)
     internal fun persistLocalResize(id: String, eventId: String, snapshot: CalendarSnapshot): Boolean =
         dao.writeLocalCalendarResize(id, eventId, snapshot)
     override fun persist(id:String,snapshot:CalendarSnapshot,authorizedProtectedIds:Set<String>)=

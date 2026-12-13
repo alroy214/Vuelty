@@ -12,7 +12,7 @@
     <string name="google_calendar_connect_failed">Couldn’t complete the calendar connection. No events were transferred. You can keep using the local calendar.</string>
     <string name="google_calendar_wrong_account">This device is linked to a different Google account. Choose the original account to reconnect.</string>
     <string name="google_calendar_uncertain">Google didn’t confirm whether the separate calendar was created. To avoid duplicates, Vuelty won’t create another copy.</string>
-    <string name="google_calendar_connected">The separate Vuelty calendar is connected for this screen. Review possible additions without changing either calendar.</string>
+    <string name="google_calendar_connected">The separate Vuelty calendar is connected for this screen. Review changes to this trip. Google Calendar won’t be changed.</string>
     <string name="google_calendar_disconnect">Disconnect here</string>
     <string name="google_calendar_disconnected">Disconnected here. The Vuelty calendar remains in Google. To revoke Vuelty’s access, remove it in your Google Account settings.</string>
     <string name="google_calendar_review_account">Google account: %1$s</string>
@@ -30,4 +30,9 @@
     <string name="google_calendar_review_cancellations">Google cancellations: %1$d not applied.</string>
     <string name="google_calendar_review_overlaps">Overlapping or incomplete calendar times: %1$d not proposed.</string>
     <string name="google_calendar_review_unsupported">Recurring, all-day, or unclear entries: %1$d not proposed.</string>
+    <string name="google_calendar_apply_intro">Select the additions you want to save to this trip. Nothing changes until you add them.</string>
+    <string name="google_calendar_apply_confirmed_clock">Matches this day’s confirmed clock: %1$s.</string>
+    <string name="google_calendar_apply_unconfirmed_clock">Can’t add this entry: the trip day has no matching confirmed time zone.</string>
+    <string name="google_calendar_apply_action">Add selected to this trip</string>
+    <string name="google_calendar_apply_stale">The trip calendar changed. Check for changes again before adding anything.</string>
 </resources>

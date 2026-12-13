@@ -3,8 +3,8 @@
 The ordinary Preview is deliberately unconfigured. Import → Google Calendar explains
 that local calendar and file import continue to work. Release has no connection UI
 or Google Identity dependency. This connects a separate calendar with an explicit,
-read-only review of Google changes. There is no event application,
-background synchronization, or live certification in this build.
+review of Google changes and explicit local-only additions. No Google writes,
+background synchronization, or live certification are enabled in this build.
 
 To test the connection when Google provisioning is approved:
 
@@ -24,7 +24,10 @@ To test the connection when Google provisioning is approved:
    account in the app, review the requested creation, and approve in Google's UI.
    Verify one secondary calendar named Vuelty, no changes to other calendars, and
    no event writes. Tap **Review Google changes** to preview possible additions
-   for the selected trip using Google's supplied clock; dismissing never changes either calendar.
+   for the selected trip using Google's supplied clock. Add selected rows only when the
+   destination day already has a confirmed time zone matching both of Google’s timestamps;
+   a missing or different zone stays review-only. Dismissing never changes either calendar.
+   Apply creates local events only, without touching Google or an existing local event.
    A second check reads incremental changes while the session remains open. Restart and
    reconnect the same account; verify no duplicate.
    Declining and returning should leave the app usable offline.
@@ -35,6 +38,6 @@ To test the connection when Google provisioning is approved:
    Do not clear the test app's data to bypass that guard.
 
 Remaining before active sync: signed-device consent verification, a reviewed
-outbound selection and actual application of approved inbound changes, validated trip clocks,
+outbound selection, setting a trip-day time zone from every supported destination,
 sync checkpoint persistence and
 account-removal/recovery UX. No background sync is running.

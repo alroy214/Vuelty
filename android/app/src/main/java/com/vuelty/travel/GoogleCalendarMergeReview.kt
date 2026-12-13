@@ -10,15 +10,18 @@ internal const val GOOGLE_REVIEW_VISIBLE_LIMIT = 20
 /** In-memory view for one authenticated and bound calendar, not a local calendar mutation. */
 internal class GoogleCalendarReviewSnapshot private constructor(
     internal val entries: Map<String, GoogleCalendarChange>,
+    internal val sourceCalendarId: String?,
 ) {
     fun merge(changes: GoogleCalendarChanges): GoogleCalendarReviewSnapshot {
+        val origin = changes.sourceCalendarId
+        if (!changes.fullSnapshot && origin != sourceCalendarId) throw IOException("Calendar changed during review")
         val all = if (changes.fullSnapshot) linkedMapOf() else LinkedHashMap(entries)
         changes.entries.forEach { all[it.id] = it }
         if (all.size > 1200) throw IOException("Too many entries to review safely")
-        return GoogleCalendarReviewSnapshot(all)
+        return GoogleCalendarReviewSnapshot(all, origin)
     }
     companion object {
-        fun empty() = GoogleCalendarReviewSnapshot(emptyMap())
+        fun empty() = GoogleCalendarReviewSnapshot(emptyMap(), null)
     }
 }
 
@@ -26,6 +29,7 @@ internal enum class GoogleCalendarHold { EXISTING, CANCELLED, OVERLAP, AMBIGUOUS
 
 internal data class GoogleCalendarProposedAddition(
     val remoteId: String, val title: String, val start: OffsetDateTime, val end: OffsetDateTime,
+    internal val sourceCalendarId: String? = null,
 )
 internal data class GoogleCalendarMergePreview(
     val additions: List<GoogleCalendarProposedAddition>, val totalAdditions: Int,
@@ -36,6 +40,7 @@ internal data class GoogleCalendarMergePreview(
 internal fun previewGoogleCalendarMerge(
     snapshot: GoogleCalendarReviewSnapshot, tripId: String, dates: ClosedRange<LocalDate>, events: List<Event>,
 ): GoogleCalendarMergePreview {
+    val localInboundIds = events.mapTo(hashSetOf()) { it.id }
     val localIds = events.mapTo(hashSetOf()) { stableVueltyGoogleEventId(tripId, it.id) }
     val held = mutableMapOf<GoogleCalendarHold, Int>()
     fun hold(reason: GoogleCalendarHold) { held[reason] = (held[reason] ?: 0) + 1 }
@@ -43,7 +48,7 @@ internal fun previewGoogleCalendarMerge(
         val start = parseGoogleReviewTime(event.start)
         val end = parseGoogleReviewTime(event.end)
         // Explicitly linked updates and tombstones are never proposals to edit or remove.
-        if (event.id in localIds) {
+        if (event.id in localIds || snapshot.sourceCalendarId?.let { stableGoogleInboundId(it, event.id) in localInboundIds } == true) {
             hold(if (event.cancelled) GoogleCalendarHold.CANCELLED else GoogleCalendarHold.EXISTING)
             return@mapNotNull null
         }
@@ -70,7 +75,7 @@ internal fun previewGoogleCalendarMerge(
             hold(GoogleCalendarHold.OVERLAP)
             return@mapNotNull null
         }
-        GoogleCalendarProposedAddition(event.id, title, start, end)
+        GoogleCalendarProposedAddition(event.id, title, start, end, snapshot.sourceCalendarId)
     }
     val additions = possible.filter { candidate ->
         val conflict = possible.any { other ->

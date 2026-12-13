@@ -141,7 +141,7 @@ internal class VueltyGoogleCalendarSession private constructor(
             page = body.optional("nextPageToken")
             if (page == null) {
                 val next = body.optional("nextSyncToken") ?: throw IOException("Missing sync checkpoint")
-                return GoogleCalendarChanges(entries.values.toList(), initial == null, next)
+                return GoogleCalendarChanges(entries.values.toList(), initial == null, next, checkNotNull(calendarId))
             }
             if (!seen.add(checkNotNull(page))) throw IOException("Repeated sync page")
         }
@@ -170,6 +170,7 @@ internal data class GoogleCalendarChange(
 )
 internal data class GoogleCalendarChanges(
     val entries: List<GoogleCalendarChange>, val fullSnapshot: Boolean, internal val cursor: String,
+    internal val sourceCalendarId: String? = null,
 )
 internal enum class GoogleCalendarPublish { INSERTED, ALREADY_PRESENT, CONFLICT, STALE }
 

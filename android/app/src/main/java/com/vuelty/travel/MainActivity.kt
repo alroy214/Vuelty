@@ -489,7 +489,19 @@ class MainActivity:ComponentActivity(){
                 }
                 else->{
                     Column(Modifier.fillMaxSize()) {
-                        if (!trip.demo) GoogleCalendarConnectEntry(workspace)
+                        if (!trip.demo) GoogleCalendarConnectEntry(workspace, busy,
+                            readDayZones = { dates, revision ->
+                                dates.mapNotNull { date ->
+                                    repository.confirmedDayZone(trip.id, date, revision)?.let { date to it }
+                                }.toMap()
+                            },
+                            onApply = { approval ->
+                                if (!busy && approval.trip == workspace.trip && approval.revision == snapshot.revision) {
+                                    model.applyGoogleCalendarInbound(approval) { next ->
+                                        repository.persistGoogleCalendarInbound(approval, next)
+                                    }
+                                }
+                            })
                         BookingTextPreview(workspace, busy) { approval ->
                             model.applyImportedBooking(approval, repository::appendImportedBooking)
                         }
