@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.room.Room
 import androidx.test.core.app.ActivityScenario
+import androidx.test.espresso.Espresso.pressBack
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.time.LocalDate
@@ -69,6 +70,21 @@ class TripHomeLayoutTest {
     }
 
     @Test
+    fun normalActivityEditSheetClosesOnBackWithoutSaving() {
+        withHome(size = null) { dao, original ->
+            compose.onNodeWithContentDescription("Options for ${trip.title}").performTouchInput { click() }
+            compose.onNodeWithText("Edit trip").performTouchInput { click() }
+            awaitText("Plan your trip")
+            pressBack()
+            compose.waitUntil(timeoutMillis = 12_000) {
+                compose.onAllNodes(hasText("Plan your trip")).fetchSemanticsNodes().isEmpty()
+            }
+            compose.onNodeWithText(trip.title).assertIsDisplayed()
+            assertEquals(original, dao.trip(trip.id))
+        }
+    }
+
+    @Test
     fun expandedLandscapeHomeCapsAndCentersOnlyTheTripListSurface() {
         withHome(DpSize(1000.dp, 650.dp)) { dao, original ->
             val viewport = compose.onNodeWithTag("trip-home-viewport").fetchSemanticsNode().boundsInRoot
@@ -88,7 +104,7 @@ class TripHomeLayoutTest {
         compose.onNodeWithText(text).assertIsDisplayed()
     }
 
-    private fun withHome(size: DpSize, block: (TravelDao, TripRow) -> Unit) {
+    private fun withHome(size: DpSize?, block: (TravelDao, TripRow) -> Unit) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val database = Room.inMemoryDatabaseBuilder(context, TravelDatabase::class.java).build()
         try {
@@ -100,8 +116,12 @@ class TripHomeLayoutTest {
             ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
                 scenario.onActivity { activity ->
                     activity.setContent {
-                        DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(size)) {
+                        if (size == null) {
                             MaterialTheme { TripHome(activity, repository) }
+                        } else {
+                            DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(size)) {
+                                MaterialTheme { TripHome(activity, repository) }
+                            }
                         }
                     }
                 }
