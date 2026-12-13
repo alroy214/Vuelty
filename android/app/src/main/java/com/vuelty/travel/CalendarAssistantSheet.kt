@@ -825,6 +825,7 @@ private fun AssistantGuideDayOrderReview(
     var breakMinutes by remember(original) { mutableStateOf(requestedBreakMinutes?.toString().orEmpty()) }
     var breakSlot by remember(original) { mutableStateOf(suggestedBreak) }
     var breakNotFit by remember(original) { mutableStateOf(requestedBreakMinutes != null && suggestedBreak == null) }
+    var handoffOpen by remember(original) { mutableStateOf(false) }
     var refitOpen by remember(original) { mutableStateOf(false) }
     var refitTime by remember(original) { mutableStateOf("") }
     var refitNoRoom by remember(original) { mutableStateOf(false) }
@@ -863,6 +864,13 @@ private fun AssistantGuideDayOrderReview(
                     }
                 }
             }
+        }
+        val selectedVisits = draft.changes.map { it.after }.filter { it.title in selected }
+        if (selectedVisits.isNotEmpty()) {
+            TextButton(onClick = { handoffOpen = !handoffOpen }) {
+                Text(stringResource(if (handoffOpen) R.string.travel_guide_day_hide_checks else R.string.travel_guide_day_show_checks))
+            }
+            if (handoffOpen) GuideDayHandoff(draft, selectedVisits, workspace.calendar.events)
         }
         val finalVisit = draft.changes.last().after.title
         if (finalVisit in selected) {
@@ -1030,6 +1038,40 @@ private fun AssistantGuideDayOrderReview(
                 expired = true
             } else onApply(draft.changes.filter { it.after.title in selected } + listOfNotNull(extra?.change))
         }) { Text(stringResource(R.string.calendar_assistant_apply)) }
+    }
+}
+
+@Composable
+private fun GuideDayHandoff(draft: GuideDayOrderDraft, visits: List<Event>, saved: List<Event>) {
+    val uri = LocalUriHandler.current
+    Text(stringResource(R.string.travel_guide_day_handoff_source_note), style = MaterialTheme.typography.bodySmall)
+    visits.forEach { visit ->
+        Text(stringResource(R.string.travel_guide_day_handoff_place, visit.title))
+    }
+    TextButton(onClick = { uri.openUri(draft.order.page.source.toString()) }) {
+        Text(stringResource(R.string.travel_guide_open, draft.order.page.title))
+    }
+    visits.zipWithNext().forEach { (first, second) ->
+        Text(stringResource(R.string.travel_guide_day_handoff_leg, first.title, second.title))
+        val end = first.end
+        val firstStart = draft.starts[first.title]
+        val secondStart = draft.starts[second.title]
+        if (end != null && firstStart != null && secondStart != null) {
+            val firstEnd = firstStart.plus(java.time.Duration.between(first.start, end))
+            val gap = java.time.Duration.between(firstEnd, secondStart).toMinutes()
+            if (gap >= 0) Text(stringResource(R.string.travel_guide_day_handoff_gap, gap),
+                style = MaterialTheme.typography.bodySmall)
+            saved.filter { event ->
+                event.date == first.date && (event.locked || event.category in setOf(Category.TRANSIT, Category.STAY)) &&
+                    event.start < second.start && (event.end?.takeIf { it > event.start } ?: LocalTime.MAX) > end
+            }.sortedBy(Event::start).forEach { event ->
+                val bookingEnd = event.end?.takeIf { it > event.start }
+                Text(if (bookingEnd == null) stringResource(R.string.travel_guide_day_handoff_booking_no_end,
+                    event.start.toString(), event.title)
+                else stringResource(R.string.travel_guide_day_handoff_booking, event.start.toString(),
+                    bookingEnd.toString(), event.title), style = MaterialTheme.typography.bodySmall)
+            }
+        }
     }
 }
 

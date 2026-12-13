@@ -159,4 +159,12 @@
     <string name="travel_guide_day_delay_no_room">The full proposal no longer fits on this day. Nothing changed.</string>
     <string name="travel_guide_day_delay_comparison">Review the new times</string>
     <string name="travel_guide_day_delay_previous">Before: %1$s–%2$s</string>
+    <string name="travel_guide_day_show_checks">Check places and travel</string>
+    <string name="travel_guide_day_hide_checks">Hide place and travel checks</string>
+    <string name="travel_guide_day_handoff_source_note">The guide lists these places. It does not confirm where to meet, opening hours, or current admission.</string>
+    <string name="travel_guide_day_handoff_place">Confirm access and hours for %1$s.</string>
+    <string name="travel_guide_day_handoff_leg">%1$s → %2$s: check the route and travel time.</string>
+    <string name="travel_guide_day_handoff_gap">Time between visits: %1$d min in the calendar, not a travel estimate.</string>
+    <string name="travel_guide_day_handoff_booking">Existing booking: %1$s–%2$s · %3$s</string>
+    <string name="travel_guide_day_handoff_booking_no_end">Existing booking: %1$s · %2$s (end unknown)</string>
 </resources>

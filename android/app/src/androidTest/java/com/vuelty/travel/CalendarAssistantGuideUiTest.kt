@@ -390,16 +390,24 @@ class CalendarAssistantGuideUiTest {
         exerciseGuideActivity(findFreeSlot = true, pair = true, askWindow = true, suggest = true,
             stagedBreak = true, combined = true, delayed = true)
 
+    @Test fun dayHandoffOpensOnlyTheSelectedGuideAndShowsUncheckedTravelAroundABooking() =
+        exerciseGuideActivity(findFreeSlot = true, pair = true, askWindow = true, suggest = true,
+            travelBuffer = true, handoff = true)
+
     private fun exerciseGuideActivity(
         findFreeSlot: Boolean, pair: Boolean = false, stale: Boolean = false, reverseSelect: Boolean = false,
         askWindow: Boolean = false, suggest: Boolean = false, travelBuffer: Boolean = false, dated: Boolean = false,
-        stagedBreak: Boolean = false, combined: Boolean = false, delayed: Boolean = false,
+        stagedBreak: Boolean = false, combined: Boolean = false, delayed: Boolean = false, handoff: Boolean = false,
     ) {
         val target = InstrumentationRegistry.getInstrumentation().targetContext
         val date = LocalDate.of(2026, 12, 15)
         val trip = Trip(title = "Private trip title", destinations = "Tel Aviv, Israel",
             start = date, end = date.plusDays(1))
         val calls = AtomicInteger()
+        val handoffLinks = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val linkRecorder = object : androidx.compose.ui.platform.UriHandler {
+            override fun openUri(uri: String) { handoffLinks.add(uri) }
+        }
         val guide = OnlineTravelGuide { uri ->
             val call = calls.getAndIncrement()
             check(call < if (pair && !stale) 4 else 2) { "Unexpected travel guide request" }
@@ -445,7 +453,8 @@ class CalendarAssistantGuideUiTest {
                 scenario.onActivity { activity ->
                     activity.setContent {
                         MaterialTheme {
-                            CompositionLocalProvider(LocalOnlineTravelGuide provides guide, LocalNantesPreviewRuntime provides clock) {
+                            CompositionLocalProvider(LocalOnlineTravelGuide provides guide,
+                                LocalNantesPreviewRuntime provides clock, androidx.compose.ui.platform.LocalUriHandler provides linkRecorder) {
                                 TripCalendar(activity, repository, trip, onTrips = {})
                             }
                         }
@@ -539,6 +548,28 @@ class CalendarAssistantGuideUiTest {
                             evaluate.performScrollTo().performClick()
                         }
                         if (stagedBreak) await(target.getString(R.string.travel_guide_day_break_slot, "13:30", "14:00"))
+                        if (handoff) {
+                            val show = target.getString(R.string.travel_guide_day_show_checks)
+                            val leg = target.getString(R.string.travel_guide_day_handoff_leg, "Jaffa Clock Tower", "Jaffa Port")
+                            val guideSource = target.getString(R.string.travel_guide_open, "Tel Aviv/Jaffa")
+                            compose.onNodeWithText(leg).assertDoesNotExist()
+                            compose.onNodeWithText(show).performScrollTo().performClick()
+                            await(target.getString(R.string.travel_guide_day_handoff_place, "Jaffa Port"))
+                            await(leg)
+                            await(target.getString(R.string.travel_guide_day_handoff_gap, 65L))
+                            await(target.getString(R.string.travel_guide_day_handoff_booking, "12:00", "12:30", "Lunch booking"))
+                            compose.onNodeWithText(target.getString(R.string.travel_guide_day_handoff_place, "Third place"))
+                                .assertDoesNotExist()
+                            val finalVisit = compose.onNodeWithTag("guide-day-choice-Jaffa Port")
+                            finalVisit.performScrollTo().performClick().assertIsOff()
+                            compose.onNodeWithText(leg).assertDoesNotExist()
+                            finalVisit.performScrollTo().performClick()
+                            await(leg)
+                            assertEquals(if (expectedReads == 2) 0 else 1, handoffLinks.size)
+                            compose.onNodeWithText(guideSource).performScrollTo().performClick()
+                            assertEquals("https://en.wikivoyage.org/wiki/Tel_Aviv/Jaffa", handoffLinks.last())
+                            assertEquals(if (expectedReads == 2) 1 else 2, handoffLinks.size)
+                        }
                         compose.onNodeWithTag("guide-day-choice-Third place").assertDoesNotExist()
                         assertEquals(originalEvents, dao.events(trip.id))
                         assertEquals(0L, dao.trip(trip.id)?.revision)
