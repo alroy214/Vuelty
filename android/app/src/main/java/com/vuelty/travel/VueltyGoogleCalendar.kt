@@ -1,0 +1,244 @@
+package com.vuelty.travel
+
+import java.io.IOException
+import java.net.URI
+import java.net.URLEncoder
+import java.security.MessageDigest
+import java.time.LocalDateTime
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import javax.net.ssl.HttpsURLConnection
+import org.json.JSONObject
+
+internal const val VUELTY_GOOGLE_CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar.app.created"
+
+internal enum class GoogleCalendarMethod { GET, POST }
+internal data class GoogleCalendarRequest(
+    val method: GoogleCalendarMethod,
+    val uri: URI,
+    val body: JSONObject? = null,
+)
+internal data class GoogleCalendarResponse(val status: Int, val body: JSONObject = JSONObject())
+internal fun interface GoogleCalendarTransport {
+    fun exchange(request: GoogleCalendarRequest, accessToken: String): GoogleCalendarResponse
+}
+
+internal class GoogleCalendarFailure(val status: Int) : IOException("Google Calendar HTTP $status")
+
+/** Provider foundation for #20. Call from IO only; no account discovery, token storage or background work. */
+internal class VueltyGoogleCalendarSession private constructor(
+    private var accessToken: String?,
+    private val transport: GoogleCalendarTransport,
+) {
+    // Only an actual calendars.insert response from this session can establish the destination.
+    private var calendarId: String? = null
+    private var creationAttempted = false
+    private var cursor: String? = null
+
+    @Synchronized
+    fun createCalendarAfterApproval(approved: Boolean): Boolean {
+        check(approved) { "Calendar creation needs approval" }
+        if (calendarId != null) return true
+        check(!creationAttempted) { "Calendar creation outcome is uncertain; do not retry automatically" }
+        check(accessToken != null) { "Disconnected" }
+        creationAttempted = true
+        val calendar = call(GoogleCalendarMethod.POST, "/calendars", JSONObject().put("summary", "Vuelty")).ok()
+        calendarId = calendar.optString("id").takeIf { it.length in 1..300 && it != "primary" }
+            ?: throw IOException("No secondary calendar returned")
+        return true
+    }
+
+    @Synchronized
+    fun disconnect() {
+        accessToken = null
+        calendarId = null
+        cursor = null
+    }
+
+    /**
+     * Read Google changes only. Caller gets additions and tombstones for review; never edits local
+     * events. Commit the cursor only after every page is validated; 410 re-lists only the cloud copy.
+     */
+    @Synchronized
+    fun readChangesAfterApproval(approved: Boolean): GoogleCalendarChanges {
+        check(approved) { "Read needs approval" }
+        val initial = cursor
+        return try {
+            pages(initial)
+        } catch (failure: GoogleCalendarFailure) {
+            if (failure.status != 410 || initial == null) throw failure
+            pages(null)
+        }.also { cursor = it.cursor }
+    }
+
+    /**
+     * Insert a deliberately selected local visit. No export for locked/booked entries; no attendee,
+     * notes, trip title, location or invitation. A conflicting cloud edit stays untouched.
+     */
+    @Synchronized
+    fun publishAfterApproval(approval: GoogleCalendarVisit, currentRevision: Long): GoogleCalendarPublish {
+        if (approval.revision != currentRevision) return GoogleCalendarPublish.STALE
+        val directory = eventPath()
+        val body = approval.json()
+        val response = call(GoogleCalendarMethod.POST, "$directory?sendUpdates=none", body)
+        if (response.status != 409) {
+            val inserted = response.ok()
+            if (inserted.optString("id") != approval.id) throw IOException("Unexpected event identity")
+            return GoogleCalendarPublish.INSERTED
+        }
+        val existing = call(GoogleCalendarMethod.GET, "$directory/${approval.id}").ok()
+        return if (approval.isSameGoogleCopy(existing)) GoogleCalendarPublish.ALREADY_PRESENT
+        else GoogleCalendarPublish.CONFLICT
+    }
+
+    private fun pages(initial: String?): GoogleCalendarChanges {
+        val entries = linkedMapOf<String, GoogleCalendarChange>()
+        val seen = hashSetOf<String>()
+        val directory = eventPath()
+        var page: String? = null
+        repeat(12) {
+            val query = buildString {
+                append("?showDeleted=true&singleEvents=false&maxResults=100")
+                append("&fields=items(id,etag,status,summary,start,end),nextPageToken,nextSyncToken")
+                if (initial != null) append("&syncToken=${googleSegment(initial)}")
+                page?.let { append("&pageToken=${googleSegment(it)}") }
+            }
+            val body = call(GoogleCalendarMethod.GET, directory + query).ok()
+            val items = body.optJSONArray("items")
+            if (items != null && items.length() > 100) throw IOException("Unexpected page size")
+            if (items != null) for (i in 0 until items.length()) {
+                val row = items.getJSONObject(i)
+                val id = row.optString("id").takeIf { it.length in 1..1024 }
+                    ?: throw IOException("Missing remote event ID")
+                entries[id] = GoogleCalendarChange(
+                    id = id, cancelled = row.optString("status") == "cancelled",
+                    etag = row.optional("etag"), title = row.optional("summary"),
+                    start = row.optJSONObject("start")?.optional("dateTime"),
+                    end = row.optJSONObject("end")?.optional("dateTime"),
+                )
+            }
+            page = body.optional("nextPageToken")
+            if (page == null) {
+                val next = body.optional("nextSyncToken") ?: throw IOException("Missing sync checkpoint")
+                return GoogleCalendarChanges(entries.values.toList(), initial == null, next)
+            }
+            if (!seen.add(checkNotNull(page))) throw IOException("Repeated sync page")
+        }
+        throw IOException("Calendar response too large")
+    }
+
+    private fun eventPath() = "/calendars/${googleSegment(checkNotNull(calendarId) { "No Vuelty calendar" })}/events"
+
+    private fun call(method: GoogleCalendarMethod, path: String, body: JSONObject? = null): GoogleCalendarResponse =
+        transport.exchange(GoogleCalendarRequest(method, URI.create(GOOGLE_API + path), body),
+            checkNotNull(accessToken) { "Disconnected" })
+
+    companion object {
+        fun fromGoogleConsent(result: Set<String>, token: String, transport: GoogleCalendarTransport = GoogleCalendarHttps):
+            VueltyGoogleCalendarSession {
+            require(result == setOf(VUELTY_GOOGLE_CALENDAR_SCOPE)) { "Expected only the Vuelty calendar scope" }
+            require(token.isNotBlank() && token.length <= 4096 && token.none { it.isWhitespace() || it.isISOControl() })
+            return VueltyGoogleCalendarSession(token, transport)
+        }
+    }
+}
+
+internal data class GoogleCalendarChange(
+    val id: String, val cancelled: Boolean, val etag: String?, val title: String?, val start: String?, val end: String?,
+)
+internal data class GoogleCalendarChanges(
+    val entries: List<GoogleCalendarChange>, val fullSnapshot: Boolean, internal val cursor: String,
+)
+internal enum class GoogleCalendarPublish { INSERTED, ALREADY_PRESENT, CONFLICT, STALE }
+
+internal class GoogleCalendarVisit private constructor(
+    val id: String, val revision: Long, private val title: String,
+    private val start: OffsetDateTime, private val end: OffsetDateTime, private val zone: ZoneId,
+) {
+    internal fun json() = JSONObject()
+        .put("id", id)
+        .put("summary", title)
+        .put("start", JSONObject().put("dateTime", GOOGLE_TIME.format(start)).put("timeZone", zone.id))
+        .put("end", JSONObject().put("dateTime", GOOGLE_TIME.format(end)).put("timeZone", zone.id))
+        .put("extendedProperties", JSONObject().put("private", JSONObject().put("vueltyEvent", id)))
+
+    internal fun isSameGoogleCopy(row: JSONObject): Boolean =
+        row.optString("id") == id && row.optString("status") != "cancelled" && row.optString("summary") == title &&
+            row.optJSONObject("extendedProperties")?.optJSONObject("private")?.optString("vueltyEvent") == id &&
+            row.optJSONArray("attendees")?.length().let { it == null || it == 0 } &&
+            row.optJSONObject("start").instant() == start.toInstant() && row.optJSONObject("end").instant() == end.toInstant()
+
+    companion object {
+        fun approved(
+            event: EventRow, exactCalendarRevision: Long, confirmedZone: ZoneId?, selected: Boolean,
+        ): GoogleCalendarVisit? {
+            if (!selected || exactCalendarRevision < 0 || confirmedZone == null || event.locked ||
+                event.travelTiming != null || event.category != Category.SIGHTSEEING.name || event.title.isBlank() || event.title.length > 240 ||
+                event.tripId.isBlank() || event.id.isBlank() || event.end == null) return null
+            val start = toOffset(event.date, event.start, confirmedZone) ?: return null
+            val end = toOffset(event.date, event.end, confirmedZone) ?: return null
+            if (end <= start) return null
+            val digest = MessageDigest.getInstance("SHA-256")
+                .digest("${event.tripId.length}:${event.tripId}${event.id}".toByteArray(Charsets.UTF_8))
+            // Hex is contained in Google's base32hex alphabet. Do not export the local IDs themselves.
+            val stable = "ca1" + digest.joinToString("") { "%02x".format(it.toInt() and 255) }
+            return GoogleCalendarVisit(stable, exactCalendarRevision, event.title, start, end, confirmedZone)
+        }
+    }
+}
+
+private fun toOffset(date: String, time: String, zone: ZoneId): OffsetDateTime? {
+    val local = runCatching { LocalDateTime.parse("${date}T$time") }.getOrNull() ?: return null
+    val offset = zone.rules.getValidOffsets(local).singleOrNull() ?: return null
+    return OffsetDateTime.of(local, offset)
+}
+
+private fun JSONObject?.instant() = this?.optional("dateTime")?.let {
+    runCatching { OffsetDateTime.parse(it).toInstant() }.getOrNull()
+}
+private fun JSONObject.optional(field: String) = optString(field, "").takeIf { it.isNotBlank() && it != "null" }
+private fun googleSegment(value: String) = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+private fun GoogleCalendarResponse.ok(): JSONObject {
+    if (status !in 200..299) throw GoogleCalendarFailure(status)
+    return body
+}
+
+private val GOOGLE_TIME = DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ssXXX", java.util.Locale.ROOT)
+private const val GOOGLE_API = "https://www.googleapis.com/calendar/v3"
+private object GoogleCalendarHttps : GoogleCalendarTransport {
+    override fun exchange(request: GoogleCalendarRequest, accessToken: String): GoogleCalendarResponse {
+        val uri = request.uri
+        require(uri.scheme == "https" && uri.rawAuthority == "www.googleapis.com" &&
+            uri.rawPath.startsWith("/calendar/v3/calendars") && uri.fragment == null)
+        val connection = uri.toURL().openConnection() as HttpsURLConnection
+        try {
+            connection.instanceFollowRedirects = false
+            connection.connectTimeout = 8_000
+            connection.readTimeout = 8_000
+            connection.requestMethod = request.method.name
+            connection.setRequestProperty("Authorization", "Bearer $accessToken")
+            request.body?.let {
+                connection.doOutput = true
+                connection.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                connection.outputStream.use { out -> out.write(it.toString().toByteArray(Charsets.UTF_8)) }
+            }
+            val status = connection.responseCode
+            if (status !in 200..299) return GoogleCalendarResponse(status)
+            val payload = connection.inputStream.use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(8_192)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    if (out.size() + count > 1_048_576) throw IOException("Calendar response too large")
+                    out.write(buffer, 0, count)
+                }
+                out.toString("UTF-8")
+            }
+            return GoogleCalendarResponse(status, if (payload.isBlank()) JSONObject() else JSONObject(payload))
+        } finally {
+            connection.disconnect()
+        }
+    }
+}
