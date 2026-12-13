@@ -60,4 +60,6 @@
     <string name="travel_guide_choose_another">Choose a different guide</string>
     <string name="travel_guide_verify">From Wikivoyage. Hours, prices and availability haven’t been verified.</string>
     <string name="travel_guide_open">Open %1$s on Wikivoyage</string>
+    <string name="travel_guide_listing_source">Listed in the %1$s guide.</string>
+    <string name="travel_guide_close_listing">Back to results</string>
 </resources>

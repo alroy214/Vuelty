@@ -2,6 +2,7 @@ package com.vuelty.travel
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -38,12 +39,14 @@ internal fun OnlineTravelGuideCard(destination: String, kind: TravelGuideKind) {
     var pages by remember(lookup, kind) { mutableStateOf<List<TravelGuidePage>?>(null) }
     var selected by remember(lookup, kind) { mutableStateOf<TravelGuidePage?>(null) }
     var places by remember(lookup, kind) { mutableStateOf<List<String>?>(null) }
+    var reviewedPlace by remember(lookup, kind) { mutableStateOf<String?>(null) }
     var busy by remember(lookup, kind) { mutableStateOf(false) }
     var failed by remember(lookup, kind) { mutableStateOf(false) }
     fun choose(page: TravelGuidePage) {
         busy = true
         failed = false
         selected = page
+        reviewedPlace = null
         places = null
         scope.launch {
             try {
@@ -63,6 +66,7 @@ internal fun OnlineTravelGuideCard(destination: String, kind: TravelGuideKind) {
             busy = true
             failed = false
             selected = null
+            reviewedPlace = null
             places = null
             pages = null
             scope.launch {
@@ -99,12 +103,38 @@ internal fun OnlineTravelGuideCard(destination: String, kind: TravelGuideKind) {
                     Text(stringResource(R.string.travel_guide_no_listings))
                 } else {
                     Text(stringResource(R.string.travel_guide_verify), style = MaterialTheme.typography.bodySmall)
-                    found.forEach { Text(it) }
+                    found.forEach { place ->
+                        TextButton(onClick = { reviewedPlace = place }) { Text(place) }
+                    }
                 }
             }
             TextButton(onClick = { links.openUri(page.source.toString()) }) {
                 Text(stringResource(R.string.travel_guide_open, page.title))
             }
+        }
+    }
+    selected?.let { page ->
+        reviewedPlace?.let { place ->
+            AlertDialog(
+                onDismissRequest = { reviewedPlace = null },
+                title = { Text(place) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(stringResource(R.string.travel_guide_listing_source, page.title))
+                        Text(stringResource(R.string.travel_guide_verify))
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { links.openUri(page.source.toString()) }) {
+                        Text(stringResource(R.string.travel_guide_open, page.title))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { reviewedPlace = null }) {
+                        Text(stringResource(R.string.travel_guide_close_listing))
+                    }
+                }
+            )
         }
     }
 }

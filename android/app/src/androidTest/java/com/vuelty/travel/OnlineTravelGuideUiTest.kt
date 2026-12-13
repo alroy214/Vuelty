@@ -51,6 +51,15 @@ class OnlineTravelGuideUiTest {
         await("Jaffa Clock Tower")
         await(target.getString(R.string.travel_guide_verify))
         assertEquals(1, loaded.get())
+        compose.onNodeWithText("Jaffa Clock Tower").performClick()
+        val detail = target.getString(R.string.travel_guide_listing_source, "Tel Aviv/Jaffa")
+        await(detail)
+        assertEquals(1, searched.get())
+        assertEquals(1, loaded.get())
+        compose.onNodeWithText(target.getString(R.string.travel_guide_close_listing)).performClick()
+        compose.onNodeWithText(detail).assertDoesNotExist()
+        compose.onNodeWithText("Jaffa Clock Tower").assertExists()
+        assertEquals(1, loaded.get())
     }
 
     @Test fun emptyCityOverviewPromptsForAnExplicitDistrictChoice() {
