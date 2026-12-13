@@ -488,8 +488,11 @@ class MainActivity:ComponentActivity(){
                     }
                 }
                 else->{
-                    BookingTextPreview(workspace, busy) { approval ->
-                        model.applyImportedBooking(approval, repository::appendImportedBooking)
+                    Column(Modifier.fillMaxSize()) {
+                        if (!trip.demo) GoogleCalendarConnectEntry()
+                        BookingTextPreview(workspace, busy) { approval ->
+                            model.applyImportedBooking(approval, repository::appendImportedBooking)
+                        }
                     }
                 }
             }

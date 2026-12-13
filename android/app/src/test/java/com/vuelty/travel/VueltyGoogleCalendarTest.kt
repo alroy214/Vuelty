@@ -84,7 +84,7 @@ class VueltyGoogleCalendarTest {
     @Test
     fun checkpointIsConsistentAcrossPagesAndExpiredTokenRefreshesOnlyCloudState() {
         fun entry(id: String, status: String) = JSONObject().put("id", id).put("status", status)
-        val wire = Wire(ok(JSONObject().put("id", "owned-calendar")),
+        val wire = Wire(ok(JSONObject().put("id", "owned-calendar@group.calendar.google.com")),
             ok(JSONObject().put("items", JSONArray().put(entry("one", "confirmed"))).put("nextPageToken", "p/2")),
             ok(JSONObject().put("nextSyncToken", "s+1")),
             ok(JSONObject().put("items", JSONArray().put(entry("one", "cancelled"))).put("nextPageToken", "p=2")),
@@ -118,7 +118,7 @@ class VueltyGoogleCalendarTest {
         assertThrows(GoogleCalendarFailure::class.java) { possibleCreate.createCalendarAfterApproval(true) }
         assertThrows(IllegalStateException::class.java) { possibleCreate.createCalendarAfterApproval(true) }
         assertEquals(1, failed.requests.size)
-        val wire = Wire(ok(JSONObject().put("id", "owned-calendar")), ok(JSONObject().put("nextSyncToken", "old")),
+        val wire = Wire(ok(JSONObject().put("id", "owned-calendar@group.calendar.google.com")), ok(JSONObject().put("nextSyncToken", "old")),
             ok(JSONObject().put("nextPageToken", "partial")), GoogleCalendarResponse(503),
             ok(JSONObject().put("nextSyncToken", "new")))
         val client = session(wire)

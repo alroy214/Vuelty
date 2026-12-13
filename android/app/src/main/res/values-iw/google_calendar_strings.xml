@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="google_calendar_title">יומן Google</string>
+    <string name="google_calendar_setup_missing">החיבור ליומן Google לא מופעל בגרסת הבדיקה הזו. אפשר להמשיך להשתמש ביומן המקומי ולייבא קובצי יומן.</string>
+    <string name="google_calendar_intro">חיבור ליומן Vuelty נפרד לא יקרא את היומן הראשי, לא ישלח הזמנות ולא יזיז הזמנות קיימות.</string>
+    <string name="google_calendar_choose_account">בחירת חשבון Google</string>
+    <string name="google_calendar_continue">המשך ל־Google</string>
+    <string name="google_calendar_create_review">המשך עם %1$s ליצירת יומן Google חדש אחד בשם Vuelty. יומנים קיימים לא ישתנו ולא יישלחו אירועים מהטיול.</string>
+    <string name="google_calendar_reconnect_review">חיבור מחדש של %1$s ליומן Vuelty הנפרד שקושר למכשיר. רק נבדוק שהיומן הזה עדיין זמין.</string>
+    <string name="google_calendar_connecting">מתבצע חיבור ליומן Google…</string>
+    <string name="google_calendar_consent_failed">לא התקבל אישור מ־Google. כדאי לבדוק ששירותי Google Play והחיבור של גרסת הבדיקה ל־Google זמינים, ולנסות שוב.</string>
+    <string name="google_calendar_connect_failed">לא הצלחנו להשלים את החיבור ליומן. לא הועברו אירועים. אפשר להמשיך להשתמש ביומן המקומי.</string>
+    <string name="google_calendar_wrong_account">במכשיר הזה כבר מקושר חשבון Google אחר. יש לבחור בחשבון המקורי כדי להתחבר מחדש.</string>
+    <string name="google_calendar_uncertain">Google לא אישרה אם היומן הנפרד נוצר. כדי למנוע כפילות, Vuelty לא תיצור עותק נוסף.</string>
+    <string name="google_calendar_connected">יומן Vuelty הנפרד מחובר למסך הזה. סנכרון אירועים עדיין לא זמין בגרסת הבדיקה הזו.</string>
+    <string name="google_calendar_disconnect">ניתוק כאן</string>
+    <string name="google_calendar_disconnected">החיבור כאן נותק. יומן Vuelty נשאר ב־Google. אפשר לבטל את הגישה בהגדרות חשבון Google.</string>
+</resources>

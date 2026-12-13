@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="google_calendar_title">Google Calendar</string>
+    <string name="google_calendar_setup_missing">Google Calendar setup is not enabled in this Preview. You can still use your local calendar and import calendar files.</string>
+    <string name="google_calendar_intro">Connect a separate Vuelty calendar. Vuelty won’t read your main calendar, send invitations, or move existing bookings.</string>
+    <string name="google_calendar_choose_account">Choose Google account</string>
+    <string name="google_calendar_continue">Continue to Google</string>
+    <string name="google_calendar_create_review">Continue with %1$s to create one new Google calendar named Vuelty. Existing calendars won’t change, and no trip events will be sent.</string>
+    <string name="google_calendar_reconnect_review">Reconnect %1$s to the Vuelty calendar already linked on this device. Vuelty will only check that this calendar is still available.</string>
+    <string name="google_calendar_connecting">Connecting to Google Calendar…</string>
+    <string name="google_calendar_consent_failed">Google access wasn’t granted. Check Google Play services and this Preview’s Google setup, then try again.</string>
+    <string name="google_calendar_connect_failed">Couldn’t complete the calendar connection. No events were transferred. You can keep using the local calendar.</string>
+    <string name="google_calendar_wrong_account">This device is linked to a different Google account. Choose the original account to reconnect.</string>
+    <string name="google_calendar_uncertain">Google didn’t confirm whether the separate calendar was created. To avoid duplicates, Vuelty won’t create another copy.</string>
+    <string name="google_calendar_connected">The separate Vuelty calendar is connected for this screen. Event sync is not available in this Preview yet.</string>
+    <string name="google_calendar_disconnect">Disconnect here</string>
+    <string name="google_calendar_disconnected">Disconnected here. The Vuelty calendar remains in Google. To revoke Vuelty’s access, remove it in your Google Account settings.</string>
+</resources>

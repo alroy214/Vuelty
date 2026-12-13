@@ -1,0 +1,35 @@
+# Google Calendar connection (Preview, issue #20)
+
+The ordinary Preview is deliberately unconfigured. Import → Google Calendar explains
+that local calendar and file import continue to work. Release has no connection UI
+or Google Identity dependency. This slice only connects a separate calendar; there
+is no event synchronization or live certification in this build.
+
+To test the connection when Google provisioning is approved:
+
+1. Use a dedicated Google Cloud test project or approved existing Preview project.
+   Enable the Google Calendar API; configure the Google Auth consent screen and
+   permitted account(s) for testing. Request only
+   `https://www.googleapis.com/auth/calendar.app.created`.
+2. Register an **Android** OAuth application for `com.vuelty.travel` and the SHA-1
+   fingerprint of the certificate that actually signs the test APK. A normal CI
+   artifact may be signed with that runner's debug certificate. Do not add secrets
+   or service account keys to the app. See
+   [Android authorization](https://developer.android.com/identity/authorization)
+   and [Calendar scopes](https://developers.google.com/workspace/calendar/api/auth).
+3. Build the opted-in debug APK with
+   `gradle -PvueltyGoogleCalendarPreview=true :app:assembleDebug` from `android/`.
+   On an isolated test device with Play Services, pick an approved test Google
+   account in the app, review the requested creation, and approve in Google's UI.
+   Verify one secondary calendar named Vuelty, no changes to other calendars, and
+   no event transfers. Restart and reconnect the same account; verify no duplicate.
+   Declining and returning should leave the app usable offline.
+4. **Disconnect here** closes the on-screen access session but retains its device-private
+   binding to prevent duplicate creation. Revoke the app in Google Account settings
+   if you want to remove its Google grant. Nothing deletes the Google calendar.
+   If creation was interrupted after submission, Vuelty will not retry blindly.
+   Do not clear the test app's data to bypass that guard.
+
+Remaining before active sync: signed-device consent verification, a reviewed
+outbound selection and inbound/conflict workflow, sync checkpoint persistence and
+account-removal/recovery UX. No background sync is running.

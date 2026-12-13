@@ -37,16 +37,27 @@ internal class VueltyGoogleCalendarSession private constructor(
     private var cursor: String? = null
 
     @Synchronized
-    fun createCalendarAfterApproval(approved: Boolean): Boolean {
+    fun createCalendarAfterApproval(approved: Boolean): String {
         check(approved) { "Calendar creation needs approval" }
-        if (calendarId != null) return true
+        calendarId?.let { return it }
         check(!creationAttempted) { "Calendar creation outcome is uncertain; do not retry automatically" }
         check(accessToken != null) { "Disconnected" }
         creationAttempted = true
         val calendar = call(GoogleCalendarMethod.POST, "/calendars?fields=id", JSONObject().put("summary", "Vuelty")).ok()
-        calendarId = calendar.optString("id").takeIf { it.length in 1..300 && it != "primary" }
+        val created = calendar.optString("id").takeIf(::validVueltyCalendarId)
             ?: throw IOException("No secondary calendar returned")
-        return true
+        calendarId = created
+        return created
+    }
+
+    @Synchronized
+    internal fun reconnectAfterApproval(id: String, approved: Boolean) {
+        check(approved) { "Calendar reconnection needs approval" }
+        require(validVueltyCalendarId(id))
+        check(calendarId == null)
+        val read = call(GoogleCalendarMethod.GET, "/calendars/${googleSegment(id)}?fields=id").ok()
+        if (read.optString("id") != id) throw IOException("Unexpected calendar identity")
+        calendarId = id
     }
 
     @Synchronized
@@ -198,6 +209,10 @@ private fun JSONObject?.instant() = this?.optional("dateTime")?.let {
     runCatching { OffsetDateTime.parse(it).toInstant() }.getOrNull()
 }
 private fun JSONObject.optional(field: String) = optString(field, "").takeIf { it.isNotBlank() && it != "null" }
+internal fun validVueltyCalendarId(id: String): Boolean =
+    id.length in 1..300 && id != "primary" && id.all { it.isLetterOrDigit() || it in "_.@-" } &&
+        id.endsWith("@group.calendar.google.com")
+
 private fun googleSegment(value: String) = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
 private fun GoogleCalendarResponse.ok(): JSONObject {
     if (status !in 200..299) throw GoogleCalendarFailure(status)
