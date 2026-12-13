@@ -133,4 +133,7 @@
     <string name="travel_guide_day_suggest_too_few">This guide needs two different listings to suggest a pair.</string>
     <string name="travel_guide_week_suggest">Suggest activities for two days</string>
     <string name="travel_guide_week_suggest_note">Uses the first two different listings from this guide. Choose a day and duration for each, and the earliest time to look on both days.</string>
+    <string name="travel_guide_travel_buffer_label">Travel buffer (minutes, optional)</string>
+    <string name="travel_guide_travel_buffer_hint">Enter 0–180 minutes. This is your estimate, not a checked route.</string>
+    <string name="travel_guide_travel_buffer_review">This plan leaves %1$d minutes free before the second visit. No separate calendar event is added.</string>
 </resources>

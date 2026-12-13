@@ -9,10 +9,13 @@ import java.time.ZoneId
 internal fun firstGuideDaySuggestions(listings: List<String>): List<String> =
     listings.map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }.take(2)
 
+internal fun guideTravelBuffer(raw: String): Long? = if (raw.isBlank()) 0 else
+    raw.trim().takeIf { it.matches(Regex("[0-9]{1,3}")) }?.toLongOrNull()?.takeIf { it in 0..180 }
+
 internal data class GuideDayActivity(val title: String, val minutes: Long)
 internal data class GuideDayOrder(
     val page: TravelGuidePage, val date: LocalDate, val notBefore: LocalTime,
-    val first: GuideDayActivity, val second: GuideDayActivity,
+    val first: GuideDayActivity, val second: GuideDayActivity, val travelBufferMinutes: Long = 0,
 ) {
     fun reversed() = copy(first = second, second = first)
 }
@@ -40,12 +43,19 @@ internal fun fitGuideDayOrder(
             ?.toLocalTime()?.withSecond(0)?.withNano(0) ?: LocalTime.MAX
     else LocalTime.MIDNIGHT
     val changes = assistantGuidePair(order.page, order.first.title, order.second.title,
-        maxOf(order.notBefore, earliest), order.first.minutes, order.second.minutes, workspace, order.date)
+        maxOf(order.notBefore, earliest), order.first.minutes, order.second.minutes, workspace, order.date,
+        order.travelBufferMinutes)
     val visits = listOf(order.first, order.second)
     if (changes.size != visits.size ||
         changes.zip(visits).any { (change, visit) ->
             !assistantBreakFitsClock(change.after, snapshot, zone, now, visit.minutes)
         }
+    ) return empty
+    val second = changes.last().after
+    if (order.travelBufferMinutes > 0 && !assistantBreakFitsClock(
+            second.copy(start = second.start.minusMinutes(order.travelBufferMinutes)), snapshot, zone, now,
+            order.second.minutes + order.travelBufferMinutes,
+        )
     ) return empty
     val starts = changes.associate { change ->
         val event = change.after

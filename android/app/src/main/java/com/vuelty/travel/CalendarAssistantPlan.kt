@@ -205,13 +205,16 @@ internal fun assistantGuidePair(
     secondMinutes: Long,
     workspace: CalendarWorkspace,
     day: LocalDate,
+    travelBufferMinutes: Long = 0,
 ): List<AssistantChange> {
-    if (first.equals(second, ignoreCase = true)) return emptyList()
+    if (first.equals(second, ignoreCase = true) || travelBufferMinutes !in 0..180 ||
+        secondMinutes !in 1..1439 || secondMinutes + travelBufferMinutes > 1439
+    ) return emptyList()
     val one = (assistantGuideActivity(page, first, GuideActivityTiming.FreeSlot(from, firstMinutes),
         workspace, day) as? CalendarAssistantDraft.Ready)?.change ?: return emptyList()
     val occupied = workspace.copy(calendar = workspace.calendar.copy(events = workspace.calendar.events + one.after))
     val two = (assistantGuideActivity(page, second,
-        GuideActivityTiming.FreeSlot(checkNotNull(one.after.end), secondMinutes),
+        GuideActivityTiming.FreeSlot(checkNotNull(one.after.end), secondMinutes + travelBufferMinutes),
         occupied, day) as? CalendarAssistantDraft.Ready)?.change ?: return emptyList()
-    return listOf(one, two)
+    return listOf(one, two.copy(after = two.after.copy(start = two.after.start.plusMinutes(travelBufferMinutes))))
 }

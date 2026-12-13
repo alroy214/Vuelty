@@ -325,9 +325,12 @@ class CalendarAssistantGuideUiTest {
     @Test fun suggestTwoUsesOnlyAlreadyLoadedGuideListingsAndStillRequiresApproval() =
         exerciseGuideActivity(findFreeSlot = true, pair = true, askWindow = true, suggest = true)
 
+    @Test fun suggestedTravelBufferFitsAfterProtectedBookingAndDoesNotCreateAnEvent() =
+        exerciseGuideActivity(findFreeSlot = true, pair = true, askWindow = true, suggest = true, travelBuffer = true)
+
     private fun exerciseGuideActivity(
         findFreeSlot: Boolean, pair: Boolean = false, stale: Boolean = false, reverseSelect: Boolean = false,
-        askWindow: Boolean = false, suggest: Boolean = false,
+        askWindow: Boolean = false, suggest: Boolean = false, travelBuffer: Boolean = false,
     ) {
         val target = InstrumentationRegistry.getInstrumentation().targetContext
         val date = LocalDate.of(2026, 12, 15)
@@ -360,7 +363,12 @@ class CalendarAssistantGuideUiTest {
             val dao = db.travelDao()
             val booking = EventRow(trip.id, "protected-train", "Train reservation", date.toString(),
                 "10:00", "11:00", Category.TRANSIT.name, "", "", true)
-            val originalEvents = if (findFreeSlot) listOf(booking) else emptyList()
+            val originalEvents = when {
+                travelBuffer -> listOf(booking, booking.copy(id = "protected-lunch", title = "Lunch booking",
+                    start = "12:00", end = "12:30"))
+                findFreeSlot -> listOf(booking)
+                else -> emptyList()
+            }
             dao.create(TripRow(trip.id, trip.title, trip.destinations, trip.start.toString(),
                 trip.end.toString(), trip.travelers, trip.budget, trip.currency, trip.interests,
                 trip.pace, false), originalEvents, emptyList())
@@ -409,10 +417,17 @@ class CalendarAssistantGuideUiTest {
                     if (suggest) {
                         await("Third place")
                         await(suggestLabel)
+                        if (travelBuffer) {
+                            val buffer = compose.onNodeWithTag("guide-activity-travel-buffer")
+                            buffer.performScrollTo().performTextReplacement("181")
+                            compose.onNodeWithText(suggestLabel).assertIsNotEnabled()
+                            buffer.performTextReplacement("20")
+                        }
                         compose.onNodeWithText(suggestLabel).performScrollTo().performClick()
                         await(target.getString(R.string.travel_guide_plan_unverified))
+                        if (travelBuffer) await(target.getString(R.string.travel_guide_travel_buffer_review, 20L))
                         await("11:00–11:45 · Jaffa Clock Tower")
-                        await("11:45–12:30 · Jaffa Port")
+                        await(if (travelBuffer) "12:50–13:35 · Jaffa Port" else "11:45–12:30 · Jaffa Port")
                         compose.onNodeWithTag("guide-day-choice-Third place").assertDoesNotExist()
                         assertEquals(originalEvents, dao.events(trip.id))
                         assertEquals(0L, dao.trip(trip.id)?.revision)
@@ -463,7 +478,11 @@ class CalendarAssistantGuideUiTest {
                 review(2)
                 if (pair && !stale) {
                     await("11:00–11:45 · Jaffa Clock Tower")
-                    await(if (askWindow) "11:45–12:30 · Jaffa Port" else "11:45–12:15 · Jaffa Port")
+                    await(when {
+                        travelBuffer -> "12:50–13:35 · Jaffa Port"
+                        askWindow -> "11:45–12:30 · Jaffa Port"
+                        else -> "11:45–12:15 · Jaffa Port"
+                    })
                     compose.onNodeWithText(target.getString(R.string.calendar_assistant_discard)).performScrollTo().performClick()
                     assertEquals(originalEvents, dao.events(trip.id))
                     assertEquals(0L, dao.trip(trip.id)?.revision)
@@ -515,8 +534,8 @@ class CalendarAssistantGuideUiTest {
                     assertTrue(draft.notes.contains("https://en.wikivoyage.org/wiki/Tel_Aviv/Jaffa"))
                     if (pair) {
                         val second = persisted.single { it.title == "Jaffa Port" }
-                        assertEquals("11:45", second.start)
-                        assertEquals(if (askWindow) "12:30" else "12:15", second.end)
+                        assertEquals(if (travelBuffer) "12:50" else "11:45", second.start)
+                        assertEquals(if (travelBuffer) "13:35" else if (askWindow) "12:30" else "12:15", second.end)
                         assertTrue(second.notes.contains("unverified"))
                     }
                 }
@@ -529,9 +548,9 @@ class CalendarAssistantGuideUiTest {
                 val reopened = Room.databaseBuilder(target, TravelDatabase::class.java, dbName).build()
                 try {
                     val saved = reopened.travelDao().events(trip.id)
-                    assertEquals(originalEvents.single(), saved.single { it.id == booking.id })
+                    assertEquals(originalEvents, saved.filter { row -> originalEvents.any { it.id == row.id } })
                     assertEquals(if (reverseSelect) setOf("Jaffa Port") else setOf("Jaffa Clock Tower", "Jaffa Port"),
-                        saved.filter { it.id != booking.id }.map { it.title }.toSet())
+                        saved.filterNot { row -> originalEvents.any { it.id == row.id } }.map { it.title }.toSet())
                     assertEquals(1L, reopened.travelDao().trip(trip.id)?.revision)
                     assertEquals(4, calls.get())
                 } finally {

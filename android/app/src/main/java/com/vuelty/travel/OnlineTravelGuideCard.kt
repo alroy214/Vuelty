@@ -45,7 +45,7 @@ internal fun OnlineTravelGuideCard(
     destination: String,
     kind: TravelGuideKind,
     planDay: LocalDate? = null,
-    onPlanPair: ((TravelGuidePage, String, String, GuideActivityTiming.FreeSlot, Long) -> Unit)? = null,
+    onPlanPair: ((TravelGuidePage, String, String, GuideActivityTiming.FreeSlot, Long, Long) -> Unit)? = null,
     requestedWindow: GuideDayWindowRequest.Window? = null,
     weekDays: List<LocalDate> = emptyList(),
     onPlanWeek: ((GuideWeekSelection) -> Unit)? = null,
@@ -60,6 +60,7 @@ internal fun OnlineTravelGuideCard(
     var selected by remember(lookup, kind) { mutableStateOf<TravelGuidePage?>(null) }
     var places by remember(lookup, kind) { mutableStateOf<List<String>?>(null) }
     var reviewedPlace by remember(lookup, kind) { mutableStateOf<String?>(null) }
+    var suggestBuffer by remember(lookup, planDay, requestedWindow) { mutableStateOf("") }
     var suggestWeek by remember(lookup, kind) { mutableStateOf(false) }
     var busy by remember(lookup, kind) { mutableStateOf(false) }
     var failed by remember(lookup, kind) { mutableStateOf(false) }
@@ -134,9 +135,12 @@ internal fun OnlineTravelGuideCard(
                         val suggestions = firstGuideDaySuggestions(found)
                         if (suggestions.size == 2) {
                             Text(stringResource(R.string.travel_guide_day_suggest_note), style = MaterialTheme.typography.bodySmall)
-                            TextButton(onClick = {
+                            GuideTravelBufferField(suggestBuffer, { suggestBuffer = it })
+                            val buffer = guideTravelBuffer(suggestBuffer)
+                            TextButton(enabled = buffer != null, onClick = {
                                 onPlanPair(page, suggestions[0], suggestions[1],
-                                    GuideActivityTiming.FreeSlot(requestedWindow.notBefore, minutes), minutes)
+                                    GuideActivityTiming.FreeSlot(requestedWindow.notBefore, minutes), minutes,
+                                    checkNotNull(buffer))
                             }) { Text(stringResource(R.string.travel_guide_day_suggest)) }
                         } else {
                             Text(stringResource(R.string.travel_guide_day_suggest_too_few),
@@ -194,6 +198,8 @@ internal fun OnlineTravelGuideCard(
                 mutableStateOf(requestedWindow?.minutesPerActivity?.toString().orEmpty())
             }
             var findFreeSlot by remember(page, place, planDay) { mutableStateOf(false) }
+            var pairBuffer by remember(page, place, planDay) { mutableStateOf("") }
+            val buffer = guideTravelBuffer(pairBuffer)
             var pairing by remember(page, place, planDay) { mutableStateOf(false) }
             var second by remember(page, place, planDay) { mutableStateOf<String?>(null) }
             var secondDuration by remember(page, place, planDay, requestedWindow) {
@@ -209,7 +215,7 @@ internal fun OnlineTravelGuideCard(
                 .let { (it as? GuideActivityTiming.FreeSlot)?.minutes }
             val earlierThanRequested = requestedWindow != null && timing is GuideActivityTiming.FreeSlot &&
                 timing.notBefore < requestedWindow.notBefore
-            val valid = timing != null && !earlierThanRequested && (!(pairing || inWeek) || (second != null && secondMinutes != null)) &&
+            val valid = timing != null && !earlierThanRequested && (!pairing || buffer != null) && (!(pairing || inWeek) || (second != null && secondMinutes != null)) &&
                 (!inWeek || (firstDate != null && secondDate != null && firstDate != secondDate))
             val canPlan = kind == TravelGuideKind.Activities && planDay != null && onPlan != null
             AlertDialog(
@@ -280,6 +286,7 @@ internal fun OnlineTravelGuideCard(
                                     singleLine = true,
                                     label = { Text(stringResource(R.string.travel_guide_plan_second_duration)) },
                                     modifier = Modifier.testTag("guide-activity-second-duration"))
+                                if (pairing) GuideTravelBufferField(pairBuffer, { pairBuffer = it })
                             }
                             TextButton(onClick = { links.openUri(page.source.toString()) }) {
                                 Text(stringResource(R.string.travel_guide_open, page.title))
@@ -304,7 +311,7 @@ internal fun OnlineTravelGuideCard(
                                 } else if (pairing && timing is GuideActivityTiming.FreeSlot) {
                                     val other = second
                                     if (other != null && secondMinutes != null) {
-                                        onPlanPair?.invoke(page, place, other, timing, secondMinutes)
+                                        onPlanPair?.invoke(page, place, other, timing, secondMinutes, checkNotNull(buffer))
                                     }
                                 } else onPlan?.invoke(page, place, timing)
                             }
@@ -409,4 +416,14 @@ private fun GuideChoice(page: TravelGuidePage, onClick: () -> Unit) {
             page.description?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         }
     }
+}
+
+
+@Composable
+private fun GuideTravelBufferField(value: String, onChange: (String) -> Unit) {
+    OutlinedTextField(value, { if (it.length <= 4) onChange(it) }, singleLine = true,
+        label = { Text(stringResource(R.string.travel_guide_travel_buffer_label)) },
+        supportingText = { Text(stringResource(R.string.travel_guide_travel_buffer_hint)) },
+        isError = guideTravelBuffer(value) == null,
+        modifier = Modifier.testTag("guide-activity-travel-buffer"))
 }

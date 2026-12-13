@@ -166,10 +166,10 @@ internal fun CalendarAssistantSheet(
     }
     fun planGuidePair(
         date: LocalDate, page: TravelGuidePage, first: String, second: String,
-        timing: GuideActivityTiming.FreeSlot, secondMinutes: Long, returnPlan: AssistantAnswer.Plan? = null,
+        timing: GuideActivityTiming.FreeSlot, secondMinutes: Long, travelBufferMinutes: Long, returnPlan: AssistantAnswer.Plan? = null,
     ) {
         val order = GuideDayOrder(page, date, timing.notBefore, GuideDayActivity(first, timing.minutes),
-            GuideDayActivity(second, secondMinutes))
+            GuideDayActivity(second, secondMinutes), travelBufferMinutes)
         answer = AssistantAnswer.Planning
         scope.launch {
             answer = try {
@@ -363,8 +363,8 @@ internal fun CalendarAssistantSheet(
                     ) {
                         OnlineTravelGuideCard(workspace.trip.destinations, TravelGuideKind.Activities, result.day,
                             requestedWindow = result.requestedWindow,
-                            onPlanPair = { page, first, second, timing, minutes ->
-                                planGuidePair(result.day, page, first, second, timing, minutes,
+                            onPlanPair = { page, first, second, timing, minutes, buffer ->
+                                planGuidePair(result.day, page, first, second, timing, minutes, buffer,
                                     result.takeIf { it.requestedWindow != null })
                             }) {
                                 page, title, timing -> planGuideActivity(result.day, page, title, timing,
@@ -385,8 +385,8 @@ internal fun CalendarAssistantSheet(
                         else -> {
                             Text(stringResource(R.string.calendar_assistant_guide_for, destination))
                             OnlineTravelGuideCard(destination, result.kind, day,
-                                onPlanPair = { page, first, second, timing, minutes ->
-                                    planGuidePair(day, page, first, second, timing, minutes)
+                                onPlanPair = { page, first, second, timing, minutes, buffer ->
+                                    planGuidePair(day, page, first, second, timing, minutes, buffer)
                                 }) { page, title, timing ->
                                 planGuideActivity(day, page, title, timing)
                             }
@@ -421,8 +421,8 @@ internal fun CalendarAssistantSheet(
                         OnlineTravelGuideCard(workspace.trip.destinations, TravelGuideKind.Activities, day,
                             weekDays = guideDates,
                             onPlanWeek = { planGuideWeek(it, guideDates.toSet()) },
-                            onPlanPair = { page, first, second, timing, minutes ->
-                                planGuidePair(day, page, first, second, timing, minutes)
+                            onPlanPair = { page, first, second, timing, minutes, buffer ->
+                                planGuidePair(day, page, first, second, timing, minutes, buffer)
                             }) { page, title, timing ->
                             planGuideActivity(day, page, title, timing)
                         }
@@ -661,6 +661,9 @@ private fun AssistantGuideDayOrderReview(
     val scope = rememberCoroutineScope()
     Text(original.order.date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL)))
     Text(stringResource(R.string.travel_guide_plan_unverified))
+    if (draft.order.travelBufferMinutes > 0) {
+        Text(stringResource(R.string.travel_guide_travel_buffer_review, draft.order.travelBufferMinutes))
+    }
     if (draft.changes.isEmpty()) Text(stringResource(R.string.travel_guide_plan_pair_no_room))
     else {
         draft.changes.forEach { change ->
