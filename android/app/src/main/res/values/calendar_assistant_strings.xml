@@ -94,4 +94,15 @@
     <string name="travel_guide_lodging_verify">From Wikivoyage. These are guide listings, not live room availability or prices.</string>
     <string name="travel_guide_few_try_district">The %1$s overview has only a few listings. Try a district guide for more.</string>
     <string name="travel_guide_shortlist">Up to %1$d listings shown. See the guide for details.</string>
+    <string name="calendar_assistant_route_saved_title">Route from your saved calendar</string>
+    <string name="calendar_assistant_route_saved_note">Shown in saved calendar order. This isn’t live directions and won’t move any stops.</string>
+    <string name="calendar_assistant_route_too_few_stops">There aren’t two saved stops to compare on this day.</string>
+    <string name="calendar_assistant_route_stop">%1$s · %2$s</string>
+    <string name="calendar_assistant_route_protected">Kept in place</string>
+    <string name="calendar_assistant_route_leg_directions">%1$s → %2$s: no verified directions</string>
+    <string name="calendar_assistant_route_leg_location">%1$s → %2$s: a stop is missing a location</string>
+    <string name="calendar_assistant_route_leg_time">%1$s → %2$s: check the timing before planning a route</string>
+    <string name="calendar_assistant_route_leg_old">%1$s → %2$s: saved walk, directions need rechecking</string>
+    <string name="calendar_assistant_route_truncated">First 12 stops shown. See the calendar for the rest.</string>
+    <string name="calendar_assistant_route_expired">That route proposal is no longer current. Ask to replan again. Nothing was moved.</string>
 </resources>

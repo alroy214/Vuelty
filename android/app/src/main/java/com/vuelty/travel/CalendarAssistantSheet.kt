@@ -61,7 +61,10 @@ private sealed interface AssistantAnswer {
     data class WeekFree(val minutes: Long, val days: List<AssistantWeekFreeDay>) : AssistantAnswer
     data class Week(val days: List<AssistantDayGrid>) : AssistantAnswer
     data class Replan(val date: LocalDate, val changes: List<AssistantChange>) : AssistantAnswer
-    data class Route(val checked: AssistantCheckedRoute?) : AssistantAnswer
+    data class Route(val checked: AssistantCheckedRoute, val saved: AssistantSavedRoute) : AssistantAnswer
+    data class RouteChecklist(
+        val saved: AssistantSavedRoute, val requestedReplan: Boolean, val expired: Boolean = false,
+    ) : AssistantAnswer
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -130,20 +133,23 @@ internal fun CalendarAssistantSheet(
         }
     }
     fun route(date: LocalDate) {
-        if (!sourceEnabled) {
-            answer = AssistantAnswer.Route(null)
+        val saved = savedAssistantRoute(workspace, date)
+        if (!sourceEnabled || assistantParisPair(workspace, date) == null) {
+            answer = AssistantAnswer.RouteChecklist(saved, requestedReplan = true)
             return
         }
         answer = AssistantAnswer.Planning
         scope.launch {
             answer = try {
-                AssistantAnswer.Route(withContext(Dispatchers.IO) {
+                val checked = withContext(Dispatchers.IO) {
                     readCalendarAssistantRoute(repository, workspace, date, paris.now, routes)
-                })
+                }
+                if (checked == null) AssistantAnswer.RouteChecklist(saved, requestedReplan = true)
+                else AssistantAnswer.Route(checked, saved)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                AssistantAnswer.Route(null)
+                AssistantAnswer.RouteChecklist(saved, requestedReplan = true)
             }
         }
     }
@@ -160,6 +166,10 @@ internal fun CalendarAssistantSheet(
     fun submit(raw: String) {
         if (raw.isBlank() || answer == AssistantAnswer.Planning) return
         keyboard?.hide()
+        if (isSavedRouteQuestion(raw)) {
+            answer = AssistantAnswer.RouteChecklist(savedAssistantRoute(workspace, day), requestedReplan = false)
+            return
+        }
         calendarAssistantGuideIntent(raw)?.let { kind ->
             answer = AssistantAnswer.Guide(kind)
             return
@@ -411,7 +421,14 @@ internal fun CalendarAssistantSheet(
                     answer = AssistantAnswer.None
                 }
                 is AssistantAnswer.Replan -> AssistantReplanReview(result, onApply) { answer = AssistantAnswer.None }
-                is AssistantAnswer.Route -> AssistantRouteReview(result.checked, onApply) { answer = AssistantAnswer.None }
+                is AssistantAnswer.Route -> AssistantRouteReview(result.checked, workspace, paris.now, onApply,
+                    onDiscard = { answer = AssistantAnswer.None },
+                    onExpired = { answer = AssistantAnswer.RouteChecklist(result.saved, requestedReplan = true, expired = true) })
+                is AssistantAnswer.RouteChecklist -> {
+                    if (result.requestedReplan) Text(stringResource(if (result.expired)
+                        R.string.calendar_assistant_route_expired else R.string.calendar_assistant_route_not_verified))
+                    AssistantRouteChecklist(result.saved)
+                }
             }
         }
     }
@@ -699,15 +716,40 @@ private fun AssistantReplanReview(
 
 
 @Composable
+private fun AssistantRouteChecklist(route: AssistantSavedRoute) {
+    Text(stringResource(R.string.calendar_assistant_route_saved_title), style = MaterialTheme.typography.titleMedium)
+    Text(route.date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL)))
+    Text(stringResource(R.string.calendar_assistant_route_saved_note))
+    if (route.stops.size < 2) Text(stringResource(R.string.calendar_assistant_route_too_few_stops))
+    route.stops.forEachIndexed { index, stop ->
+        val event = stop.event
+        if (stop.fromPrevious != null) {
+            val previous = route.stops[index - 1].event
+            val label = when (stop.fromPrevious) {
+                AssistantSavedLeg.DirectionsMissing -> R.string.calendar_assistant_route_leg_directions
+                AssistantSavedLeg.LocationMissing -> R.string.calendar_assistant_route_leg_location
+                AssistantSavedLeg.TimeUnclear -> R.string.calendar_assistant_route_leg_time
+                AssistantSavedLeg.SavedWalkNeedsRecheck -> R.string.calendar_assistant_route_leg_old
+            }
+            Text(stringResource(label, previous.title, event.title), style = MaterialTheme.typography.bodySmall)
+        }
+        Text(stringResource(R.string.calendar_assistant_route_stop, event.start.toString(), event.title),
+            style = MaterialTheme.typography.titleSmall)
+        if (stop.protected) Text(stringResource(R.string.calendar_assistant_route_protected),
+            style = MaterialTheme.typography.bodySmall)
+    }
+    if (route.trimmed) Text(stringResource(R.string.calendar_assistant_route_truncated))
+}
+
+@Composable
 private fun AssistantRouteReview(
-    result: AssistantCheckedRoute?,
+    result: AssistantCheckedRoute,
+    workspace: CalendarWorkspace,
+    now: () -> java.time.Instant,
     onApply: (List<AssistantChange>) -> Unit,
     onDiscard: () -> Unit,
+    onExpired: () -> Unit,
 ) {
-    if (result == null) {
-        Text(stringResource(R.string.calendar_assistant_route_not_verified))
-        return
-    }
     val uri = LocalUriHandler.current
     Text(stringResource(R.string.calendar_assistant_route_minutes, result.pair.first.title,
         result.pair.second.title, result.minutes), style = MaterialTheme.typography.titleMedium)
@@ -718,7 +760,12 @@ private fun AssistantRouteReview(
     when (val fit = result.fit) {
         AssistantRouteFit.ExistingSchedule -> Text(stringResource(R.string.calendar_assistant_route_fits))
         AssistantRouteFit.NoSafeMove -> Text(stringResource(R.string.calendar_assistant_route_conflict))
-        is AssistantRouteFit.Proposed -> AssistantDraftReview(CalendarAssistantDraft.Ready(fit.change),
-            { onApply(listOf(it)) }, onDiscard)
+        is AssistantRouteFit.Proposed -> AssistantDraftReview(CalendarAssistantDraft.Ready(fit.change), {
+            val current = now()
+            if (result.evidence.visibleAt(result.evidence.scope, current) &&
+                fitAssistantRoute(result.pair, workspace, result.evidence.scope.zone, current, result.minutes) == fit
+            ) onApply(listOf(it))
+            else onExpired()
+        }, onDiscard)
     }
 }

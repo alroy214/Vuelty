@@ -6,6 +6,53 @@ import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 import kotlin.math.ceil
 
+private val showRoute = Regex(
+    """^(?:please )?(?:show|review)(?: me)? (?:(?:my|the|current|this|selected) ){0,2}route[.?!]?$|^(?:הצג|תראה|תראי)(?: לי)? את המסלול[.?!]?$""",
+    RegexOption.IGNORE_CASE,
+)
+
+internal fun isSavedRouteQuestion(raw: String): Boolean =
+    raw.length in 1..180 && raw.none(Char::isISOControl) && showRoute.matches(raw.trim())
+
+internal enum class AssistantSavedLeg { DirectionsMissing, LocationMissing, TimeUnclear, SavedWalkNeedsRecheck }
+internal data class AssistantRouteStop(val event: Event, val protected: Boolean, val fromPrevious: AssistantSavedLeg?)
+internal data class AssistantSavedRoute(val date: LocalDate, val stops: List<AssistantRouteStop>, val trimmed: Boolean)
+
+private const val SAVED_ROUTE_STOP_LIMIT = 12
+
+/** A saved calendar order is not a geographically verified route or a live estimate. */
+internal fun savedAssistantRoute(workspace: CalendarWorkspace, date: LocalDate): AssistantSavedRoute {
+    if (workspace.trip.demo || date !in workspace.trip.start..workspace.trip.end) {
+        return AssistantSavedRoute(date, emptyList(), false)
+    }
+    val day = workspace.calendar.events.filter { it.date == date }
+    val savedPairIds = reviewedParisWalkPairIds(date)
+    val reviewed = day.filter { it.id in savedPairIds }.associateBy(Event::id)
+    val reviewedWalk = reviewed.values.singleOrNull { it.id.endsWith(":WALK") }
+        ?.takeIf { reviewed.keys == savedPairIds && it.id in workspace.eventsWithTimingRecord }
+    fun Event.protected() = locked || id in workspace.eventsWithTimingRecord ||
+        id in savedPairIds || category in setOf(Category.STAY, Category.TRANSIT)
+    val relevant = day.filter { event ->
+        event.id != reviewedWalk?.id && (event.category != Category.OTHER || event.location.isNotBlank() || event.protected())
+    }.sortedWith(compareBy(Event::start, Event::id))
+    val visible = relevant.take(SAVED_ROUTE_STOP_LIMIT)
+    return AssistantSavedRoute(date, visible.mapIndexed { index, current ->
+        val previous = visible.getOrNull(index - 1)
+        val leg = if (previous == null) null else when {
+            reviewedWalk != null && previous.id.endsWith(":NELSON") && current.id.endsWith(":MONCEAU") &&
+                previous.id in savedPairIds && current.id in savedPairIds &&
+                previous.end == reviewedWalk.start && reviewedWalk.end == current.start ->
+                    AssistantSavedLeg.SavedWalkNeedsRecheck
+            previous.location.isBlank() || current.location.isBlank() -> AssistantSavedLeg.LocationMissing
+            previous.end == null || previous.end > current.start ||
+                previous.id in workspace.eventsWithTimingRecord || current.id in workspace.eventsWithTimingRecord ->
+                    AssistantSavedLeg.TimeUnclear
+            else -> AssistantSavedLeg.DirectionsMissing
+        }
+        AssistantRouteStop(current, current.protected(), leg)
+    }, relevant.size > visible.size)
+}
+
 internal data class AssistantParisPair(val first: Event, val second: Event, val target: ParisWalkTarget)
 
 internal sealed interface AssistantRouteFit {
