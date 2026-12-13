@@ -7,7 +7,15 @@ import java.time.temporal.ChronoUnit
 internal sealed interface CalendarAssistantIntent {
     data object Plan : CalendarAssistantIntent
     data class Add(val title: String, val start: LocalTime, val end: LocalTime?) : CalendarAssistantIntent
-    data class Move(val title: String, val start: LocalTime) : CalendarAssistantIntent
+    data class Move(
+        val title: String, val start: LocalTime, val destination: MoveDestination = MoveDestination.Selected,
+    ) : CalendarAssistantIntent
+}
+
+internal sealed interface MoveDestination {
+    data object Selected : MoveDestination
+    data object Today : MoveDestination
+    data class Date(val value: LocalDate) : MoveDestination
 }
 
 internal data class AssistantWindow(val from: LocalTime, val until: LocalTime?)
@@ -23,7 +31,10 @@ private const val ASK_LIMIT = 180
 private const val MINIMUM_GAP = 30L
 private val clockPart = "([01]?\\d|2[0-3]):([0-5]\\d)"
 private val add = Regex("^(?:add|schedule|תוסיף|הוסף|תקבע)\\s+(.+?)\\s+(?:at\\s+|ב[-־ ]?)($clockPart)(?:\\s*(?:to|until|עד|[-–])\\s*($clockPart))?$", RegexOption.IGNORE_CASE)
-private val move = Regex("^(?:move|reschedule|תזיז|הזז|תעביר)\\s+(.+?)\\s+(?:to\\s+|ל[-־ ]?)($clockPart)$", RegexOption.IGNORE_CASE)
+private val move = Regex(
+    """^(?:move|reschedule|תזיז|הזז|תעביר)\s+(.+?)\s+(?:to\s+|ל[-־ ]?)($clockPart)(?:\s+(?:(?:on|בתאריך)\s+(\d{4}-\d{2}-\d{2})|(today|היום)))?[.?!]?$""",
+    RegexOption.IGNORE_CASE,
+)
 private val plan = Regex("^(?:please\\s+)?(?:plan\\s+(?:(?:my|the|this)\\s+)?day|plan today|what should i do(?: today)?|תתכנן(?: לי)? את היום|תכנן(?: לי)? את היום|מה לעשות היום)[.?!]?$", RegexOption.IGNORE_CASE)
 
 internal fun calendarAssistantIntent(raw: String): CalendarAssistantIntent? {
@@ -39,7 +50,12 @@ internal fun calendarAssistantIntent(raw: String): CalendarAssistantIntent? {
         return CalendarAssistantIntent.Add(title, checkNotNull(clock(it[2])), clock(it[5]))
     }
     move.matchEntire(request)?.groupValues?.let {
-        return CalendarAssistantIntent.Move(validTitle(it[1]) ?: return null, checkNotNull(clock(it[2])))
+        val destination = when {
+            it[5].isNotEmpty() -> MoveDestination.Date(runCatching { LocalDate.parse(it[5]) }.getOrNull() ?: return null)
+            it[6].isNotEmpty() -> MoveDestination.Today
+            else -> MoveDestination.Selected
+        }
+        return CalendarAssistantIntent.Move(validTitle(it[1]) ?: return null, checkNotNull(clock(it[2])), destination)
     }
     return null
 }
@@ -66,8 +82,10 @@ internal fun assistantChange(
     intent: CalendarAssistantIntent,
     workspace: CalendarWorkspace,
     day: LocalDate,
+    moveTo: LocalDate = day,
 ): CalendarAssistantDraft {
-    if (day !in workspace.trip.start..workspace.trip.end || workspace.trip.demo) {
+    if (day !in workspace.trip.start..workspace.trip.end ||
+        moveTo !in workspace.trip.start..workspace.trip.end || workspace.trip.demo) {
         return CalendarAssistantDraft.Rejected.NoRoom
     }
     val events = workspace.calendar.events
@@ -83,14 +101,16 @@ internal fun assistantChange(
             if (matches.isEmpty()) return CalendarAssistantDraft.Rejected.NotFound
             if (matches.size != 1) return CalendarAssistantDraft.Rejected.Ambiguous
             before = matches.single()
-            if (before.locked || before.id in workspace.eventsWithTimingRecord) return CalendarAssistantDraft.Rejected.Protected
+            if (before.locked || before.id in workspace.eventsWithTimingRecord ||
+                before.category in setOf(Category.TRANSIT, Category.STAY)
+            ) return CalendarAssistantDraft.Rejected.Protected
             val end = before.end?.takeIf { it > before.start } ?: return CalendarAssistantDraft.Rejected.UnclearTiming
-            before.copy(start = intent.start, end = intent.start.plusNanos(ChronoUnit.NANOS.between(before.start, end)))
+            before.copy(date = moveTo, start = intent.start, end = intent.start.plusNanos(ChronoUnit.NANOS.between(before.start, end)))
         }
         CalendarAssistantIntent.Plan -> return CalendarAssistantDraft.Rejected.NoRoom
     }
     if (events.any { other ->
-        other.id != after.id && other.date == day && (other.end == null || other.end <= other.start) &&
+        other.id != after.id && other.date == after.date && (other.end == null || other.end <= other.start) &&
             (after.end == null || after.end > other.start)
     }) return CalendarAssistantDraft.Rejected.UnclearTiming
     if (validate(after, events) != null) return CalendarAssistantDraft.Rejected.NoRoom

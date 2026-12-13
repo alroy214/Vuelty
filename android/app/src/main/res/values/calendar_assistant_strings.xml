@@ -86,4 +86,5 @@
     <string name="calendar_assistant_week_free_no_days">No remaining trip days in the requested week.</string>
     <string name="calendar_assistant_week_free_no_slot">Couldn’t confirm a free slot on this day.</string>
     <string name="calendar_assistant_week_free_open">Open %1$s in calendar</string>
+    <string name="calendar_assistant_move_local_only">This only moves the saved calendar event. No bookings or travel arrangements change.</string>
 </resources>

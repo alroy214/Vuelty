@@ -51,6 +51,7 @@ private sealed interface AssistantAnswer {
     data class Draft(val value: CalendarAssistantDraft) : AssistantAnswer
     data class BreakDraft(val value: CalendarAssistantDraft, val displayedZone: ZoneId,
         val confirmedZone: Boolean) : AssistantAnswer
+    data class MoveDraft(val value: CalendarAssistantDraft, val zone: ZoneId, val confirmed: Boolean) : AssistantAnswer
     data class GuideDraft(val value: CalendarAssistantDraft) : AssistantAnswer
     data class GuidePair(val date: LocalDate, val changes: List<AssistantChange>) : AssistantAnswer
     data class Guide(val kind: TravelGuideKind) : AssistantAnswer
@@ -200,6 +201,21 @@ internal fun CalendarAssistantSheet(
             return
         }
         val direct = calendarAssistantIntent(raw)
+        if (direct is CalendarAssistantIntent.Move && direct.destination != MoveDestination.Selected) {
+            answer = AssistantAnswer.Planning
+            scope.launch {
+                answer = try {
+                    withContext(Dispatchers.IO) {
+                        makeAssistantDatedMove(repository, workspace, day, direct, nantes.now(), ZoneId.systemDefault())
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    AssistantAnswer.Draft(CalendarAssistantDraft.Rejected.UnclearTiming)
+                }
+            }
+            return
+        }
         if (direct is CalendarAssistantIntent.Move || direct is CalendarAssistantIntent.Add) {
             answer = AssistantAnswer.Draft(assistantChange(direct, workspace, day))
             return
@@ -372,6 +388,14 @@ internal fun CalendarAssistantSheet(
                     }
                     AssistantDraftReview(result.value, { onApply(listOf(it)) }) { answer = AssistantAnswer.None }
                 }
+                is AssistantAnswer.MoveDraft -> {
+                    if (result.value is CalendarAssistantDraft.Ready) {
+                        Text(stringResource(if (result.confirmed) R.string.calendar_assistant_break_trip_clock
+                            else R.string.calendar_assistant_break_device_clock, result.zone.id))
+                        Text(stringResource(R.string.calendar_assistant_move_local_only))
+                    }
+                    AssistantDraftReview(result.value, { onApply(listOf(it)) }) { answer = AssistantAnswer.None }
+                }
                 is AssistantAnswer.Draft -> AssistantDraftReview(result.value, { onApply(listOf(it)) }) {
                     answer = AssistantAnswer.None
                 }
@@ -380,6 +404,40 @@ internal fun CalendarAssistantSheet(
             }
         }
     }
+}
+
+private fun makeAssistantDatedMove(
+    repository: TripRepository,
+    workspace: CalendarWorkspace,
+    selected: LocalDate,
+    intent: CalendarAssistantIntent.Move,
+    now: java.time.Instant,
+    deviceZone: ZoneId,
+): AssistantAnswer {
+    val trip = workspace.trip
+    val revision = workspace.calendar.revision
+    val invalid = AssistantAnswer.Draft(CalendarAssistantDraft.Rejected.UnclearTiming)
+    fun read(day: LocalDate) = repository.savedDayQuestionSnapshot(trip.id, day, revision)
+        ?.takeIf { it.timeline.trip == trip }
+    val source = read(selected) ?: return invalid
+    val target = when (val destination = intent.destination) {
+        MoveDestination.Selected -> selected
+        MoveDestination.Today -> now.atZone(source.confirmedZone ?: deviceZone).toLocalDate()
+        is MoveDestination.Date -> destination.value
+    }
+    if (target !in trip.start..trip.end) return AssistantAnswer.OutsideTrip
+    val saved = if (target == selected) source else read(target) ?: return invalid
+    val confirmed = saved.confirmedZone ?: source.confirmedZone
+    val zone = confirmed ?: deviceZone
+    if (target < now.atZone(zone).toLocalDate()) return AssistantAnswer.OutsideTrip
+    val draft = assistantChange(intent, workspace, selected, moveTo = target)
+    val value = if (draft is CalendarAssistantDraft.Ready) {
+        val before = checkNotNull(draft.change.before)
+        val duration = java.time.Duration.between(before.start, checkNotNull(before.end))
+        if (assistantSlotFitsClock(draft.change.after, saved, zone, now, duration)) draft
+        else CalendarAssistantDraft.Rejected.UnclearTiming
+    } else draft
+    return AssistantAnswer.MoveDraft(value, zone, confirmed != null)
 }
 
 private fun makeAssistantBreak(
@@ -485,6 +543,7 @@ private fun AssistantDraftReview(
             val change = draft.change
             Text(stringResource(R.string.calendar_assistant_review), style = MaterialTheme.typography.titleMedium)
             change.before?.let {
+                if (it.date != change.after.date) Text(it.date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL)))
                 Text(stringResource(R.string.calendar_assistant_before, it.title, it.start.toString(), it.end.toString()))
             }
             val after = change.after

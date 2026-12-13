@@ -120,13 +120,22 @@ internal fun assistantBreakFitsClock(
     zone: java.time.ZoneId,
     now: java.time.Instant,
     minutes: Long,
+): Boolean = assistantSlotFitsClock(event, snapshot, zone, now, java.time.Duration.ofMinutes(minutes))
+
+internal fun assistantSlotFitsClock(
+    event: Event,
+    snapshot: SavedDayQuestionSnapshot,
+    zone: java.time.ZoneId,
+    now: java.time.Instant,
+    duration: java.time.Duration,
 ): Boolean {
     val localStart = event.date.atTime(event.start)
     val localEnd = event.date.atTime(event.end ?: return false)
     val start = localStart.toInstant(zone.rules.getValidOffsets(localStart).singleOrNull() ?: return false)
     val end = localEnd.toInstant(zone.rules.getValidOffsets(localEnd).singleOrNull() ?: return false)
-    if (start < now || end != start.plusSeconds(minutes * 60)) return false
+    if (start < now || end != start.plus(duration)) return false
     return snapshot.timeline.entries.none { (saved, timing) ->
+        if (saved.id == event.id) return@none false
         when (timing) {
             is TravelIntervalStorage.Read.Resolved ->
                 timing.interval.start.instant < end && start < timing.interval.end.instant

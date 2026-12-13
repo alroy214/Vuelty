@@ -1703,6 +1703,89 @@ class SelectedDayReviewUiTest {
     }
 
     @Test
+    fun askDatedMoveRefusesProtectedAndAmbiguousEventsAndChecksRevisionBeforeSaving() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val file = "vuelty-ask-move-${UUID.randomUUID()}.db"
+        val now = Instant.parse("2026-12-11T08:00:00Z")
+        val today = LocalDate.parse("2026-12-10")
+        val future = today.plusMonths(1)
+        val trip = this.trip.copy(destinations = "Example City", start = today, end = future.plusDays(1))
+        val train = booking.copy(date = today.toString(), title = "Protected train", start = "09:00",
+            end = "10:00", travelTiming = null, locked = true)
+        val coffee = train.copy(id = "coffee", title = "Coffee with Alex", start = "10:00", end = "10:30",
+            category = Category.FOOD.name, locked = false, notes = "Keep the window table")
+        val walk = coffee.copy(id = "walk1", title = "Morning walk", start = "11:00", end = "11:30")
+        val walk2 = walk.copy(id = "walk2", start = "12:00", end = "12:30")
+        val originals = listOf(train, coffee, walk, walk2)
+        val futureMove = "Move Coffee with Alex to 15:30 on $future"
+        val after = context.getString(R.string.calendar_assistant_after, coffee.title, "15:30", "16:00")
+        val nantes = NantesPreviewRuntime({ now }) { _, _, _ -> error("No online sources") }
+        val paris = ParisGardenReviewRuntime({ now }) { error("No online sources") }
+        fun openAssistant() {
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(hasTestTag("calendar-assistant-open")).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithTag("calendar-assistant-open").performClick()
+        }
+        fun ask(prompt: String) {
+            val input = compose.onNodeWithTag("calendar-assistant-input")
+            input.performScrollTo().performTextReplacement(prompt)
+            input.performImeAction()
+        }
+        try {
+            withDatabase(context, file) { db ->
+                val dao = db.travelDao()
+                dao.create(TripRow(trip.id, trip.title, trip.destinations, today.toString(), trip.end.toString(),
+                    trip.travelers, trip.budget, trip.currency, trip.interests, trip.pace, false), originals, emptyList())
+                val repository = TripRepository(dao)
+                assertTrue(repository.setConfirmedDayZone(trip.id, today, 0L, "Pacific/Honolulu"))
+                val newer = Event(title = "Newer appointment", date = today, start = java.time.LocalTime.of(13, 0),
+                    end = java.time.LocalTime.of(13, 30), category = Category.OTHER)
+                withCalendar(db, paris, selectedTrip = trip, nantesRuntime = nantes) {
+                    openAssistant()
+                    ask("Move Protected train to 15:30 on $future")
+                    await(R.string.calendar_assistant_protected).assertExists()
+                    ask("Move Morning walk to 15:30 on $future")
+                    await(R.string.calendar_assistant_ambiguous).assertExists()
+                    ask("Move Coffee with Alex to 22:30 today")
+                    awaitText(context.getString(R.string.calendar_assistant_after, coffee.title, "22:30", "23:00"))
+                        .assertExists()
+                    await(R.string.calendar_assistant_discard).performScrollTo().performClick()
+                    ask(futureMove)
+                    awaitText(after).assertExists()
+                    assertEquals(originals.toSet(), dao.events(trip.id).toSet())
+                    assertEquals(1L, dao.trip(trip.id)?.revision)
+                    val seen = repository.workspace(trip.id).calendar
+                    assertTrue(repository.persist(trip.id, CalendarSnapshot(2L, seen.events + newer), emptySet()))
+                    await(R.string.calendar_assistant_apply).performScrollTo().performClick()
+                    awaitText(newer.title).assertExists()
+                    assertEquals(coffee, dao.event(trip.id, coffee.id))
+                    assertEquals(train, dao.event(trip.id, train.id))
+                    assertEquals(2L, dao.trip(trip.id)?.revision)
+                }
+                withCalendar(db, paris, selectedTrip = trip, nantesRuntime = nantes) {
+                    openAssistant()
+                    ask(futureMove)
+                    awaitText(after).assertExists()
+                    assertEquals(coffee, dao.event(trip.id, coffee.id))
+                    await(R.string.calendar_assistant_apply).performScrollTo().performClick()
+                    compose.waitUntil(12_000) { dao.trip(trip.id)?.revision == 3L }
+                    assertEquals(coffee.copy(date = future.toString(), start = "15:30", end = "16:00"),
+                        dao.event(trip.id, coffee.id))
+                    assertEquals(train, dao.event(trip.id, train.id))
+                    assertNotNull(dao.event(trip.id, newer.id))
+                }
+            }
+            withDatabase(context, file) { db ->
+                assertEquals(future.toString(), db.travelDao().event(trip.id, coffee.id)?.date)
+                assertEquals(train, db.travelDao().event(trip.id, train.id))
+            }
+        } finally {
+            context.deleteDatabase(file)
+        }
+    }
+
+    @Test
     fun askVueltyChecksPinnedParisRouteAndStagesOnlyTheSecondStop() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val file = "vuelty-route-ask-${UUID.randomUUID()}.db"
