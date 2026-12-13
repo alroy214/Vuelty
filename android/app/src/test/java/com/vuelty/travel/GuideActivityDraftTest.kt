@@ -17,7 +17,9 @@ class GuideActivityDraftTest {
     private val workspace = CalendarWorkspace(trip, CalendarSnapshot(7, listOf(booking)), emptyList())
 
     private fun draft(start: String, end: String, current: CalendarWorkspace = workspace, date: LocalDate = day) =
-        assistantGuideActivity(page, "Jaffa Clock Tower", start, end, current, date)
+        guideActivityTiming(start, end, findFreeSlot = false)
+            ?.let { assistantGuideActivity(page, "Jaffa Clock Tower", it, current, date) }
+            ?: CalendarAssistantDraft.Rejected.NoRoom
 
     @Test fun dateAndMinuteRangeAreExplicitAndGuideIsNotAReservation() {
         val result = draft("10:00", "10:45") as CalendarAssistantDraft.Ready
@@ -32,9 +34,9 @@ class GuideActivityDraftTest {
     }
 
     @Test fun failsClosedForMissingTimeOvernightProtectedOverlapOrUnmappedTiming() {
-        assertNull(guideActivityTimes("", "10:00"))
-        assertNull(guideActivityTimes("9:00", "10:00"))
-        assertNull(guideActivityTimes("23:45", "00:15"))
+        assertNull(guideActivityTiming("", "10:00", findFreeSlot = false))
+        assertNull(guideActivityTiming("9:00", "10:00", findFreeSlot = false))
+        assertNull(guideActivityTiming("23:45", "00:15", findFreeSlot = false))
         assertEquals(CalendarAssistantDraft.Rejected.NoRoom, draft("09:15", "09:30"))
         assertEquals(CalendarAssistantDraft.Rejected.NoRoom, draft("10:00", "10:15", date = day.plusDays(1)))
         assertEquals(CalendarAssistantDraft.Rejected.UnclearTiming,
