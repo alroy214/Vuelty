@@ -105,4 +105,12 @@
     <string name="calendar_assistant_route_leg_old">%1$s → %2$s: saved walk, directions need rechecking</string>
     <string name="calendar_assistant_route_truncated">First 12 stops shown. See the calendar for the rest.</string>
     <string name="calendar_assistant_route_expired">That route proposal is no longer current. Ask to replan again. Nothing was moved.</string>
+    <string name="travel_guide_week_intro">Choose activities from the city guide to plan two days of this week.</string>
+    <string name="travel_guide_week_two">Plan two days of this week</string>
+    <string name="travel_guide_week_instructions">Pick two different days and enter a duration for each. We’ll look for free time after the time you choose.</string>
+    <string name="travel_guide_week_first_day">Day for this activity</string>
+    <string name="travel_guide_week_second_day">Day for the second activity</string>
+    <string name="travel_guide_week_review">Review the two-day plan</string>
+    <string name="travel_guide_week_no_room">Couldn’t confirm free time on both days. Try different days, a different start time, or shorter activities.</string>
+    <string name="travel_guide_week_apply">Add selected activities</string>
 </resources>

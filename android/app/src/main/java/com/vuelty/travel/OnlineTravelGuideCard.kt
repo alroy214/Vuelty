@@ -2,9 +2,12 @@ package com.vuelty.travel
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -43,6 +46,8 @@ internal fun OnlineTravelGuideCard(
     kind: TravelGuideKind,
     planDay: LocalDate? = null,
     onPlanPair: ((TravelGuidePage, String, String, GuideActivityTiming.FreeSlot, Long) -> Unit)? = null,
+    weekDays: List<LocalDate> = emptyList(),
+    onPlanWeek: ((GuideWeekSelection) -> Unit)? = null,
     onPlan: ((TravelGuidePage, String, GuideActivityTiming) -> Unit)? = null,
 ) {
     if (!canSearchOnlineTravelGuide(destination)) return
@@ -151,12 +156,16 @@ internal fun OnlineTravelGuideCard(
             var pairing by remember(page, place, planDay) { mutableStateOf(false) }
             var second by remember(page, place, planDay) { mutableStateOf<String?>(null) }
             var secondDuration by remember(page, place, planDay) { mutableStateOf("") }
+            var inWeek by remember(page, place, planDay) { mutableStateOf(false) }
+            var firstDate by remember(page, place, weekDays) { mutableStateOf<LocalDate?>(null) }
+            var secondDate by remember(page, place, weekDays) { mutableStateOf<LocalDate?>(null) }
             val alternatives = places.orEmpty().filterNot { it.equals(place, ignoreCase = true) }
-            val free = findFreeSlot || pairing
+            val free = findFreeSlot || pairing || inWeek
             val timing = guideActivityTiming(start, if (free) duration else end, free)
             val secondMinutes = guideActivityTiming(start, secondDuration, true)
                 .let { (it as? GuideActivityTiming.FreeSlot)?.minutes }
-            val valid = timing != null && (!pairing || (second != null && secondMinutes != null))
+            val valid = timing != null && (!(pairing || inWeek) || (second != null && secondMinutes != null)) &&
+                (!inWeek || (firstDate != null && secondDate != null && firstDate != secondDate))
             val canPlan = kind == TravelGuideKind.Activities && planDay != null && onPlan != null
             AlertDialog(
                 onDismissRequest = { reviewedPlace = null },
@@ -167,20 +176,28 @@ internal fun OnlineTravelGuideCard(
                         Text(stringResource(R.string.travel_guide_listing_source, page.title))
                         Text(stringResource(detailNotice))
                         if (canPlan && planDay != null) {
-                            Text(stringResource(R.string.travel_guide_plan_day,
+                            if (inWeek) Text(stringResource(R.string.travel_guide_week_instructions))
+                            else Text(stringResource(R.string.travel_guide_plan_day,
                                 planDay.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL))))
-                            if (!pairing) {
+                            if (!pairing && !inWeek) {
                                 TextButton(onClick = { findFreeSlot = !findFreeSlot }) {
                                     Text(stringResource(if (findFreeSlot) R.string.travel_guide_plan_exact
                                         else R.string.travel_guide_plan_find_slot))
                                 }
                             }
-                            if (onPlanPair != null && alternatives.isNotEmpty()) {
+                            if (!inWeek && onPlanPair != null && alternatives.isNotEmpty()) {
                                 TextButton(onClick = { pairing = !pairing }) {
                                     Text(stringResource(if (pairing) R.string.travel_guide_plan_one
                                         else R.string.travel_guide_plan_two))
                                 }
                             }
+                            if (onPlanWeek != null && weekDays.size >= 2 && alternatives.isNotEmpty()) {
+                                TextButton(onClick = { inWeek = !inWeek; pairing = false }) {
+                                    Text(stringResource(if (inWeek) R.string.travel_guide_plan_one else R.string.travel_guide_week_two))
+                                }
+                            }
+                            if (inWeek) GuideWeekDates(R.string.travel_guide_week_first_day, "first", weekDays,
+                                firstDate, secondDate) { firstDate = it }
                             OutlinedTextField(start, { if (it.length <= 5) start = it }, singleLine = true,
                                 label = { Text(stringResource(if (free) R.string.travel_guide_plan_not_before
                                     else R.string.travel_guide_plan_start)) },
@@ -194,7 +211,7 @@ internal fun OnlineTravelGuideCard(
                                     label = { Text(stringResource(R.string.travel_guide_plan_end)) },
                                     modifier = Modifier.testTag("guide-activity-end"))
                             }
-                            if (pairing) {
+                            if (pairing || inWeek) {
                                 Text(stringResource(R.string.travel_guide_plan_pick_second))
                                 alternatives.forEach { other ->
                                     TextButton(onClick = { second = other },
@@ -202,6 +219,8 @@ internal fun OnlineTravelGuideCard(
                                         Text(if (second == other) "✓ $other" else other)
                                     }
                                 }
+                                if (inWeek) GuideWeekDates(R.string.travel_guide_week_second_day, "second", weekDays,
+                                    secondDate, firstDate) { secondDate = it }
                                 OutlinedTextField(secondDuration, { if (it.length <= 4) secondDuration = it },
                                     singleLine = true,
                                     label = { Text(stringResource(R.string.travel_guide_plan_second_duration)) },
@@ -218,15 +237,27 @@ internal fun OnlineTravelGuideCard(
                         TextButton(enabled = valid, onClick = {
                             if (valid && timing != null) {
                                 reviewedPlace = null
-                                if (pairing && timing is GuideActivityTiming.FreeSlot) {
+                                if (inWeek && timing is GuideActivityTiming.FreeSlot) {
+                                    val other = second
+                                    val firstDay = firstDate
+                                    val secondDay = secondDate
+                                    if (other != null && secondMinutes != null && firstDay != null && secondDay != null) {
+                                        onPlanWeek?.invoke(GuideWeekSelection(page, listOf(
+                                            GuideWeekVisit(place, firstDay, timing),
+                                            GuideWeekVisit(other, secondDay, timing.copy(minutes = secondMinutes)))))
+                                    }
+                                } else if (pairing && timing is GuideActivityTiming.FreeSlot) {
                                     val other = second
                                     if (other != null && secondMinutes != null) {
                                         onPlanPair?.invoke(page, place, other, timing, secondMinutes)
                                     }
                                 } else onPlan?.invoke(page, place, timing)
                             }
-                        }) { Text(stringResource(if (pairing) R.string.travel_guide_plan_review_two
-                            else R.string.travel_guide_plan_review)) }
+                        }) { Text(stringResource(when {
+                            inWeek -> R.string.travel_guide_week_review
+                            pairing -> R.string.travel_guide_plan_review_two
+                            else -> R.string.travel_guide_plan_review
+                        })) }
                     } else {
                         TextButton(onClick = { links.openUri(page.source.toString()) }) {
                             Text(stringResource(R.string.travel_guide_open, page.title))
@@ -239,6 +270,21 @@ internal fun OnlineTravelGuideCard(
                     }
                 }
             )
+        }
+    }
+}
+
+@Composable
+private fun GuideWeekDates(
+    label: Int, tag: String, days: List<LocalDate>, selected: LocalDate?, unavailable: LocalDate?,
+    onSelect: (LocalDate) -> Unit,
+) {
+    Text(stringResource(label))
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        items(days) { date ->
+            FilterChip(selected = date == selected, enabled = date != unavailable, onClick = { onSelect(date) },
+                label = { Text(date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))) },
+                modifier = Modifier.testTag("guide-week-$tag-$date"))
         }
     }
 }

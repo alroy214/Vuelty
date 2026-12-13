@@ -54,6 +54,7 @@ private sealed interface AssistantAnswer {
     data class MoveDraft(val value: CalendarAssistantDraft, val zone: ZoneId, val confirmed: Boolean) : AssistantAnswer
     data class GuideDraft(val value: CalendarAssistantDraft) : AssistantAnswer
     data class GuidePair(val date: LocalDate, val changes: List<AssistantChange>) : AssistantAnswer
+    data class GuideWeek(val draft: GuideWeekDraft) : AssistantAnswer
     data class Guide(val kind: TravelGuideKind) : AssistantAnswer
     data class Stay(val night: LocalDate) : AssistantAnswer
     data class WeekActivities(val draft: AssistantWeekActivities) : AssistantAnswer
@@ -162,6 +163,22 @@ internal fun CalendarAssistantSheet(
     ) {
         answer = AssistantAnswer.GuidePair(date,
             assistantGuidePair(page, first, second, timing.notBefore, timing.minutes, secondMinutes, workspace, date))
+    }
+    fun planGuideWeek(selection: GuideWeekSelection, days: Set<LocalDate>) {
+        answer = AssistantAnswer.Planning
+        scope.launch {
+            answer = try {
+                AssistantAnswer.GuideWeek(withContext(Dispatchers.IO) {
+                    assistantGuideWeek(selection, days, workspace, day, nantes.now(), ZoneId.systemDefault()) {
+                        repository.savedDayQuestionSnapshot(workspace.trip.id, it, workspace.calendar.revision)
+                    }
+                })
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                AssistantAnswer.Draft(CalendarAssistantDraft.Rejected.UnclearTiming)
+            }
+        }
     }
     fun submit(raw: String) {
         if (raw.isBlank() || answer == AssistantAnswer.Planning) return
@@ -358,7 +375,11 @@ internal fun CalendarAssistantSheet(
                         if (isExplicitParisFranceDestination(workspace.trip.destinations)) paris.now else nantes.now,
                         onApplyWeek, onDiscard = { answer = AssistantAnswer.None })
                     if (sourceEnabled && !workspace.trip.demo) {
+                        val guideDates = result.draft.days.map { it.day }
+                        if (guideDates.size >= 2) Text(stringResource(R.string.travel_guide_week_intro))
                         OnlineTravelGuideCard(workspace.trip.destinations, TravelGuideKind.Activities, day,
+                            weekDays = guideDates,
+                            onPlanWeek = { planGuideWeek(it, guideDates.toSet()) },
                             onPlanPair = { page, first, second, timing, minutes ->
                                 planGuidePair(day, page, first, second, timing, minutes)
                             }) { page, title, timing ->
@@ -416,6 +437,9 @@ internal fun CalendarAssistantSheet(
                         Text(stringResource(R.string.calendar_assistant_move_local_only))
                     }
                     AssistantDraftReview(result.value, { onApply(listOf(it)) }) { answer = AssistantAnswer.None }
+                }
+                is AssistantAnswer.GuideWeek -> AssistantGuideWeekReview(result.draft, nantes.now, onApplyWeek) {
+                    answer = AssistantAnswer.None
                 }
                 is AssistantAnswer.Draft -> AssistantDraftReview(result.value, { onApply(listOf(it)) }) {
                     answer = AssistantAnswer.None
@@ -585,6 +609,46 @@ private fun AssistantDraftReview(
     }
 }
 
+
+@Composable
+private fun AssistantGuideWeekReview(
+    draft: GuideWeekDraft, now: () -> java.time.Instant,
+    onApply: (List<AssistantChange>) -> Unit, onDiscard: () -> Unit,
+) {
+    var selected by remember(draft) { mutableStateOf(draft.options.map { it.change.after.id }.toSet()) }
+    var expired by remember(draft) { mutableStateOf(false) }
+    val format = DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL)
+    Text(stringResource(R.string.travel_guide_week_review), style = MaterialTheme.typography.titleMedium)
+    if (draft.options.isEmpty()) {
+        Text(stringResource(R.string.travel_guide_week_no_room))
+    } else {
+        Text(stringResource(R.string.travel_guide_plan_unverified))
+        draft.options.forEach { option ->
+            val event = option.change.after
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Checkbox(checked = event.id in selected,
+                    onCheckedChange = { selected = if (it) selected + event.id else selected - event.id },
+                    modifier = Modifier.testTag("guide-week-visit-${event.date}"))
+                Column {
+                    Text(event.date.format(format))
+                    Text(stringResource(R.string.nantes_auto_day_option, event.title,
+                        event.start.toString(), event.end.toString()))
+                    Text(option.zone.id, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+    }
+    if (expired) Text(stringResource(R.string.calendar_assistant_week_expired))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TextButton(onClick = onDiscard) { Text(stringResource(R.string.calendar_assistant_discard)) }
+        if (draft.options.isNotEmpty()) Button(enabled = selected.isNotEmpty() && !expired, onClick = {
+            val instant = now()
+            val changes = draft.options.filter { it.change.after.id in selected }
+            if (!draft.isFresh(instant) || changes.any { it.startsAt <= instant }) expired = true
+            else onApply(changes.map { it.change })
+        }) { Text(stringResource(R.string.travel_guide_week_apply)) }
+    }
+}
 
 @Composable
 private fun AssistantWeekActivitiesReview(
