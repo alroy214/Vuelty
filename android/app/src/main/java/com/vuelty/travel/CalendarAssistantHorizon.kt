@@ -113,6 +113,30 @@ internal fun assistantBreak(
     return assistantChange(CalendarAssistantIntent.Add(title, cursor, end), workspace, request.date)
 }
 
+/** Calendar events use saved civil clocks; resolved travel also blocks its real elapsed interval. */
+internal fun assistantBreakFitsClock(
+    event: Event,
+    snapshot: SavedDayQuestionSnapshot,
+    zone: java.time.ZoneId,
+    now: java.time.Instant,
+    minutes: Long,
+): Boolean {
+    val localStart = event.date.atTime(event.start)
+    val localEnd = event.date.atTime(event.end ?: return false)
+    val start = localStart.toInstant(zone.rules.getValidOffsets(localStart).singleOrNull() ?: return false)
+    val end = localEnd.toInstant(zone.rules.getValidOffsets(localEnd).singleOrNull() ?: return false)
+    if (start < now || end != start.plusSeconds(minutes * 60)) return false
+    return snapshot.timeline.entries.none { (saved, timing) ->
+        when (timing) {
+            is TravelIntervalStorage.Read.Resolved ->
+                timing.interval.start.instant < end && start < timing.interval.end.instant
+            TravelIntervalStorage.Read.Invalid -> saved.date <= event.date.plusDays(2)
+            TravelIntervalStorage.Read.Legacy ->
+                saved.date < event.date && (saved.end == null || saved.end <= saved.start)
+        }
+    }
+}
+
 /** Reorganizes only ordinary same-day items; never computes or claims a travel route. */
 internal fun assistantReplan(
     workspace: CalendarWorkspace, date: LocalDate, notBefore: LocalTime,

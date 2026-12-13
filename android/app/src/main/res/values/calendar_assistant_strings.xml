@@ -77,4 +77,6 @@
     <string name="travel_guide_plan_second_duration">Second activity duration (minutes)</string>
     <string name="travel_guide_plan_review_two">Review both activities</string>
     <string name="travel_guide_plan_pair_no_room">Both activities couldn’t be fit safely on this day. Nothing was added. Try different times or durations.</string>
+    <string name="calendar_assistant_break_trip_clock">Using the confirmed calendar time zone: %1$s</string>
+    <string name="calendar_assistant_break_device_clock">No calendar time zone is confirmed. Using the device clock: %1$s</string>
 </resources>

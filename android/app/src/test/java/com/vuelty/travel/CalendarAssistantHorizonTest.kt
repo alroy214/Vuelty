@@ -1,9 +1,13 @@
 package com.vuelty.travel
 
+import java.time.Instant
+import java.time.ZoneId
 import java.time.LocalDate
 import java.time.LocalTime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CalendarAssistantHorizonTest {
@@ -71,6 +75,24 @@ class CalendarAssistantHorizonTest {
         assertEquals(time("11:20"), proposal.change.after.end)
         assertEquals(listOf(fixed), read.calendar.events)
         assertEquals(8L, proposal.change.revision)
+    }
+
+    @Test fun rejectsRepeatedClockHoursAndAbsoluteTravelOverlap() {
+        val berlin = ZoneId.of("Europe/Berlin")
+        val clockChange = LocalDate.of(2026, 10, 25)
+        val repeated = event("break", "Break", "02:15", "02:45").copy(date = clockChange)
+        assertFalse(assistantBreakFitsClock(repeated,
+            SavedDayQuestionSnapshot(TripTimelineSnapshot(trip, 8L, emptyList()), berlin),
+            berlin, Instant.EPOCH, 30L))
+
+        val booking = event("train", "Train", "10:00", "11:00", Category.TRANSIT).copy(locked = true)
+        val euroClock = TravelIntervalStorage.decode("1|${today}T10:00|Europe/London|Z|${today}T11:00|Europe/London|Z")
+        val snapshot = SavedDayQuestionSnapshot(
+            TripTimelineSnapshot(trip, 8L, listOf(TripTimelineEntry(booking, euroClock))), berlin)
+        val startInTravel = event("break", "Break", "11:00", "11:30")
+        val startAfter = event("break", "Break", "12:00", "12:30")
+        assertFalse(assistantBreakFitsClock(startInTravel, snapshot, berlin, Instant.EPOCH, 30L))
+        assertTrue(assistantBreakFitsClock(startAfter, snapshot, berlin, Instant.EPOCH, 30L))
     }
 
     @Test fun clipsOnlyToTripBoundsAndMovesOnlyFlexibleItems() {

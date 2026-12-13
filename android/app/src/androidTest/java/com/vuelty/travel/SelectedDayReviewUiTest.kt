@@ -1589,6 +1589,71 @@ class SelectedDayReviewUiTest {
     }
 
     @Test
+    fun askBreakUsesConfirmedCalendarDateAcrossMidnightAndReviewsExplicitFutureDateOffline() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val file = "vuelty-break-trip-clock-${UUID.randomUUID()}.db"
+        val now = Instant.parse("2026-12-11T08:00:00Z")
+        val day = LocalDate.parse("2026-12-10")
+        val future = day.plusMonths(1)
+        val trip = this.trip.copy(destinations = "Example City", start = day, end = future.plusDays(1))
+        val locked = booking.copy(date = day.toString(), title = "Protected train", start = "22:00",
+            end = "22:45", travelTiming = null, locked = true)
+        val zone = "Pacific/Honolulu"
+        try {
+            withDatabase(context, file) { db ->
+                val dao = db.travelDao()
+                dao.create(TripRow(trip.id, trip.title, trip.destinations, day.toString(), trip.end.toString(),
+                    trip.travelers, trip.budget, trip.currency, trip.interests, trip.pace, false), listOf(locked), emptyList())
+                assertTrue(TripRepository(dao).setConfirmedDayZone(trip.id, day, 0L, zone))
+                withCalendar(db, ParisGardenReviewRuntime({ now }) { error("No online sources") },
+                    selectedTrip = trip, nantesRuntime = NantesPreviewRuntime({ now }) { _, _, _ ->
+                        error("No online sources")
+                    }) {
+                    compose.waitUntil(10_000) {
+                        compose.onAllNodes(androidx.compose.ui.test.hasTestTag("calendar-assistant-open"))
+                            .fetchSemanticsNodes().isNotEmpty()
+                    }
+                    compose.onNodeWithTag("calendar-assistant-open").performClick()
+                    fun ask(prompt: String) {
+                        val input = compose.onNodeWithTag("calendar-assistant-input")
+                        input.performScrollTo().performTextReplacement(prompt)
+                        input.performImeAction()
+                    }
+                    val title = context.getString(R.string.calendar_assistant_break)
+                    fun after(start: String, end: String) = context.getString(R.string.calendar_assistant_after,
+                        title, start, end)
+                    ask("Add a 30-minute break today")
+                    awaitText(context.getString(R.string.calendar_assistant_break_trip_clock, zone)).assertExists()
+                    awaitText(after("22:45", "23:15")).assertExists()
+                    assertEquals(listOf(locked), dao.events(trip.id))
+                    assertEquals(1L, dao.trip(trip.id)?.revision)
+                    await(R.string.calendar_assistant_discard).performScrollTo().performClick()
+                    assertEquals(listOf(locked), dao.events(trip.id))
+                    assertEquals(1L, dao.trip(trip.id)?.revision)
+
+                    ask("Add a 30-minute break on $future after 09:45")
+                    awaitText(after("09:45", "10:15")).assertExists()
+                    assertEquals(listOf(locked), dao.events(trip.id))
+                    await(R.string.calendar_assistant_apply).performScrollTo().performClick()
+                    compose.waitUntil(12_000) { dao.trip(trip.id)?.revision == 2L }
+                    assertEquals(locked, dao.event(trip.id, locked.id))
+                    val added = dao.events(trip.id).single { it.id != locked.id }
+                    assertEquals(future.toString(), added.date)
+                    assertEquals("09:45", added.start)
+                    assertEquals("10:15", added.end)
+                }
+            }
+            withDatabase(context, file) { db ->
+                val saved = db.travelDao().events(trip.id)
+                assertEquals(locked, saved.single { it.id == locked.id })
+                assertEquals(future.toString(), saved.single { it.id != locked.id }.date)
+            }
+        } finally {
+            context.deleteDatabase(file)
+        }
+    }
+
+    @Test
     fun askVueltyChecksPinnedParisRouteAndStagesOnlyTheSecondStop() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val file = "vuelty-route-ask-${UUID.randomUUID()}.db"

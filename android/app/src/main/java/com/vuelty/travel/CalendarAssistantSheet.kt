@@ -49,6 +49,8 @@ private sealed interface AssistantAnswer {
     data object OutsideTrip : AssistantAnswer
     data class Plan(val day: LocalDate, val options: List<NantesDayOption>, val needsZone: Boolean) : AssistantAnswer
     data class Draft(val value: CalendarAssistantDraft) : AssistantAnswer
+    data class BreakDraft(val value: CalendarAssistantDraft, val displayedZone: ZoneId,
+        val confirmedZone: Boolean) : AssistantAnswer
     data class GuideDraft(val value: CalendarAssistantDraft) : AssistantAnswer
     data class GuidePair(val date: LocalDate, val changes: List<AssistantChange>) : AssistantAnswer
     data class Guide(val kind: TravelGuideKind) : AssistantAnswer
@@ -159,10 +161,25 @@ internal fun CalendarAssistantSheet(
             answer = AssistantAnswer.Guide(kind)
             return
         }
+        // A break uses the trip calendar’s confirmed clock, if one is available for the selected day.
+        // Never infer a trip time zone from a destination name or contact an online source.
+        if (assistantHorizonRequest(raw, day, day) is AssistantHorizonRequest.Break) {
+            answer = AssistantAnswer.Planning
+            scope.launch {
+                answer = try {
+                    withContext(Dispatchers.IO) {
+                        makeAssistantBreak(repository, workspace, day, raw, breakTitle, nantes.now(), ZoneId.systemDefault())
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    AssistantAnswer.Draft(CalendarAssistantDraft.Rejected.UnclearTiming)
+                }
+            }
+            return
+        }
         val direct = calendarAssistantIntent(raw)
-        if (direct is CalendarAssistantIntent.Move ||
-            (direct is CalendarAssistantIntent.Add && assistantHorizonRequest(raw, day, day) !is AssistantHorizonRequest.Break)
-        ) {
+        if (direct is CalendarAssistantIntent.Move || direct is CalendarAssistantIntent.Add) {
             answer = AssistantAnswer.Draft(assistantChange(direct, workspace, day))
             return
         }
@@ -178,10 +195,7 @@ internal fun CalendarAssistantSheet(
             is AssistantHorizonRequest.Day -> plan(range.date)
             is AssistantHorizonRequest.Stay -> answer = AssistantAnswer.Stay(range.night)
             is AssistantHorizonRequest.Week -> week(range)
-            is AssistantHorizonRequest.Break -> answer = when {
-                range.date < today || range.date !in workspace.trip.start..workspace.trip.end -> AssistantAnswer.OutsideTrip
-                else -> AssistantAnswer.Draft(assistantBreak(range, workspace, breakTitle, earliest(range.date)))
-            }
+            is AssistantHorizonRequest.Break -> answer = AssistantAnswer.ClarifyDate
             is AssistantHorizonRequest.Replan -> when {
                 range.date < today || range.date !in workspace.trip.start..workspace.trip.end ->
                     answer = AssistantAnswer.OutsideTrip
@@ -329,6 +343,13 @@ internal fun CalendarAssistantSheet(
                         }
                     }
                 }
+                is AssistantAnswer.BreakDraft -> {
+                    if (result.value is CalendarAssistantDraft.Ready) {
+                        Text(stringResource(if (result.confirmedZone) R.string.calendar_assistant_break_trip_clock
+                            else R.string.calendar_assistant_break_device_clock, result.displayedZone.id))
+                    }
+                    AssistantDraftReview(result.value, { onApply(listOf(it)) }) { answer = AssistantAnswer.None }
+                }
                 is AssistantAnswer.Draft -> AssistantDraftReview(result.value, { onApply(listOf(it)) }) {
                     answer = AssistantAnswer.None
                 }
@@ -337,6 +358,44 @@ internal fun CalendarAssistantSheet(
             }
         }
     }
+}
+
+private fun makeAssistantBreak(
+    repository: TripRepository,
+    workspace: CalendarWorkspace,
+    selected: LocalDate,
+    raw: String,
+    title: String,
+    now: java.time.Instant,
+    deviceZone: ZoneId,
+): AssistantAnswer {
+    val trip = workspace.trip
+    val revision = workspace.calendar.revision
+    val invalid = AssistantAnswer.Draft(CalendarAssistantDraft.Rejected.UnclearTiming)
+    val selectedDay = repository.savedDayQuestionSnapshot(trip.id, selected, revision)
+        ?.takeIf { it.timeline.trip == trip } ?: return invalid
+    val referenceZone = selectedDay.confirmedZone ?: deviceZone
+    val today = now.atZone(referenceZone).toLocalDate()
+    val request = assistantHorizonRequest(raw, selected, today) as? AssistantHorizonRequest.Break
+        ?: return AssistantAnswer.ClarifyDate
+    if (request.date !in trip.start..trip.end) return AssistantAnswer.OutsideTrip
+    val target = if (request.date == selected) selectedDay else
+        repository.savedDayQuestionSnapshot(trip.id, request.date, revision)
+            ?.takeIf { it.timeline.trip == trip } ?: return invalid
+    val confirmedZone = target.confirmedZone ?: selectedDay.confirmedZone
+    val displayedZone = confirmedZone ?: deviceZone
+    val targetNow = now.atZone(displayedZone)
+    if (request.date < targetNow.toLocalDate()) return AssistantAnswer.OutsideTrip
+    val earliest = if (request.date == targetNow.toLocalDate())
+        targetNow.toLocalTime().plusMinutes(1).withSecond(0).withNano(0)
+            .let { if (it < targetNow.toLocalTime()) LocalTime.MAX else it }
+        else LocalTime.MIDNIGHT
+    val draft = assistantBreak(request, workspace, title, earliest)
+    val value = if (draft is CalendarAssistantDraft.Ready &&
+        !assistantBreakFitsClock(draft.change.after, target, displayedZone, now, request.minutes)) {
+        CalendarAssistantDraft.Rejected.UnclearTiming
+    } else draft
+    return AssistantAnswer.BreakDraft(value, displayedZone, confirmedZone != null)
 }
 
 private fun makeAssistantPlan(
