@@ -2,17 +2,38 @@ package com.vuelty.travel
 
 import android.content.Context
 import androidx.room.*
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.ZoneId
 
 @Entity(tableName="trips")
 data class TripRow(@PrimaryKey val id:String,val title:String,val destinations:String,val start:String,val end:String,val travelers:Int,val budget:String,val currency:String,val interests:String,val pace:String,val demo:Boolean,val revision:Long=0)
 @Entity(tableName="events",primaryKeys=["tripId","id"],foreignKeys=[ForeignKey(entity=TripRow::class,parentColumns=["id"],childColumns=["tripId"],onDelete=ForeignKey.CASCADE)],indices=[Index("tripId")])
-data class EventRow(val tripId:String,val id:String,val title:String,val date:String,val start:String,val end:String?,val category:String,val location:String,val notes:String,val locked:Boolean)
+data class EventRow(val tripId:String,val id:String,val title:String,val date:String,val start:String,val end:String?,val category:String,val location:String,val notes:String,val locked:Boolean,val travelTiming:String?=null)
 @Entity(tableName="stays",primaryKeys=["tripId","id"],foreignKeys=[ForeignKey(entity=TripRow::class,parentColumns=["id"],childColumns=["tripId"],onDelete=ForeignKey.CASCADE)],indices=[Index("tripId")])
 data class StayRow(val tripId:String,val id:String,val name:String,val checkIn:String,val checkOut:String,val address:String,val reference:String)
 @Entity(tableName="metadata")
 data class MetaRow(@PrimaryKey val key:String,val value:String)
+
+/** Detached Room data read under one transaction; the repository decodes it after the read. */
+data class TripTimelineRows(val trip:TripRow,val events:List<EventRow>)
+
+enum class ReviewedVisitWrite { SAVED, ALREADY_SAVED, CONFLICT, STALE }
+
+private fun EventRow.matchesLocalTiming(interval:TravelInterval):Boolean =
+    interval.start.localTime.toLocalDate()==LocalDate.parse(date)&&
+        interval.start.localTime.toLocalTime()==LocalTime.parse(start)&&
+        (end==null||interval.end.localTime.toLocalTime()==LocalTime.parse(end))
+
+private fun EventRow.decodedTiming():TravelIntervalStorage.Read =
+    when(val timing=TravelIntervalStorage.decode(travelTiming)){
+        is TravelIntervalStorage.Read.Resolved ->
+            if(matchesLocalTiming(timing.interval)) timing else TravelIntervalStorage.Read.Invalid
+        else -> timing
+    }
 
 private fun Trip.row(revision:Long=0)=TripRow(id,title,destinations,start.toString(),end.toString(),travelers,budget,currency,interests,pace,demo,revision)
 private fun TripRow.model()=Trip(id,title,destinations,LocalDate.parse(start),LocalDate.parse(end),travelers,budget,currency,interests,pace,demo)
@@ -26,17 +47,29 @@ abstract class TravelDao {
     @Query("SELECT * FROM trips ORDER BY start DESC, title") abstract fun trips():List<TripRow>
     @Query("SELECT * FROM trips WHERE id=:id") abstract fun trip(id:String):TripRow?
     @Query("SELECT * FROM events WHERE tripId=:id ORDER BY date, start, id") abstract fun events(id:String):List<EventRow>
+    @Query("SELECT * FROM events WHERE tripId=:tripId AND id=:eventId") abstract fun event(tripId:String,eventId:String):EventRow?
+    @Query("UPDATE events SET travelTiming=:record WHERE tripId=:tripId AND id=:eventId")
+    protected abstract fun updateTiming(tripId:String,eventId:String,record:String):Int
+    @Query("UPDATE events SET `start`=:start, `end`=:end, notes=:notes, travelTiming=:timing " +
+        "WHERE tripId=:tripId AND id=:eventId AND locked=0")
+    protected abstract fun updateReviewedVisitTimes(
+        tripId: String, eventId: String, start: String, end: String, notes: String, timing: String,
+    ): Int
     @Query("SELECT * FROM stays WHERE tripId=:id ORDER BY checkIn") abstract fun stays(id:String):List<StayRow>
     @Insert abstract fun insertTrip(row:TripRow)
     @Update abstract fun updateTrip(row:TripRow):Int
     @Upsert abstract fun upsertEvents(rows:List<EventRow>)
+    @Insert(onConflict = OnConflictStrategy.ABORT) protected abstract fun insertReviewedVisit(row: EventRow)
     @Upsert abstract fun upsertStay(row:StayRow)
     @Query("DELETE FROM events WHERE tripId=:tripId AND id IN (:ids)") abstract fun deleteEvents(tripId:String,ids:List<String>)
-    @Query("DELETE FROM trips WHERE id=:id") abstract fun deleteTrip(id:String):Int
+    @Query("DELETE FROM trips WHERE id=:id") protected abstract fun deleteTripRow(id:String):Int
     @Query("DELETE FROM stays WHERE tripId=:tripId AND id=:id") abstract fun deleteStay(tripId:String,id:String):Int
     @Query("UPDATE trips SET revision=:next WHERE id=:id AND revision=:expected") abstract fun advance(id:String,expected:Long,next:Long):Int
     @Query("SELECT value FROM metadata WHERE `key`=:key") abstract fun meta(key:String):String?
     @Upsert abstract fun putMeta(row:MetaRow)
+    @Query("DELETE FROM metadata WHERE `key`=:key") protected abstract fun deleteMeta(key:String):Int
+    @Query("DELETE FROM metadata WHERE SUBSTR(`key`,1,LENGTH(:prefix))=:prefix")
+    protected abstract fun deleteMetaPrefix(prefix:String):Int
 
     @Transaction open fun create(row:TripRow,events:List<EventRow>,stays:List<StayRow>){
         insertTrip(row)
@@ -52,19 +85,98 @@ abstract class TravelDao {
         val current=checkNotNull(trip(tripId))
         return CalendarSnapshot(current.revision,events(tripId).map{it.model()})
     }
+    @Transaction open fun readTimelineRows(tripId:String):TripTimelineRows?{
+        val current=trip(tripId)?:return null
+        return TripTimelineRows(current,events(tripId))
+    }
+    @Transaction open fun readSelectedDayRows(
+        tripId: String, date: LocalDate, expectedRevision: Long,
+    ): Pair<TripTimelineRows, ZoneId?>? {
+        val current = trip(tripId) ?: return null
+        if (current.revision != expectedRevision || !current.supportsConfirmedZone(date)) return null
+        val zone = meta(ConfirmedDayZone.key(tripId, date))?.let(ConfirmedDayZone::parse)
+        return TripTimelineRows(current, events(tripId)) to zone
+    }
+    @Transaction open fun readConfirmedDayZone(
+        tripId: String, date: LocalDate, expectedRevision: Long
+    ): ZoneId? {
+        val current = trip(tripId) ?: return null
+        if (current.revision != expectedRevision || !current.supportsConfirmedZone(date)) return null
+        return meta(ConfirmedDayZone.key(tripId, date))?.let(ConfirmedDayZone::parse)
+    }
+
+    /** This changes selected-day interpretation only, not stored event or booking clocks. */
+    @Transaction open fun writeConfirmedDayZone(
+        tripId: String, date: LocalDate, expectedRevision: Long, zoneId: String?
+    ): Boolean {
+        val current = trip(tripId) ?: return false
+        if (current.revision != expectedRevision || !current.supportsConfirmedZone(date)) return false
+        val verifiedId = if (zoneId == null) null else ConfirmedDayZone.parse(zoneId)?.id ?: return false
+        val key = ConfirmedDayZone.key(tripId, date)
+        if (meta(key) == verifiedId) return true
+        if (expectedRevision == Long.MAX_VALUE || advance(tripId, expectedRevision, expectedRevision + 1) != 1) {
+            return false
+        }
+        if (verifiedId == null) deleteMeta(key) else putMeta(MetaRow(key, verifiedId))
+        return true
+    }
+
+    @Transaction open fun deleteTrip(id:String):Int {
+        val deleted = deleteTripRow(id)
+        if (deleted == 1) deleteMetaPrefix(ConfirmedDayZone.tripPrefix(id))
+        return deleted
+    }
+
+    private fun TripRow.supportsConfirmedZone(date: LocalDate): Boolean =
+        id.isNotBlank() && !demo && revision >= 0 && date in LocalDate.parse(start)..LocalDate.parse(end)
     @Transaction open fun readWorkspace(tripId:String):CalendarWorkspace {
         val current=checkNotNull(trip(tripId))
-        return CalendarWorkspace(current.model(),CalendarSnapshot(current.revision,events(tripId).map{it.model()}),stays(tripId).map{it.model()})
+        val rows = events(tripId)
+        return CalendarWorkspace(current.model(), CalendarSnapshot(current.revision, rows.map { it.model() }),
+            stays(tripId).map { it.model() }, rows.filter { it.travelTiming != null }.mapTo(mutableSetOf()) { it.id })
+
     }
-    @Transaction open fun writeCalendar(tripId:String,next:CalendarSnapshot):Boolean{
+    @Transaction open fun writeCalendar(tripId:String,next:CalendarSnapshot,authorizedProtectedIds:Set<String>):Boolean{
         val current=trip(tripId)?:return false
         if(next.revision!=current.revision+1)return false
         val start=LocalDate.parse(current.start);val end=LocalDate.parse(current.end)
         if(next.events.any{it.date !in start..end})return false
         if(next.events.map{it.id}.distinct().size!=next.events.size)return false
         val previous=events(tripId).associateBy{it.id}
-        if(next.events.any{event->previous[event.id]?.model()!=event&&validate(event,next.events)!=null})return false
-        val rows=next.events.map{it.row(tripId)}
+        val currentEvents=previous.mapValues{it.value.model()}
+        val nextById = next.events.associateBy { it.id }
+        if ((currentEvents.keys + nextById.keys).any { id ->
+                isReviewedParisWalkPairEvent(id) && currentEvents[id] != nextById[id]
+            }
+        ) return false
+        // Reviewed visits keep authoritative source history and resolved timing through their own editor.
+        if (next.events.any { event ->
+                when (reviewedVenueForEventId(event.id)) {
+                    ReviewedParisVenue.NELSON -> currentEvents[event.id]?.let { it != event } == true
+                    ReviewedParisVenue.MONCEAU -> currentEvents[event.id] != event
+                    null -> false
+                }
+            }
+        ) return false
+        if (next.events.any { isNantesReviewedEvent(it.id) && currentEvents[it.id] != it }) return false
+        // Compare against the persisted rows in this same transaction, not a caller's old copy.
+        val protectedIds=changedProtectedIds(currentEvents.values,next.events.associateBy{it.id})
+        if(!authorizedProtectedIds.containsAll(protectedIds))return false
+        if(next.events.any{event->currentEvents[event.id]!=event&&validate(event,next.events)!=null})return false
+        val rows=next.events.map{event->
+            val row=event.row(tripId)
+            val existing=previous[event.id]
+            // Retain both valid and unrecognized records on edits unrelated to timing.
+            if(existing!=null&&LocalDate.parse(existing.date)==event.date&&
+                LocalTime.parse(existing.start)==event.start&&existing.end?.let(LocalTime::parse)==event.end){
+                row.copy(travelTiming=existing.travelTiming)
+            }else row
+        }
+        if(rows.any{row->
+            val existing=previous[row.id]
+            existing?.travelTiming!=null&&row.travelTiming==null&&
+                TravelIntervalStorage.decode(existing.travelTiming)==TravelIntervalStorage.Read.Invalid
+        })return false
         val nextIds=rows.map{it.id}.toSet()
         val removed=previous.keys.filter{it !in nextIds}
         if(advance(tripId,current.revision,next.revision)!=1)return false
@@ -74,13 +186,321 @@ abstract class TravelDao {
         check(events(tripId).associateBy{it.id}==rows.associateBy{it.id})
         return true
     }
+    /** One consistent read of the exact saved trip, event, revision and confirmed clock. */
+    @Transaction open fun readGoogleCalendarOutbound(review: GoogleCalendarOutboundReview): EventRow? {
+        val current = trip(review.trip.id) ?: return null
+        val date = review.event.date
+        if (current.model() != review.trip || current.revision != review.revision ||
+            !current.supportsConfirmedZone(date)) return null
+        val zone = meta(ConfirmedDayZone.key(current.id, date))?.let(ConfirmedDayZone::parse)
+        if (zone != review.zone) return null
+        val saved = event(current.id, review.event.id) ?: return null
+        if (saved.locked || saved.travelTiming != null || saved.model() != review.event) return null
+        return saved
+    }
+
+    /** A Google review can insert only its exact selected rows, never update another event or booking. */
+    @Transaction open fun writeGoogleCalendarInbound(approval: GoogleCalendarInboundApproval, next: CalendarSnapshot): Boolean {
+        val row = trip(approval.trip.id) ?: return false
+        if (row.model() != approval.trip || row.revision != approval.revision || row.demo ||
+            approval.revision == Long.MAX_VALUE || next.revision != approval.revision + 1) return false
+        val current = events(row.id).map { it.model() }
+        val zones = approval.dayZones.mapValues { (day, _) ->
+            meta(ConfirmedDayZone.key(row.id, day))?.let(ConfirmedDayZone::parse) ?: return false
+        }
+        if (zones != approval.dayZones) return false
+        val fresh = prepareGoogleCalendarInbound(CalendarWorkspace(approval.trip,
+            CalendarSnapshot(row.revision, current), emptyList()), approval.selections, zones) ?: return false
+        if (fresh.events != approval.events) return false
+        val exact = current + fresh.events
+        if (next.events.size != exact.size || next.events.associateBy(Event::id) != exact.associateBy(Event::id)) return false
+        return writeCalendar(row.id, next, emptySet())
+    }
+
+    /** Only this existing ordinary, unzoned row may change, and only its local end. */
+    @Transaction open fun writeLocalCalendarResize(tripId: String, eventId: String, next: CalendarSnapshot): Boolean {
+        val trip = trip(tripId) ?: return false
+        if (trip.demo || trip.revision == Long.MAX_VALUE || next.revision != trip.revision + 1) return false
+        val rows = events(tripId)
+        val previous = rows.singleOrNull { it.id == eventId } ?: return false
+        val old = previous.model()
+        if (!canResizeLocalCalendarEvent(old, previous.travelTiming != null)) return false
+        val edited = next.events.singleOrNull { it.id == eventId } ?: return false
+        val end = edited.end ?: return false
+        if (edited != old.copy(end = end) || end == old.end || !isValidLocalResizeEnd(old.start, end)) return false
+        if (next.events.size != rows.size ||
+            next.events.associateBy { it.id } != rows.associate { it.id to if (it.id == eventId) edited else it.model() }
+        ) return false
+        return writeCalendar(tripId, next, emptySet())
+    }
+
+    /** Add one explicitly confirmed local plan; never upsert or alter a previously stored event. */
+    @Transaction open fun appendImportedBooking(
+        expectedTrip: Trip, expectedRevision: Long, candidate: EventRow, source: UnverifiedBookingSource,
+    ): ReviewedVisitWrite {
+        val current = trip(expectedTrip.id) ?: return ReviewedVisitWrite.STALE
+        if (current.model() != expectedTrip || current.demo || current.revision != expectedRevision ||
+            current.revision < 0 || current.revision == Long.MAX_VALUE
+        ) return ReviewedVisitWrite.STALE
+        if (candidate.tripId != current.id || !isCanonicalBookingId(candidate.id) ||
+            candidate.locked || candidate.notes != source.notes ||
+            candidate.category != Category.OTHER.name || candidate.location.isNotEmpty() || candidate.end == null
+        ) return ReviewedVisitWrite.CONFLICT
+        val timing = (candidate.decodedTiming() as? TravelIntervalStorage.Read.Resolved)?.interval
+            ?: return ReviewedVisitWrite.CONFLICT
+        val validation = validateBookingTextFields(BookingTextFields(
+            candidate.title, candidate.date, candidate.start, candidate.end, timing.start.zone.id,
+        ), expectedTrip) as? BookingTextValidation.Ready ?: return ReviewedVisitWrite.CONFLICT
+        val draft = validation.draft
+        if (candidate.title != draft.title || draft.timing != timing ||
+            candidate.travelTiming != TravelIntervalStorage.encode(draft.timing)
+        ) return ReviewedVisitWrite.CONFLICT
+        val previous = events(current.id)
+        if (previous.any { it.id == candidate.id } || draft.possibleDuplicate(previous.map { it.model() })) {
+            return ReviewedVisitWrite.CONFLICT
+        }
+        for (row in previous) {
+            when (val existing = row.decodedTiming()) {
+                is TravelIntervalStorage.Read.Resolved ->
+                    if (existing.interval.overlaps(draft.timing)) return ReviewedVisitWrite.CONFLICT
+                TravelIntervalStorage.Read.Invalid, TravelIntervalStorage.Read.Legacy ->
+                    // A nearby or earlier legacy row could cross this date; don't infer its zone or duration.
+                    if (LocalDate.parse(row.date) <= draft.date.plusDays(2)) return ReviewedVisitWrite.CONFLICT
+            }
+        }
+        if (advance(current.id, expectedRevision, expectedRevision + 1) != 1) return ReviewedVisitWrite.STALE
+        insertReviewedVisit(candidate)
+        check(event(current.id, candidate.id) == candidate)
+        check(events(current.id).filterNot { it.id == candidate.id } == previous)
+        return ReviewedVisitWrite.SAVED
+    }
+
+    /** Insert a single explicitly accepted visit and its resolved timing in one Room transaction. */
+    @Transaction open fun appendReviewedGardenVisit(
+        candidate: EventRow, expectedRevision: Long, checkedAt: Instant, now: Instant,
+        confirmedGapStart: Instant? = null, confirmedGapEnd: Instant? = null,
+    ): ReviewedVisitWrite {
+        val current = trip(candidate.tripId) ?: return ReviewedVisitWrite.STALE
+        val date = runCatching { LocalDate.parse(candidate.date) }.getOrNull() ?: return ReviewedVisitWrite.CONFLICT
+        if (!current.supportsConfirmedZone(date) ||
+            !isExplicitParisFranceDestination(current.destinations)
+        ) return ReviewedVisitWrite.STALE
+        val zoneRecord = meta(ConfirmedDayZone.key(current.id, date))
+        val zone = zoneRecord?.let(ConfirmedDayZone::parse)
+        val confirmedGap = if (confirmedGapStart == null && confirmedGapEnd == null) null else {
+            if (confirmedGapStart == null || confirmedGapEnd == null || confirmedGapStart >= confirmedGapEnd) {
+                return ReviewedVisitWrite.CONFLICT
+            }
+            ItineraryTimeWindow(confirmedGapStart, confirmedGapEnd)
+        }
+        if ((zoneRecord != null || confirmedGap != null) && zone != parisReviewZone) return ReviewedVisitWrite.STALE
+        val timing = runCatching { (candidate.decodedTiming() as? TravelIntervalStorage.Read.Resolved)?.interval }
+            .getOrNull() ?: return ReviewedVisitWrite.CONFLICT
+        // Retain the persisted-booking protection: this path has no update/delete primitive.
+        val venue = reviewedVenueForEventId(candidate.id) ?: return ReviewedVisitWrite.CONFLICT
+        if (candidate.id != venue.eventId(date) || candidate.title != venue.title ||
+            candidate.category != Category.SIGHTSEEING.name || candidate.locked || candidate.end == null ||
+            candidate.location != venue.location || candidate.notes != venue.notes(checkedAt)
+        ) return ReviewedVisitWrite.CONFLICT
+        val previous = events(current.id)
+        if (previous.any { it.id in reviewedParisWalkPairIds(date) }) return ReviewedVisitWrite.CONFLICT
+        val saved = previous.firstOrNull { it.id == candidate.id }
+        if (saved != null) {
+            return if (candidate == saved) ReviewedVisitWrite.ALREADY_SAVED else ReviewedVisitWrite.CONFLICT
+        }
+        if (expectedRevision != current.revision || current.revision == Long.MAX_VALUE ||
+            !reviewedGardenTimingIsFresh(date, checkedAt, timing, now, venue, confirmedGap)
+        ) return ReviewedVisitWrite.STALE
+        if (validate(candidate.model(), previous.map { it.model() }) != null) return ReviewedVisitWrite.CONFLICT
+        for (existing in previous) {
+            when (val resolved = existing.decodedTiming()) {
+                is TravelIntervalStorage.Read.Resolved -> {
+                    if (resolved.interval.overlaps(timing)) return ReviewedVisitWrite.CONFLICT
+                }
+                TravelIntervalStorage.Read.Legacy, TravelIntervalStorage.Read.Invalid -> {
+                    if (LocalDate.parse(existing.date) <= date.plusDays(2)) return ReviewedVisitWrite.CONFLICT
+                }
+            }
+        }
+        if (advance(current.id, expectedRevision, expectedRevision + 1) != 1) return ReviewedVisitWrite.STALE
+        insertReviewedVisit(candidate)
+        check(event(current.id, candidate.id) == candidate)
+        check(events(current.id).filterNot { it.id == candidate.id } == previous)
+        return ReviewedVisitWrite.SAVED
+    }
+
+    @Transaction open fun appendReviewedNantesGardenSlot(
+        approval: ReviewedNantesGardenSlot, expectedTrip: Trip, now: Instant,
+    ): ReviewedVisitWrite {
+        val day = approval.day
+        val trip = trip(day.tripId) ?: return ReviewedVisitWrite.STALE
+        if (trip.model() != expectedTrip || !trip.supportsConfirmedZone(day.date) ||
+            !trip.destinations.trim().equals("Nantes, France", ignoreCase = true)
+        ) return ReviewedVisitWrite.STALE
+        val zone = meta(ConfirmedDayZone.key(trip.id, day.date))?.let(ConfirmedDayZone::parse)
+            ?: return ReviewedVisitWrite.STALE
+        if (zone != nantesGardenZone || trip.revision == Long.MAX_VALUE ||
+            !approval.stillMatches(DayPreviewContext(trip.id, trip.revision, day.date, zone), now)
+        ) return ReviewedVisitWrite.STALE
+        val timing = approval.timing()
+        val candidate = approval.event().row(trip.id).copy(travelTiming = TravelIntervalStorage.encode(timing))
+        val before = events(trip.id)
+        if (before.any { it.id == candidate.id } ||
+            validate(candidate.model(), before.map { it.model() }) != null
+        ) return ReviewedVisitWrite.CONFLICT
+        for (existing in before) {
+            when (val read = existing.decodedTiming()) {
+                is TravelIntervalStorage.Read.Resolved ->
+                    if (read.interval.overlaps(timing)) return ReviewedVisitWrite.CONFLICT
+                TravelIntervalStorage.Read.Legacy, TravelIntervalStorage.Read.Invalid ->
+                    if (LocalDate.parse(existing.date) <= day.date.plusDays(2)) return ReviewedVisitWrite.CONFLICT
+            }
+        }
+        if (advance(trip.id, day.revision, day.revision + 1) != 1) return ReviewedVisitWrite.STALE
+        insertReviewedVisit(candidate)
+        check(events(trip.id).toSet() == (before + candidate).toSet())
+        return ReviewedVisitWrite.SAVED
+    }
+
+    /** Atomically append the confirmed two visits and the full intervening walk. */
+    @Transaction open fun appendReviewedParisWalkPair(approval: ReviewedParisWalkPair, now: Instant): ReviewedVisitWrite {
+        val day = approval.day
+        val current = trip(day.tripId) ?: return ReviewedVisitWrite.STALE
+        if (day.zone != parisReviewZone || !current.supportsConfirmedZone(day.date) ||
+            parisTripEvidenceScope(current.model(), day.date, now) != ParisTripEvidenceScope.ELIGIBLE
+        ) return ReviewedVisitWrite.STALE
+        val zoneRecord = meta(ConfirmedDayZone.key(current.id, day.date))
+        if (zoneRecord != null && ConfirmedDayZone.parse(zoneRecord) != parisReviewZone) return ReviewedVisitWrite.STALE
+        val previous = events(current.id)
+        val rows = approval.members().map { (event, timing) ->
+            event.row(current.id).copy(travelTiming = TravelIntervalStorage.encode(timing))
+        }
+        val occupiedIds = reviewedParisWalkPairIds(day.date)
+        val priorMembers = previous.filter { it.id in occupiedIds }
+        if (priorMembers.isNotEmpty()) {
+            return if (priorMembers.toSet() == rows.toSet()) ReviewedVisitWrite.ALREADY_SAVED
+            else ReviewedVisitWrite.CONFLICT
+        }
+        if (current.revision != day.revision || day.revision == Long.MAX_VALUE || now >= approval.shown.expiresAt) {
+            return ReviewedVisitWrite.STALE
+        }
+        if (previous.any { it.id in ReviewedParisVenue.entries.map { venue -> venue.eventId(day.date) } }) {
+            return ReviewedVisitWrite.CONFLICT
+        }
+        val timeline = TripTimelineSnapshot(
+            current.model(), current.revision, previous.map { TripTimelineEntry(it.model(), it.decodedTiming()) },
+        )
+        if (!approval.stillMatches(timeline, now)) return ReviewedVisitWrite.CONFLICT
+        if (advance(current.id, day.revision, day.revision + 1) != 1) return ReviewedVisitWrite.STALE
+        rows.forEach(::insertReviewedVisit)
+        check(events(current.id).toSet() == (previous + rows).toSet())
+        return ReviewedVisitWrite.SAVED
+    }
+
+    /** Remove only the complete local plan after an explicit group confirmation. */
+    @Transaction open fun removeReviewedParisWalkPair(tripId: String, date: LocalDate, revision: Long): ReviewedVisitWrite {
+        val current = trip(tripId) ?: return ReviewedVisitWrite.STALE
+        if (!current.supportsConfirmedZone(date) || current.revision != revision || revision == Long.MAX_VALUE) {
+            return ReviewedVisitWrite.STALE
+        }
+        val ids = reviewedParisWalkPairIds(date)
+        val before = events(tripId)
+        val members = before.filter { it.id in ids }
+        if (members.map { it.id }.toSet() != ids || members.any {
+                it.locked || it.date != date.toString() || it.decodedTiming() !is TravelIntervalStorage.Read.Resolved
+            }
+        ) return ReviewedVisitWrite.CONFLICT
+        if (advance(tripId, revision, revision + 1) != 1) return ReviewedVisitWrite.STALE
+        deleteEvents(tripId, ids.toList())
+        check(events(tripId) == before.filterNot { it.id in ids })
+        return ReviewedVisitWrite.SAVED
+    }
+
+    /** One same-day civil-time edit; the old evidence stays historical and no other row is written. */
+    @Transaction open fun editReviewedGardenVisit(
+        tripId: String, eventId: String, expectedRevision: Long, day: LocalDate,
+        start: LocalTime, end: LocalTime,
+    ): ReviewedVisitWrite {
+        val current = trip(tripId) ?: return ReviewedVisitWrite.STALE
+        if (current.revision != expectedRevision || expectedRevision == Long.MAX_VALUE ||
+            !current.supportsConfirmedZone(day)
+        ) return ReviewedVisitWrite.STALE
+        val zoneRecord = meta(ConfirmedDayZone.key(tripId, day))
+        if (zoneRecord != null && ConfirmedDayZone.parse(zoneRecord) != parisReviewZone) return ReviewedVisitWrite.STALE
+        val original = event(tripId, eventId) ?: return ReviewedVisitWrite.STALE
+        val venue = reviewedVenueForEventId(eventId) ?: return ReviewedVisitWrite.CONFLICT
+        if (venue == ReviewedParisVenue.MONCEAU && !isExplicitParisFranceDestination(current.destinations)) {
+            return ReviewedVisitWrite.STALE
+        }
+        if (original.locked || original.date != day.toString() || eventId != venue.eventId(day) ||
+            original.category != Category.SIGHTSEEING.name || original.location != venue.location ||
+            (venue == ReviewedParisVenue.MONCEAU && original.title != venue.title)
+        ) return ReviewedVisitWrite.CONFLICT
+        val oldTiming = (original.decodedTiming() as? TravelIntervalStorage.Read.Resolved)?.interval
+            ?: return ReviewedVisitWrite.CONFLICT
+        if (oldTiming.start.zone != parisReviewZone || oldTiming.end.zone != parisReviewZone ||
+            oldTiming.end.localTime.toLocalDate() != day
+        ) return ReviewedVisitWrite.CONFLICT
+        val old = original.model()
+        val notes = historicalReviewedGardenNotes(old) ?: return ReviewedVisitWrite.CONFLICT
+        val timing = resolveReviewedGardenEdit(day, start, end) ?: return ReviewedVisitWrite.CONFLICT
+        if (old.start == start && old.end == end) return ReviewedVisitWrite.ALREADY_SAVED
+        val others = events(tripId).filterNot { it.id == eventId }
+        if (validate(old.copy(start = start, end = end), others.map { it.model() }) != null) {
+            return ReviewedVisitWrite.CONFLICT
+        }
+        for (other in others) {
+            when (val interval = other.decodedTiming()) {
+                is TravelIntervalStorage.Read.Resolved -> {
+                    if (interval.interval.overlaps(timing)) return ReviewedVisitWrite.CONFLICT
+                }
+                TravelIntervalStorage.Read.Legacy, TravelIntervalStorage.Read.Invalid -> {
+                    if (LocalDate.parse(other.date) <= day.plusDays(2)) return ReviewedVisitWrite.CONFLICT
+                }
+            }
+        }
+        val encoded = TravelIntervalStorage.encode(timing)
+        if (advance(tripId, expectedRevision, expectedRevision + 1) != 1) return ReviewedVisitWrite.STALE
+        check(updateReviewedVisitTimes(tripId, eventId, start.toString(), end.toString(), notes, encoded) == 1)
+        check(event(tripId, eventId) == original.copy(
+            start = start.toString(), end = end.toString(), notes = notes, travelTiming = encoded,
+        ))
+        check(events(tripId).filterNot { it.id == eventId } == others)
+        return ReviewedVisitWrite.SAVED
+    }
+
+    @Transaction open fun writeTiming(tripId:String,eventId:String,expectedRevision:Long,record:String):Boolean{
+        val current=trip(tripId)?:return false
+        if(current.revision!=expectedRevision)return false
+        val event=event(tripId,eventId)?:return false
+        val timing=(TravelIntervalStorage.decode(record) as? TravelIntervalStorage.Read.Resolved)?.interval?:return false
+        // This enriches an existing event; editing its visible local clocks is a separate operation.
+        if(!event.matchesLocalTiming(timing))return false
+        if(event.travelTiming==record)return true
+        if(isReviewedParisWalkPairEvent(eventId))return false
+        // A protected booking can gain explicit timing only if both original clocks are known
+        // and unchanged. This path has no approval to replace an existing protected instant.
+        if(event.locked&&(event.travelTiming!=null||event.end==null||
+            timing.end.localTime.toLocalDate()!=LocalDate.parse(event.date)))return false
+        // Do not overwrite a record needing explicit repair or a newer format.
+        if(event.decodedTiming()==TravelIntervalStorage.Read.Invalid)return false
+        if(advance(tripId,expectedRevision,expectedRevision+1)!=1)return false
+        check(updateTiming(tripId,eventId,record)==1)
+        return true
+    }
     @Transaction open fun changeTrip(trip:Trip):Boolean{
         val existing=trip(trip.id)?:return false
         if(validateTrip(trip)!=null)return false
         if(events(trip.id).any{LocalDate.parse(it.date) !in trip.start..trip.end})return false
         if(stays(trip.id).any{LocalDate.parse(it.checkIn)<trip.start||LocalDate.parse(it.checkOut)>trip.end.plusDays(1)})return false
         if(trip==existing.model())return true
-        return updateTrip(trip.row(existing.revision+1))==1
+        if (updateTrip(trip.row(existing.revision + 1)) != 1) return false
+        if (trip.destinations != existing.destinations ||
+            trip.start.toString() != existing.start || trip.end.toString() != existing.end || trip.demo != existing.demo
+        ) {
+            deleteMetaPrefix(ConfirmedDayZone.tripPrefix(trip.id))
+        }
+        return true
     }
     @Transaction open fun saveStay(tripId:String,stay:Stay):Boolean{
         val trip=trip(tripId)?.model()?:return false
@@ -89,13 +509,20 @@ abstract class TravelDao {
         return true
     }
 }
-@Database(entities=[TripRow::class,EventRow::class,StayRow::class,MetaRow::class],version=1,exportSchema=true)
+@Database(entities=[TripRow::class,EventRow::class,StayRow::class,MetaRow::class],version=2,exportSchema=true)
 abstract class TravelDatabase:RoomDatabase(){
     abstract fun travelDao():TravelDao
     companion object{
+        internal val MIGRATION_1_2=object:Migration(1,2){
+            override fun migrate(db:SupportSQLiteDatabase){
+                // Existing civil times do not identify a zone; leave them exactly as stored.
+                db.execSQL("ALTER TABLE events ADD COLUMN travelTiming TEXT")
+            }
+        }
         @Volatile private var instance:TravelDatabase?=null
         fun get(context:Context):TravelDatabase=instance?:synchronized(this){
-            instance?:Room.databaseBuilder(context.applicationContext,TravelDatabase::class.java,"vuelty.db").build().also{instance=it}
+            instance?:Room.databaseBuilder(context.applicationContext,TravelDatabase::class.java,"vuelty.db")
+                .addMigrations(MIGRATION_1_2).build().also{instance=it}
         }
     }
 }
@@ -105,9 +532,77 @@ class TripRepository internal constructor(private val dao:TravelDao):CalendarWor
     constructor(context:Context):this(TravelDatabase.get(context).travelDao())
     fun trips()=dao.trips().map{it.model()}
     fun calendar(id:String)=dao.readCalendar(id)
+    // Null means the event itself does not exist, distinct from a legacy event without timing.
+    internal fun appendImportedBooking(approval: ApprovedBookingImport): ReviewedVisitWrite {
+        val draft = approval.draft
+        val record = Event(
+            id = approval.eventId, title = draft.title, date = draft.date,
+            start = draft.timing.start.localTime.toLocalTime(), end = draft.timing.end.localTime.toLocalTime(),
+            category = Category.OTHER, notes = approval.source.notes,
+        ).row(approval.trip.id).copy(travelTiming = TravelIntervalStorage.encode(draft.timing))
+        return dao.appendImportedBooking(approval.trip, approval.revision, record, approval.source)
+    }
+
+    internal fun appendReviewedGardenVisit(approval: ReviewedGardenVisit, now: Instant): ReviewedVisitWrite =
+        dao.appendReviewedGardenVisit(
+            approval.event.row(approval.day.tripId).copy(travelTiming = TravelIntervalStorage.encode(approval.timing)),
+            approval.day.revision, approval.checkedAt, now, approval.confirmedGap?.start, approval.confirmedGap?.endExclusive,
+        )
+
+    internal fun appendReviewedNantesGardenSlot(
+        approval: ReviewedNantesGardenSlot, expectedTrip: Trip, now: Instant,
+    ): ReviewedVisitWrite = dao.appendReviewedNantesGardenSlot(approval, expectedTrip, now)
+
+    internal fun appendReviewedParisWalkPair(approval: ReviewedParisWalkPair, now: Instant): ReviewedVisitWrite =
+        dao.appendReviewedParisWalkPair(approval, now)
+
+    internal fun removeReviewedParisWalkPair(tripId: String, date: LocalDate, revision: Long): ReviewedVisitWrite =
+        dao.removeReviewedParisWalkPair(tripId, date, revision)
+
+    internal fun editReviewedGardenVisit(
+        tripId: String, eventId: String, expectedRevision: Long, day: LocalDate,
+        start: LocalTime, end: LocalTime,
+    ): ReviewedVisitWrite = dao.editReviewedGardenVisit(tripId, eventId, expectedRevision, day, start, end)
+
+    internal fun timing(tripId:String,eventId:String):TravelIntervalStorage.Read? =
+        dao.event(tripId,eventId)?.decodedTiming()
+    internal fun timeline(tripId: String): TripTimelineSnapshot? = dao.readTimelineRows(tripId)?.snapshot()
+
+    private fun TripTimelineRows.snapshot() = TripTimelineSnapshot(
+        trip.model(), trip.revision, events.map { TripTimelineEntry(it.model(), it.decodedTiming()) },
+    )
+    internal fun saveTiming(tripId:String,eventId:String,expectedRevision:Long,interval:TravelInterval):Boolean =
+        dao.writeTiming(tripId,eventId,expectedRevision,TravelIntervalStorage.encode(interval))
+    internal fun confirmedDayZone(tripId: String, date: LocalDate, expectedRevision: Long): ZoneId? =
+        dao.readConfirmedDayZone(tripId, date, expectedRevision)
+    internal fun selectedDayReviewData(
+        tripId: String, date: LocalDate, revision: Long, sessionZone: ZoneId? = null,
+    ): SelectedDayReviewData {
+        val (rows, storedZone) = dao.readSelectedDayRows(tripId, date, revision)
+            ?: return SelectedDayReviewData.Stale
+        val zone = storedZone ?: sessionZone ?: return SelectedDayReviewData.ZoneMissing
+        return SelectedDayReviewData.Current(rows.snapshot(), zone)
+    }
+    /** Includes saved civil clocks even when the selected day has no confirmed time zone. */
+    internal fun savedDayQuestionSnapshot(tripId: String, date: LocalDate, revision: Long): SavedDayQuestionSnapshot? {
+        val (rows, storedZone) = dao.readSelectedDayRows(tripId, date, revision) ?: return null
+        return SavedDayQuestionSnapshot(rows.snapshot(), storedZone)
+    }
+
+    /** Call only in response to explicit confirmation (or explicit clearing) of this day. */
+    internal fun setConfirmedDayZone(tripId: String, date: LocalDate, expectedRevision: Long, zoneId: String?): Boolean =
+        dao.writeConfirmedDayZone(tripId, date, expectedRevision, zoneId)
     override fun workspace(id:String)=dao.readWorkspace(id)
     override fun stays(id:String)=dao.stays(id).map{it.model()}
-    override fun persist(id:String,snapshot:CalendarSnapshot)=dao.writeCalendar(id,snapshot)
+    internal fun readGoogleCalendarOutbound(review: GoogleCalendarOutboundReview): GoogleCalendarVisit? =
+        dao.readGoogleCalendarOutbound(review)?.let { GoogleCalendarVisit.approved(it, review.revision, review.zone, true) }
+
+    internal fun persistGoogleCalendarInbound(approval: GoogleCalendarInboundApproval, snapshot: CalendarSnapshot) =
+        dao.writeGoogleCalendarInbound(approval, snapshot)
+    internal fun persistLocalResize(id: String, eventId: String, snapshot: CalendarSnapshot): Boolean =
+        dao.writeLocalCalendarResize(id, eventId, snapshot)
+    override fun persist(id:String,snapshot:CalendarSnapshot,authorizedProtectedIds:Set<String>)=
+        dao.writeCalendar(id,snapshot,authorizedProtectedIds)
     fun create(trip:Trip):Boolean{
         if(validateTrip(trip)!=null)return false
         dao.create(trip.row(),emptyList(),emptyList());return true

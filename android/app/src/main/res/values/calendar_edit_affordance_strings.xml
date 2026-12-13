@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="event_clear_optional_end">Clear end time</string>
+    <string name="trip_name_default_destination">Optional. Uses your destination if left blank.</string>
+</resources>

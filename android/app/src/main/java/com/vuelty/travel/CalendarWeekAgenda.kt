@@ -1,0 +1,73 @@
+package com.vuelty.travel
+
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.util.Locale
+
+@Composable
+internal fun CalendarWeekAgenda(
+    dates: List<LocalDate>,
+    selectedDay: LocalDate,
+    events: List<Event>,
+    locale: Locale,
+    modifier: Modifier = Modifier,
+    onOpenDay: (LocalDate) -> Unit,
+    onEvent: (Event) -> Unit,
+) {
+    val byDate = remember(dates, events) {
+        events.filter { it.date in dates }.groupBy { it.date }
+            .mapValues { (_, dayEvents) -> dayEvents.sortedWith(compareBy(Event::start, Event::id)) }
+    }
+    val format = remember(locale) { DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL).withLocale(locale) }
+    LazyColumn(modifier.fillMaxWidth().testTag("calendar-week-agenda").padding(horizontal = 10.dp)) {
+        for (date in dates) {
+            item(key = "day:$date") {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                TextButton(
+                    onClick = { onOpenDay(date) },
+                    modifier = Modifier.testTag("calendar-week-day-$date").semantics { selected = date == selectedDay },
+                ) {
+                    Text(
+                        date.format(format),
+                        style = if (date == selectedDay) MaterialTheme.typography.titleSmall
+                        else MaterialTheme.typography.bodyLarge,
+                    )
+                }
+            }
+            val entries = byDate[date].orEmpty()
+            if (entries.isEmpty()) {
+                item(key = "empty:$date") {
+                    Text(
+                        stringResource(R.string.calendar_week_no_events),
+                        Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            for (event in entries) {
+                item(key = "event:${event.id}") {
+                    EventCard(event, Modifier.fillMaxWidth().padding(vertical = 4.dp).heightIn(min = 64.dp)) {
+                        onEvent(event)
+                    }
+                }
+            }
+        }
+    }
+}

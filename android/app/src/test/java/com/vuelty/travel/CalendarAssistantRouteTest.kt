@@ -1,0 +1,46 @@
+package com.vuelty.travel
+
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class CalendarAssistantRouteTest {
+    private val day = LocalDate.of(2026, 12, 12)
+    private val now = Instant.parse("2026-12-12T08:00:00Z")
+    private val trip = Trip(title = "Paris", destinations = "Paris, France", start = day, end = day)
+    private fun time(value: String) = LocalTime.parse(value)
+    private fun stop(id: String, name: String, start: String, end: String) =
+        Event(id, name, day, time(start), time(end), Category.SIGHTSEEING)
+    private val first = stop("1", "Jardin Nelson Mandela", "10:00", "10:30")
+    private val second = stop("2", "Jardin des Tuileries", "10:40", "11:10")
+    private fun workspace(vararg events: Event) = CalendarWorkspace(trip, CalendarSnapshot(7, events.toList()), emptyList())
+
+    @Test fun recognizesOnlyUnambiguousSupportedAnchors() {
+        val data = workspace(first, second)
+        assertEquals(ParisWalkTarget.TUILERIES, assistantParisPair(data, day)?.target)
+        assertNull(assistantParisPair(data.copy(trip = trip.copy(destinations = "Paris, Texas")), day))
+        assertNull(assistantParisPair(workspace(first, second, second.copy(id = "twin")), day))
+    }
+
+    @Test fun proposesTimeForSecondStopWithoutChangingFirst() {
+        val data = workspace(first, second)
+        val proposal = fitAssistantRoute(checkNotNull(assistantParisPair(data, day)), data,
+            parisReviewZone, now, 18) as AssistantRouteFit.Proposed
+        assertEquals(second, proposal.change.before)
+        assertEquals(second.copy(start = time("10:48"), end = time("11:18")), proposal.change.after)
+        assertEquals(listOf(first, second), data.calendar.events)
+    }
+
+    @Test fun neverMovesLockedStopsOrFitsWalkThroughAnotherBooking() {
+        val locked = workspace(first, second.copy(locked = true))
+        assertEquals(AssistantRouteFit.NoSafeMove,
+            fitAssistantRoute(checkNotNull(assistantParisPair(locked, day)), locked, parisReviewZone, now, 18))
+        val other = stop("3", "Existing timed plan", "10:36", "10:39").copy(locked = true)
+        val busy = workspace(first, second, other)
+        assertEquals(AssistantRouteFit.NoSafeMove,
+            fitAssistantRoute(checkNotNull(assistantParisPair(busy, day)), busy, parisReviewZone, now, 18))
+    }
+}

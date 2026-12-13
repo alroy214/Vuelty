@@ -1,0 +1,743 @@
+package com.vuelty.travel
+
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.printToString
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
+import androidx.room.Room
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import java.time.LocalDate
+import java.time.LocalTime
+import java.util.concurrent.atomic.AtomicInteger
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class CalendarAssistantGuideUiTest {
+    @get:Rule val compose = createEmptyComposeRule()
+
+    @Test fun guideActivityRequiresExplicitSameDayTimesAndReviewBeforeLocalApply() =
+        exerciseGuideActivity(findFreeSlot = false)
+
+    @Test fun guideActivityFindsAFreeSlotWithoutMovingABookingOrWritingBeforeApply() =
+        exerciseGuideActivity(findFreeSlot = true)
+
+    @Test fun guidePairCancelsThenAppliesBothWithoutANewGuideReadDuringReview() =
+        exerciseGuideActivity(findFreeSlot = true, pair = true)
+
+    @Test fun guidePairCannotOverwriteANewerSavedCalendar() =
+        exerciseGuideActivity(findFreeSlot = true, pair = true, stale = true)
+
+    @Test fun askLodgingUsesOnlyTheSavedCityAndSeparatesSearchFailureEmptyAndListingRetry() {
+        val target = InstrumentationRegistry.getInstrumentation().targetContext
+        val date = LocalDate.of(2026, 12, 15)
+        val trip = Trip(title = "Private holiday", destinations = "Kyoto, Japan", start = date, end = date.plusDays(1))
+        val calls = AtomicInteger()
+        val guide = OnlineTravelGuide { uri ->
+            assertEquals("en.wikivoyage.org", uri.host)
+            when (calls.getAndIncrement()) {
+                0 -> {
+                    assertEquals("q=Kyoto&limit=5", uri.query)
+                    throw java.io.IOException("offline")
+                }
+                1 -> {
+                    assertEquals("q=Kyoto&limit=5", uri.query)
+                    """{"pages":[]}"""
+                }
+                2 -> {
+                    assertEquals("q=Kyoto&limit=5", uri.query)
+                    """{"pages":[{"title":"Kyoto","key":"Kyoto"}]}"""
+                }
+                3 -> {
+                    assertEquals("action=parse&prop=wikitext&format=json&formatversion=2&page=Kyoto", uri.query)
+                    throw java.io.IOException("guide unavailable")
+                }
+                4 -> {
+                    assertEquals("action=parse&prop=wikitext&format=json&formatversion=2&page=Kyoto", uri.query)
+                    """{"parse":{"title":"Kyoto","wikitext":"* {{sleep | name=Kyoto guide inn }}"}}"""
+                }
+                else -> error("Unexpected guide request")
+            }
+        }
+        val db = Room.inMemoryDatabaseBuilder(target, TravelDatabase::class.java).build()
+        try {
+            val dao = db.travelDao()
+            dao.create(TripRow(trip.id, trip.title, trip.destinations, trip.start.toString(), trip.end.toString(),
+                trip.travelers, trip.budget, trip.currency, trip.interests, trip.pace, false), emptyList(), emptyList())
+            val scenario = ActivityScenario.launch(ComponentActivity::class.java)
+            try {
+                scenario.onActivity { activity ->
+                    activity.setContent {
+                        MaterialTheme {
+                            CompositionLocalProvider(LocalOnlineTravelGuide provides guide) {
+                                TripCalendar(activity, TripRepository(dao), trip, onTrips = {})
+                            }
+                        }
+                    }
+                }
+                fun await(text: String) = compose.waitUntil(10_000) {
+                    compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+                }
+                fun click(text: String) {
+                    await(text)
+                    compose.onNodeWithText(text).performScrollTo().performClick()
+                }
+                compose.waitUntil(10_000) {
+                    compose.onAllNodes(androidx.compose.ui.test.hasTestTag("calendar-assistant-open"))
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithTag("calendar-assistant-open").performClick()
+                await(target.getString(R.string.calendar_assistant_discover_lodging))
+                val input = compose.onNodeWithTag("calendar-assistant-input")
+                input.performTextReplacement("Where can I sleep?")
+                input.performImeAction()
+                val search = target.getString(R.string.travel_guide_find_lodging)
+                await(search)
+                assertEquals(0, calls.get())
+                click(search)
+                await(target.getString(R.string.travel_guide_unavailable))
+                assertEquals(1, calls.get())
+                click(search)
+                await(target.getString(R.string.travel_guide_no_destination, trip.destinations))
+                assertEquals(2, calls.get())
+                click(search)
+                click("Kyoto")
+                await(target.getString(R.string.travel_guide_listings_unavailable, "Kyoto"))
+                assertEquals(4, calls.get())
+                click(target.getString(R.string.travel_guide_retry_listings))
+                await(target.getString(R.string.travel_guide_lodging_verify))
+                click("Kyoto guide inn")
+                await(target.getString(R.string.travel_guide_listing_source, "Kyoto"))
+                assertEquals(5, calls.get())
+                assertTrue(dao.events(trip.id).isEmpty())
+                assertTrue(dao.stays(trip.id).isEmpty())
+                assertEquals(0L, dao.trip(trip.id)?.revision)
+                compose.onNodeWithText(target.getString(R.string.calendar_assistant_apply)).assertDoesNotExist()
+            } finally {
+                scenario.close()
+            }
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test fun planMyWeekFitsTwoKnownActivitiesAndSavesOnlyTheEditedSelectionOnApproval() =
+        exerciseEditableGuideWeek(stale = false)
+
+    @Test fun editingAStaleWeekProposalAndDiscardingDoesNotWriteAnything() =
+        exerciseEditableGuideWeek(stale = true)
+
+    @Test fun suggestTwoWeekDatesUsesLoadedListingsAndRetainsTheEditableApprovalFlow() =
+        exerciseEditableGuideWeek(stale = false, suggest = true)
+
+    @Test fun swappingWeekActivitiesRefitsBothDaysAndKeepsSelectionAttachedToTheVisit() =
+        exerciseEditableGuideWeek(stale = false, swap = true)
+
+    @Test fun swappingAStaleWeekProposalDoesNotWriteAnything() =
+        exerciseEditableGuideWeek(stale = true, swap = true)
+
+    @Test fun askForATimedWeekKeepsTheFloorAndUsesOnlyChosenTripDates() =
+        exerciseEditableGuideWeek(stale = false, suggest = true, timed = true)
+
+    private fun exerciseEditableGuideWeek(stale: Boolean, suggest: Boolean = false, swap: Boolean = false, timed: Boolean = false) {
+        val target = InstrumentationRegistry.getInstrumentation().targetContext
+        val date = LocalDate.of(2026, 12, 15)
+        val later = date.plusDays(1)
+        val trip = Trip(title = "Private trip", destinations = "Kyoto, Japan", start = date, end = later)
+        val calls = AtomicInteger()
+        val guide = OnlineTravelGuide { uri ->
+            when (calls.getAndIncrement()) {
+                0 -> {
+                    assertEquals("q=Kyoto&limit=5", uri.query)
+                    """{"pages":[{"title":"Kyoto/Higashiyama","key":"Kyoto/Higashiyama"}]}"""
+                }
+                1 -> {
+                    assertEquals("action=parse&prop=wikitext&format=json&formatversion=2&page=Kyoto/Higashiyama", uri.query)
+                    """{"parse":{"title":"Kyoto/Higashiyama","wikitext":"* {{see | name=Kiyomizu Temple }}\n* {{see | name=Kyoto National Museum }}\n* {{see | name=Third known listing }}"}}"""
+                }
+                else -> error("No hidden guide calls")
+            }
+        }
+        val now = java.time.Instant.parse("2026-12-14T00:00:00Z")
+        val clock = NantesPreviewRuntime({ now }) { _, _, _ -> error("No extra online providers") }
+        val file = "vuelty-guide-week-${java.util.UUID.randomUUID()}.db"
+        val firstBooking = EventRow(trip.id, "train", "Train", date.toString(),
+            "11:00", "12:00", Category.TRANSIT.name, "", "", true)
+        val secondBooking = firstBooking.copy(id = "second-reservation", title = "Lunch reservation", date = later.toString(),
+            start = "11:45", end = "13:00", category = Category.FOOD.name)
+        val original = setOf(firstBooking, secondBooking)
+        val db = Room.databaseBuilder(target, TravelDatabase::class.java, file).build()
+        try {
+            val dao = db.travelDao()
+            dao.create(TripRow(trip.id, trip.title, trip.destinations, date.toString(), later.toString(), trip.travelers,
+                trip.budget, trip.currency, trip.interests, trip.pace, false), original.toList(), emptyList())
+            val repository = TripRepository(dao)
+            val newer = Event(title = "Other writer appointment", date = later, start = LocalTime.of(14, 30),
+                end = LocalTime.of(15, 0), category = Category.OTHER)
+            val scenario = ActivityScenario.launch(ComponentActivity::class.java)
+            try {
+                scenario.onActivity { activity ->
+                    activity.setContent {
+                        MaterialTheme {
+                            CompositionLocalProvider(LocalOnlineTravelGuide provides guide, LocalNantesPreviewRuntime provides clock) {
+                                TripCalendar(activity, repository, trip, onTrips = {})
+                            }
+                        }
+                    }
+                }
+                fun await(value: String) = compose.waitUntil(10_000) {
+                    compose.onAllNodesWithText(value).fetchSemanticsNodes().isNotEmpty()
+                }
+                fun click(value: String) {
+                    await(value)
+                    compose.onNodeWithText(value).performScrollTo().performClick()
+                }
+                compose.waitUntil(10_000) {
+                    compose.onAllNodes(androidx.compose.ui.test.hasTestTag("calendar-assistant-open"))
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithTag("calendar-assistant-open").performClick()
+                val input = compose.onNodeWithTag("calendar-assistant-input")
+                if (timed) {
+                    input.performTextReplacement("Plan my week after 25:00")
+                    input.performImeAction()
+                    await(target.getString(R.string.travel_guide_week_window_invalid))
+                    input.performTextReplacement("תכנני את השבוע אחרי 11:15 למשך 45 דקות לפעילות")
+                    input.performImeAction()
+                    await(target.getString(R.string.travel_guide_week_window_floor, "11:15"))
+                    assertEquals(0, calls.get())
+                }
+                input.performTextReplacement(if (timed) "Plan my week after 11:15 for 45 minutes per activity"
+                    else "Plan my week")
+                input.performImeAction()
+                val search = target.getString(R.string.travel_guide_find_activities)
+                await(search)
+                assertEquals(0, calls.get())
+                val auto = target.getString(R.string.travel_guide_week_suggest)
+                val review = target.getString(R.string.travel_guide_week_review)
+                if (suggest) compose.onNodeWithText(auto).assertDoesNotExist()
+                click(search)
+                if (suggest) compose.onNodeWithText(auto).assertDoesNotExist()
+                click("Kyoto/Higashiyama")
+                if (suggest) {
+                    await("Third known listing")
+                    assertEquals(2, calls.get())
+                    click(auto)
+                    await(review)
+                    compose.onNodeWithText(review).assertIsNotEnabled()
+                    if (timed) {
+                        compose.onNodeWithTag("guide-week-auto-start").assertTextContains("11:15")
+                        compose.onNodeWithTag("guide-week-auto-first-minutes").assertTextContains("45")
+                        compose.onNodeWithTag("guide-week-auto-second-minutes").assertTextContains("45")
+                    }
+                    compose.onNodeWithTag("guide-week-auto-start").performScrollTo().performTextReplacement("11:15")
+                    compose.onNodeWithTag("guide-week-auto-first-$date").performScrollTo().performClick().assertIsSelected()
+                    compose.onNodeWithTag("guide-week-auto-first-minutes").performScrollTo().performTextReplacement("45")
+                    compose.onNodeWithTag("guide-week-auto-second-$date").assertIsNotEnabled()
+                    compose.onNodeWithTag("guide-week-auto-second-$later").performScrollTo().performClick().assertIsSelected()
+                    compose.onNodeWithTag("guide-week-auto-second-minutes").performScrollTo().performTextReplacement("60")
+                    if (timed) {
+                        compose.onNodeWithTag("guide-week-auto-first-${date.minusDays(1)}").assertDoesNotExist()
+                        compose.onNodeWithTag("guide-week-auto-start").performScrollTo().performTextReplacement("11:14")
+                        compose.onNodeWithText(review).assertIsNotEnabled()
+                        compose.onNodeWithTag("guide-week-auto-start").performTextReplacement("11:15")
+                    }
+                } else {
+                    click("Kiyomizu Temple")
+                    click(target.getString(R.string.travel_guide_week_two))
+                    await(review)
+                    compose.onNodeWithText(review).assertIsNotEnabled()
+                    compose.onNodeWithTag("guide-week-first-$date").performScrollTo().performClick().assertIsSelected()
+                    compose.onNodeWithTag("guide-activity-start").performScrollTo().performTextReplacement("11:15")
+                    compose.onNodeWithTag("guide-activity-start").assertTextContains("11:15")
+                    compose.onNodeWithTag("guide-activity-duration").performScrollTo().performTextReplacement("45")
+                    compose.onNodeWithTag("guide-activity-duration").assertTextContains("45")
+                    compose.onNodeWithTag("guide-activity-second-Kyoto National Museum").performScrollTo().performClick()
+                    compose.onNodeWithText("✓ Kyoto National Museum").assertExists()
+                    compose.onNodeWithTag("guide-week-second-$date").assertIsNotEnabled()
+                    compose.onNodeWithTag("guide-week-second-$later").performScrollTo().performClick().assertIsSelected()
+                    compose.onNodeWithTag("guide-activity-second-duration").performScrollTo().performTextReplacement("60")
+                    compose.onNodeWithTag("guide-activity-second-duration").assertTextContains("60")
+                }
+                try {
+                    compose.onNodeWithText(review).assertIsEnabled().performClick()
+                    await(target.getString(R.string.nantes_auto_day_option, "Kiyomizu Temple", "12:00", "12:45"))
+                } catch (failure: Throwable) {
+                    throw AssertionError("Week review did not show the first slot:\n" + compose.onRoot().printToString(), failure)
+                }
+                await(target.getString(R.string.nantes_auto_day_option, "Kyoto National Museum", "13:00", "14:00"))
+                assertEquals(original, dao.events(trip.id).toSet())
+                assertEquals(0L, dao.trip(trip.id)?.revision)
+                assertEquals(2, calls.get())
+                compose.onNodeWithTag("guide-week-visit-$date").performScrollTo().performClick().assertIsOff()
+                if (!swap) {
+                    compose.onNodeWithTag("guide-week-edit-$later").performScrollTo().performClick()
+                    val editor = compose.onNodeWithTag("guide-week-edit-time")
+                    if (timed) {
+                        editor.performScrollTo().performTextReplacement("11:14")
+                        click(target.getString(R.string.travel_guide_week_refit))
+                        await(target.getString(R.string.travel_guide_week_edit_no_room))
+                        assertEquals(0L, dao.trip(trip.id)?.revision)
+                    }
+                    editor.performScrollTo().performTextReplacement("14:30")
+                }
+                if (stale) {
+                    val before = repository.workspace(trip.id).calendar
+                    assertTrue(repository.persist(trip.id, CalendarSnapshot(1L, before.events + newer), emptySet()))
+                }
+                click(target.getString(if (swap) R.string.travel_guide_week_swap_dates else R.string.travel_guide_week_refit))
+                if (stale) {
+                    await(target.getString(R.string.calendar_assistant_week_expired))
+                    compose.onNodeWithText(target.getString(R.string.travel_guide_week_apply)).assertIsNotEnabled()
+                    click(target.getString(R.string.calendar_assistant_discard))
+                    val current = dao.events(trip.id)
+                    assertEquals(original, current.filter { it.id != newer.id }.toSet())
+                    assertEquals(newer.title, current.single { it.id == newer.id }.title)
+                    assertEquals(1L, dao.trip(trip.id)?.revision)
+                } else {
+                    if (swap) {
+                        await(target.getString(R.string.nantes_auto_day_option, "Kyoto National Museum", "12:00", "13:00"))
+                        await(target.getString(R.string.nantes_auto_day_option, "Kiyomizu Temple", "13:00", "13:45"))
+                        compose.onNodeWithTag("guide-week-visit-$later").assertIsOff()
+                    } else {
+                        await(target.getString(R.string.nantes_auto_day_option, "Kyoto National Museum", "14:30", "15:30"))
+                        await(target.getString(R.string.nantes_auto_day_option, "Kiyomizu Temple", "12:00", "12:45"))
+                        compose.onNodeWithTag("guide-week-visit-$date").assertIsOff()
+                    }
+                    assertEquals(original, dao.events(trip.id).toSet())
+                    assertEquals(0L, dao.trip(trip.id)?.revision)
+                    click(target.getString(R.string.travel_guide_week_apply))
+                    compose.waitUntil(12_000) { dao.trip(trip.id)?.revision == 1L }
+                }
+                assertEquals(2, calls.get())
+            } finally {
+                scenario.close()
+            }
+        } finally {
+            db.close()
+        }
+        try {
+            val reopened = Room.databaseBuilder(target, TravelDatabase::class.java, file).build()
+            try {
+                val saved = reopened.travelDao().events(trip.id)
+                assertEquals(original, saved.filter { it.locked }.toSet())
+                val activity = saved.single { !it.locked }
+                if (stale) {
+                    assertEquals("Other writer appointment", activity.title)
+                    assertEquals("15:00", activity.end)
+                } else {
+                    assertEquals("Kyoto National Museum", activity.title)
+                    assertEquals(if (swap) "13:00" else "15:30", activity.end)
+                    assertTrue(activity.notes.contains("unverified"))
+                }
+                assertEquals((if (swap && !stale) date else later).toString(), activity.date)
+                assertEquals(if (swap && !stale) "12:00" else "14:30", activity.start)
+                assertEquals(2, calls.get())
+            } finally {
+                reopened.close()
+            }
+        } finally {
+            target.deleteDatabase(file)
+        }
+    }
+
+    @Test fun reversingTheSameDayPlanKeepsChoiceAndSavesOnlyTheChosenVisit() =
+        exerciseGuideActivity(findFreeSlot = true, pair = true, reverseSelect = true)
+
+    @Test fun askDayWindowCarriesExplicitTimeAndDurationThroughCancelAndApprovedGuidePlan() =
+        exerciseGuideActivity(findFreeSlot = true, pair = true, askWindow = true)
+
+    @Test fun suggestTwoUsesOnlyAlreadyLoadedGuideListingsAndStillRequiresApproval() =
+        exerciseGuideActivity(findFreeSlot = true, pair = true, askWindow = true, suggest = true)
+
+    @Test fun suggestedTravelBufferFitsAfterProtectedBookingAndDoesNotCreateAnEvent() =
+        exerciseGuideActivity(findFreeSlot = true, pair = true, askWindow = true, suggest = true, travelBuffer = true)
+
+    @Test fun datedDayAskKeepsTheExplicitTimeFloorWithoutSearchingUntilRequested() =
+        exerciseGuideActivity(findFreeSlot = true, pair = true, askWindow = true, suggest = true, dated = true)
+
+    @Test fun datedDayAskCannotApplyAfterTheCalendarChanges() =
+        exerciseGuideActivity(findFreeSlot = true, pair = true, stale = true, askWindow = true, dated = true)
+
+    @Test fun sameDayProposalBreakFitsAfterTheFinalActivityAndProtectedBooking() =
+        exerciseGuideActivity(findFreeSlot = true, pair = true, askWindow = true, suggest = true, stagedBreak = true)
+
+    @Test fun askStagesOneRequestedBreakAfterBothActivitiesWithoutImplicitSearchOrWrites() =
+        exerciseGuideActivity(findFreeSlot = true, pair = true, askWindow = true, suggest = true,
+            stagedBreak = true, combined = true)
+
+    @Test fun refitDelayedDayKeepsBothVisitsAndBreakAroundProtectedBookings() =
+        exerciseGuideActivity(findFreeSlot = true, pair = true, askWindow = true, suggest = true,
+            stagedBreak = true, combined = true, delayed = true)
+
+    @Test fun dayHandoffOpensOnlyTheSelectedGuideAndShowsUncheckedTravelAroundABooking() =
+        exerciseGuideActivity(findFreeSlot = true, pair = true, askWindow = true, suggest = true,
+            travelBuffer = true, handoff = true)
+
+    private fun exerciseGuideActivity(
+        findFreeSlot: Boolean, pair: Boolean = false, stale: Boolean = false, reverseSelect: Boolean = false,
+        askWindow: Boolean = false, suggest: Boolean = false, travelBuffer: Boolean = false, dated: Boolean = false,
+        stagedBreak: Boolean = false, combined: Boolean = false, delayed: Boolean = false, handoff: Boolean = false,
+    ) {
+        val target = InstrumentationRegistry.getInstrumentation().targetContext
+        val date = LocalDate.of(2026, 12, 15)
+        val trip = Trip(title = "Private trip title", destinations = "Tel Aviv, Israel",
+            start = date, end = date.plusDays(1))
+        val calls = AtomicInteger()
+        val handoffLinks = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val linkRecorder = object : androidx.compose.ui.platform.UriHandler {
+            override fun openUri(uri: String) { handoffLinks.add(uri) }
+        }
+        val guide = OnlineTravelGuide { uri ->
+            val call = calls.getAndIncrement()
+            check(call < if (pair && !stale) 4 else 2) { "Unexpected travel guide request" }
+            when (call % 2) {
+                0 -> {
+                    assertEquals("q=Tel Aviv&limit=5", uri.query)
+                    """{"pages":[{"title":"Tel Aviv/Jaffa","key":"Tel_Aviv/Jaffa"}]}"""
+                }
+                1 -> {
+                    assertEquals("action=parse&prop=wikitext&format=json&formatversion=2&page=Tel_Aviv/Jaffa",
+                        uri.query)
+                    """{"parse":{"title":"Tel Aviv/Jaffa","wikitext":"* {{see | name=Jaffa Clock Tower }}\n* {{see | name=Jaffa Port }}\n* {{see | name=Third place }}"}}"""
+                }
+                else -> error("Unexpected travel guide request")
+            }
+        }
+        val clock = NantesPreviewRuntime({ java.time.Instant.parse(
+            if (dated) "2026-12-14T08:00:00Z" else "2026-12-14T00:00:00Z",
+        ) }) { _, _, _ ->
+            error("No extra sources during guide review")
+        }
+        val dbName = "guide-pair-${java.util.UUID.randomUUID()}.db"
+        val db = if (pair) Room.databaseBuilder(target, TravelDatabase::class.java, dbName).build()
+            else Room.inMemoryDatabaseBuilder(target, TravelDatabase::class.java).build()
+        try {
+            val dao = db.travelDao()
+            val booking = EventRow(trip.id, "protected-train", "Train reservation", date.toString(),
+                "10:00", "11:00", Category.TRANSIT.name, "", "", true)
+            val originalEvents = when {
+                stagedBreak -> listOf(booking, booking.copy(id = "protected-lunch", title = "Lunch booking",
+                    start = "12:45", end = "13:30"))
+                travelBuffer -> listOf(booking, booking.copy(id = "protected-lunch", title = "Lunch booking",
+                    start = "12:00", end = "12:30"))
+                findFreeSlot -> listOf(booking)
+                else -> emptyList()
+            }
+            dao.create(TripRow(trip.id, trip.title, trip.destinations, trip.start.toString(),
+                trip.end.toString(), trip.travelers, trip.budget, trip.currency, trip.interests,
+                trip.pace, false), originalEvents, emptyList())
+            val repository = TripRepository(dao)
+            val scenario = ActivityScenario.launch(ComponentActivity::class.java)
+            try {
+                scenario.onActivity { activity ->
+                    activity.setContent {
+                        MaterialTheme {
+                            CompositionLocalProvider(LocalOnlineTravelGuide provides guide,
+                                LocalNantesPreviewRuntime provides clock, androidx.compose.ui.platform.LocalUriHandler provides linkRecorder) {
+                                TripCalendar(activity, repository, trip, onTrips = {})
+                            }
+                        }
+                    }
+                }
+                fun await(value: String) {
+                    compose.waitUntil(10_000) { compose.onAllNodesWithText(value).fetchSemanticsNodes().isNotEmpty() }
+                }
+                compose.waitUntil(10_000) {
+                    compose.onAllNodes(androidx.compose.ui.test.hasTestTag("calendar-assistant-open"))
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithTag("calendar-assistant-open").performClick()
+                val input = compose.onNodeWithTag("calendar-assistant-input")
+                if (dated) {
+                    input.performTextReplacement("Plan 2026-12-29 after 14:00")
+                    input.performImeAction()
+                    await(target.getString(R.string.calendar_assistant_outside_trip))
+                    assertEquals(0, calls.get())
+                    assertEquals(originalEvents, dao.events(trip.id))
+                    input.performTextReplacement("Plan my day tomorrow")
+                    input.performImeAction()
+                    await(target.getString(R.string.travel_guide_day_target, date.format(
+                        java.time.format.DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.FULL))))
+                    assertEquals(0, calls.get())
+                    input.performTextReplacement("Plan ${date.plusDays(1)} after 14:00")
+                    input.performImeAction()
+                    await(target.getString(R.string.travel_guide_day_target, date.plusDays(1).format(
+                        java.time.format.DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.FULL))))
+                    await(target.getString(R.string.travel_guide_day_window_floor, "14:00"))
+                    assertEquals(0, calls.get())
+                    assertEquals(originalEvents, dao.events(trip.id))
+                }
+                if (combined) {
+                    input.performTextReplacement("Plan my day tomorrow with a 30-minute break")
+                    input.performImeAction()
+                    await(target.getString(R.string.travel_guide_day_break_ask_clarify))
+                    input.performTextReplacement("תכנני את היום אחרי 10:15 למשך 45 דקות לפעילות עם הפסקה של 30 דקות אחרי הפעילויות")
+                    input.performImeAction()
+                    await(target.getString(R.string.travel_guide_day_break_ask_intent, 30L))
+                    assertEquals(0, calls.get())
+                    assertEquals(originalEvents, dao.events(trip.id))
+                }
+                input.performTextReplacement(when {
+                    combined -> "Plan my day after 10:15 for 45 minutes per activity with a 30-minute break"
+                    dated -> "Plan $date after 10:15 for 45 minutes per activity"
+                    askWindow -> "Plan my day after 10:15 for 45 minutes per activity"
+                    else -> "Find things to do"
+                })
+                input.performImeAction()
+                val search = target.getString(R.string.travel_guide_find_activities)
+                fun review(expectedReads: Int) {
+                    await(search)
+                    if (askWindow) {
+                        await(target.getString(R.string.travel_guide_day_window_floor, "10:15"))
+                        await(target.getString(R.string.travel_guide_day_window_duration, 45L))
+                    }
+                    assertEquals(expectedReads - 2, calls.get())
+                    val suggestLabel = target.getString(R.string.travel_guide_day_suggest)
+                    if (suggest) compose.onNodeWithText(suggestLabel).assertDoesNotExist()
+                    compose.onNodeWithText(search).performScrollTo().performClick()
+                    await("Tel Aviv/Jaffa")
+                    assertEquals(expectedReads - 1, calls.get())
+                    if (suggest) compose.onNodeWithText(suggestLabel).assertDoesNotExist()
+                    compose.onNodeWithText("Tel Aviv/Jaffa").performScrollTo().performClick()
+                    await("Jaffa Clock Tower")
+                    await(target.getString(R.string.travel_guide_verify))
+                    assertEquals(expectedReads, calls.get())
+                    if (suggest) {
+                        await("Third place")
+                        await(suggestLabel)
+                        if (travelBuffer) {
+                            val buffer = compose.onNodeWithTag("guide-activity-travel-buffer")
+                            buffer.performScrollTo().performTextReplacement("181")
+                            compose.onNodeWithText(suggestLabel).assertIsNotEnabled()
+                            buffer.performTextReplacement("20")
+                        }
+                        compose.onNodeWithText(suggestLabel).performScrollTo().performClick()
+                        await(target.getString(R.string.travel_guide_plan_unverified))
+                        if (travelBuffer) await(target.getString(R.string.travel_guide_travel_buffer_review, 20L))
+                        await("11:00–11:45 · Jaffa Clock Tower")
+                        await(if (travelBuffer) "12:50–13:35 · Jaffa Port" else "11:45–12:30 · Jaffa Port")
+                        if (stagedBreak && !combined) {
+                            compose.onNodeWithText(target.getString(R.string.travel_guide_day_add_break, "Jaffa Port"))
+                                .performScrollTo().performClick()
+                            val evaluate = compose.onNodeWithText(target.getString(R.string.travel_guide_day_review_break))
+                            val length = compose.onNodeWithTag("guide-day-break-minutes")
+                            length.performScrollTo().performTextReplacement("181")
+                            evaluate.assertIsNotEnabled()
+                            length.performTextReplacement("30")
+                            evaluate.performScrollTo().performClick()
+                        }
+                        if (stagedBreak) await(target.getString(R.string.travel_guide_day_break_slot, "13:30", "14:00"))
+                        if (handoff) {
+                            val show = target.getString(R.string.travel_guide_day_show_checks)
+                            val leg = target.getString(R.string.travel_guide_day_handoff_leg, "Jaffa Clock Tower", "Jaffa Port")
+                            val guideSource = target.getString(R.string.travel_guide_open, "Tel Aviv/Jaffa")
+                            compose.onNodeWithText(leg).assertDoesNotExist()
+                            compose.onNodeWithText(show).performScrollTo().performClick()
+                            await(target.getString(R.string.travel_guide_day_handoff_place, "Jaffa Port"))
+                            await(leg)
+                            await(target.getString(R.string.travel_guide_day_handoff_gap, 65L))
+                            await(target.getString(R.string.travel_guide_day_handoff_booking, "12:00", "12:30", "Lunch booking"))
+                            compose.onNodeWithText(target.getString(R.string.travel_guide_day_handoff_place, "Third place"))
+                                .assertDoesNotExist()
+                            val finalVisit = compose.onNodeWithTag("guide-day-choice-Jaffa Port")
+                            finalVisit.performScrollTo().performClick().assertIsOff()
+                            compose.onNodeWithText(leg).assertDoesNotExist()
+                            finalVisit.performScrollTo().performClick()
+                            await(leg)
+                            assertEquals(if (expectedReads == 2) 0 else 1, handoffLinks.size)
+                            compose.onNodeWithText(guideSource).performScrollTo().performClick()
+                            compose.waitUntil(5_000) { handoffLinks.size == if (expectedReads == 2) 1 else 2 }
+                            assertEquals("https://en.wikivoyage.org/wiki/Tel_Aviv/Jaffa", handoffLinks.last())
+                            assertEquals(if (expectedReads == 2) 1 else 2, handoffLinks.size)
+                        }
+                        compose.onNodeWithTag("guide-day-choice-Third place").assertDoesNotExist()
+                        assertEquals(originalEvents, dao.events(trip.id))
+                        assertEquals(0L, dao.trip(trip.id)?.revision)
+                        assertEquals(expectedReads, calls.get())
+                        return
+                    }
+                    compose.onNodeWithText("Jaffa Clock Tower").performScrollTo().performClick()
+                    if (pair) {
+                        val mode = target.getString(R.string.travel_guide_plan_two)
+                        await(mode)
+                        compose.onNodeWithText(mode).performScrollTo().performClick()
+                    }
+                    val review = target.getString(if (pair) R.string.travel_guide_plan_review_two
+                        else R.string.travel_guide_plan_review)
+                    await(review)
+                    compose.onNodeWithText(review).assertIsNotEnabled()
+                    if (findFreeSlot) {
+                        if (!pair) compose.onNodeWithText(target.getString(R.string.travel_guide_plan_find_slot))
+                            .performScrollTo().performClick()
+                        if (askWindow) {
+                            compose.onNodeWithTag("guide-activity-start").assertTextContains("10:15")
+                            compose.onNodeWithTag("guide-activity-duration").assertTextContains("45")
+                            compose.onNodeWithTag("guide-activity-start").performScrollTo().performTextReplacement("10:14")
+                        } else {
+                            compose.onNodeWithTag("guide-activity-start").performScrollTo().performTextReplacement("10:15")
+                            compose.onNodeWithTag("guide-activity-duration").performScrollTo().performTextReplacement("45")
+                        }
+                    } else {
+                        compose.onNodeWithTag("guide-activity-start").performScrollTo().performTextReplacement("10:15")
+                        compose.onNodeWithTag("guide-activity-end").performScrollTo().performTextReplacement("11:00")
+                    }
+                    if (pair) {
+                        compose.onNodeWithTag("guide-activity-second-Jaffa Port").performScrollTo().performClick()
+                        if (askWindow) {
+                            compose.onNodeWithTag("guide-activity-second-duration").assertTextContains("45")
+                            compose.onNodeWithText(review).assertIsNotEnabled()
+                            compose.onNodeWithTag("guide-activity-start").performScrollTo().performTextReplacement("10:15")
+                        } else {
+                            compose.onNodeWithTag("guide-activity-second-duration").performScrollTo().performTextReplacement("30")
+                        }
+                    }
+                    compose.onNodeWithText(review).performClick()
+                    await(target.getString(R.string.travel_guide_plan_unverified))
+                    assertEquals(originalEvents, dao.events(trip.id))
+                    assertEquals(0L, dao.trip(trip.id)?.revision)
+                    assertEquals(expectedReads, calls.get())
+                }
+                review(2)
+                if (pair && !stale) {
+                    await("11:00–11:45 · Jaffa Clock Tower")
+                    await(when {
+                        travelBuffer -> "12:50–13:35 · Jaffa Port"
+                        askWindow -> "11:45–12:30 · Jaffa Port"
+                        else -> "11:45–12:15 · Jaffa Port"
+                    })
+                    compose.onNodeWithText(target.getString(R.string.calendar_assistant_discard)).performScrollTo().performClick()
+                    assertEquals(originalEvents, dao.events(trip.id))
+                    assertEquals(0L, dao.trip(trip.id)?.revision)
+                    review(4)
+                }
+                if (delayed) {
+                    compose.onNodeWithText(target.getString(R.string.travel_guide_day_delay_action)).performScrollTo().performClick()
+                    val editor = compose.onNodeWithTag("guide-day-refit-time")
+                    val refit = compose.onNodeWithText(target.getString(R.string.travel_guide_day_delay_refit))
+                    editor.performScrollTo().performTextReplacement("10:30")
+                    refit.assertIsNotEnabled()
+                    editor.performTextReplacement("23:45")
+                    refit.performScrollTo().performClick()
+                    await(target.getString(R.string.travel_guide_day_delay_no_room))
+                    await("11:00–11:45 · Jaffa Clock Tower")
+                    await(target.getString(R.string.travel_guide_day_break_slot, "13:30", "14:00"))
+                    assertEquals(originalEvents, dao.events(trip.id))
+                    editor.performScrollTo().performTextReplacement("12:10")
+                    refit.performScrollTo().performClick()
+                    await("13:30–14:15 · Jaffa Clock Tower")
+                    await("14:15–15:00 · Jaffa Port")
+                    await(target.getString(R.string.travel_guide_day_delay_previous, "11:00", "11:45"))
+                    await(target.getString(R.string.travel_guide_day_break_slot, "15:00", "15:30"))
+                    assertEquals(originalEvents, dao.events(trip.id))
+                    assertEquals(0L, dao.trip(trip.id)?.revision)
+                    assertEquals(4, calls.get())
+                }
+                if (reverseSelect) {
+                    compose.onNodeWithTag("guide-day-choice-Jaffa Clock Tower").performScrollTo().performClick().assertIsOff()
+                    val reverse = target.getString(R.string.travel_guide_day_reverse)
+                    compose.onNodeWithText(reverse).performScrollTo().performClick()
+                    await("11:00–11:30 · Jaffa Port")
+                    await("11:30–12:15 · Jaffa Clock Tower")
+                    compose.onNodeWithTag("guide-day-choice-Jaffa Clock Tower").assertIsOff()
+                    assertEquals(originalEvents, dao.events(trip.id))
+                    assertEquals(0L, dao.trip(trip.id)?.revision)
+                    assertEquals(4, calls.get())
+                }
+                val newer = if (!stale) null else Event(
+                    title = "Newer appointment", date = date, start = LocalTime.of(11, 45),
+                    end = LocalTime.of(12, 15), category = Category.OTHER)
+                if (newer != null) {
+                    val before = repository.workspace(trip.id).calendar
+                    assertTrue(repository.persist(trip.id,
+                        CalendarSnapshot(before.revision + 1, before.events + newer), emptySet()))
+                }
+                val apply = target.getString(R.string.calendar_assistant_apply)
+                compose.onNodeWithText(apply).performScrollTo().performClick()
+                compose.waitUntil(10_000) { dao.trip(trip.id)?.revision == 1L }
+                val persisted = dao.events(trip.id)
+                if (newer != null) {
+                    await("Newer appointment")
+                    assertEquals(originalEvents, dao.events(trip.id).filter { it.id != newer.id })
+                    assertEquals(1L, dao.trip(trip.id)?.revision)
+                    return
+                }
+                if (reverseSelect) {
+                    val port = persisted.single { it.title == "Jaffa Port" }
+                    assertEquals(originalEvents, persisted.filter { it.id != port.id })
+                    assertEquals(date.toString(), port.date)
+                    assertEquals("11:00", port.start)
+                    assertEquals("11:30", port.end)
+                    assertTrue(port.notes.contains("unverified"))
+                } else {
+                    val draft = persisted.single { it.title == "Jaffa Clock Tower" }
+                    val breakTitle = target.getString(R.string.calendar_assistant_break)
+                    assertEquals(originalEvents,
+                        persisted.filter { it.id != draft.id && (!pair || it.title != "Jaffa Port") &&
+                            (!stagedBreak || it.title != breakTitle) })
+                    if (stagedBreak) {
+                        val pause = persisted.single { it.title == breakTitle }
+                        assertEquals(if (delayed) "15:00" else "13:30", pause.start)
+                        assertEquals(if (delayed) "15:30" else "14:00", pause.end)
+                        assertEquals(date.toString(), pause.date)
+                    }
+                    assertEquals(date.toString(), draft.date)
+                    assertEquals(if (delayed) "13:30" else if (findFreeSlot) "11:00" else "10:15", draft.start)
+                    assertEquals(if (delayed) "14:15" else if (findFreeSlot) "11:45" else "11:00", draft.end)
+                    assertTrue(draft.notes.contains("https://en.wikivoyage.org/wiki/Tel_Aviv/Jaffa"))
+                    if (pair) {
+                        val second = persisted.single { it.title == "Jaffa Port" }
+                        assertEquals(if (delayed) "14:15" else if (travelBuffer) "12:50" else "11:45", second.start)
+                        assertEquals(if (delayed) "15:00" else if (travelBuffer) "13:35" else if (askWindow) "12:30" else "12:15", second.end)
+                        assertTrue(second.notes.contains("unverified"))
+                    }
+                }
+                assertEquals(if (pair) 4 else 2, calls.get())
+            } finally {
+                scenario.close()
+            }
+            if (pair && !stale) {
+                db.close()
+                val reopened = Room.databaseBuilder(target, TravelDatabase::class.java, dbName).build()
+                try {
+                    val saved = reopened.travelDao().events(trip.id)
+                    assertEquals(originalEvents, saved.filter { row -> originalEvents.any { it.id == row.id } })
+                    val expected = when {
+                        reverseSelect -> setOf("Jaffa Port")
+                        stagedBreak -> setOf("Jaffa Clock Tower", "Jaffa Port", target.getString(R.string.calendar_assistant_break))
+                        else -> setOf("Jaffa Clock Tower", "Jaffa Port")
+                    }
+                    assertEquals(expected,
+                        saved.filterNot { row -> originalEvents.any { it.id == row.id } }.map { it.title }.toSet())
+                    assertEquals(1L, reopened.travelDao().trip(trip.id)?.revision)
+                    assertEquals(4, calls.get())
+                } finally {
+                    reopened.close()
+                }
+            }
+        } finally {
+            db.close()
+            if (pair) target.deleteDatabase(dbName)
+        }
+    }
+}

@@ -7,6 +7,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.*
@@ -15,40 +16,45 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.Role
 import androidx.compose.runtime.saveable.rememberSaveable
-import java.time.format.DateTimeFormatter
-import java.util.Locale
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+
 import kotlin.math.roundToInt
 import kotlin.math.abs
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalDate
 import java.time.LocalTime
 
-private val navy=Color(0xFF0F172A)
-private val slate=Color(0xFF1E293B)
-private val muted=Color(0xFF94A3B8)
-private fun Category.tint()=when(this){Category.STAY->Color(0xFF6366F1);Category.TRANSIT->Color(0xFF3B82F6);Category.SIGHTSEEING->Color(0xFF14B8A6);Category.FOOD->Color(0xFFD97706);Category.SOCIAL->Color(0xFFC026D3);Category.OTHER->muted}
 private fun LocalTime.minutes()=hour*60+minute
 internal fun loadLegacy(ctx:Context):List<Event>? {
     val raw=ctx.getSharedPreferences("vuelty",0).getString("events",null)?:return null
@@ -57,18 +63,42 @@ internal fun loadLegacy(ctx:Context):List<Event>? {
 }
 class MainActivity:ComponentActivity(){
     override fun onCreate(savedInstanceState:Bundle?){
-        super.onCreate(savedInstanceState);enableEdgeToEdge()
-        setContent{MaterialTheme(colorScheme=darkColorScheme(primary=Color(0xFF818CF8),background=navy,surface=slate,onSurface=Color.White)){TripHome(this)}}
+        super.onCreate(savedInstanceState)
+        val appearance = AppearancePreferences(this)
+        setAppearanceBars(appearance.darkMode)
+        setContent {
+            var darkMode by remember { mutableStateOf(appearance.darkMode) }
+            VueltyAppearance(darkMode) {
+                TripHome(this, darkMode) { enabled ->
+                    appearance.darkMode = enabled
+                    darkMode = enabled
+                    setAppearanceBars(enabled)
+                }
+            }
+        }
+    }
+
+    private fun setAppearanceBars(darkMode: Boolean) {
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.auto(
+                android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT
+            ) { darkMode },
+            navigationBarStyle = SystemBarStyle.auto(0xE6FFFFFF.toInt(), 0x801B1B1B.toInt()) { darkMode }
+        )
     }
 }
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable fun TripCalendar(ctx:Context,repository:TripRepository,trip:Trip,onTrips:()->Unit){
     val model:CalendarViewModel=viewModel(key="calendar:"+trip.id,factory=CalendarViewModel.factory(trip.id,repository))
     val ui by model.state.collectAsStateWithLifecycle()
+    val gardenRuntime = LocalParisGardenReviewRuntime.current
     LaunchedEffect(model){model.load()}
     val workspace=ui.workspace
+    var showDayReview by rememberSaveable(trip.id) { mutableStateOf(false) }
+    var showAssistant by remember(trip.id) { mutableStateOf(false) }
+    val gridState = key(trip.id) { rememberSaveableStateHolder() }
     if(workspace==null||ui.loadError){
-        Column(Modifier.fillMaxSize().background(navy).systemBarsPadding().padding(24.dp)){
+        Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).systemBarsPadding().padding(24.dp)){
             if(ui.loadError){Text(ui.notice?:"Could not open this trip.",color=MaterialTheme.colorScheme.error);Button(onClick={model.load()},enabled=!ui.busy){Text("Retry")}}
             else LinearProgressIndicator(Modifier.fillMaxWidth())
             TextButton(onClick=onTrips,enabled=!ui.busy){Text("Your trips")}
@@ -82,15 +112,18 @@ class MainActivity:ComponentActivity(){
     var stayDraft by remember{mutableStateOf<Stay?>(null)}
     var stayDelete by remember{mutableStateOf<Stay?>(null)}
     var tab by rememberSaveable(trip.id){mutableIntStateOf(0)}
-    var timeline by rememberSaveable{mutableStateOf(false)}
+    var view by rememberSaveable(trip.id) { mutableStateOf(CalendarDisplay.FOUR_DAYS) }
     val dateSaver=remember{androidx.compose.runtime.saveable.Saver<LocalDate,Long>(save={it.toEpochDay()},restore={LocalDate.ofEpochDay(it)})}
     var day by rememberSaveable(trip.id,stateSaver=dateSaver){mutableStateOf(trip.start)}
-    var firstDay by rememberSaveable(trip.id,stateSaver=dateSaver){mutableStateOf(trip.start)}
+    var dateJumpOpen by rememberSaveable(trip.id) { mutableStateOf(false) }
+    var tripOptionsOpen by remember(trip.id) { mutableStateOf(false) }
+    var clockRequest by remember(trip.id) { mutableStateOf<TripDayClockRequest?>(null) }
     var moveProposal by remember{mutableStateOf<Event?>(null)}
+    var resizeProposal by remember(trip.id) { mutableStateOf<Pair<Long, Event>?>(null) }
     var detail by remember{mutableStateOf<Event?>(null)}
     var edit by remember{mutableStateOf<Event?>(null)}
+    var reviewedVisitEdit by remember { mutableStateOf<Event?>(null) }
     var sheet by remember{mutableStateOf("")}
-    var input by rememberSaveable(trip.id){mutableStateOf("")}
     var notice by remember{mutableStateOf("")}
     fun commit(change:CalendarChangeSet,action:CalendarAction,date:LocalDate?=null){
         if(change.upserts.any{it.date !in workspace.trip.start..workspace.trip.end}){notice="Choose a date inside your trip.";return}
@@ -100,10 +133,17 @@ class MainActivity:ComponentActivity(){
         if(date !in trip.start..trip.end){notice="Choose a date inside your trip.";return}
         edit=Event(title="",date=date,start=time,end=time.plusHours(1).takeIf{it>time},category=Category.SIGHTSEEING)
     }
-    val visibleDays=(0L..3L).map{firstDay.plusDays(it)}
-    fun page(delta:Long){
-        if(timeline){day=day.plusDays(delta).coerceIn(trip.start,trip.end);firstDay=day}
-        else{firstDay=firstDay.plusDays(delta*4).coerceIn(trip.start,trip.end);day=firstDay}
+    val visibleDays = calendarGridDays(trip.start, trip.end, day)
+    val labels = rememberCalendarDisplayDates()
+    val calendarLocale = labels.locale
+    val week = if (view == CalendarDisplay.WEEK) tripAgendaWeek(trip.start, trip.end, day, calendarLocale) else emptyList()
+    fun pageTarget(delta: Long): LocalDate = when (view) {
+        CalendarDisplay.DAY -> day.plusDays(delta).coerceIn(trip.start, trip.end)
+        CalendarDisplay.FOUR_DAYS -> stepCalendarGridDate(trip.start, trip.end, day, delta)
+        CalendarDisplay.WEEK -> stepCalendarWeek(trip.start, trip.end, day, calendarLocale, delta)
+    }
+    fun page(delta: Long) {
+        day = pageTarget(delta)
     }
     fun openMap(location:String){
         try{ctx.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("geo:0,0?q="+Uri.encode(location))))}
@@ -114,10 +154,16 @@ class MainActivity:ComponentActivity(){
             ui.completion?.let{completed->
                 when(completed.action){
                     CalendarAction.MOVE->moveProposal=null
-                    CalendarAction.EDIT->{completed.date?.let{day=it;tab=0;if(it !in visibleDays)firstDay=it};edit=null}
-                    CalendarAction.DELETE,CalendarAction.HISTORY->sheet=""
+                    CalendarAction.RESIZE->resizeProposal=null
+                    CalendarAction.EDIT->{completed.date?.let{day=it;tab=0};edit=null}
+                    CalendarAction.DELETE,CalendarAction.HISTORY,CalendarAction.REVIEWED_WALK_REMOVE->sheet=""
                     CalendarAction.SAVE_STAY->stayDraft=null
                     CalendarAction.DELETE_STAY->stayDelete=null
+                    CalendarAction.REVIEWED_VISIT,CalendarAction.REVIEWED_WALK_ADD,CalendarAction.BOOKING_TEXT_ADD->{
+                        completed.date?.let{day=it;tab=0}
+                        showDayReview=false
+                    }
+                    CalendarAction.REVIEWED_VISIT_EDIT -> reviewedVisitEdit = null
                 }
             }
             ui.notice?.let{notice=it}
@@ -125,14 +171,207 @@ class MainActivity:ComponentActivity(){
         }
     }
     LaunchedEffect(notice){if(notice.isNotBlank()){android.widget.Toast.makeText(ctx,notice,android.widget.Toast.LENGTH_SHORT).show();notice=""}}
-    Scaffold(containerColor=navy,bottomBar={
-        Surface(color=navy,shadowElevation=0.dp){
-            Row(Modifier.fillMaxWidth().navigationBarsPadding().height(54.dp),verticalAlignment=Alignment.CenterVertically){
-                listOf("Schedule","Stays","Places","Import").forEachIndexed{i,label->
-                    val selected=tab==i
-                    Column(Modifier.weight(1f).fillMaxHeight().clickable(role=Role.Tab){tab=i},horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
-                        Icon(when(i){0->Icons.Default.CalendarMonth;1->Icons.Default.Hotel;2->Icons.Default.Map;else->Icons.Default.AutoAwesome},null,Modifier.size(21.dp),tint=if(selected)Color(0xFFA5B4FC)else muted)
-                        Text(label,fontSize=10.sp,lineHeight=12.sp,color=if(selected)Color(0xFFA5B4FC)else muted,fontWeight=if(selected)FontWeight.SemiBold else FontWeight.Normal)
+    if (showDayReview) {
+        key(repository, trip.id, day, snapshot.revision) {
+            val data by produceState<SelectedDayReviewData>(SelectedDayReviewData.Loading) {
+                value = try {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        repository.selectedDayReviewData(trip.id, day, snapshot.revision)
+                    }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    SelectedDayReviewData.Unavailable
+                }
+            }
+            val confirmed = data as? SelectedDayReviewData.Current
+            val discoveryScope = confirmed?.takeIf {
+                it.timeline.trip == workspace.trip && it.timeline.revision == snapshot.revision &&
+                    !workspace.trip.demo && day in workspace.trip.start..workspace.trip.end
+            }?.let { DayPreviewContext(workspace.trip.id, snapshot.revision, day, it.zone) }
+            val discovery = rememberVisibleDiscovery(LocalSelectedDayDiscoveryInput.current, discoveryScope, gardenRuntime.now)
+            val evidenceScope = parisTripEvidenceScope(workspace.trip, day, gardenRuntime.now())
+            if (parisDaySourceEnabled && evidenceScope == ParisTripEvidenceScope.ELIGIBLE &&
+                (data == SelectedDayReviewData.ZoneMissing ||
+                    (data as? SelectedDayReviewData.Current)?.zone == parisReviewZone)
+            ) {
+                ParisGardenDayReview(
+                    repository, workspace, day, data, saving = busy, discovery = discovery,
+                    onApproved = { approval ->
+                        model.applyReviewedGardenVisit(approval) {
+                            repository.appendReviewedGardenVisit(it, gardenRuntime.now())
+                        }
+                    },
+                    onPairApproved = { approval ->
+                        model.applyReviewedWalkPair(approval) {
+                            repository.appendReviewedParisWalkPair(approval, gardenRuntime.now())
+                        }
+                    },
+                    onBack = { showDayReview = false },
+                )
+            } else {
+                SelectedTripDayReviewScreen(
+                    selection = renderStoredDayReview(trip.id, workspace, day, data),
+                    onBack = { showDayReview = false },
+                    calendarQuestion = {
+                        val nantes = LocalNantesPreviewRuntime.current
+                        SavedDayQuestionCard(
+                            repository, workspace, day, gardenRuntime.now,
+                            freeWindowContent = if (!parisDaySourceEnabled || discoveryScope == null) null else {
+                                { slot ->
+                                    NantesGardenGapCard(repository, workspace, discoveryScope, slot, nantes, busy) { approval ->
+                                        model.applyReviewedNantesGardenSlot(approval) {
+                                            repository.appendReviewedNantesGardenSlot(approval, workspace.trip, nantes.now())
+                                        }
+                                    }
+                                }
+                            },
+                        )
+                    },
+                    discovery = discovery,
+                    plannerContent = if (parisDaySourceEnabled && !workspace.trip.demo &&
+                        workspace.trip.destinations.trim().equals("Nantes, France", ignoreCase = true) &&
+                        (data == SelectedDayReviewData.ZoneMissing || discoveryScope?.zone == nantesGardenZone)
+                    ) {
+                        {
+                            val nantes = LocalNantesPreviewRuntime.current
+                            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                if (discoveryScope != null) {
+                                    NantesAutoDayCard(repository, discoveryScope, workspace.trip, nantes)
+                                } else if (data == SelectedDayReviewData.ZoneMissing &&
+                                    canPlanNantesActivity(day, nantes.now())
+                                ) {
+                                    val failure = stringResource(R.string.nantes_auto_day_zone_changed)
+                                    Text(stringResource(R.string.nantes_auto_day_zone_explanation))
+                                    OutlinedButton(enabled = !busy, onClick = {
+                                        val selectedDate = day
+                                        model.confirmPlannerZone(selectedDate, snapshot.revision, failure) {
+                                            repository.setConfirmedDayZone(workspace.trip.id, selectedDate,
+                                                snapshot.revision, nantesGardenZone.id)
+                                        }
+                                    }) { Text(stringResource(R.string.nantes_auto_day_confirm_zone)) }
+                                }
+                                NantesNightSuggestionsCard(repository, workspace, day, nantes)
+                            }
+                        }
+                    } else null,
+                    sourceContent = if (!parisDaySourceEnabled) null else {
+                        {
+                            val nantesPreview = LocalNantesPreviewRuntime.current
+                            if (nantesPreview.canCheck(discoveryScope, workspace.trip.destinations)) {
+                                NantesPreviewCard(discoveryScope, workspace.trip.destinations, nantesPreview)
+                            } else when (evidenceScope) {
+                                ParisTripEvidenceScope.UNSUPPORTED_DESTINATION ->
+                                    Text(stringResource(R.string.itinerary_paris_unsupported_destination))
+                                ParisTripEvidenceScope.UNSUPPORTED_DAY ->
+                                    Text(stringResource(R.string.itinerary_paris_unsupported_day))
+                                ParisTripEvidenceScope.ELIGIBLE -> Unit
+                            }
+                        }
+                    },
+                )
+            }
+        }
+        return
+    }
+    if (showAssistant) {
+        CalendarAssistantSheet(repository, workspace, day, LocalNantesPreviewRuntime.current, parisDaySourceEnabled,
+            onClose = { showAssistant = false },
+            onOpenDay = { date ->
+                if (!busy && date in workspace.trip.start..workspace.trip.end) {
+                    day = date
+                    view = CalendarDisplay.DAY
+                    showAssistant = false
+                }
+            },
+            onApplyWeek = { changes ->
+                val events = changes.map { it.after }
+                if (!busy && events.isNotEmpty() &&
+                    changes.all { it.before == null && it.revision == snapshot.revision } &&
+                    events.none { event -> snapshot.events.any { it.id == event.id } }
+                ) {
+                    commit(CalendarChangeSet(snapshot.revision, upserts = events),
+                        CalendarAction.EDIT, events.minOf { it.date })
+                    showAssistant = false
+                }
+            },
+            onApply = { changes ->
+                val after = changes.map { it.after }
+                val target = after.map { it.date }.distinct().singleOrNull()
+                if (!busy && target != null && target in workspace.trip.start..workspace.trip.end &&
+                    changes.all { it.revision == snapshot.revision }
+                ) {
+                    commit(CalendarChangeSet(snapshot.revision, upserts = after), CalendarAction.EDIT, target)
+                    showAssistant = false
+                }
+            },
+        )
+    }
+    clockRequest?.let { request ->
+        val current = request.tripId == workspace.trip.id && request.revision == snapshot.revision &&
+            request.date in workspace.trip.start..workspace.trip.end && !busy
+        var load by remember(request) { mutableStateOf<TripDayClockLoad>(TripDayClockLoad.Loading) }
+        LaunchedEffect(request) {
+            val loaded = try {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    repository.savedDayQuestionSnapshot(request.tripId, request.date, request.revision)
+                        ?.let { TripDayClockLoad.Current(it.confirmedZone) } ?: TripDayClockLoad.Unavailable
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                TripDayClockLoad.Unavailable
+            }
+            load = loaded
+        }
+        val failure = stringResource(R.string.trip_day_clock_failed)
+        TripDayClockDialog(request, load, current, onDismiss = { clockRequest = null }) { zone ->
+            if (current && clockRequest == request) {
+                clockRequest = null
+                model.confirmPlannerZone(request.date, request.revision, failure) {
+                    repository.setConfirmedDayZone(request.tripId, request.date, request.revision, zone.id)
+                }
+            }
+        }
+    }
+    if (dateJumpOpen) {
+        CalendarDateJump(trip.start, trip.end, day, onDismiss = { dateJumpOpen = false }) {
+            day = it
+            dateJumpOpen = false
+        }
+    }
+    Scaffold(containerColor=MaterialTheme.colorScheme.background,bottomBar={
+        Surface(color=MaterialTheme.colorScheme.background,shadowElevation=0.dp){
+            Row(
+                Modifier.fillMaxWidth().navigationBarsPadding().height(54.dp).selectableGroup(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                listOf("Schedule", "Stays", "Places", "Import").forEachIndexed { index, label ->
+                    val selected = tab == index
+                    val foreground = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    Box(
+                        Modifier.weight(1f).fillMaxHeight().testTag("trip-tab-$index")
+                            .selectable(selected = selected, role = Role.Tab, onClick = { tab = index }),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (selected) {
+                            Box(
+                                Modifier.align(Alignment.TopCenter).padding(top = 4.dp).size(width = 20.dp, height = 3.dp)
+                                    .background(foreground, RoundedCornerShape(50))
+                                    .testTag("trip-tab-indicator"),
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            val icon = when (index) {
+                                0 -> Icons.Default.CalendarMonth
+                                1 -> Icons.Default.Hotel
+                                2 -> Icons.Default.Map
+                                else -> Icons.Default.AutoAwesome
+                            }
+                            Icon(icon, null, Modifier.size(21.dp), tint = foreground)
+                            Text(label, fontSize = 10.sp, lineHeight = 12.sp, color = foreground,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+                        }
                     }
                 }
             }
@@ -148,43 +387,124 @@ class MainActivity:ComponentActivity(){
                 0->{
                     Row(Modifier.fillMaxWidth().height(50.dp).padding(start=14.dp,end=4.dp),verticalAlignment=Alignment.CenterVertically){
                         Column(Modifier.weight(1f).clickable(enabled=!busy,onClick=onTrips)){
-                            Row(verticalAlignment=Alignment.CenterVertically){Text(trip.title,fontWeight=FontWeight.Bold,fontSize=18.sp,maxLines=1,overflow=TextOverflow.Ellipsis);Icon(Icons.Default.ArrowDropDown,"Trip settings",Modifier.size(18.dp),tint=muted)}
-                            Text(if(trip.demo)"Sample itinerary" else trip.start.toString()+" – "+trip.end,color=muted,fontSize=10.sp,lineHeight=12.sp)
+                            Text(trip.title,fontWeight=FontWeight.Bold,fontSize=18.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+                            Text(if(trip.demo)"Sample itinerary" else labels.range(trip.start, trip.end, showYear = true),color=MaterialTheme.colorScheme.onSurfaceVariant,fontSize=10.sp,lineHeight=12.sp)
+                        }
+                        if (!trip.demo) Box {
+                            IconButton(onClick = { tripOptionsOpen = true }, enabled = !busy,
+                                modifier = Modifier.size(44.dp).testTag("trip-day-clock-settings")) {
+                                Icon(Icons.Default.ArrowDropDown, stringResource(R.string.trip_day_clock_settings))
+                            }
+                            DropdownMenu(expanded = tripOptionsOpen, onDismissRequest = { tripOptionsOpen = false }) {
+                                DropdownMenuItem(text = { Text(stringResource(R.string.trip_day_clock_menu_item)) },
+                                    enabled = !busy && day in workspace.trip.start..workspace.trip.end,
+                                    onClick = {
+                                        tripOptionsOpen = false
+                                        clockRequest = TripDayClockRequest(workspace.trip.id, day, snapshot.revision)
+                                    })
+                            }
                         }
                         IconButton(onClick={tab=1},modifier=Modifier.size(44.dp)){Icon(Icons.Default.Hotel,"Accommodation",Modifier.size(21.dp))}
                         FilledTonalIconButton(onClick={newEvent()},modifier=Modifier.size(40.dp)){Icon(Icons.Default.Add,"Add event")}
                     }
-                    HorizontalDivider(color=slate)
+                    HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
                     Row(Modifier.fillMaxWidth().height(42.dp).padding(horizontal=4.dp),verticalAlignment=Alignment.CenterVertically){
-                        IconButton(onClick={page(-1)},modifier=Modifier.size(36.dp)){Icon(Icons.Default.ChevronLeft,"Previous dates",Modifier.size(20.dp))}
-                        val dateFormat=DateTimeFormatter.ofPattern("MMM d",Locale.ENGLISH)
-                        Text(if(timeline)day.format(dateFormat) else firstDay.format(dateFormat)+" – "+visibleDays.last().format(dateFormat),fontSize=13.sp,fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f))
-                        IconButton(onClick={page(1)},modifier=Modifier.size(36.dp)){Icon(Icons.Default.ChevronRight,"Next dates",Modifier.size(20.dp))}
-                        TextButton(onClick={timeline=!timeline;if(!timeline)firstDay=day},contentPadding=PaddingValues(horizontal=8.dp,vertical=0.dp)){Text(if(timeline)"Day" else "4 days",fontSize=12.sp);Icon(Icons.Default.ArrowDropDown,null,Modifier.size(16.dp))}
+                        IconButton(onClick={page(-1)},enabled=pageTarget(-1)!=day,modifier=Modifier.size(36.dp)){Icon(Icons.Default.ChevronLeft,"Previous dates",Modifier.size(20.dp))}
+                        Row(
+                            Modifier.weight(1f).fillMaxHeight().testTag("calendar-date-jump")
+                                .clickable(role = Role.Button, onClickLabel = stringResource(R.string.calendar_jump_to_date)) {
+                                    dateJumpOpen = true
+                                },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                when (view) {
+                                    CalendarDisplay.DAY -> labels.shortDate(day)
+                                    CalendarDisplay.FOUR_DAYS -> labels.range(visibleDays.first(), visibleDays.last())
+                                    CalendarDisplay.WEEK -> labels.range(week.first(), week.last(), showYear = true)
+                                },
+                                fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+                            )
+                            Icon(Icons.Default.ArrowDropDown, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        IconButton(onClick={page(1)},enabled=pageTarget(1)!=day,modifier=Modifier.size(36.dp)){Icon(Icons.Default.ChevronRight,"Next dates",Modifier.size(20.dp))}
+                        TextButton(
+                            onClick = { view = if (view == CalendarDisplay.FOUR_DAYS) CalendarDisplay.DAY else CalendarDisplay.FOUR_DAYS },
+                            contentPadding = PaddingValues(horizontal = 4.dp),
+                        ) {
+                            Text(if (view == CalendarDisplay.DAY) "Day" else "4 days", fontSize = 12.sp)
+                            if (view != CalendarDisplay.WEEK) Icon(Icons.Default.ArrowDropDown, null, Modifier.size(12.dp))
+                        }
+                        TextButton(
+                            onClick = { view = if (view == CalendarDisplay.WEEK) CalendarDisplay.DAY else CalendarDisplay.WEEK },
+                            modifier = Modifier.testTag("calendar-week-toggle").semantics { selected = view == CalendarDisplay.WEEK },
+                            contentPadding = PaddingValues(horizontal = 4.dp),
+                        ) { Text(stringResource(R.string.calendar_week), fontSize = 12.sp) }
                         IconButton(onClick={sheet="History:undo"},enabled=ui.canUndo&&!busy,modifier=Modifier.size(36.dp)){Icon(Icons.Default.Undo,"Undo",Modifier.size(18.dp))}
                         IconButton(onClick={sheet="History:redo"},enabled=ui.canRedo&&!busy,modifier=Modifier.size(36.dp)){Icon(Icons.Default.Redo,"Redo",Modifier.size(18.dp))}
                     }
-                    if(timeline){
+                    if (!workspace.trip.demo && day in workspace.trip.start..workspace.trip.end) {
+                        OutlinedButton(
+                            onClick = { showAssistant = true }, enabled = !busy,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp)
+                                .testTag("calendar-assistant-open"),
+                        ) {
+                            Icon(Icons.Default.AutoAwesome, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(stringResource(R.string.calendar_assistant_open))
+                        }
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            OutlinedButton(onClick = { showDayReview = true }, enabled = !busy) {
+                                Text(stringResource(R.string.itinerary_preview_open))
+                            }
+                            Text(
+                                labels.shortDay(day),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(start = 10.dp),
+                            )
+                        }
+                    }
+                    if (view == CalendarDisplay.WEEK) {
+                        key(week.first()) {
+                            CalendarWeekAgenda(week, day, events, calendarLocale, Modifier.weight(1f), onOpenDay = {
+                                day = it
+                                view = CalendarDisplay.DAY
+                            }, onEvent = { detail = it })
+                        }
+                    } else if (view == CalendarDisplay.DAY) {
                         Column(Modifier.weight(1f).padding(horizontal=10.dp).verticalScroll(rememberScrollState())){
-                            Text(day.format(DateTimeFormatter.ofPattern("EEEE, MMMM d",Locale.ENGLISH)),fontSize=14.sp,color=muted,modifier=Modifier.padding(vertical=10.dp))
+                            Text(labels.longDay(day),fontSize=14.sp,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.padding(vertical=10.dp))
                             events.filter{it.date==day}.sortedBy{it.start}.forEach{e->EventCard(e,Modifier.fillMaxWidth().padding(vertical=4.dp).heightIn(min=64.dp)){detail=e}}
-                            if(events.none{it.date==day})Text("No events",color=muted)
+                            if(events.none{it.date==day})Text("No events",color=MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }else{
                         Box(Modifier.weight(1f)){
-                            CalendarGrid(visibleDays,events,stays,trip,{detail=it},{stayDraft=it},
-                                onDay={if(it in trip.start..trip.end){day=it;timeline=true}},onSlot={d,t->if(d in trip.start..trip.end){day=d;newEvent(d,t)}},
-                                onPage={page(it)},onMove={candidate->
-                                    val problem=validate(candidate,events)
-                                    if(problem!=null)notice=problem else moveProposal=candidate
-                                })
+                            gridState.SaveableStateProvider("four-day-grid") {
+                                CalendarGrid(visibleDays,day,events,stays,trip,{detail=it},{stayDraft=it},
+                                    onDay={if(it in trip.start..trip.end){day=it;view=CalendarDisplay.DAY}},onSlot={d,t->if(d in trip.start..trip.end){day=d;newEvent(d,t)}},
+                                    onPage={page(it)},onMove={candidate->
+                                        val problem=validate(candidate,events)
+                                        if(problem!=null)notice=problem else moveProposal=candidate
+                                    },
+                                    timingRecords = workspace.eventsWithTimingRecord,
+                                    onResize = { candidate ->
+                                        val issue = validate(candidate, events)
+                                        if (issue != null) notice = issue
+                                        else resizeProposal = snapshot.revision to candidate
+                                    })
+                            }
                         }
                     }
                 }
                 1->{
                     Column(Modifier.fillMaxSize().padding(12.dp).verticalScroll(rememberScrollState())){
                         Row(verticalAlignment=Alignment.CenterVertically){Text("Accommodation",fontSize=22.sp,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f));Button(enabled=!busy,onClick={stayDraft=Stay(name="",checkIn=day,checkOut=day.plusDays(1))}){Text("+ Stay")}}
-                        if(stays.isEmpty())Text("No stays yet. Add your hotel or hostel to see it on the calendar.",color=muted,modifier=Modifier.padding(vertical=12.dp))
+                        if(stays.isEmpty())Text("No stays yet. Add your hotel or hostel to see it on the calendar.",color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.padding(vertical=12.dp))
                         stays.forEach{stay->
                             ElevatedCard(modifier=Modifier.fillMaxWidth().padding(vertical=5.dp)){
                                 Column(Modifier.padding(12.dp)){
@@ -203,24 +523,58 @@ class MainActivity:ComponentActivity(){
                     }
                 }
                 2->{
-                    Text("Trip places",fontSize=24.sp,fontWeight=FontWeight.Bold,modifier=Modifier.padding(horizontal=12.dp));Text("Your saved accommodation and activities",color=muted,modifier=Modifier.padding(horizontal=12.dp))
+                    Text("Trip places",fontSize=24.sp,fontWeight=FontWeight.Bold,modifier=Modifier.padding(horizontal=12.dp));Text("Your saved accommodation and activities",color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.padding(horizontal=12.dp))
                     Column(Modifier.verticalScroll(rememberScrollState())){
                         stays.filter{it.address.isNotBlank()}.forEach{stay->ListItem(headlineContent={Text(stay.name)},supportingContent={Text(stay.address)},leadingContent={Icon(Icons.Default.Hotel,null)},trailingContent={IconButton(onClick={openMap(stay.address)}){Icon(Icons.Default.Directions,"Directions")}})}
                         events.sortedWith(compareBy({it.date},{it.start})).filter{it.location.isNotBlank()}.forEach{e->ListItem(headlineContent={Text(e.title)},supportingContent={Text(e.location)},leadingContent={Icon(Icons.Default.LocationOn,null,tint=e.category.tint())},trailingContent={IconButton(onClick={openMap(e.location)}){Icon(Icons.Default.Directions,"Directions")}},modifier=Modifier.clickable{detail=e})}
-                        if(stays.none{it.address.isNotBlank()}&&events.none{it.location.isNotBlank()})Text("Add locations to activities or stays to see them here.",color=muted,modifier=Modifier.padding(12.dp))
+                        if(stays.none{it.address.isNotBlank()}&&events.none{it.location.isNotBlank()})Text("Add locations to activities or stays to see them here.",color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.padding(12.dp))
                     }
                 }
                 else->{
-                    Text("Import travel text",fontSize=24.sp,fontWeight=FontWeight.Bold);Text("Offline text parser",color=Color(0xFF5EEAD4));Spacer(Modifier.height(12.dp))
-                    OutlinedTextField(input,{input=it},label={Text("Paste booking text")},placeholder={Text("Train to Vienna tomorrow at 14:00")},modifier=Modifier.fillMaxWidth(),minLines=3)
-                    val parsed=remember(input,day){parseText(input,day)}
-                    if(parsed!=null){Text("Review proposed event",Modifier.padding(vertical=12.dp));EventCard(parsed,Modifier.fillMaxWidth().height(90.dp)){edit=parsed};Text("Arrival not supplied. Review before saving.",color=muted,fontSize=12.sp);Button(onClick={edit=parsed}){Text("Review & add")}}
-                    else Text("Enter a title, explicit date or today/tomorrow, and HH:mm.",color=muted)
-                    Text("Relative dates use the selected trip day: "+day,color=muted,fontSize=12.sp)
+                    Column(Modifier.fillMaxSize()) {
+                        if (!trip.demo) GoogleCalendarConnectEntry(workspace, busy,
+                            readDayZones = { dates, revision ->
+                                dates.mapNotNull { date ->
+                                    repository.confirmedDayZone(trip.id, date, revision)?.let { date to it }
+                                }.toMap()
+                            },
+                            onApply = { approval ->
+                                if (!busy && approval.trip == workspace.trip && approval.revision == snapshot.revision) {
+                                    model.applyGoogleCalendarInbound(approval) { next ->
+                                        repository.persistGoogleCalendarInbound(approval, next)
+                                    }
+                                }
+                            }, readOutboundVisit = repository::readGoogleCalendarOutbound)
+                        BookingTextPreview(workspace, busy) { approval ->
+                            model.applyImportedBooking(approval, repository::appendImportedBooking)
+                        }
+                    }
                 }
             }
 
         }
+    }
+    resizeProposal?.let { (revision, event) ->
+        val stale = snapshot.revision != revision
+        AlertDialog(
+            onDismissRequest = { if (!busy) resizeProposal = null },
+            title = { Text(stringResource(R.string.calendar_resize_title)) },
+            text = {
+                if (stale) Text(stringResource(R.string.calendar_resize_stale))
+                else Text(stringResource(R.string.calendar_resize_details,
+                    event.title, event.date.toString(), event.start.toString(), event.end.toString()))
+            },
+            confirmButton = {
+                TextButton(enabled = !busy && !stale, onClick = {
+                    model.applyLocalResize(CalendarChangeSet(revision, upserts = listOf(event))) { next ->
+                        repository.persistLocalResize(trip.id, event.id, next)
+                    }
+                }) { Text(stringResource(R.string.calendar_resize_confirm)) }
+            },
+            dismissButton = {
+                TextButton(enabled = !busy, onClick = { resizeProposal = null }) { Text("Cancel") }
+            },
+        )
     }
     moveProposal?.let{candidate->
         val revision=remember(candidate){snapshot.revision}
@@ -231,15 +585,42 @@ class MainActivity:ComponentActivity(){
             Column(Modifier.fillMaxWidth().padding(20.dp).navigationBarsPadding()){
                 Text(e.category.name,color=e.category.tint());Text(e.title,fontSize=26.sp,fontWeight=FontWeight.Bold)
                 Text(e.date.toString()+" · "+e.start+" – "+(e.end?:"End unknown"));Text(e.location)
-                if(e.locked)Text("Protected calendar event",color=muted)
-                Text("No authentic ticket attached",Modifier.padding(vertical=14.dp),color=muted)
-                Row{Button(onClick={detail=null;edit=e}){Text("Edit")};Spacer(Modifier.width(8.dp));OutlinedButton(onClick={detail=null;sheet="Delete:"+e.id}){Text("Delete")}}
+                if(e.locked)Text("Protected calendar event",color=MaterialTheme.colorScheme.onSurfaceVariant)
+                val paired = e.id in reviewedParisWalkPairIds(e.date)
+                if ((paired || isNantesReviewedEvent(e.id) || reviewedVenueForEventId(e.id)?.eventId(e.date) == e.id) && e.notes.isNotBlank()) {
+                    Text(stringResource(R.string.itinerary_saved_visit_source_heading), fontWeight = FontWeight.SemiBold)
+                    Text(e.notes, Modifier.heightIn(max = 160.dp).verticalScroll(rememberScrollState()))
+                }
+                Text("No authentic ticket attached",Modifier.padding(vertical=14.dp),color=MaterialTheme.colorScheme.onSurfaceVariant)
+                if (paired) {
+                    Text(stringResource(R.string.itinerary_walk_saved_group))
+                    OutlinedButton(enabled = !busy, onClick = { detail = null; sheet = "DeleteWalk:${e.date}" }) {
+                        Text(stringResource(R.string.itinerary_walk_remove_open))
+                    }
+                } else if (isNantesReviewedEvent(e.id)) {
+                    OutlinedButton(onClick = { detail = null; sheet = "Delete:" + e.id }) { Text("Delete") }
+                } else Row {
+                    Button(onClick = {
+                        detail = null
+                        if (reviewedVenueForEventId(e.id) != null && !e.locked) reviewedVisitEdit = e else edit = e
+                    }) { Text("Edit") }
+                    Spacer(Modifier.width(8.dp))
+                    OutlinedButton(onClick = { detail = null; sheet = "Delete:" + e.id }) { Text("Delete") }
+                }
+            }
+        }
+    }
+    reviewedVisitEdit?.let { event ->
+        val revision = remember(event.id) { snapshot.revision }
+        ReviewedVisitTimeEditor(event, busy, onClose = { reviewedVisitEdit = null }) { start, end ->
+            model.applyReviewedGardenEdit(event.date, revision, start, end) { first, last ->
+                repository.editReviewedGardenVisit(trip.id, event.id, revision, event.date, first, last)
             }
         }
     }
     edit?.let{e->
         val revision=remember(e.id){snapshot.revision}
-        EventEditor(e,events,onClose={edit=null},onSave={changed->
+        EventEditor(e,events,workspace.trip.start..workspace.trip.end,onClose={edit=null},onSave={changed->
         if(e.locked&&changed!=e){edit=null;detail=null;notice="Protected event: changes not applied."}
         else commit(CalendarChangeSet(revision,upserts=listOf(changed)),CalendarAction.EDIT,changed.date)
     })}
@@ -248,6 +629,16 @@ class MainActivity:ComponentActivity(){
         ModalBottomSheet(onDismissRequest={sheet=""}){
             Column(Modifier.fillMaxWidth().padding(20.dp).navigationBarsPadding()){
                 when{
+                    sheet.startsWith("DeleteWalk:") -> {
+                        val savedDay = LocalDate.parse(sheet.substringAfter(":"))
+                        Text(stringResource(R.string.itinerary_walk_remove_title), fontSize = 22.sp)
+                        Text(stringResource(R.string.itinerary_walk_remove_details))
+                        Button(enabled = !busy, onClick = {
+                            model.removeReviewedWalkPair(savedDay, revision) {
+                                repository.removeReviewedParisWalkPair(trip.id, savedDay, revision)
+                            }
+                        }) { Text(stringResource(R.string.itinerary_walk_remove_confirm)) }
+                    }
                     sheet.startsWith("Delete:")->{val id=sheet.substringAfter(":");Text("Delete calendar event?",fontSize=22.sp);Text("This does not cancel any external reservation.");if(events.any{it.id==id&&it.locked})Text("This event is protected. Confirm to remove it from your local calendar.");Button(onClick={commit(CalendarChangeSet(revision,deletes=setOf(id),authorizedProtectedIds=setOf(id)),CalendarAction.DELETE)}){Text("Confirm deletion")}}
                     sheet.startsWith("History:")->{val isUndo=sheet.endsWith("undo");Text(if(isUndo)"Undo last change?" else "Redo last change?",fontSize=22.sp);Text("This may restore or remove previously changed protected events. No external reservations are changed.");Button(onClick={model.history(revision,isUndo)}){Text(if(isUndo)"Undo" else "Redo")}}
                     else->Text("Calendar action")
@@ -262,43 +653,138 @@ class MainActivity:ComponentActivity(){
     }){Text("Remove")}},dismissButton={TextButton(enabled=!busy,onClick={stayDelete=null}){Text("Cancel")}})}
 
 }
-@Composable private fun EventCard(e:Event,modifier:Modifier,onClick:()->Unit){
+@Composable internal fun EventCard(e:Event,modifier:Modifier,onClick:()->Unit){
     val c=e.category.tint()
     Box(modifier.background(c.copy(alpha=.23f),RoundedCornerShape(7.dp)).border(1.dp,c.copy(alpha=.65f),RoundedCornerShape(7.dp)).clickable(onClick=onClick).padding(5.dp)){
-        Column{Text(e.start.toString()+(e.end?.let{"–"+it}.orEmpty()),fontSize=10.sp,color=c,maxLines=1);Text(e.title,fontSize=12.sp,fontWeight=FontWeight.SemiBold,maxLines=3);if(e.location.isNotBlank())Text(e.location,color=muted,fontSize=10.sp,maxLines=1)}
+        Column{Text(e.start.toString()+(e.end?.let{"–"+it}.orEmpty()),fontSize=10.sp,color=MaterialTheme.colorScheme.onSurface,maxLines=1);Text(e.title,fontSize=12.sp,fontWeight=FontWeight.SemiBold,maxLines=3);if(e.location.isNotBlank())Text(e.location,color=MaterialTheme.colorScheme.onSurface,fontSize=10.sp,maxLines=1)}
     }
 }
-@Composable private fun CalendarGrid(days:List<LocalDate>,events:List<Event>,stays:List<Stay>,trip:Trip,onEvent:(Event)->Unit,onStay:(Stay)->Unit,onDay:(LocalDate)->Unit,onSlot:(LocalDate,LocalTime)->Unit,onPage:(Long)->Unit,onMove:(Event)->Unit){
-    val density=LocalDensity.current
-    var zoom by rememberSaveable{mutableFloatStateOf(1f)}
-    val shown=events.filter{it.date in days}
-    val firstHour=minOf(10,shown.minOfOrNull{it.start.hour}?:10)
-    val lastHour=maxOf(22,shown.maxOfOrNull{e->e.end?.let{it.hour+if(it.minute>0)1 else 0}?:minOf(24,e.start.hour+1)}?:22).coerceAtMost(24)
-    val hours=lastHour-firstHour
-    val rail=36.dp
-    val scroll=rememberScrollState()
-    val currentPage by rememberUpdatedState(onPage)
-    val currentMove by rememberUpdatedState(onMove)
-    BoxWithConstraints(Modifier.fillMaxSize()){
-        val colWidth=(maxWidth-rail)/4
-        val hourHeight=((maxHeight-80.dp)/hours).coerceIn(40.dp,64.dp)*zoom
-        val hourPx=with(density){hourHeight.toPx()}
-        val colPx=with(density){colWidth.toPx()}
-        Column(Modifier.fillMaxSize()){
-            Row(Modifier.fillMaxWidth().background(navy).height(44.dp).pointerInput(Unit){
-                var dx=0f
-                detectHorizontalDragGestures(onDragStart={dx=0f},onDragEnd={if(abs(dx)>60f)currentPage(if(dx<0)1L else -1L)}){change,amount->change.consume();dx+=amount}
-            },verticalAlignment=Alignment.CenterVertically){
-                Box(Modifier.width(rail),contentAlignment=Alignment.Center){Text("Local",fontSize=8.sp,color=muted)}
-                days.forEach{d->
-                    Column(Modifier.width(colWidth).fillMaxHeight().clickable{onDay(d)},horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
-                        Text(d.dayOfWeek.name.take(3),color=muted,fontSize=10.sp,lineHeight=12.sp)
-                        Text(d.dayOfMonth.toString(),fontWeight=FontWeight.SemiBold,fontSize=18.sp,lineHeight=20.sp)
+@Composable
+private fun CalendarDateJump(
+    start: LocalDate, end: LocalDate, selected: LocalDate,
+    onDismiss: () -> Unit, onSelect: (LocalDate) -> Unit,
+) {
+    val count = (end.toEpochDay() - start.toEpochDay() + 1L).coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+    val initial = (selected.toEpochDay() - start.toEpochDay()).coerceIn(0L, count - 1L).toInt()
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = initial)
+    val labels = rememberCalendarDisplayDates()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.calendar_jump_to_date)) },
+        text = {
+            LazyColumn(Modifier.heightIn(max = 320.dp).testTag("calendar-date-options"), state = listState) {
+                items(count) { index ->
+                    val date = start.plusDays(index.toLong())
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            .testTag("calendar-date-option-$date")
+                            .selectable(selected = date == selected, role = Role.RadioButton) { onSelect(date) }
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(labels.fullDate(date))
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth().height(30.dp).background(navy),verticalAlignment=Alignment.CenterVertically){
-                Box(Modifier.width(rail),contentAlignment=Alignment.Center){Icon(Icons.Default.Hotel,"Stays",Modifier.size(15.dp),tint=muted)}
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(android.R.string.cancel)) } },
+    )
+}
+
+@Composable
+private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: (Int) -> Unit) {
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = currentHour)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.calendar_jump_to_hour)) },
+        text = {
+            LazyColumn(Modifier.heightIn(max = 320.dp).testTag("calendar-hour-options"), state = list) {
+                items(24) { hour ->
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            .testTag("calendar-hour-option-$hour")
+                            .selectable(selected = hour == currentHour, role = Role.RadioButton) { onSelect(hour) }
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("%02d:00".format(hour))
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(android.R.string.cancel)) } },
+    )
+}
+
+@Composable private fun CalendarGrid(days:List<LocalDate>,selectedDay:LocalDate,events:List<Event>,stays:List<Stay>,trip:Trip,onEvent:(Event)->Unit,onStay:(Stay)->Unit,onDay:(LocalDate)->Unit,onSlot:(LocalDate,LocalTime)->Unit,onPage:(Long)->Unit,onMove:(Event)->Unit,
+    timingRecords: Set<String>, onResize: (Event) -> Unit,
+){
+    val density=LocalDensity.current
+    val labels = rememberCalendarDisplayDates()
+    var zoom by rememberSaveable { mutableFloatStateOf(CALENDAR_ZOOM_DEFAULT) }
+    val shown=events.filter{it.date in days}
+    val firstHour=0
+    val lastHour=24
+    val hours=lastHour-firstHour
+    val initialHour=minOf(10,shown.minOfOrNull{it.start.hour}?:10)
+    val rail=36.dp
+    val currentPage by rememberUpdatedState(onPage)
+    val currentMove by rememberUpdatedState(onMove)
+    val currentResize by rememberUpdatedState(onResize)
+    BoxWithConstraints(Modifier.fillMaxSize()){
+        val colWidth = (maxWidth - rail) / days.size.coerceAtLeast(1)
+        val hourHeight=((maxHeight-80.dp)/12).coerceIn(40.dp,64.dp)*zoom
+        val hourPx=with(density){hourHeight.toPx()}
+        // Initial focus is separate from the full scroll range; user scroll is retained.
+        val scroll=rememberScrollState(initial=(hourPx*initialHour).roundToInt())
+        val scope = rememberCoroutineScope()
+        var hourJumpOpen by remember { mutableStateOf(false) }
+        if (hourJumpOpen) {
+            val currentHour = (scroll.value / hourPx).toInt().coerceIn(firstHour, lastHour - 1)
+            CalendarHourJump(currentHour, { hourJumpOpen = false }) { hour ->
+                hourJumpOpen = false
+                scope.launch { scroll.scrollTo((hourPx * hour).roundToInt()) }
+            }
+        }
+        val colPx=with(density){colWidth.toPx()}
+        var dragPreview by remember(trip.id, days, hourPx, colPx) { mutableStateOf<Event?>(null) }
+        Column(Modifier.fillMaxSize()){
+            CalendarZoomControls(zoom, onZoom = { zoom = it })
+            Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).height(44.dp).testTag("calendar-grid-dates").pointerInput(Unit){
+                var dx=0f
+                detectHorizontalDragGestures(onDragStart={dx=0f},onDragEnd={if(abs(dx)>60f)currentPage(if(dx<0)1L else -1L)}){change,amount->change.consume();dx+=amount}
+            },verticalAlignment=Alignment.CenterVertically){
+                val jumpLabel = stringResource(R.string.calendar_jump_to_hour)
+                Box(
+                    Modifier.width(rail).fillMaxHeight().testTag("calendar-hour-jump")
+                        .clickable(role = Role.Button, onClickLabel = jumpLabel) { hourJumpOpen = true },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Default.Schedule, contentDescription = jumpLabel, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                }
+                days.forEach{d->
+                    val selected = d == selectedDay
+                    val fullDate = labels.fullDate(d)
+                    Column(
+                        Modifier.width(colWidth).fillMaxHeight()
+                            .padding(horizontal = 3.dp, vertical = 2.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                            .selectable(selected, role = Role.Tab, onClick = { onDay(d) })
+                            .semantics { contentDescription = fullDate }
+                            .testTag("calendar-grid-date-$d"),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Text(labels.weekday(d), color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 10.sp, lineHeight = 12.sp)
+                        Text(labels.dayNumber(d), color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onBackground,
+                            fontWeight = FontWeight.SemiBold, fontSize = 18.sp, lineHeight = 20.sp)
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth().height(30.dp).background(MaterialTheme.colorScheme.background),verticalAlignment=Alignment.CenterVertically){
+                Box(Modifier.width(rail),contentAlignment=Alignment.Center){Icon(Icons.Default.Hotel,"Stays",Modifier.size(15.dp),tint=MaterialTheme.colorScheme.onSurfaceVariant)}
                 var i=0
                 while(i<days.size){
                     val d=days[i]
@@ -307,36 +793,36 @@ class MainActivity:ComponentActivity(){
                     if(stay!=null)while(i+span<days.size&&days[i+span]>=stay.checkIn&&days[i+span]<stay.checkOut)span++
                     val label=stay
                     Box(Modifier.width(colWidth*span).fillMaxHeight().padding(horizontal=1.dp,vertical=2.dp)){
-                        if(label!=null)Box(Modifier.fillMaxSize().clip(RoundedCornerShape(5.dp)).background(Color(0xFF403A80)).clickable{onStay(label)}.padding(horizontal=4.dp),contentAlignment=Alignment.Center){
-                            Text(label.name,fontSize=10.sp,lineHeight=12.sp,fontWeight=FontWeight.SemiBold,color=Color(0xFFE0E7FF),maxLines=1,overflow=TextOverflow.Ellipsis)
+                        if(label!=null)Box(Modifier.fillMaxSize().clip(RoundedCornerShape(5.dp)).background(MaterialTheme.colorScheme.primaryContainer).clickable{onStay(label)}.padding(horizontal=4.dp),contentAlignment=Alignment.Center){
+                            Text(label.name,fontSize=10.sp,lineHeight=12.sp,fontWeight=FontWeight.SemiBold,color=MaterialTheme.colorScheme.onPrimaryContainer,maxLines=1,overflow=TextOverflow.Ellipsis)
                         }
                     }
                     i+=span
                 }
             }
-            HorizontalDivider(color=slate)
-            Row(Modifier.weight(1f).fillMaxWidth().pointerInput(Unit){
+            HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
+            Row(Modifier.weight(1f).fillMaxWidth().testTag("calendar-grid-body").pointerInput(Unit){
                 awaitEachGesture{
                     awaitFirstDown(requireUnconsumed=false)
                     do{
                         val event=awaitPointerEvent()
                         if(event.changes.count{it.pressed}>=2){
-                            zoom=(zoom*event.calculateZoom()).coerceIn(.75f,2f)
+                            zoom = scaleCalendarZoom(zoom, event.calculateZoom())
                             event.changes.forEach{if(it.pressed)it.consume()}
                         }
                     }while(event.changes.any{it.pressed})
                 }
             }.verticalScroll(scroll)){
                 Box(Modifier.width(rail).height(hourHeight*hours)){
-                    (firstHour until lastHour).forEach{hr->Text("%02d:00".format(hr),fontSize=9.sp,lineHeight=11.sp,color=muted,modifier=Modifier.offset(y=hourHeight*(hr-firstHour)).padding(top=2.dp,end=4.dp).align(Alignment.TopEnd))}
+                    (firstHour until lastHour).forEach{hr->Text("%02d:00".format(hr),fontSize=9.sp,lineHeight=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.offset(y=hourHeight*(hr-firstHour)).padding(top=2.dp,end=4.dp).align(Alignment.TopEnd))}
                 }
                 days.forEachIndexed{dayIndex,d->
-                    Box(Modifier.width(colWidth).height(hourHeight*hours).border(.5.dp,slate)){
-                        Column{
+                    Box(Modifier.width(colWidth).height(hourHeight*hours).border(.5.dp,MaterialTheme.colorScheme.outlineVariant)){
+                        Column(Modifier.pageFromEmptyCalendarSlots { currentPage(it) }){
                             repeat(hours*2){slot->
                                 val t=LocalTime.of(firstHour+slot/2,(slot%2)*30)
                                 Box(Modifier.fillMaxWidth().height(hourHeight/2).clickable(enabled=d in trip.start..trip.end){onSlot(d,t)}.semantics{contentDescription="Add event at $d $t"}){
-                                    HorizontalDivider(color=if(slot%2==0)slate else slate.copy(alpha=.35f),thickness=.5.dp)
+                                    HorizontalDivider(color=if(slot%2==0)MaterialTheme.colorScheme.outlineVariant else MaterialTheme.colorScheme.outlineVariant.copy(alpha=.35f),thickness=.5.dp)
                                 }
                             }
                         }
@@ -347,43 +833,111 @@ class MainActivity:ComponentActivity(){
                                 val cardHeight=hourHeight*((end-start)/60f)
                                 val short=cardHeight<42.dp
                                 val c=e.category.tint()
-                                var dragX by remember(e.id){mutableFloatStateOf(0f)}
-                                var dragY by remember(e.id){mutableFloatStateOf(0f)}
-                                var dragging by remember(e.id){mutableStateOf(false)}
-                                val dragModifier=if(e.locked)Modifier else Modifier.pointerInput(e,days,hourPx,colPx){
+                                var dragging by remember(e.id) { mutableStateOf(false) }
+                                val dragModifier = if (e.locked || isReviewedParisWalkPairEvent(e.id) ||
+                                    isNantesReviewedEvent(e.id) || reviewedVenueForEventId(e.id) != null
+                                ) Modifier else Modifier.pointerInput(e, days, hourPx, colPx) {
+                                    var dx = 0f
+                                    var dy = 0f
                                     detectDragGesturesAfterLongPress(
-                                        onDragStart={dragX=0f;dragY=0f;dragging=true},
-                                        onDragCancel={dragX=0f;dragY=0f;dragging=false},
-                                        onDragEnd={
-                                            val targetDay=(dayIndex+(dragX/colPx).roundToInt()).coerceIn(0,days.lastIndex)
-                                            val shift=((dragY/hourPx*60)/15).roundToInt()*15
-                                            val duration=e.end?.let{it.minutes()-start}
-                                            val latest=if(duration==null)1439 else 1439-duration
-                                            val newStart=(start+shift).coerceIn(0,latest.coerceAtLeast(0))
-                                            val newTime=LocalTime.of(newStart/60,newStart%60)
-                                            val candidate=e.copy(date=days[targetDay],start=newTime,end=duration?.let{newTime.plusMinutes(it.toLong())})
-                                            dragX=0f;dragY=0f;dragging=false
-                                            if(candidate!=e)currentMove(candidate)
-                                        }
-                                    ){change,amount->change.consume();dragX+=amount.x;dragY+=amount.y}
+                                        onDragStart = {
+                                            dx = 0f
+                                            dy = 0f
+                                            dragging = true
+                                            dragPreview = snappedCalendarDrag(e, days, dayIndex, dx, dy, colPx, hourPx)
+                                        },
+                                        onDragCancel = {
+                                            dragPreview = null
+                                            dragging = false
+                                        },
+                                        onDragEnd = {
+                                            val candidate = snappedCalendarDrag(e, days, dayIndex, dx, dy, colPx, hourPx)
+                                            dragPreview = null
+                                            dragging = false
+                                            if (candidate != null && candidate != e) currentMove(candidate)
+                                        },
+                                    ) { change, amount ->
+                                        change.consume()
+                                        dx += amount.x
+                                        dy += amount.y
+                                        dragPreview = snappedCalendarDrag(e, days, dayIndex, dx, dy, colPx, hourPx)
+                                    }
                                 }
-                                Box(Modifier.offset(y=hourHeight*((start-firstHour*60)/60f)).padding(horizontal=1.dp).width(colWidth-2.dp).height(cardHeight).then(dragModifier).clip(RoundedCornerShape(5.dp)).background(c.copy(alpha=if(dragging).45f else .25f)).border(.8.dp,c.copy(alpha=.75f),RoundedCornerShape(5.dp)).clickable{onEvent(e)}.padding(horizontal=4.dp,vertical=if(short)1.dp else 4.dp)){
+                                Box(Modifier.offset(y=hourHeight*((start-firstHour*60)/60f)).padding(horizontal=1.dp).width(colWidth-2.dp).height(cardHeight).then(dragModifier).clip(RoundedCornerShape(5.dp)).background(c.copy(alpha=if(dragging).40f else .25f)).border(.8.dp,c.copy(alpha=.75f),RoundedCornerShape(5.dp)).clickable{onEvent(e)}.padding(horizontal=4.dp,vertical=if(short)1.dp else 4.dp)){
                                     Column{
-                                        Text(e.title,fontSize=if(short)10.sp else 11.sp,lineHeight=if(short)11.sp else 13.sp,fontWeight=FontWeight.SemiBold,maxLines=if(short)1 else 3,overflow=TextOverflow.Ellipsis,color=Color(0xFFF1F5F9))
-                                        if(!short)Text(e.start.toString()+(e.end?.let{"–"+it}.orEmpty()),fontSize=9.sp,lineHeight=11.sp,color=Color(0xFFCBD5E1),maxLines=1,overflow=TextOverflow.Ellipsis)
-                                        if(cardHeight>90.dp&&e.location.isNotBlank())Text(e.location,fontSize=10.sp,lineHeight=12.sp,color=Color(0xFFB6C3D7),maxLines=3,overflow=TextOverflow.Ellipsis,modifier=Modifier.padding(top=3.dp))
+                                        Text(e.title,fontSize=if(short)10.sp else 11.sp,lineHeight=if(short)11.sp else 13.sp,fontWeight=FontWeight.SemiBold,maxLines=if(short)1 else 3,overflow=TextOverflow.Ellipsis,color=MaterialTheme.colorScheme.onSurface)
+                                        if(!short)Text(e.start.toString()+(e.end?.let{"–"+it}.orEmpty()),fontSize=9.sp,lineHeight=11.sp,color=MaterialTheme.colorScheme.onSurface,maxLines=1,overflow=TextOverflow.Ellipsis)
+                                        if(cardHeight>90.dp&&e.location.isNotBlank())Text(e.location,fontSize=10.sp,lineHeight=12.sp,color=MaterialTheme.colorScheme.onSurface,maxLines=3,overflow=TextOverflow.Ellipsis,modifier=Modifier.padding(top=3.dp))
+                                    }
+                                    if (!trip.demo && cardHeight >= 32.dp &&
+                                        canResizeLocalCalendarEvent(e, e.id in timingRecords)
+                                    ) {
+                                        val resizeLabel = stringResource(R.string.calendar_resize_handle, e.title)
+                                        Box(
+                                            Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(14.dp)
+                                                .testTag("calendar-resize-${e.id}")
+                                                .semantics { contentDescription = resizeLabel }
+                                                .pointerInput(e, hourPx) {
+                                                    var dy = 0f
+                                                    detectVerticalDragGestures(
+                                                        onDragStart = { dy = 0f },
+                                                        onDragCancel = { dy = 0f },
+                                                        onDragEnd = {
+                                                            snappedCalendarResizeEnd(e, dy / hourPx * 60f)?.let {
+                                                                currentResize(e.copy(end = it))
+                                                            }
+                                                            dy = 0f
+                                                        },
+                                                        onVerticalDrag = { change, amount -> change.consume(); dy += amount },
+                                                    )
+                                                },
+                                            contentAlignment = Alignment.BottomCenter,
+                                        ) {
+                                            Box(Modifier.width(20.dp).height(3.dp).background(c, RoundedCornerShape(2.dp)))
+                                        }
                                     }
                                 }
                             }
+                        }
+                        dragPreview?.takeIf { it.date == d }?.let { candidate ->
+                            val offset = candidate.start.minutes() - firstHour * 60
+                            val duration = (candidate.end?.minutes() ?: minOf(candidate.start.minutes() + 30, 1440)) -
+                                candidate.start.minutes()
+                            Box(
+                                Modifier.offset(y = hourHeight * (offset / 60f))
+                                    .fillMaxWidth().height(hourHeight * (duration / 60f)).zIndex(1f)
+                                    .padding(horizontal = 1.dp)
+                                    .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(5.dp))
+                                    .border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(5.dp)),
+                            )
                         }
                     }
                 }
             }
         }
+        dragPreview?.let { candidate ->
+            Box(
+                Modifier.align(Alignment.BottomCenter).padding(8.dp).testTag("calendar-drag-preview")
+                    .background(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.shapes.medium),
+            ) {
+                Text(
+                    if (candidate.end == null) stringResource(R.string.calendar_drag_preview_start,
+                        candidate.date.toString(), candidate.start.toString())
+                    else stringResource(R.string.calendar_drag_preview_range,
+                        candidate.date.toString(), candidate.start.toString(), candidate.end.toString()),
+                    Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            }
+        }
     }
 }
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable private fun EventEditor(e:Event,events:List<Event>,onClose:()->Unit,onSave:(Event)->Unit){
+@Composable private fun EventEditor(
+    e: Event, events: List<Event>, allowedDates: ClosedRange<LocalDate>,
+    onClose: () -> Unit, onSave: (Event) -> Unit,
+) {
     var title by remember(e.id){mutableStateOf(e.title)}
     var date by remember(e.id){mutableStateOf(e.date.toString())}
     var start by remember(e.id){mutableStateOf(e.start.toString())}
@@ -392,19 +946,84 @@ class MainActivity:ComponentActivity(){
     var location by remember(e.id){mutableStateOf(e.location)}
     var notes by remember(e.id){mutableStateOf(e.notes)}
     var error by remember(e.id){mutableStateOf("")}
+    var picker by remember(e.id) { mutableStateOf<EventPickerField?>(null) }
+    val dateLabel = stringResource(R.string.event_picker_date)
+    val startLabel = stringResource(R.string.event_picker_start)
+    val endLabel = stringResource(R.string.event_picker_end)
     val draft=runCatching{e.copy(title=title,date=LocalDate.parse(date),start=LocalTime.parse(start),end=end.takeIf{it.isNotBlank()}?.let{LocalTime.parse(it)},category=category,location=location,notes=notes)}.getOrNull()
-    ModalBottomSheet(onDismissRequest=onClose){
-        Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState()).navigationBarsPadding()){
-            Text("Event editor",fontSize=24.sp,fontWeight=FontWeight.Bold)
-            OutlinedTextField(title,{title=it},label={Text("Title")},modifier=Modifier.fillMaxWidth())
-            OutlinedTextField(date,{date=it},label={Text("Date (YYYY-MM-DD)")},modifier=Modifier.fillMaxWidth())
-            Row{OutlinedTextField(start,{start=it},label={Text("Start")},modifier=Modifier.weight(1f));Spacer(Modifier.width(8.dp));OutlinedTextField(end,{end=it},label={Text("End (optional)")},modifier=Modifier.weight(1f))}
+    ModalBottomSheet(
+        onDismissRequest = onClose,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+        Column(
+            Modifier.fillMaxWidth().navigationBarsPadding().imePadding()
+                .verticalScroll(rememberScrollState()).padding(16.dp),
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Event editor", fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                TextButton(onClick = onClose) { Text(stringResource(android.R.string.cancel)) }
+            }
+            OutlinedTextField(title,{title=it},label={Text("Title")},modifier=Modifier.fillMaxWidth().testTag("event-edit-title"))
+            OutlinedTextField(
+                date, { date = it }, label = { Text("Date (YYYY-MM-DD)") },
+                modifier = Modifier.fillMaxWidth().testTag("event-edit-date"),
+                trailingIcon = {
+                    IconButton(onClick = { picker = EventPickerField.DATE }, enabled = !e.locked,
+                        modifier = Modifier.testTag("event-picker-open-date")) {
+                        Icon(Icons.Default.DateRange, dateLabel)
+                    }
+                },
+            )
+            Row {
+                OutlinedTextField(
+                    start, { start = it }, label = { Text("Start") },
+                    modifier = Modifier.weight(1f).testTag("event-edit-start"),
+                    trailingIcon = {
+                        IconButton(onClick = { picker = EventPickerField.START }, enabled = !e.locked,
+                            modifier = Modifier.testTag("event-picker-open-start")) {
+                            Icon(Icons.Default.Schedule, startLabel)
+                        }
+                    },
+                )
+                Spacer(Modifier.width(8.dp))
+                OutlinedTextField(
+                    end, { end = it }, label = { Text("End (optional)") },
+                    modifier = Modifier.weight(1f).testTag("event-edit-end"),
+                    trailingIcon = {
+                        IconButton(onClick = { picker = EventPickerField.END }, enabled = !e.locked,
+                            modifier = Modifier.testTag("event-picker-open-end")) {
+                            Icon(Icons.Default.Schedule, endLabel)
+                        }
+                    },
+                )
+            }
+            if (end.isNotBlank() && !e.locked) {
+                TextButton(
+                    onClick = { end = ""; error = "" },
+                    modifier = Modifier.align(Alignment.End).testTag("event-edit-clear-end"),
+                ) { Text(stringResource(R.string.event_clear_optional_end)) }
+            }
             Row(Modifier.horizontalScroll(rememberScrollState())){Category.entries.forEach{c->FilterChip(category==c,{category=c},{Text(c.name)});Spacer(Modifier.width(4.dp))}}
             OutlinedTextField(location,{location=it},label={Text("Location")},modifier=Modifier.fillMaxWidth())
             OutlinedTextField(notes,{notes=it},label={Text("Notes")},modifier=Modifier.fillMaxWidth())
-            Text("Live preview",Modifier.padding(top=12.dp),color=muted);draft?.let{EventCard(it,Modifier.fillMaxWidth().height(80.dp)) {}}
             if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
             Button(onClick={if(draft==null)error="Check date and time formats." else{val problem=validate(draft,events);if(problem!=null)error=problem else onSave(draft)}},modifier=Modifier.fillMaxWidth().padding(top=12.dp)){Text("Save event")}
         }
+    }
+    picker?.let { field ->
+        EventEditorPicker(
+            field, fieldLabel = when (field) {
+                EventPickerField.DATE -> dateLabel
+                EventPickerField.START -> startLabel
+                EventPickerField.END -> endLabel
+            },
+            draftDate = date, fallbackDate = e.date, draftStart = start, draftEnd = end,
+            fallbackStart = e.start, dates = allowedDates, onDismiss = { picker = null },
+            onDate = { date = it.toString(); error = ""; picker = null },
+            onTime = {
+                if (field == EventPickerField.START) start = it.toString() else end = it.toString()
+                error = ""; picker = null
+            },
+        )
     }
 }

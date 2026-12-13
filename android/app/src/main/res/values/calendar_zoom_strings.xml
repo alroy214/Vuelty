@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="calendar_zoom_out">Zoom out on the calendar</string>
+    <string name="calendar_zoom_in">Zoom in on the calendar</string>
+    <string name="calendar_zoom_reset">Calendar zoom %1$s. Reset zoom</string>
+</resources>

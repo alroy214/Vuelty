@@ -1,0 +1,54 @@
+package com.vuelty.travel
+
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class BookingTextDraftTest {
+    private val day = LocalDate.of(2026, 12, 11)
+    private val trip = Trip("import-preview", "Fixture trip", "Paris, France", day.minusYears(1), day.plusYears(1))
+    private val input = "Title: Train: A to B\nDate: $day\nStart: 10:00\nEnd: 11:00\nZone: Europe/Paris"
+    private val fields = BookingTextFields("Train: A to B", day.toString(), "10:00", "11:00", "Europe/Paris")
+
+    @Test fun oneBlockPreservesExplicitZoneAndNeverGuessesExtraFields() {
+        assertEquals(fields, parseBookingTextFields(input.replace("\n", "\r\n")))
+        val ready = validateBookingTextFields(fields, trip) as BookingTextValidation.Ready
+        assertEquals(Instant.parse("2026-12-11T09:00:00Z"), ready.draft.timing.start.instant)
+        assertEquals(Instant.parse("2026-12-11T10:00:00Z"), ready.draft.timing.end.instant)
+        assertEquals("Europe/Paris", ready.draft.timing.end.zone.id)
+        assertNull(parseBookingTextFields("Train to Vienna tomorrow at 14:00"))
+        assertNull(parseBookingTextFields(input.replace("Start: 10:00", "End: 10:00")))
+        assertNull(parseBookingTextFields(input.replace("Zone: Europe/Paris", "Unknown: Europe/Paris")))
+        assertNull(parseBookingTextFields(input.substringBefore("\nZone")))
+        assertNull(parseBookingTextFields("$input\n$input"))
+        assertNotNull(parseBookingTextFields(input.lineSequence().toList().reversed().joinToString("\n")))
+    }
+
+    @Test fun rejectsAmbiguousClocksMissingZoneAndDatesOutsideTrip() {
+        fun rejected(edit: BookingTextFields, issue: BookingTextIssue) =
+            assertEquals(BookingTextValidation.Invalid(issue), validateBookingTextFields(edit, trip))
+        rejected(fields.copy(date = "tomorrow"), BookingTextIssue.DATE)
+        rejected(fields.copy(date = "2026-02-30"), BookingTextIssue.DATE)
+        rejected(fields.copy(date = "2024-01-01"), BookingTextIssue.OUTSIDE_TRIP)
+        rejected(fields.copy(zone = "CET"), BookingTextIssue.ZONE)
+        rejected(fields.copy(zone = "+01:00"), BookingTextIssue.ZONE)
+        rejected(fields.copy(start = "23:00", end = "03:00"), BookingTextIssue.CLOCKS)
+        rejected(fields.copy(end = "24:00"), BookingTextIssue.CLOCKS)
+        rejected(fields.copy(date = "2026-03-29", start = "02:30", end = "03:30"), BookingTextIssue.DST)
+        rejected(fields.copy(date = "2026-10-25", start = "01:30", end = "02:30"), BookingTextIssue.DST)
+    }
+
+    @Test fun duplicateWarningUsesTheSavedTitleDateAndStartConservatively() {
+        val draft = (validateBookingTextFields(fields, trip) as BookingTextValidation.Ready).draft
+        val matching = Event("id", "Train:  a to B", day, LocalTime.of(10, 0), null, Category.TRANSIT)
+        assertTrue(draft.possibleDuplicate(listOf(matching)))
+        assertFalse(draft.possibleDuplicate(listOf(matching.copy(date = day.plusDays(1)))))
+        assertFalse(draft.possibleDuplicate(listOf(matching.copy(title = "Different train"))))
+    }
+}
