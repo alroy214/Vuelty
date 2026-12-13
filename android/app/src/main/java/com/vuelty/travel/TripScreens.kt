@@ -192,7 +192,12 @@ internal fun TripDestinationField(destination: String, enabled: Boolean, onDesti
                 .verticalScroll(rememberScrollState()).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text("Plan your trip",fontSize=24.sp,fontWeight=FontWeight.Bold)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Plan your trip", fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                TextButton(onClick = onDismiss, enabled = !busy, modifier = Modifier.testTag("trip-editor-cancel")) {
+                    Text(stringResource(android.R.string.cancel))
+                }
+            }
             TripDestinationField(destinations, enabled = !busy) { destinations = it }
             OutlinedTextField(
                 title, { title = it }, label = { Text("Trip name") }, modifier = Modifier.fillMaxWidth(),

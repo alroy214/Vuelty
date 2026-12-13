@@ -13,6 +13,8 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -71,15 +73,15 @@ class TripHomeLayoutTest {
     }
 
     @Test
-    fun normalActivityEditSheetClosesOnBackWithoutSaving() {
+    fun normalActivityEditSheetCancelDiscardsTheDraftWithoutSaving() {
         withHome(size = null) { dao, original ->
             compose.onNodeWithContentDescription("Options for ${trip.title}").performTouchInput { click() }
             compose.onNodeWithText("Edit trip").performTouchInput { click() }
             awaitText("Plan your trip")
-            InstrumentationRegistry.getInstrumentation().uiAutomation
-                .executeShellCommand("input keyevent KEYCODE_BACK").use { fd ->
-                    android.os.ParcelFileDescriptor.AutoCloseInputStream(fd).readBytes()
-                }
+            compose.onNodeWithText("Trip name").performScrollTo().performTextReplacement("Unsaved rename")
+            assertEquals(original, dao.trip(trip.id))
+            compose.onNodeWithTag("trip-editor-cancel").performScrollTo().assertIsDisplayed()
+                .performTouchInput { click() }
             compose.waitUntil(timeoutMillis = 12_000) {
                 compose.onAllNodes(hasText("Plan your trip")).fetchSemanticsNodes().isEmpty()
             }
