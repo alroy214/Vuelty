@@ -67,4 +67,8 @@
     <string name="travel_guide_plan_end">End (HH:mm)</string>
     <string name="travel_guide_plan_review">Review calendar entry</string>
     <string name="travel_guide_plan_unverified">Your chosen calendar time is provisional. This is not a booking. Opening hours, availability, and travel time haven’t been checked.</string>
+    <string name="travel_guide_plan_find_slot">Find a free time instead</string>
+    <string name="travel_guide_plan_exact">Enter an exact time instead</string>
+    <string name="travel_guide_plan_not_before">Not before (HH:mm)</string>
+    <string name="travel_guide_plan_duration">Duration (minutes)</string>
 </resources>

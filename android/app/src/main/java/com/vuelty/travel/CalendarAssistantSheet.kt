@@ -141,8 +141,8 @@ internal fun CalendarAssistantSheet(
             }
         }
     }
-    fun planGuideActivity(date: LocalDate, page: TravelGuidePage, title: String, start: String, end: String) {
-        answer = AssistantAnswer.GuideDraft(assistantGuideActivity(page, title, start, end, workspace, date))
+    fun planGuideActivity(date: LocalDate, page: TravelGuidePage, title: String, timing: GuideActivityTiming) {
+        answer = AssistantAnswer.GuideDraft(assistantGuideActivity(page, title, timing, workspace, date))
     }
     fun submit(raw: String) {
         if (raw.isBlank() || answer == AssistantAnswer.Planning) return
@@ -230,7 +230,7 @@ internal fun CalendarAssistantSheet(
                     AssistantPlanSummary(workspace, result.day, result)
                     if (sourceEnabled && !workspace.trip.demo) {
                         OnlineTravelGuideCard(workspace.trip.destinations, TravelGuideKind.Activities, result.day) {
-                                page, title, start, end -> planGuideActivity(result.day, page, title, start, end)
+                                page, title, timing -> planGuideActivity(result.day, page, title, timing)
                         }
                     }
                 }
@@ -243,8 +243,8 @@ internal fun CalendarAssistantSheet(
                             Text(stringResource(R.string.calendar_assistant_week_no_destination))
                         else -> {
                             Text(stringResource(R.string.calendar_assistant_guide_for, destination))
-                            OnlineTravelGuideCard(destination, result.kind, day) { page, title, start, end ->
-                                planGuideActivity(day, page, title, start, end)
+                            OnlineTravelGuideCard(destination, result.kind, day) { page, title, timing ->
+                                planGuideActivity(day, page, title, timing)
                             }
                         }
                     }
@@ -272,8 +272,8 @@ internal fun CalendarAssistantSheet(
                         if (isExplicitParisFranceDestination(workspace.trip.destinations)) paris.now else nantes.now,
                         onApplyWeek, onDiscard = { answer = AssistantAnswer.None })
                     if (sourceEnabled && !workspace.trip.demo) {
-                        OnlineTravelGuideCard(workspace.trip.destinations, TravelGuideKind.Activities, day) { page, title, start, end ->
-                            planGuideActivity(day, page, title, start, end)
+                        OnlineTravelGuideCard(workspace.trip.destinations, TravelGuideKind.Activities, day) { page, title, timing ->
+                            planGuideActivity(day, page, title, timing)
                         }
                     }
                 }

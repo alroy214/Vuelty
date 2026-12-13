@@ -59,4 +59,38 @@ class CalendarAssistantPlanTest {
         val unknown = assistantWindows(day, listOf(event("incomplete", "Train", "10:00", null, true)))
         assertEquals(listOf(AssistantWindow(LocalTime.MIDNIGHT, time("10:00"))), unknown)
     }
+
+    @Test fun findsARevisionBoundGuideSlotOnlyInsideFreeCalendarTime() {
+        val page = TravelGuidePage("Nantes", null, "Nantes")
+        val timing = checkNotNull(guideActivityTiming("10:15", "45", findFreeSlot = true))
+        val booking = event("train", "Train", "10:00", "11:00", true)
+        val next = event("meal", "Lunch", "12:00", "13:00")
+        val draft = assistantGuideActivity(page, "Castle visit", timing, workspace(booking, next), day)
+            as CalendarAssistantDraft.Ready
+        assertEquals(4L, draft.change.revision)
+        assertNull(draft.change.before)
+        assertEquals(day, draft.change.after.date)
+        assertEquals(time("11:00"), draft.change.after.start)
+        assertEquals(time("11:45"), draft.change.after.end)
+        assertEquals(Category.SIGHTSEEING, draft.change.after.category)
+        assertEquals(true, draft.change.after.notes.contains("travel unverified"))
+    }
+
+    @Test fun refusesUnknownOrZonedTimingAndMidnightOverflowForGuideSlots() {
+        val page = TravelGuidePage("Nantes", null, "Nantes")
+        val unknown = event("train", "Train", "10:00", null, true)
+        val timing = checkNotNull(guideActivityTiming("10:15", "45", findFreeSlot = true))
+        assertNull(guideActivityTiming("09:00", "0", findFreeSlot = true))
+        assertNull(guideActivityTiming("09:00", "1440", findFreeSlot = true))
+        assertNull(guideActivityTiming("09:00", "10:00", findFreeSlot = true))
+        assertEquals(CalendarAssistantDraft.Rejected.UnclearTiming,
+            assistantGuideActivity(page, "Castle visit", timing, workspace(unknown), day))
+        assertEquals(CalendarAssistantDraft.Rejected.UnclearTiming,
+            assistantGuideActivity(page, "Castle visit", timing, workspace(unknown.copy(date = day.minusDays(1))), day))
+        assertEquals(CalendarAssistantDraft.Rejected.UnclearTiming,
+            assistantGuideActivity(page, "Castle visit", timing, workspace(timed = setOf("train")), day))
+        assertEquals(CalendarAssistantDraft.Rejected.NoRoom,
+            assistantGuideActivity(page, "Castle visit", GuideActivityTiming.FreeSlot(time("23:30"), 45),
+                workspace(), day))
+    }
 }

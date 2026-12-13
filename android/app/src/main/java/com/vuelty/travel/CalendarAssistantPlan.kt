@@ -97,32 +97,54 @@ internal fun assistantChange(
     return CalendarAssistantDraft.Ready(AssistantChange(before, after, workspace.calendar.revision))
 }
 
-/** The guide supplies a listing name, never a schedule or a verified time zone. */
-internal fun guideActivityTimes(start: String, end: String): Pair<LocalTime, LocalTime>? {
-    val clock = Regex("""(?:[01]\d|2[0-3]):[0-5]\d""")
-    if (!clock.matches(start) || !clock.matches(end)) return null
-    val from = LocalTime.parse(start)
-    val until = LocalTime.parse(end)
-    return if (until > from) from to until else null
+private val guideClock = Regex("""(?:[01]\d|2[0-3]):[0-5]\d""")
+private val guideMinuteCount = Regex("""[0-9]{1,4}""")
+
+internal sealed interface GuideActivityTiming {
+    data class Exact(val start: LocalTime, val end: LocalTime) : GuideActivityTiming
+    data class FreeSlot(val notBefore: LocalTime, val minutes: Long) : GuideActivityTiming
 }
 
+internal fun guideActivityTiming(start: String, endOrDuration: String, findFreeSlot: Boolean): GuideActivityTiming? {
+    if (!guideClock.matches(start)) return null
+    val from = LocalTime.parse(start)
+    if (findFreeSlot) {
+        if (!guideMinuteCount.matches(endOrDuration)) return null
+        val minutes = endOrDuration.toLong().takeIf { it in 1..1439 } ?: return null
+        return GuideActivityTiming.FreeSlot(from, minutes)
+    }
+    if (!guideClock.matches(endOrDuration)) return null
+    val until = LocalTime.parse(endOrDuration)
+    return GuideActivityTiming.Exact(from, until).takeIf { until > from }
+}
+
+/** The guide supplies only a listing; calendar fitting does not check hours or travel. */
 internal fun assistantGuideActivity(
     page: TravelGuidePage,
     name: String,
-    rawStart: String,
-    rawEnd: String,
+    timing: GuideActivityTiming,
     workspace: CalendarWorkspace,
     day: LocalDate,
 ): CalendarAssistantDraft {
-    val times = guideActivityTimes(rawStart, rawEnd) ?: return CalendarAssistantDraft.Rejected.NoRoom
     if (name.length !in 2..100 || name.any(Char::isISOControl)) return CalendarAssistantDraft.Rejected.NotFound
-    // The existing assistant inserts a local wall-clock event, not an absolute travel interval.
-    // Do not infer how it maps to a calendar that already contains absolute/uncertain zoned records.
+    // Ordinary local drafts cannot model absolute travel intervals. Never infer their availability.
     if (workspace.eventsWithTimingRecord.isNotEmpty()) return CalendarAssistantDraft.Rejected.UnclearTiming
-    val draft = assistantChange(CalendarAssistantIntent.Add(name, times.first, times.second), workspace, day)
+    val draft = when (timing) {
+        is GuideActivityTiming.Exact ->
+            assistantChange(CalendarAssistantIntent.Add(name, timing.start, timing.end), workspace, day)
+        is GuideActivityTiming.FreeSlot -> {
+            if (timing.minutes !in 1..1439) return CalendarAssistantDraft.Rejected.NoRoom
+            if (workspace.calendar.events.any {
+                    it.date < day && (it.end == null || it.end <= it.start)
+                }
+            ) return CalendarAssistantDraft.Rejected.UnclearTiming
+            assistantBreak(AssistantHorizonRequest.Break(day, timing.minutes, timing.notBefore),
+                workspace, name, timing.notBefore)
+        }
+    }
     if (draft !is CalendarAssistantDraft.Ready) return draft
     return CalendarAssistantDraft.Ready(draft.change.copy(after = draft.change.after.copy(
         category = Category.SIGHTSEEING,
-        notes = "Wikivoyage guide listing. Time chosen by user; hours, availability and travel unverified.\nSource: ${page.source}",
+        notes = "Wikivoyage guide listing. Tentative calendar slot; hours, availability and travel unverified.\nSource: ${page.source}",
     )))
 }
