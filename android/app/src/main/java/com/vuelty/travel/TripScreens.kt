@@ -34,8 +34,18 @@ fun TripHome(
     darkMode: Boolean = false,
     onDarkModeChange: ((Boolean) -> Unit)? = null,
 ) {
+    val repository = remember(context) { TripRepository(context) }
+    TripHome(context, repository, darkMode, onDarkModeChange)
+}
+
+@Composable
+internal fun TripHome(
+    context: Context,
+    repository: TripRepository,
+    darkMode: Boolean = false,
+    onDarkModeChange: ((Boolean) -> Unit)? = null,
+) {
     var appearanceOpen by rememberSaveable { mutableStateOf(false) }
-    val repository=remember(context){TripRepository(context)}
     val model:TripHomeViewModel=viewModel(factory=TripHomeViewModel.factory(context,repository))
     val ui by model.state.collectAsStateWithLifecycle()
     val trips=ui.trips
@@ -52,38 +62,59 @@ fun TripHome(
         return
     }
     Scaffold(topBar={},containerColor=MaterialTheme.colorScheme.background){padding->
-        Column(Modifier.fillMaxSize().padding(padding).padding(horizontal=20.dp)){
-            Row(Modifier.fillMaxWidth().padding(vertical=14.dp),verticalAlignment=Alignment.CenterVertically){
-                Column(Modifier.weight(1f)){Text("vuelty.",fontSize=29.sp,fontWeight=FontWeight.Bold);Text("Your trips",color=MaterialTheme.colorScheme.onSurfaceVariant)}
-                if (onDarkModeChange != null) {
-                    IconButton(onClick = { appearanceOpen = true }, modifier = Modifier.testTag("appearance-open")) {
-                        Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.appearance_open))
+        Box(
+            Modifier.fillMaxSize().padding(padding).testTag("trip-home-viewport"),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            Column(Modifier.widthIn(max = 720.dp).fillMaxSize().testTag("trip-home-content").padding(horizontal = 20.dp)) {
+                Row(Modifier.fillMaxWidth().padding(vertical=14.dp),verticalAlignment=Alignment.CenterVertically){
+                    Column(Modifier.weight(1f)){Text("vuelty.",fontSize=29.sp,fontWeight=FontWeight.Bold);Text("Your trips",color=MaterialTheme.colorScheme.onSurfaceVariant)}
+                    if (onDarkModeChange != null) {
+                        IconButton(onClick = { appearanceOpen = true }, modifier = Modifier.testTag("appearance-open")) {
+                            Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.appearance_open))
+                        }
                     }
+                    FilledTonalIconButton(onClick={model.newTrip()},enabled=trips!=null&&!busy){Icon(Icons.Default.Add,"Create trip")}
                 }
-                FilledTonalIconButton(onClick={model.newTrip()},enabled=trips!=null&&!busy){Icon(Icons.Default.Add,"Create trip")}
-            }
-            if(error.isNotBlank()){Text(error,color=MaterialTheme.colorScheme.error);TextButton(onClick={model.refresh()},enabled=!busy){Text("Retry")}}
-            if(busy||trips==null){if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())}
-            else {
-                Button(onClick={model.newTrip()},modifier=Modifier.fillMaxWidth()){Text("Create a trip")}
-                if(trips.orEmpty().isEmpty())Text("Start with a destination and dates. Your itinerary is saved on this device.",Modifier.padding(vertical=18.dp))
-                LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(vertical=12.dp)){
-                    items(trips.orEmpty(),key={it.id}){trip->
-                        ElevatedCard(onClick={model.select(trip)},modifier=Modifier.fillMaxWidth()){
-                            Row(Modifier.padding(14.dp),verticalAlignment=Alignment.CenterVertically){
-                                Column(Modifier.weight(1f)){
-                                    Text(trip.title,fontSize=19.sp,fontWeight=FontWeight.SemiBold)
-                                    Text(trip.destinations)
-                                    Text(trip.start.toString()+" – "+trip.end,style=MaterialTheme.typography.bodySmall)
-                                    Text(if(trip.demo)"Sample / recovered preview" else trip.travelers.toString()+" traveler(s) · "+trip.pace,style=MaterialTheme.typography.labelSmall)
+                if(error.isNotBlank()){Text(error,color=MaterialTheme.colorScheme.error);TextButton(onClick={model.refresh()},enabled=!busy){Text("Retry")}}
+                if(busy||trips==null){if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())}
+                else {
+                    Button(onClick={model.newTrip()},modifier=Modifier.fillMaxWidth()){Text("Create a trip")}
+                    if(trips.orEmpty().isEmpty())Text("Start with a destination and dates. Your itinerary is saved on this device.",Modifier.padding(vertical=18.dp))
+                    LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(vertical=12.dp)){
+                        items(trips.orEmpty(),key={it.id}){trip->
+                            var optionsOpen by remember(trip.id) { mutableStateOf(false) }
+                            ElevatedCard(onClick={model.select(trip)},modifier=Modifier.fillMaxWidth()){
+                                Row(Modifier.padding(14.dp),verticalAlignment=Alignment.CenterVertically){
+                                    Column(Modifier.weight(1f)){
+                                        Text(trip.title,fontSize=19.sp,fontWeight=FontWeight.SemiBold)
+                                        Text(trip.destinations)
+                                        Text(trip.start.toString()+" – "+trip.end,style=MaterialTheme.typography.bodySmall)
+                                        Text(if(trip.demo)"Sample / recovered preview" else trip.travelers.toString()+" traveler(s) · "+trip.pace,style=MaterialTheme.typography.labelSmall)
+                                    }
+                                    Box {
+                                        IconButton(onClick = { optionsOpen = true }) {
+                                            Icon(Icons.Default.MoreVert, stringResource(R.string.trip_home_options, trip.title))
+                                        }
+                                        DropdownMenu(expanded = optionsOpen, onDismissRequest = { optionsOpen = false }) {
+                                            DropdownMenuItem(
+                                                text = { Text(stringResource(R.string.trip_home_edit)) },
+                                                leadingIcon = { Icon(Icons.Default.Edit, null) },
+                                                onClick = { optionsOpen = false; model.editDraft(trip) },
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text(stringResource(R.string.trip_home_delete)) },
+                                                leadingIcon = { Icon(Icons.Default.Delete, null) },
+                                                onClick = { optionsOpen = false; model.requestDelete(trip) },
+                                            )
+                                        }
+                                    }
                                 }
-                                IconButton(onClick={model.editDraft(trip)}){Icon(Icons.Default.Edit,"Edit trip")}
-                                IconButton(onClick={model.requestDelete(trip)}){Icon(Icons.Default.Delete,"Delete trip")}
                             }
                         }
                     }
+                    TextButton(onClick={model.createSample()},enabled=!busy){Text("Explore an optional sample trip")}
                 }
-                TextButton(onClick={model.createSample()},enabled=!busy){Text("Explore an optional sample trip")}
             }
         }
     }
