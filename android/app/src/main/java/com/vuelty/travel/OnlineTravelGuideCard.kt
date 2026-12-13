@@ -2,8 +2,11 @@ package com.vuelty.travel
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -13,13 +16,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 
 internal val LocalOnlineTravelGuide = staticCompositionLocalOf { OnlineTravelGuide() }
 
@@ -30,7 +38,12 @@ internal fun canSearchOnlineTravelGuide(destination: String): Boolean {
 }
 
 @Composable
-internal fun OnlineTravelGuideCard(destination: String, kind: TravelGuideKind) {
+internal fun OnlineTravelGuideCard(
+    destination: String,
+    kind: TravelGuideKind,
+    planDay: LocalDate? = null,
+    onPlan: ((TravelGuidePage, String, String, String) -> Unit)? = null,
+) {
     if (!canSearchOnlineTravelGuide(destination)) return
     val lookup = destination.trim()
     val scope = rememberCoroutineScope()
@@ -115,18 +128,42 @@ internal fun OnlineTravelGuideCard(destination: String, kind: TravelGuideKind) {
     }
     selected?.let { page ->
         reviewedPlace?.let { place ->
+            var start by remember(page, place, planDay) { mutableStateOf("") }
+            var end by remember(page, place, planDay) { mutableStateOf("") }
+            val canPlan = kind == TravelGuideKind.Activities && planDay != null && onPlan != null
             AlertDialog(
                 onDismissRequest = { reviewedPlace = null },
                 title = { Text(place) },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(stringResource(R.string.travel_guide_listing_source, page.title))
                         Text(stringResource(R.string.travel_guide_verify))
+                        if (canPlan && planDay != null) {
+                            Text(stringResource(R.string.travel_guide_plan_day,
+                                planDay.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL))))
+                            OutlinedTextField(start, { if (it.length <= 5) start = it }, singleLine = true,
+                                label = { Text(stringResource(R.string.travel_guide_plan_start)) },
+                                modifier = Modifier.testTag("guide-activity-start"))
+                            OutlinedTextField(end, { if (it.length <= 5) end = it }, singleLine = true,
+                                label = { Text(stringResource(R.string.travel_guide_plan_end)) },
+                                modifier = Modifier.testTag("guide-activity-end"))
+                            TextButton(onClick = { links.openUri(page.source.toString()) }) {
+                                Text(stringResource(R.string.travel_guide_open, page.title))
+                            }
+                        }
                     }
                 },
                 confirmButton = {
-                    TextButton(onClick = { links.openUri(page.source.toString()) }) {
-                        Text(stringResource(R.string.travel_guide_open, page.title))
+                    if (canPlan) {
+                        TextButton(enabled = guideActivityTimes(start, end) != null, onClick = {
+                            reviewedPlace = null
+                            onPlan?.invoke(page, place, start, end)
+                        }) { Text(stringResource(R.string.travel_guide_plan_review)) }
+                    } else {
+                        TextButton(onClick = { links.openUri(page.source.toString()) }) {
+                            Text(stringResource(R.string.travel_guide_open, page.title))
+                        }
                     }
                 },
                 dismissButton = {

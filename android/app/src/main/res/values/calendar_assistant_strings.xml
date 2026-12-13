@@ -62,4 +62,9 @@
     <string name="travel_guide_open">Open %1$s on Wikivoyage</string>
     <string name="travel_guide_listing_source">Listed in the %1$s guide.</string>
     <string name="travel_guide_close_listing">Back to results</string>
+    <string name="travel_guide_plan_day">Plan this activity on %1$s</string>
+    <string name="travel_guide_plan_start">Start (HH:mm)</string>
+    <string name="travel_guide_plan_end">End (HH:mm)</string>
+    <string name="travel_guide_plan_review">Review calendar entry</string>
+    <string name="travel_guide_plan_unverified">Your chosen calendar time is provisional. This is not a booking. Opening hours, availability, and travel time haven’t been checked.</string>
 </resources>

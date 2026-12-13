@@ -49,6 +49,7 @@ private sealed interface AssistantAnswer {
     data object OutsideTrip : AssistantAnswer
     data class Plan(val day: LocalDate, val options: List<NantesDayOption>, val needsZone: Boolean) : AssistantAnswer
     data class Draft(val value: CalendarAssistantDraft) : AssistantAnswer
+    data class GuideDraft(val value: CalendarAssistantDraft) : AssistantAnswer
     data class Guide(val kind: TravelGuideKind) : AssistantAnswer
     data class Stay(val night: LocalDate) : AssistantAnswer
     data class WeekActivities(val draft: AssistantWeekActivities) : AssistantAnswer
@@ -140,6 +141,9 @@ internal fun CalendarAssistantSheet(
             }
         }
     }
+    fun planGuideActivity(date: LocalDate, page: TravelGuidePage, title: String, start: String, end: String) {
+        answer = AssistantAnswer.GuideDraft(assistantGuideActivity(page, title, start, end, workspace, date))
+    }
     fun submit(raw: String) {
         if (raw.isBlank() || answer == AssistantAnswer.Planning) return
         keyboard?.hide()
@@ -225,7 +229,9 @@ internal fun CalendarAssistantSheet(
                 is AssistantAnswer.Plan -> {
                     AssistantPlanSummary(workspace, result.day, result)
                     if (sourceEnabled && !workspace.trip.demo) {
-                        OnlineTravelGuideCard(workspace.trip.destinations, TravelGuideKind.Activities)
+                        OnlineTravelGuideCard(workspace.trip.destinations, TravelGuideKind.Activities, result.day) {
+                                page, title, start, end -> planGuideActivity(result.day, page, title, start, end)
+                        }
                     }
                 }
                 is AssistantAnswer.Guide -> {
@@ -237,7 +243,9 @@ internal fun CalendarAssistantSheet(
                             Text(stringResource(R.string.calendar_assistant_week_no_destination))
                         else -> {
                             Text(stringResource(R.string.calendar_assistant_guide_for, destination))
-                            OnlineTravelGuideCard(destination, result.kind)
+                            OnlineTravelGuideCard(destination, result.kind, day) { page, title, start, end ->
+                                planGuideActivity(day, page, title, start, end)
+                            }
                         }
                     }
                 }
@@ -264,7 +272,9 @@ internal fun CalendarAssistantSheet(
                         if (isExplicitParisFranceDestination(workspace.trip.destinations)) paris.now else nantes.now,
                         onApplyWeek, onDiscard = { answer = AssistantAnswer.None })
                     if (sourceEnabled && !workspace.trip.demo) {
-                        OnlineTravelGuideCard(workspace.trip.destinations, TravelGuideKind.Activities)
+                        OnlineTravelGuideCard(workspace.trip.destinations, TravelGuideKind.Activities, day) { page, title, start, end ->
+                            planGuideActivity(day, page, title, start, end)
+                        }
                     }
                 }
                 is AssistantAnswer.ParisWeekUnavailable -> {
@@ -274,6 +284,17 @@ internal fun CalendarAssistantSheet(
                     }
                 }
                 is AssistantAnswer.Week -> AssistantWeekSummary(result.days)
+                is AssistantAnswer.GuideDraft -> {
+                    Text(stringResource(R.string.travel_guide_plan_unverified))
+                    AssistantDraftReview(result.value, { onApply(listOf(it)) }) {
+                        answer = AssistantAnswer.Guide(TravelGuideKind.Activities)
+                    }
+                    if (result.value is CalendarAssistantDraft.Rejected) {
+                        TextButton(onClick = { answer = AssistantAnswer.Guide(TravelGuideKind.Activities) }) {
+                            Text(stringResource(R.string.travel_guide_choose_another))
+                        }
+                    }
+                }
                 is AssistantAnswer.Draft -> AssistantDraftReview(result.value, { onApply(listOf(it)) }) {
                     answer = AssistantAnswer.None
                 }

@@ -1,0 +1,45 @@
+package com.vuelty.travel
+
+import java.time.LocalDate
+import java.time.LocalTime
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class GuideActivityDraftTest {
+    private val day = LocalDate.of(2027, 1, 15)
+    private val trip = Trip(title = "Disposable", destinations = "Tel Aviv, Israel", start = day, end = day)
+    private val page = TravelGuidePage("Tel Aviv/Jaffa", null, "Tel_Aviv/Jaffa")
+    private val booking = Event(id = "keep", title = "Train", date = day, start = LocalTime.of(9, 0),
+        end = LocalTime.of(10, 0), category = Category.TRANSIT, locked = true)
+    private val workspace = CalendarWorkspace(trip, CalendarSnapshot(7, listOf(booking)), emptyList())
+
+    private fun draft(start: String, end: String, current: CalendarWorkspace = workspace, date: LocalDate = day) =
+        assistantGuideActivity(page, "Jaffa Clock Tower", start, end, current, date)
+
+    @Test fun dateAndMinuteRangeAreExplicitAndGuideIsNotAReservation() {
+        val result = draft("10:00", "10:45") as CalendarAssistantDraft.Ready
+        assertEquals(7L, result.change.revision)
+        assertNull(result.change.before)
+        assertEquals(day, result.change.after.date)
+        assertEquals(LocalTime.of(10, 0), result.change.after.start)
+        assertEquals(LocalTime.of(10, 45), result.change.after.end)
+        assertTrue(result.change.after.notes.contains("Wikivoyage"))
+        assertFalse(result.change.after.locked)
+        assertEquals(listOf(booking), workspace.calendar.events)
+    }
+
+    @Test fun failsClosedForMissingTimeOvernightProtectedOverlapOrUnmappedTiming() {
+        assertNull(guideActivityTimes("", "10:00"))
+        assertNull(guideActivityTimes("9:00", "10:00"))
+        assertNull(guideActivityTimes("23:45", "00:15"))
+        assertEquals(CalendarAssistantDraft.Rejected.NoRoom, draft("09:15", "09:30"))
+        assertEquals(CalendarAssistantDraft.Rejected.NoRoom, draft("10:00", "10:15", date = day.plusDays(1)))
+        assertEquals(CalendarAssistantDraft.Rejected.UnclearTiming,
+            draft("10:00", "10:15", workspace.copy(eventsWithTimingRecord = setOf(booking.id))))
+        assertEquals(CalendarAssistantDraft.Rejected.UnclearTiming, draft("10:00", "10:15",
+            workspace.copy(calendar = CalendarSnapshot(7, listOf(booking.copy(end = null))))))
+    }
+}

@@ -8,6 +8,7 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
@@ -19,6 +20,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import java.time.LocalDate
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -27,7 +29,7 @@ import org.junit.runner.RunWith
 class CalendarAssistantGuideUiTest {
     @get:Rule val compose = createEmptyComposeRule()
 
-    @Test fun askRoutesStraightToOptInGuideWithoutChangingTheTrip() {
+    @Test fun guideActivityRequiresExplicitSameDayTimesAndReviewBeforeLocalApply() {
         val target = InstrumentationRegistry.getInstrumentation().targetContext
         val date = LocalDate.of(2026, 12, 15)
         val trip = Trip(title = "Private trip title", destinations = "Tel Aviv, Israel",
@@ -86,8 +88,27 @@ class CalendarAssistantGuideUiTest {
                 await("Jaffa Clock Tower")
                 await(target.getString(R.string.travel_guide_verify))
                 assertEquals(2, calls.get())
+                compose.onNodeWithText("Jaffa Clock Tower").performScrollTo().performClick()
+                val review = target.getString(R.string.travel_guide_plan_review)
+                await(review)
+                compose.onNodeWithText(review).assertIsNotEnabled()
+                compose.onNodeWithTag("guide-activity-start").performTextReplacement("10:15")
+                compose.onNodeWithTag("guide-activity-end").performTextReplacement("11:00")
+                compose.onNodeWithText(review).performClick()
+                await(target.getString(R.string.travel_guide_plan_unverified))
                 assertEquals(emptyList<EventRow>(), dao.events(trip.id))
                 assertEquals(0L, dao.trip(trip.id)?.revision)
+
+                val apply = target.getString(R.string.calendar_assistant_apply)
+                compose.onNodeWithText(apply).performScrollTo().performClick()
+                compose.waitUntil(10_000) { dao.trip(trip.id)?.revision == 1L }
+                val draft = dao.events(trip.id).single()
+                assertEquals("Jaffa Clock Tower", draft.title)
+                assertEquals(date.toString(), draft.date)
+                assertEquals("10:15", draft.start)
+                assertEquals("11:00", draft.end)
+                assertTrue(draft.notes.contains("https://en.wikivoyage.org/wiki/Tel_Aviv/Jaffa"))
+                assertEquals(2, calls.get())
             } finally {
                 scenario.close()
             }
