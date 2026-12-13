@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 308" width="960" height="308" role="img" aria-labelledby="title desc">
+  <title id="title">Vuelty calendar-first trip planning</title>
+  <desc id="desc">An illustration of a day with a saved plan and an idea awaiting review. It is not an app screenshot or live itinerary.</desc>
+  <defs>
+    <linearGradient id="surface" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#0f172a"/><stop offset="1" stop-color="#211940"/>
+    </linearGradient>
+    <linearGradient id="mark" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#43a5ff"/><stop offset="1" stop-color="#a855f7"/>
+    </linearGradient>
+    <pattern id="grid" width="30" height="30" patternUnits="userSpaceOnUse">
+      <path d="M30 0H0v30" fill="none" stroke="#a78bfa" stroke-opacity=".13"/>
+    </pattern>
+    <clipPath id="edge"><rect x="1" y="1" width="958" height="306" rx="23"/></clipPath>
+  </defs>
+  <rect x="1" y="1" width="958" height="306" rx="23" fill="url(#surface)" stroke="#6d6096"/>
+  <g clip-path="url(#edge)">
+    <rect x="486" width="474" height="308" fill="url(#grid)"/>
+    <circle cx="940" cy="46" r="178" fill="#8b5cf6" opacity=".08"/>
+  </g>
+  <g font-family="system-ui,-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif">
+    <rect x="49" y="43" width="50" height="50" rx="15" fill="#1e293b" stroke="#526080"/>
+    <path d="M62 59l11 19 13-19" fill="none" stroke="url(#mark)" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="113" y="75" fill="#d8ccff" font-size="16" font-weight="700" letter-spacing="2.5">CALENDAR-FIRST TRAVEL</text>
+    <text x="48" y="151" fill="#f8fafc" font-size="43" font-weight="750" letter-spacing="-1.8">Make the day</text>
+    <text x="48" y="200" fill="#c4b5fd" font-size="43" font-weight="750" letter-spacing="-1.8">fit the trip.</text>
+    <text x="50" y="252" fill="#d5dcee" font-size="17">Find ideas. See what fits. Keep what matters.</text>
+    <rect x="535" y="31" width="377" height="246" rx="20" fill="#151e32" stroke="#63617c"/>
+    <rect x="556" y="51" width="39" height="39" rx="12" fill="#342857"/>
+    <g fill="none" stroke="#c4b5fd" stroke-width="1.8" stroke-linecap="round">
+      <rect x="565" y="62" width="21" height="19" rx="3"/><path d="M565 68h21m-15-9v5m9-5v5"/>
+      <path d="M570 74h2m4 0h2m4 0h.2"/>
+    </g>
+    <text x="608" y="77" fill="#f8fafc" font-size="21" font-weight="700">A day in your trip</text>
+    <path d="M556 104h335M603 105v139" stroke="#394661"/>
+    <g fill="#b7c4da" font-size="14" font-weight="600">
+      <text x="558" y="131">09:00</text><text x="558" y="198">14:00</text>
+    </g>
+    <rect x="616" y="114" width="274" height="56" rx="11" fill="#22334d" stroke="#4974a9"/>
+    <path d="M636 137l4 4 8-9" fill="none" stroke="#9dcaff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="656" y="138" fill="#f8fafc" font-size="17" font-weight="700">Train departure</text>
+    <text x="656" y="157" fill="#bcd3ee" font-size="13">Saved plan</text>
+    <rect x="616" y="181" width="274" height="56" rx="11" fill="#30254d" stroke="#a18edb" stroke-dasharray="5 4"/>
+    <path d="M636 207l3-7 3 7 7 3-7 3-3 7-3-7-7-3z" fill="#c4b5fd" transform="translate(100 28) scale(.84)"/>
+    <text x="656" y="205" fill="#f8fafc" font-size="17" font-weight="700">Museum visit</text>
+    <text x="656" y="224" fill="#d3c6fa" font-size="13">Idea to review</text>
+    <text x="891" y="260" fill="#adb7ce" font-size="11" letter-spacing="1.25" text-anchor="end">ILLUSTRATIVE DAY</text>
+  </g>
+</svg>

@@ -2,6 +2,10 @@
 <p align="center"><strong>A trip planner built around your calendar.</strong></p>
 <p align="center">Native Android · Kotlin · Jetpack Compose</p>
 
+<p align="center">
+  <img src="./docs/graphics/calendar-first.svg" alt="Illustration of a Vuelty trip calendar, with a saved train departure and a museum idea to review." width="880">
+</p>
+
 **Plan the trip in the same place you’ll use it.** Tell Vuelty what you want to do, review suggestions, and see how the day fits together in an editable calendar.
 
 | | |
