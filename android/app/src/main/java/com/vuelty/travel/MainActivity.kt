@@ -948,7 +948,6 @@ private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: 
             Row(Modifier.horizontalScroll(rememberScrollState())){Category.entries.forEach{c->FilterChip(category==c,{category=c},{Text(c.name)});Spacer(Modifier.width(4.dp))}}
             OutlinedTextField(location,{location=it},label={Text("Location")},modifier=Modifier.fillMaxWidth())
             OutlinedTextField(notes,{notes=it},label={Text("Notes")},modifier=Modifier.fillMaxWidth())
-            Text("Live preview",Modifier.padding(top=12.dp),color=MaterialTheme.colorScheme.onSurfaceVariant);draft?.let{EventCard(it,Modifier.fillMaxWidth().height(80.dp)) {}}
             if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
             Button(onClick={if(draft==null)error="Check date and time formats." else{val problem=validate(draft,events);if(problem!=null)error=problem else onSave(draft)}},modifier=Modifier.fillMaxWidth().padding(top=12.dp)){Text("Save event")}
         }

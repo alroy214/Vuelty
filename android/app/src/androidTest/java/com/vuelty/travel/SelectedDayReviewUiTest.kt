@@ -135,6 +135,13 @@ class SelectedDayReviewUiTest {
                         compose.onNodeWithContentDescription("Add event at $day 23:30")
                             .performScrollTo().assertIsDisplayed().performClick()
                         awaitText("Event editor").assertIsDisplayed()
+                        compose.onNodeWithText("Live preview").assertDoesNotExist()
+                        compose.onNodeWithTag("event-edit-date").assertExists()
+                        compose.onNodeWithTag("event-edit-start").assertExists()
+                        compose.onNodeWithTag("event-edit-end").assertExists()
+                        compose.onNodeWithText("Location").assertExists()
+                        compose.onNodeWithText("Notes").assertExists()
+                        compose.onNodeWithText("Save event").assertExists()
                     }
                     fun open(field: String) {
                         compose.onNodeWithTag("event-picker-open-$field").performScrollTo().performClick()
@@ -180,6 +187,8 @@ class SelectedDayReviewUiTest {
                     compose.onNodeWithTag("event-picker-accept").performClick()
                     compose.onNodeWithTag("event-edit-end").assertTextContains("23:55")
                     compose.onNodeWithTag("event-edit-title").performScrollTo().performTextReplacement("Picker fixture event")
+                    compose.onNode(hasText("Picker fixture event") and hasClickAction() and !hasSetTextAction())
+                        .assertDoesNotExist()
                     assertUnchanged(dao)
                     awaitText("Save event").performScrollTo().performClick()
                     compose.waitUntil(timeoutMillis = 12_000) { dao.trip(trip.id)?.revision == 1L }
