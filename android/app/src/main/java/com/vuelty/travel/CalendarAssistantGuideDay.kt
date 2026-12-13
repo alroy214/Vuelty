@@ -63,3 +63,29 @@ internal fun fitGuideDayOrder(
     }
     return empty.copy(changes = changes, starts = starts)
 }
+
+internal data class GuideDayBreak(val change: AssistantChange, val startsAt: Instant)
+
+internal fun fitGuideDayBreak(
+    draft: GuideDayOrderDraft,
+    title: String,
+    minutes: Long,
+    workspace: CalendarWorkspace,
+    snapshot: SavedDayQuestionSnapshot,
+    now: Instant,
+): GuideDayBreak? {
+    if (minutes !in 5..180 || !draft.isFresh(now) || draft.changes.size != 2 ||
+        snapshot.timeline.trip != workspace.trip || snapshot.timeline.revision != workspace.calendar.revision ||
+        draft.changes.any { it.revision != workspace.calendar.revision }
+    ) return null
+    val anchor = draft.changes.last().after
+    val end = anchor.end ?: return null
+    val occupied = workspace.copy(calendar = workspace.calendar.copy(
+        events = workspace.calendar.events + draft.changes.map { it.after },
+    ))
+    val request = AssistantHorizonRequest.Break(anchor.date, minutes, end)
+    val candidate = assistantBreak(request, occupied, title, end) as? CalendarAssistantDraft.Ready ?: return null
+    val event = candidate.change.after
+    if (!assistantBreakFitsClock(event, snapshot, draft.zone, now, minutes)) return null
+    return GuideDayBreak(candidate.change, event.date.atTime(event.start).atZone(draft.zone).toInstant())
+}

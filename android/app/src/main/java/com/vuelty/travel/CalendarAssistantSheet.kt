@@ -742,6 +742,11 @@ private fun AssistantGuideDayOrderReview(
     var busy by remember(original) { mutableStateOf(false) }
     var expired by remember(original) { mutableStateOf(false) }
     var noRoom by remember(original) { mutableStateOf(false) }
+    var breakOpen by remember(original) { mutableStateOf(false) }
+    var breakMinutes by remember(original) { mutableStateOf("") }
+    var breakSlot by remember(original) { mutableStateOf<GuideDayBreak?>(null) }
+    var breakNotFit by remember(original) { mutableStateOf(false) }
+    val breakTitle = stringResource(R.string.calendar_assistant_break)
     val scope = rememberCoroutineScope()
     Text(original.order.date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL)))
     Text(stringResource(R.string.travel_guide_plan_unverified))
@@ -754,12 +759,71 @@ private fun AssistantGuideDayOrderReview(
             val event = change.after
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Checkbox(checked = event.title in selected, enabled = !busy && !expired,
-                    onCheckedChange = { selected = if (it) selected + event.title else selected - event.title },
+                    onCheckedChange = {
+                        selected = if (it) selected + event.title else selected - event.title
+                        if (!it && event.title == draft.changes.last().after.title) {
+                            breakSlot = null
+                            breakOpen = false
+                            breakNotFit = false
+                        }
+                    },
                     modifier = Modifier.testTag("guide-day-choice-${event.title}"))
                 Text("${event.start}–${event.end} · ${event.title}")
             }
         }
-        TextButton(enabled = !busy && !expired, onClick = {
+        val finalVisit = draft.changes.last().after.title
+        if (finalVisit in selected) {
+            if (breakSlot == null) {
+                if (!breakOpen) {
+                    TextButton(enabled = !busy && !expired, onClick = { breakOpen = true }) {
+                        Text(stringResource(R.string.travel_guide_day_add_break, finalVisit))
+                    }
+                } else {
+                    val duration = breakMinutes.toLongOrNull()?.takeIf { it in 5..180 &&
+                        breakMinutes.all { char -> char in '0'..'9' } }
+                    OutlinedTextField(breakMinutes, { if (it.length <= 3) {
+                        breakMinutes = it
+                        breakNotFit = false
+                    } }, enabled = !busy && !expired, singleLine = true,
+                        label = { Text(stringResource(R.string.travel_guide_day_break_minutes)) },
+                        modifier = Modifier.testTag("guide-day-break-minutes"))
+                    TextButton(enabled = duration != null && !busy && !expired, onClick = {
+                        val minutes = duration ?: return@TextButton
+                        val planned = draft
+                        busy = true
+                        breakNotFit = false
+                        scope.launch {
+                            try {
+                                val snapshot = withContext(Dispatchers.IO) {
+                                    repository.savedDayQuestionSnapshot(workspace.trip.id, planned.order.date,
+                                        workspace.calendar.revision)
+                                }
+                                if (snapshot == null || !original.isFresh(now())) expired = true
+                                else {
+                                    breakSlot = fitGuideDayBreak(planned, breakTitle, minutes, workspace, snapshot, now())
+                                    breakNotFit = breakSlot == null
+                                }
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                expired = true
+                            } finally {
+                                busy = false
+                            }
+                        }
+                    }) { Text(stringResource(R.string.travel_guide_day_review_break)) }
+                }
+            } else {
+                breakSlot?.change?.after?.let { event ->
+                    Text(stringResource(R.string.travel_guide_day_break_slot, event.start.toString(), event.end.toString()))
+                    TextButton(enabled = !busy && !expired, onClick = { breakSlot = null; breakOpen = false }) {
+                        Text(stringResource(R.string.travel_guide_day_remove_break))
+                    }
+                }
+            }
+            if (breakNotFit) Text(stringResource(R.string.travel_guide_day_break_no_room))
+        }
+        TextButton(enabled = !busy && !expired && breakSlot == null, onClick = {
             val instant = now()
             if (!original.isFresh(instant)) {
                 expired = true
@@ -794,9 +858,12 @@ private fun AssistantGuideDayOrderReview(
         TextButton(onClick = onDiscard) { Text(stringResource(R.string.calendar_assistant_discard)) }
         if (draft.changes.isNotEmpty()) Button(enabled = selected.isNotEmpty() && !busy && !expired, onClick = {
             val instant = now()
-            if (!original.isFresh(instant) || selected.any { (draft.starts[it] ?: java.time.Instant.MIN) <= instant }) {
+            val extra = breakSlot.takeIf { draft.changes.last().after.title in selected }
+            if (!original.isFresh(instant) || selected.any { (draft.starts[it] ?: java.time.Instant.MIN) <= instant } ||
+                extra?.startsAt?.let { it <= instant } == true
+            ) {
                 expired = true
-            } else onApply(draft.changes.filter { it.after.title in selected })
+            } else onApply(draft.changes.filter { it.after.title in selected } + listOfNotNull(extra?.change))
         }) { Text(stringResource(R.string.calendar_assistant_apply)) }
     }
 }

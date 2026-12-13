@@ -141,4 +141,10 @@
     <string name="travel_guide_day_target">Planning for %1$s</string>
     <string name="travel_guide_day_trip_clock">Using the saved calendar time zone: %1$s</string>
     <string name="travel_guide_day_device_clock">No calendar time zone is confirmed for this day. Times use your device: %1$s</string>
+    <string name="travel_guide_day_add_break">Add a break after %1$s</string>
+    <string name="travel_guide_day_break_minutes">Break length (5–180 minutes)</string>
+    <string name="travel_guide_day_review_break">Find a time for the break</string>
+    <string name="travel_guide_day_break_slot">Break · %1$s–%2$s</string>
+    <string name="travel_guide_day_remove_break">Remove break from proposal</string>
+    <string name="travel_guide_day_break_no_room">No room for that break after the last visit. Your visits stayed the same.</string>
 </resources>
