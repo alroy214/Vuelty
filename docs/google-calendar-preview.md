@@ -31,6 +31,9 @@ To test the connection when Google provisioning is approved:
    move any event or booking.
    A missing or different zone stays review-only. Dismissing never changes either calendar.
    Apply creates local events only, without touching Google or an existing local event.
+   Linked ordinary events can show a read-only comparison when verified versions differ
+   or Google explicitly marks the linked event cancelled. It never infers who edited or
+   deletes a local event, and hides old comparisons when the trip calendar changes.
    Use **Review an event to send** to separately select an ordinary sightseeing event,
    review the exact title, confirmed clock, chosen account and separate Vuelty calendar,
    then explicitly Send. No notes, bookings or invitations are sent; a replay cannot
@@ -39,7 +42,9 @@ To test the connection when Google provisioning is approved:
    after reconnecting the same account on this device. The bounded cache keeps event
    IDs, titles and times plus the incremental cursor in app-private no-backup storage;
    it never stores the OAuth token or raw account/calendar identity. Nothing is
-   displayed from it until an authorized Google lookup succeeds. Restart and
+   displayed from it until an authorized Google lookup succeeds. The first review
+   after this update uses a full authorized list to establish linked-event markers.
+   Restart and
    reconnect the same account; verify no duplicate.
    Declining and returning should leave the app usable offline.
 4. **Disconnect here** closes the on-screen access session but retains its device-private

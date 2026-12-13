@@ -84,6 +84,7 @@ private fun GoogleCalendarConnectDialog(
     var outboundReview by remember { mutableStateOf<GoogleCalendarOutboundReview?>(null) }
     var outboundBusy by remember { mutableStateOf(false) }
     var outboundMessage by remember { mutableIntStateOf(0) }
+    var linkedConflictReview by remember { mutableStateOf<GoogleLinkedConflictReview?>(null) }
     var currentRemote by remember { mutableStateOf<GoogleCalendarReviewSnapshot?>(null) }
     var clocks by remember { mutableStateOf<Map<LocalDate, ZoneId>>(emptyMap()) }
     var clockRevision by remember { mutableLongStateOf(-1L) }
@@ -220,6 +221,7 @@ private fun GoogleCalendarConnectDialog(
         session = null
         confirmedAccount = null
         currentRemote = null
+        linkedConflictReview = null
         clocks = emptyMap()
         clockRevision = -1L
         readFailed = false
@@ -249,24 +251,29 @@ private fun GoogleCalendarConnectDialog(
         if (busy || reading || saving) return
         val live = session ?: return
         val account = confirmedAccount ?: return
-        val reviewedCalendar = workspace.calendar
+        val reviewedWorkspace = workspace
+        val reviewedCalendar = reviewedWorkspace.calendar
         reading = true
         readFailed = false
         task.launch {
             try {
-                val (merged, dayZones) = withContext(Dispatchers.IO) {
+                val (merged, dayZones, linked) = withContext(Dispatchers.IO) {
                     var zones = emptyMap<LocalDate, ZoneId>()
+                    var conflictReview: GoogleLinkedConflictReview? = null
                     val result = refreshGoogleCalendarReview(true, account, live, store, checkpointStore) { remote ->
-                        val proposal = previewGoogleCalendarMerge(remote, workspace.trip.id,
-                            workspace.trip.start..workspace.trip.end, reviewedCalendar.events)
-                        zones = readDayZones(proposal.additions.mapTo(linkedSetOf()) { add -> add.start.toLocalDate() },
-                            reviewedCalendar.revision)
+                        val proposal = previewGoogleCalendarMerge(remote, reviewedWorkspace.trip.id,
+                            reviewedWorkspace.trip.start..reviewedWorkspace.trip.end, reviewedCalendar.events)
+                        val dates = proposal.additions.mapTo(linkedSetOf()) { add -> add.start.toLocalDate() }
+                        dates += googleCalendarLinkedDates(remote, reviewedWorkspace)
+                        zones = readDayZones(dates, reviewedCalendar.revision)
+                        conflictReview = reviewGoogleLinkedConflicts(remote, reviewedWorkspace, zones)
                     }
-                    result to zones
+                    Triple(result, zones, checkNotNull(conflictReview))
                 }
                 if (validCallback && session === live) {
                     currentRemote = merged
                     clocks = dayZones
+                    linkedConflictReview = linked
                     clockRevision = reviewedCalendar.revision
                 }
             } catch (cancelled: CancellationException) {
@@ -401,6 +408,7 @@ private fun GoogleCalendarConnectDialog(
                         }
                         if (reading) Text(stringResource(R.string.google_calendar_review_loading))
                         if (readFailed) Text(stringResource(R.string.google_calendar_review_failed))
+                        linkedConflictReview?.let { GoogleCalendarLinkedConflictContent(it, workspace) }
                         preview?.let {
                             GoogleCalendarInboundSelection(it, workspace,
                                 if (clockRevision == localCalendar.revision) clocks else emptyMap(),

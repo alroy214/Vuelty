@@ -56,4 +56,13 @@
     <string name="google_calendar_outbound_unknown">Couldn’t confirm the upload. Check your separate Vuelty calendar before trying again. A retry cannot replace an existing event.</string>
     <string name="google_calendar_review_access_lost">Google Calendar access is no longer available. Reconnect the same account to review again.</string>
     <string name="google_calendar_disconnect_cache_failed">Disconnected here, but couldn’t clear the saved review. Nothing will be shown without reconnecting and checking with Google.</string>
+    <string name="google_calendar_conflicts_title">Linked events that need review</string>
+    <string name="google_calendar_conflicts_stale">This trip changed. Check with Google again before reviewing differences.</string>
+    <string name="google_calendar_conflicts_read_only">This review does not move, remove, or change any event.</string>
+    <string name="google_calendar_conflicts_count">Showing %1$d of %2$d linked differences.</string>
+    <string name="google_calendar_conflicts_local">Vuelty: %1$s (%2$s)</string>
+    <string name="google_calendar_conflicts_clock_unknown">no confirmed time zone</string>
+    <string name="google_calendar_conflicts_cancelled">Google marks this event as cancelled. The Vuelty event stays on your calendar.</string>
+    <string name="google_calendar_conflicts_remote">Google: %1$s · %2$s to %3$s</string>
+    <string name="google_calendar_conflicts_unresolved">Couldn’t compare %1$d linked entries. Check the trip’s time zone or the event times.</string>
 </resources>

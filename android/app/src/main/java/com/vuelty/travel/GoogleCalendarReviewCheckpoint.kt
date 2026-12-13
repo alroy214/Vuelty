@@ -43,9 +43,10 @@ internal class DeviceGoogleCalendarReviewCheckpointStore(directory: File) : Goog
         checkpoint.entries.forEach { item ->
             entries.put(JSONObject().put("id", item.id).put("cancelled", item.cancelled)
                 .put("title", item.title ?: JSONObject.NULL).put("start", item.start ?: JSONObject.NULL)
-                .put("end", item.end ?: JSONObject.NULL).put("recurring", item.recurring))
+                .put("end", item.end ?: JSONObject.NULL).put("recurring", item.recurring)
+                .put("vueltyMarker", item.vueltyMarker ?: JSONObject.NULL))
         }
-        val bytes = JSONObject().put("version", 1).put("binding", checkpoint.binding)
+        val bytes = JSONObject().put("version", 2).put("binding", checkpoint.binding)
             .put("cursor", checkpoint.cursor).put("items", entries).toString().toByteArray(Charsets.UTF_8)
         if (bytes.size > GOOGLE_REVIEW_CACHE_MAX_BYTES) throw IOException("Calendar review cache too large")
         val out = file.startWrite()
@@ -85,7 +86,8 @@ internal class DeviceGoogleCalendarReviewCheckpointStore(directory: File) : Goog
         }
         return runCatching {
             val state = JSONObject(content)
-            check(state.getInt("version") == 1)
+            // A different events.list projection needs a new initial full list before using a cursor.
+            check(state.getInt("version") == 2)
             val items = state.getJSONArray("items")
             check(items.length() <= GOOGLE_REVIEW_CACHE_MAX_ROWS)
             val rows = List(items.length()) { index ->
@@ -93,7 +95,8 @@ internal class DeviceGoogleCalendarReviewCheckpointStore(directory: File) : Goog
                 val id = row.getString("id")
                 require(id.length in 1..1024)
                 GoogleCalendarChange(id, row.getBoolean("cancelled"), null, row.text("title"),
-                    row.text("start"), row.text("end"), row.getBoolean("recurring"))
+                    row.text("start"), row.text("end"), row.getBoolean("recurring"),
+                    row.text("vueltyMarker")?.takeIf { it == id && isVueltyGoogleLinkMarker(it) })
             }
             GoogleCalendarReviewCheckpoint(state.getString("binding"), state.getString("cursor"), rows)
         }.getOrNull()
@@ -123,7 +126,8 @@ internal fun refreshGoogleCalendarReview(
             if (remote.sourceCalendarId != destination.calendarId) throw GoogleCalendarReviewAccessLost()
             val rows = previous.merge(remote).entries.values.map { item ->
                 item.copy(etag = null, title = item.title?.trim()?.takeIf { it.length <= 160 },
-                    start = item.start?.takeIf { it.length <= 40 }, end = item.end?.takeIf { it.length <= 40 })
+                    start = item.start?.takeIf { it.length <= 40 }, end = item.end?.takeIf { it.length <= 40 },
+                    vueltyMarker = item.vueltyMarker?.takeIf { it == item.id && isVueltyGoogleLinkMarker(it) })
             }
             val checkpoint = GoogleCalendarReviewCheckpoint(key, remote.cursor, rows)
             val merged = checkpoint.snapshot(destination.calendarId)

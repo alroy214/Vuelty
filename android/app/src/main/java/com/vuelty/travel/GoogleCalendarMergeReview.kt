@@ -16,7 +16,13 @@ internal class GoogleCalendarReviewSnapshot private constructor(
         val origin = changes.sourceCalendarId
         if (!changes.fullSnapshot && origin != sourceCalendarId) throw IOException("Calendar changed during review")
         val all = if (changes.fullSnapshot) linkedMapOf() else LinkedHashMap(entries)
-        changes.entries.forEach { all[it.id] = it }
+        changes.entries.forEach { row ->
+            // A Google cancellation may have only ID and status. Reuse a prior verified marker
+            // only for this same event in the same authorized calendar.
+            val prior = if (origin == sourceCalendarId) entries[row.id]?.vueltyMarker else null
+            all[row.id] = if (row.cancelled && row.vueltyMarker == null && prior != null && prior == row.id && isVueltyGoogleLinkMarker(prior))
+                row.copy(vueltyMarker = prior) else row
+        }
         if (all.size > GOOGLE_REVIEW_CACHE_MAX_ROWS) throw IOException("Too many entries to review safely")
         return GoogleCalendarReviewSnapshot(all, origin)
     }

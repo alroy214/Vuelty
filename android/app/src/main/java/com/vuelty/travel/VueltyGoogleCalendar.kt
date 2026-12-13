@@ -127,7 +127,7 @@ internal class VueltyGoogleCalendarSession private constructor(
         repeat(12) {
             val query = buildString {
                 append("?showDeleted=true&singleEvents=false&maxResults=100")
-                append("&fields=items(id,etag,status,summary,start,end,recurrence,recurringEventId),nextPageToken,nextSyncToken")
+                append("&fields=items(id,etag,status,summary,start,end,recurrence,recurringEventId,extendedProperties(private/vueltyEvent)),nextPageToken,nextSyncToken")
                 if (initial != null) append("&syncToken=${googleSegment(initial)}")
                 page?.let { append("&pageToken=${googleSegment(it)}") }
             }
@@ -145,6 +145,8 @@ internal class VueltyGoogleCalendarSession private constructor(
                     end = row.optJSONObject("end")?.optional("dateTime"),
                     recurring = (row.optJSONArray("recurrence")?.length() ?: 0) > 0 ||
                         row.optional("recurringEventId") != null,
+                    vueltyMarker = row.optJSONObject("extendedProperties")?.optJSONObject("private")
+                        ?.optional("vueltyEvent")?.takeIf { it == id && isVueltyGoogleLinkMarker(it) },
                 )
             }
             page = body.optional("nextPageToken")
@@ -176,6 +178,7 @@ internal class VueltyGoogleCalendarSession private constructor(
 internal data class GoogleCalendarChange(
     val id: String, val cancelled: Boolean, val etag: String?, val title: String?, val start: String?, val end: String?,
     val recurring: Boolean = false,
+    val vueltyMarker: String? = null,
 )
 internal data class GoogleCalendarChanges(
     val entries: List<GoogleCalendarChange>, val fullSnapshot: Boolean, internal val cursor: String,
@@ -218,6 +221,9 @@ internal class GoogleCalendarVisit private constructor(
         }
     }
 }
+
+internal fun isVueltyGoogleLinkMarker(id: String): Boolean =
+    id.length == 67 && id.startsWith("ca1") && id.drop(3).all { it in '0'..'9' || it in 'a'..'f' }
 
 internal fun stableVueltyGoogleEventId(tripId: String, eventId: String): String {
     val digest = MessageDigest.getInstance("SHA-256")
