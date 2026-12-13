@@ -307,6 +307,50 @@ class SelectedDayReviewUiTest {
     }
 
     @Test
+    fun weekAgendaClipsTripPagesAndOpensSelectedDayWithoutSaving() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "calendar-week-${UUID.randomUUID()}.db"
+        val last = day.plusDays(5)
+        val selectedTrip = trip.copy(end = last)
+        val requests = AtomicInteger(0)
+        try {
+            withDatabase(context, name) { database ->
+                val dao = database.travelDao()
+                dao.create(
+                    TripRow(selectedTrip.id, selectedTrip.title, selectedTrip.destinations, day.toString(), last.toString(),
+                        selectedTrip.travelers, selectedTrip.budget, selectedTrip.currency, selectedTrip.interests,
+                        selectedTrip.pace, false), listOf(booking), emptyList(),
+                )
+                withCalendar(database, ParisGardenReviewRuntime(clock::instant) {
+                    requests.incrementAndGet()
+                    error("Viewing Week must not call providers")
+                }, selectedTrip) {
+                    val toggle = compose.onNodeWithTag("calendar-week-toggle")
+                    toggle.performClick().assertIsSelected()
+                    val week = compose.onNodeWithTag("calendar-week-agenda").assertIsDisplayed()
+                    compose.onNodeWithTag("calendar-week-day-$day").assertIsSelected()
+                    compose.onNodeWithContentDescription("Previous dates").assertIsNotEnabled()
+                    compose.onNodeWithContentDescription("Next dates").assertIsEnabled().performClick()
+                    compose.onNodeWithContentDescription("Next dates").assertIsNotEnabled()
+                    compose.onNodeWithTag("calendar-week-day-$day").assertDoesNotExist()
+                    val target = "calendar-week-day-$last"
+                    week.performScrollToNode(hasTestTag(target))
+                    compose.onNodeWithTag(target).assertIsSelected().performClick()
+                    compose.onNodeWithTag("calendar-week-agenda").assertDoesNotExist()
+                    awaitText("Wed, Dec 16").assertIsDisplayed()
+                    awaitText("Day").performClick()
+                    compose.onNodeWithTag("calendar-grid-date-$last").assertIsSelected()
+                    toggle.performClick().assertIsSelected()
+                    assertEquals(0, requests.get())
+                    assertUnchanged(dao)
+                }
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
+    @Test
     fun partialLastPageKeepsSelectedDayAndSwipesBackToOriginalBlock() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val name = "calendar-grid-pages-${UUID.randomUUID()}.db"

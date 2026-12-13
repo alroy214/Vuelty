@@ -20,10 +20,12 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.Role
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -112,7 +114,7 @@ class MainActivity:ComponentActivity(){
     var stayDraft by remember{mutableStateOf<Stay?>(null)}
     var stayDelete by remember{mutableStateOf<Stay?>(null)}
     var tab by rememberSaveable(trip.id){mutableIntStateOf(0)}
-    var timeline by rememberSaveable{mutableStateOf(false)}
+    var view by rememberSaveable(trip.id) { mutableStateOf(CalendarDisplay.FOUR_DAYS) }
     val dateSaver=remember{androidx.compose.runtime.saveable.Saver<LocalDate,Long>(save={it.toEpochDay()},restore={LocalDate.ofEpochDay(it)})}
     var day by rememberSaveable(trip.id,stateSaver=dateSaver){mutableStateOf(trip.start)}
     var dateJumpOpen by rememberSaveable(trip.id) { mutableStateOf(false) }
@@ -132,9 +134,13 @@ class MainActivity:ComponentActivity(){
         edit=Event(title="",date=date,start=time,end=time.plusHours(1).takeIf{it>time},category=Category.SIGHTSEEING)
     }
     val visibleDays = calendarGridDays(trip.start, trip.end, day)
-    fun pageTarget(delta: Long): LocalDate =
-        if (timeline) day.plusDays(delta).coerceIn(trip.start, trip.end)
-        else stepCalendarGridDate(trip.start, trip.end, day, delta)
+    val calendarLocale = LocalConfiguration.current.locales[0] ?: Locale.getDefault()
+    val week = if (view == CalendarDisplay.WEEK) tripAgendaWeek(trip.start, trip.end, day, calendarLocale) else emptyList()
+    fun pageTarget(delta: Long): LocalDate = when (view) {
+        CalendarDisplay.DAY -> day.plusDays(delta).coerceIn(trip.start, trip.end)
+        CalendarDisplay.FOUR_DAYS -> stepCalendarGridDate(trip.start, trip.end, day, delta)
+        CalendarDisplay.WEEK -> stepCalendarWeek(trip.start, trip.end, day, calendarLocale, delta)
+    }
     fun page(delta: Long) {
         day = pageTarget(delta)
     }
@@ -273,7 +279,7 @@ class MainActivity:ComponentActivity(){
             onOpenDay = { date ->
                 if (!busy && date in workspace.trip.start..workspace.trip.end) {
                     day = date
-                    timeline = true
+                    view = CalendarDisplay.DAY
                     showAssistant = false
                 }
             },
@@ -347,15 +353,33 @@ class MainActivity:ComponentActivity(){
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                if (timeline) day.format(dateFormat)
-                                else visibleDays.first().format(dateFormat) + " – " + visibleDays.last().format(dateFormat),
+                                when (view) {
+                                    CalendarDisplay.DAY -> day.format(dateFormat)
+                                    CalendarDisplay.FOUR_DAYS -> visibleDays.first().format(dateFormat) + " – " + visibleDays.last().format(dateFormat)
+                                    CalendarDisplay.WEEK -> {
+                                        val format = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(calendarLocale)
+                                        if (week.size == 1) week.single().format(format)
+                                        else week.first().format(format) + " – " + week.last().format(format)
+                                    }
+                                },
                                 fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
                                 overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
                             )
                             Icon(Icons.Default.ArrowDropDown, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         IconButton(onClick={page(1)},enabled=pageTarget(1)!=day,modifier=Modifier.size(36.dp)){Icon(Icons.Default.ChevronRight,"Next dates",Modifier.size(20.dp))}
-                        TextButton(onClick={timeline=!timeline},contentPadding=PaddingValues(horizontal=8.dp,vertical=0.dp)){Text(if(timeline)"Day" else "4 days",fontSize=12.sp);Icon(Icons.Default.ArrowDropDown,null,Modifier.size(16.dp))}
+                        TextButton(
+                            onClick = { view = if (view == CalendarDisplay.FOUR_DAYS) CalendarDisplay.DAY else CalendarDisplay.FOUR_DAYS },
+                            contentPadding = PaddingValues(horizontal = 4.dp),
+                        ) {
+                            Text(if (view == CalendarDisplay.DAY) "Day" else "4 days", fontSize = 12.sp)
+                            if (view != CalendarDisplay.WEEK) Icon(Icons.Default.ArrowDropDown, null, Modifier.size(12.dp))
+                        }
+                        TextButton(
+                            onClick = { view = if (view == CalendarDisplay.WEEK) CalendarDisplay.DAY else CalendarDisplay.WEEK },
+                            modifier = Modifier.testTag("calendar-week-toggle").semantics { selected = view == CalendarDisplay.WEEK },
+                            contentPadding = PaddingValues(horizontal = 4.dp),
+                        ) { Text(stringResource(R.string.calendar_week), fontSize = 12.sp) }
                         IconButton(onClick={sheet="History:undo"},enabled=ui.canUndo&&!busy,modifier=Modifier.size(36.dp)){Icon(Icons.Default.Undo,"Undo",Modifier.size(18.dp))}
                         IconButton(onClick={sheet="History:redo"},enabled=ui.canRedo&&!busy,modifier=Modifier.size(36.dp)){Icon(Icons.Default.Redo,"Redo",Modifier.size(18.dp))}
                     }
@@ -384,7 +408,14 @@ class MainActivity:ComponentActivity(){
                             )
                         }
                     }
-                    if(timeline){
+                    if (view == CalendarDisplay.WEEK) {
+                        key(week.first()) {
+                            CalendarWeekAgenda(week, day, events, calendarLocale, Modifier.weight(1f), onOpenDay = {
+                                day = it
+                                view = CalendarDisplay.DAY
+                            }, onEvent = { detail = it })
+                        }
+                    } else if (view == CalendarDisplay.DAY) {
                         Column(Modifier.weight(1f).padding(horizontal=10.dp).verticalScroll(rememberScrollState())){
                             Text(day.format(DateTimeFormatter.ofPattern("EEEE, MMMM d",Locale.ENGLISH)),fontSize=14.sp,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.padding(vertical=10.dp))
                             events.filter{it.date==day}.sortedBy{it.start}.forEach{e->EventCard(e,Modifier.fillMaxWidth().padding(vertical=4.dp).heightIn(min=64.dp)){detail=e}}
@@ -394,7 +425,7 @@ class MainActivity:ComponentActivity(){
                         Box(Modifier.weight(1f)){
                             gridState.SaveableStateProvider("four-day-grid") {
                                 CalendarGrid(visibleDays,day,events,stays,trip,{detail=it},{stayDraft=it},
-                                    onDay={if(it in trip.start..trip.end){day=it;timeline=true}},onSlot={d,t->if(d in trip.start..trip.end){day=d;newEvent(d,t)}},
+                                    onDay={if(it in trip.start..trip.end){day=it;view=CalendarDisplay.DAY}},onSlot={d,t->if(d in trip.start..trip.end){day=d;newEvent(d,t)}},
                                     onPage={page(it)},onMove={candidate->
                                         val problem=validate(candidate,events)
                                         if(problem!=null)notice=problem else moveProposal=candidate
@@ -546,7 +577,7 @@ class MainActivity:ComponentActivity(){
     }){Text("Remove")}},dismissButton={TextButton(enabled=!busy,onClick={stayDelete=null}){Text("Cancel")}})}
 
 }
-@Composable private fun EventCard(e:Event,modifier:Modifier,onClick:()->Unit){
+@Composable internal fun EventCard(e:Event,modifier:Modifier,onClick:()->Unit){
     val c=e.category.tint()
     Box(modifier.background(c.copy(alpha=.23f),RoundedCornerShape(7.dp)).border(1.dp,c.copy(alpha=.65f),RoundedCornerShape(7.dp)).clickable(onClick=onClick).padding(5.dp)){
         Column{Text(e.start.toString()+(e.end?.let{"–"+it}.orEmpty()),fontSize=10.sp,color=MaterialTheme.colorScheme.onSurface,maxLines=1);Text(e.title,fontSize=12.sp,fontWeight=FontWeight.SemiBold,maxLines=3);if(e.location.isNotBlank())Text(e.location,color=MaterialTheme.colorScheme.onSurface,fontSize=10.sp,maxLines=1)}

@@ -4,4 +4,6 @@
     <string name="calendar_jump_to_hour">Jump to hour</string>
     <string name="calendar_drag_preview_start">%1$s · %2$s</string>
     <string name="calendar_drag_preview_range">%1$s · %2$s–%3$s</string>
+    <string name="calendar_week">Week</string>
+    <string name="calendar_week_no_events">No events</string>
 </resources>
