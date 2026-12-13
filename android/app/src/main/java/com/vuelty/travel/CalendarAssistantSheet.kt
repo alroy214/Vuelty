@@ -49,6 +49,7 @@ private sealed interface AssistantAnswer {
     data object OutsideTrip : AssistantAnswer
     data class Plan(val day: LocalDate, val options: List<NantesDayOption>, val needsZone: Boolean) : AssistantAnswer
     data class Draft(val value: CalendarAssistantDraft) : AssistantAnswer
+    data class Guide(val kind: TravelGuideKind) : AssistantAnswer
     data class Stay(val night: LocalDate) : AssistantAnswer
     data class WeekActivities(val draft: AssistantWeekActivities) : AssistantAnswer
     data class ParisWeekUnavailable(val range: AssistantHorizonRequest.Week) : AssistantAnswer
@@ -142,6 +143,10 @@ internal fun CalendarAssistantSheet(
     fun submit(raw: String) {
         if (raw.isBlank() || answer == AssistantAnswer.Planning) return
         keyboard?.hide()
+        calendarAssistantGuideIntent(raw)?.let { kind ->
+            answer = AssistantAnswer.Guide(kind)
+            return
+        }
         val direct = calendarAssistantIntent(raw)
         if (direct is CalendarAssistantIntent.Move ||
             (direct is CalendarAssistantIntent.Add && assistantHorizonRequest(raw, day, day) !is AssistantHorizonRequest.Break)
@@ -221,6 +226,19 @@ internal fun CalendarAssistantSheet(
                     AssistantPlanSummary(workspace, result.day, result)
                     if (sourceEnabled && !workspace.trip.demo) {
                         OnlineTravelGuideCard(workspace.trip.destinations, TravelGuideKind.Activities)
+                    }
+                }
+                is AssistantAnswer.Guide -> {
+                    val destination = workspace.trip.destinations.trim()
+                    when {
+                        !sourceEnabled || workspace.trip.demo ->
+                            Text(stringResource(R.string.calendar_assistant_guide_unavailable))
+                        !canSearchOnlineTravelGuide(destination) ->
+                            Text(stringResource(R.string.calendar_assistant_week_no_destination))
+                        else -> {
+                            Text(stringResource(R.string.calendar_assistant_guide_for, destination))
+                            OnlineTravelGuideCard(destination, result.kind)
+                        }
                     }
                 }
                 is AssistantAnswer.Stay -> {

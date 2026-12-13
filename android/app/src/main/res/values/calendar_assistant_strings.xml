@@ -5,7 +5,7 @@
     <string name="calendar_assistant_input">What would you like to do?</string>
     <string name="calendar_assistant_send">Send</string>
     <string name="calendar_assistant_plan">Plan my day</string>
-    <string name="calendar_assistant_examples">Try “Plan my week”, “Add a 20-minute break tomorrow”, or “Move coffee to 15:00”.</string>
+    <string name="calendar_assistant_examples">Try “Find things to do”, “Plan my week”, or “Add a 20-minute break tomorrow”.</string>
     <string name="calendar_assistant_empty">There are no events on this day yet.</string>
     <string name="calendar_assistant_events">%1$d scheduled · %2$d protected</string>
     <string name="calendar_assistant_found">Activities that fit the saved day</string>
@@ -48,6 +48,8 @@
     <string name="calendar_assistant_week_expired">These suggestions expired. Ask again for updated times.</string>
     <string name="calendar_assistant_week_add">Add selected visits</string>
     <string name="calendar_assistant_week_no_destination">Set a destination for this trip before asking for activities.</string>
+    <string name="calendar_assistant_guide_for">Browse ideas for %1$s. This won’t change your calendar.</string>
+    <string name="calendar_assistant_guide_unavailable">Online travel guides aren’t available for this trip.</string>
     <string name="travel_guide_find_activities">Search online for activities</string>
     <string name="travel_guide_find_lodging">Search online for places to stay</string>
     <string name="travel_guide_choose_destination">Choose the guide that matches %1$s</string>

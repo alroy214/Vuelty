@@ -22,12 +22,16 @@ import java.io.IOException
 
 internal val LocalOnlineTravelGuide = staticCompositionLocalOf { OnlineTravelGuide() }
 
+internal fun canSearchOnlineTravelGuide(destination: String): Boolean {
+    val lookup = destination.trim()
+    return lookup.length in 2..100 && lookup.substringBefore(',').trim().length >= 2 &&
+        lookup.none(Char::isISOControl)
+}
+
 @Composable
 internal fun OnlineTravelGuideCard(destination: String, kind: TravelGuideKind) {
+    if (!canSearchOnlineTravelGuide(destination)) return
     val lookup = destination.trim()
-    if (lookup.length !in 2..100 || lookup.substringBefore(',').trim().length < 2 ||
-        lookup.any(Char::isISOControl)
-    ) return
     val scope = rememberCoroutineScope()
     val guide = LocalOnlineTravelGuide.current
     val links = LocalUriHandler.current
