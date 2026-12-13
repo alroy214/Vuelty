@@ -113,4 +113,9 @@
     <string name="travel_guide_week_review">Review the two-day plan</string>
     <string name="travel_guide_week_no_room">Couldn’t confirm free time on both days. Try different days, a different start time, or shorter activities.</string>
     <string name="travel_guide_week_apply">Add selected activities</string>
+    <string name="travel_guide_week_need_first">Choose a day for the first activity.</string>
+    <string name="travel_guide_week_need_timing">Enter the earliest time and the first activity’s duration.</string>
+    <string name="travel_guide_week_need_second">Choose a second activity.</string>
+    <string name="travel_guide_week_need_second_day">Choose a different day for the second activity.</string>
+    <string name="travel_guide_week_need_second_duration">Enter the second activity’s duration.</string>
 </resources>

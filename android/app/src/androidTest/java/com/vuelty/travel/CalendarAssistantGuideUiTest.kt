@@ -10,6 +10,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.performClick
@@ -206,15 +208,16 @@ class CalendarAssistantGuideUiTest {
                 val review = target.getString(R.string.travel_guide_week_review)
                 await(review)
                 compose.onNodeWithText(review).assertIsNotEnabled()
-                compose.onNodeWithTag("guide-week-first-$date").performScrollTo().performClick()
-                compose.onNodeWithTag("guide-activity-start").performScrollTo().performTextReplacement("11:15")
-                compose.onNodeWithTag("guide-activity-duration").performScrollTo().performTextReplacement("45")
+                compose.onNodeWithTag("guide-week-first-$date").performScrollTo().performClick().assertIsSelected()
+                compose.onNodeWithTag("guide-activity-start").performScrollTo().performTextReplacement("11:15").assertTextContains("11:15")
+                compose.onNodeWithTag("guide-activity-duration").performScrollTo().performTextReplacement("45").assertTextContains("45")
                 compose.onNodeWithTag("guide-activity-second-Kyoto National Museum").performScrollTo().performClick()
+                compose.onNodeWithText("✓ Kyoto National Museum").assertExists()
                 compose.onNodeWithTag("guide-week-second-$date").assertIsNotEnabled()
-                compose.onNodeWithTag("guide-week-second-$later").performScrollTo().performClick()
-                compose.onNodeWithTag("guide-activity-second-duration").performScrollTo().performTextReplacement("60")
-                compose.onNodeWithText(review).assertIsEnabled().performClick()
+                compose.onNodeWithTag("guide-week-second-$later").performScrollTo().performClick().assertIsSelected()
+                compose.onNodeWithTag("guide-activity-second-duration").performScrollTo().performTextReplacement("60").assertTextContains("60")
                 try {
+                    compose.onNodeWithText(review).assertIsEnabled().performClick()
                     await(target.getString(R.string.nantes_auto_day_option, "Kiyomizu Temple", "12:00", "12:45"))
                 } catch (failure: Throwable) {
                     throw AssertionError("Week review did not show the first slot:\n" + compose.onRoot().printToString(), failure)

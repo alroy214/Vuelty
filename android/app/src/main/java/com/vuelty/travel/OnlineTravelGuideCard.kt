@@ -175,6 +175,13 @@ internal fun OnlineTravelGuideCard(
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(stringResource(R.string.travel_guide_listing_source, page.title))
                         Text(stringResource(detailNotice))
+                        if (inWeek && !valid) Text(stringResource(when {
+                            firstDate == null -> R.string.travel_guide_week_need_first
+                            timing == null -> R.string.travel_guide_week_need_timing
+                            second == null -> R.string.travel_guide_week_need_second
+                            secondDate == null || firstDate == secondDate -> R.string.travel_guide_week_need_second_day
+                            else -> R.string.travel_guide_week_need_second_duration
+                        }), style = MaterialTheme.typography.bodySmall)
                         if (canPlan && planDay != null) {
                             if (inWeek) Text(stringResource(R.string.travel_guide_week_instructions))
                             else Text(stringResource(R.string.travel_guide_plan_day,
