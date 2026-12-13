@@ -210,7 +210,7 @@ class CalendarAssistantGuideUiTest {
                 compose.onNodeWithTag("guide-week-second-$date").assertIsNotEnabled()
                 compose.onNodeWithTag("guide-week-second-$later").performScrollTo().performClick()
                 compose.onNodeWithTag("guide-activity-second-duration").performScrollTo().performTextReplacement("60")
-                click(review)
+                compose.onNodeWithText(review).performClick()
                 await(target.getString(R.string.nantes_auto_day_option, "Kiyomizu Temple", "12:00", "12:45"))
                 await(target.getString(R.string.nantes_auto_day_option, "Kyoto National Museum", "13:00", "14:00"))
                 assertEquals(original, dao.events(trip.id).toSet())
