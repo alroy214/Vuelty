@@ -150,7 +150,13 @@ class CalendarAssistantGuideUiTest {
     @Test fun suggestTwoWeekDatesUsesLoadedListingsAndRetainsTheEditableApprovalFlow() =
         exerciseEditableGuideWeek(stale = false, suggest = true)
 
-    private fun exerciseEditableGuideWeek(stale: Boolean, suggest: Boolean = false) {
+    @Test fun swappingWeekActivitiesRefitsBothDaysAndKeepsSelectionAttachedToTheVisit() =
+        exerciseEditableGuideWeek(stale = false, swap = true)
+
+    @Test fun swappingAStaleWeekProposalDoesNotWriteAnything() =
+        exerciseEditableGuideWeek(stale = true, swap = true)
+
+    private fun exerciseEditableGuideWeek(stale: Boolean, suggest: Boolean = false, swap: Boolean = false) {
         val target = InstrumentationRegistry.getInstrumentation().targetContext
         val date = LocalDate.of(2026, 12, 15)
         val later = date.plusDays(1)
@@ -260,13 +266,15 @@ class CalendarAssistantGuideUiTest {
                 assertEquals(0L, dao.trip(trip.id)?.revision)
                 assertEquals(2, calls.get())
                 compose.onNodeWithTag("guide-week-visit-$date").performScrollTo().performClick().assertIsOff()
-                compose.onNodeWithTag("guide-week-edit-$later").performScrollTo().performClick()
-                compose.onNodeWithTag("guide-week-edit-time").performScrollTo().performTextReplacement("14:30")
+                if (!swap) {
+                    compose.onNodeWithTag("guide-week-edit-$later").performScrollTo().performClick()
+                    compose.onNodeWithTag("guide-week-edit-time").performScrollTo().performTextReplacement("14:30")
+                }
                 if (stale) {
                     val before = repository.workspace(trip.id).calendar
                     assertTrue(repository.persist(trip.id, CalendarSnapshot(1L, before.events + newer), emptySet()))
                 }
-                click(target.getString(R.string.travel_guide_week_refit))
+                click(target.getString(if (swap) R.string.travel_guide_week_swap_dates else R.string.travel_guide_week_refit))
                 if (stale) {
                     await(target.getString(R.string.calendar_assistant_week_expired))
                     compose.onNodeWithText(target.getString(R.string.travel_guide_week_apply)).assertIsNotEnabled()
@@ -276,9 +284,15 @@ class CalendarAssistantGuideUiTest {
                     assertEquals(newer.title, current.single { it.id == newer.id }.title)
                     assertEquals(1L, dao.trip(trip.id)?.revision)
                 } else {
-                    await(target.getString(R.string.nantes_auto_day_option, "Kyoto National Museum", "14:30", "15:30"))
-                    await(target.getString(R.string.nantes_auto_day_option, "Kiyomizu Temple", "12:00", "12:45"))
-                    compose.onNodeWithTag("guide-week-visit-$date").assertIsOff()
+                    if (swap) {
+                        await(target.getString(R.string.nantes_auto_day_option, "Kyoto National Museum", "12:00", "13:00"))
+                        await(target.getString(R.string.nantes_auto_day_option, "Kiyomizu Temple", "13:00", "13:45"))
+                        compose.onNodeWithTag("guide-week-visit-$later").assertIsOff()
+                    } else {
+                        await(target.getString(R.string.nantes_auto_day_option, "Kyoto National Museum", "14:30", "15:30"))
+                        await(target.getString(R.string.nantes_auto_day_option, "Kiyomizu Temple", "12:00", "12:45"))
+                        compose.onNodeWithTag("guide-week-visit-$date").assertIsOff()
+                    }
                     assertEquals(original, dao.events(trip.id).toSet())
                     assertEquals(0L, dao.trip(trip.id)?.revision)
                     click(target.getString(R.string.travel_guide_week_apply))
@@ -302,11 +316,11 @@ class CalendarAssistantGuideUiTest {
                     assertEquals("15:00", activity.end)
                 } else {
                     assertEquals("Kyoto National Museum", activity.title)
-                    assertEquals("15:30", activity.end)
+                    assertEquals(if (swap) "13:00" else "15:30", activity.end)
                     assertTrue(activity.notes.contains("unverified"))
                 }
-                assertEquals(later.toString(), activity.date)
-                assertEquals("14:30", activity.start)
+                assertEquals((if (swap && !stale) date else later).toString(), activity.date)
+                assertEquals(if (swap && !stale) "12:00" else "14:30", activity.start)
                 assertEquals(2, calls.get())
             } finally {
                 reopened.close()

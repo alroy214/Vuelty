@@ -136,4 +136,6 @@
     <string name="travel_guide_travel_buffer_label">Travel buffer (minutes, optional)</string>
     <string name="travel_guide_travel_buffer_hint">Enter 0–180 minutes. This is your estimate, not a checked route.</string>
     <string name="travel_guide_travel_buffer_review">This plan leaves %1$d minutes free before the second visit. No separate calendar event is added.</string>
+    <string name="travel_guide_week_swap_dates">Swap activities between days</string>
+    <string name="travel_guide_week_swap_no_room">Both activities could not fit on the other days. Your proposal stayed the same.</string>
 </resources>

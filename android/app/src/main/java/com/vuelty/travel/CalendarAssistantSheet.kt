@@ -728,6 +728,7 @@ private fun AssistantGuideWeekReview(
     var editing by remember(draft) { mutableStateOf<String?>(null) }
     var busy by remember(draft) { mutableStateOf(false) }
     var noRoom by remember(draft) { mutableStateOf(false) }
+    var swapNoRoom by remember(draft) { mutableStateOf(false) }
     var start by remember(draft) { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val format = DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL)
@@ -736,6 +737,36 @@ private fun AssistantGuideWeekReview(
         Text(stringResource(R.string.travel_guide_week_no_room))
     } else {
         Text(stringResource(R.string.travel_guide_plan_unverified))
+        if (options.size == 2 && !expired) {
+            TextButton(enabled = !busy && editing == null, onClick = {
+                val proposed = options
+                busy = true
+                swapNoRoom = false
+                scope.launch {
+                    try {
+                        val result = withContext(Dispatchers.IO) {
+                            swapGuideWeekVisits(draft, proposed, workspace, now()) { date ->
+                                repository.savedDayQuestionSnapshot(workspace.trip.id, date, workspace.calendar.revision)
+                            }
+                        }
+                        if (!draft.isFresh(now())) {
+                            expired = true
+                        } else when (result) {
+                            GuideWeekSwap.Stale -> expired = true
+                            GuideWeekSwap.NoRoom -> swapNoRoom = true
+                            is GuideWeekSwap.Ready -> options = result.options
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        expired = true
+                    } finally {
+                        busy = false
+                    }
+                }
+            }) { Text(stringResource(R.string.travel_guide_week_swap_dates)) }
+            if (swapNoRoom) Text(stringResource(R.string.travel_guide_week_swap_no_room))
+        }
         options.forEach { option ->
             val event = option.change.after
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -800,6 +831,7 @@ private fun AssistantGuideWeekReview(
                             start = event.start.toString()
                             editing = event.id
                             noRoom = false
+                            swapNoRoom = false
                         }, modifier = Modifier.testTag("guide-week-edit-${event.date}")) {
                             Text(stringResource(R.string.travel_guide_week_change_time))
                         }

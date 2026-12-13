@@ -68,6 +68,44 @@ internal fun refitGuideWeekOption(
     )))
 }
 
+internal sealed interface GuideWeekSwap {
+    data class Ready(val options: List<GuideWeekOption>) : GuideWeekSwap
+    data object Stale : GuideWeekSwap
+    data object NoRoom : GuideWeekSwap
+}
+
+/** Swap the two draft dates together. The visits keep their own duration, preferred time, and identity. */
+internal fun swapGuideWeekVisits(
+    draft: GuideWeekDraft,
+    options: List<GuideWeekOption>,
+    workspace: CalendarWorkspace,
+    now: Instant,
+    read: (LocalDate) -> SavedDayQuestionSnapshot?,
+): GuideWeekSwap {
+    val dates = options.map { it.visit.date }
+    val revision = workspace.calendar.revision
+    if (!draft.isFresh(now) || options.size != 2 || dates.toSet().size != 2 ||
+        dates.toSet() != draft.options.map { it.visit.date }.toSet() ||
+        options.map { it.change.after.id }.toSet() != draft.options.map { it.change.after.id }.toSet() ||
+        options.any { it.change.revision != revision || it.visit.date != it.change.after.date }
+    ) return GuideWeekSwap.Stale
+    val snapshots = dates.map { date ->
+        read(date)?.takeIf { it.timeline.trip == workspace.trip && it.timeline.revision == revision }
+            ?: return GuideWeekSwap.Stale
+    }
+    val replacements = options.mapIndexed { index, option ->
+        val target = 1 - index
+        val snapshot = snapshots[target]
+        val visit = option.visit.copy(date = dates[target])
+        val replacement = fitGuideWeekVisit(option.page, visit, workspace, snapshot,
+            snapshot.confirmedZone ?: options[target].zone, now) ?: return GuideWeekSwap.NoRoom
+        replacement.copy(change = replacement.change.copy(
+            after = replacement.change.after.copy(id = option.change.after.id),
+        ))
+    }
+    return GuideWeekSwap.Ready(replacements.sortedBy { it.visit.date })
+}
+
 private fun fitGuideWeekVisit(
     page: TravelGuidePage,
     visit: GuideWeekVisit,
