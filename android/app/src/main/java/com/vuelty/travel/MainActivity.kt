@@ -253,6 +253,13 @@ class MainActivity:ComponentActivity(){
     if (showAssistant) {
         CalendarAssistantSheet(repository, workspace, day, LocalNantesPreviewRuntime.current, parisDaySourceEnabled,
             onClose = { showAssistant = false },
+            onOpenDay = { date ->
+                if (!busy && date in workspace.trip.start..workspace.trip.end) {
+                    day = date
+                    timeline = true
+                    showAssistant = false
+                }
+            },
             onApplyWeek = { changes ->
                 val events = changes.map { it.after }
                 if (!busy && events.isNotEmpty() &&

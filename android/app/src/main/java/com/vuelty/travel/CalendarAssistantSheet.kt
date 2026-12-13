@@ -57,6 +57,7 @@ private sealed interface AssistantAnswer {
     data class Stay(val night: LocalDate) : AssistantAnswer
     data class WeekActivities(val draft: AssistantWeekActivities) : AssistantAnswer
     data class ParisWeekUnavailable(val range: AssistantHorizonRequest.Week) : AssistantAnswer
+    data class WeekFree(val minutes: Long, val days: List<AssistantWeekFreeDay>) : AssistantAnswer
     data class Week(val days: List<AssistantDayGrid>) : AssistantAnswer
     data class Replan(val date: LocalDate, val changes: List<AssistantChange>) : AssistantAnswer
     data class Route(val checked: AssistantCheckedRoute?) : AssistantAnswer
@@ -71,6 +72,7 @@ internal fun CalendarAssistantSheet(
     nantes: NantesPreviewRuntime,
     sourceEnabled: Boolean,
     onClose: () -> Unit,
+    onOpenDay: (LocalDate) -> Unit,
     onApply: (List<AssistantChange>) -> Unit,
     onApplyWeek: (List<AssistantChange>) -> Unit,
 ) {
@@ -159,6 +161,25 @@ internal fun CalendarAssistantSheet(
         keyboard?.hide()
         calendarAssistantGuideIntent(raw)?.let { kind ->
             answer = AssistantAnswer.Guide(kind)
+            return
+        }
+        parseAssistantWeekFree(raw)?.let { request ->
+            answer = AssistantAnswer.Planning
+            scope.launch {
+                answer = try {
+                    val days = withContext(Dispatchers.IO) {
+                        makeAssistantWeekFree(request, workspace, day, nantes.now(), ZoneId.systemDefault()) {
+                            repository.savedDayQuestionSnapshot(workspace.trip.id, it, workspace.calendar.revision)
+                        }
+                    }
+                    if (days == null) AssistantAnswer.Draft(CalendarAssistantDraft.Rejected.UnclearTiming)
+                    else AssistantAnswer.WeekFree(request.minutes, days)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    AssistantAnswer.Draft(CalendarAssistantDraft.Rejected.UnclearTiming)
+                }
+            }
             return
         }
         // A break uses the trip calendar’s confirmed clock, if one is available for the selected day.
@@ -315,6 +336,7 @@ internal fun CalendarAssistantSheet(
                     }
                 }
                 is AssistantAnswer.Week -> AssistantWeekSummary(result.days)
+                is AssistantAnswer.WeekFree -> AssistantWeekFreeSummary(result.minutes, result.days, onOpenDay)
                 is AssistantAnswer.GuideDraft -> {
                     Text(stringResource(R.string.travel_guide_plan_unverified))
                     AssistantDraftReview(result.value, { onApply(listOf(it)) }) {
@@ -551,6 +573,35 @@ private fun AssistantWeekSummary(days: List<AssistantDayGrid>) {
         }
     }
     Text(stringResource(R.string.calendar_assistant_no_changes))
+}
+
+@Composable
+private fun AssistantWeekFreeSummary(
+    minutes: Long,
+    days: List<AssistantWeekFreeDay>,
+    onOpenDay: (LocalDate) -> Unit,
+) {
+    if (days.isEmpty()) {
+        Text(stringResource(R.string.calendar_assistant_week_free_no_days))
+        return
+    }
+    Text(stringResource(R.string.calendar_assistant_week_free_title, minutes),
+        style = MaterialTheme.typography.titleMedium)
+    Text(stringResource(R.string.calendar_assistant_week_free_local))
+    val dateFormat = DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL)
+    days.forEach { day ->
+        val label = day.date.format(dateFormat)
+        Text(label, style = MaterialTheme.typography.titleSmall)
+        if (day.slot != null) {
+            Text(stringResource(R.string.calendar_assistant_week_free_slot, day.slot.first.toString(),
+                day.slot.second.toString(), day.zone.id))
+            if (day.usesDeviceClock) Text(stringResource(R.string.calendar_assistant_week_free_device_clock))
+        } else Text(stringResource(R.string.calendar_assistant_week_free_no_slot))
+        TextButton(onClick = { onOpenDay(day.date) },
+            modifier = Modifier.testTag("assistant-week-open-${day.date}")) {
+            Text(stringResource(R.string.calendar_assistant_week_free_open, label))
+        }
+    }
 }
 
 @Composable

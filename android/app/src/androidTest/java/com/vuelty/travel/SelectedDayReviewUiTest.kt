@@ -1654,6 +1654,55 @@ class SelectedDayReviewUiTest {
     }
 
     @Test
+    fun askWeekFreeShowsOnlyMatchingLocalWindowsAndOpensTheChosenDayWithoutWrites() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val file = "vuelty-week-free-${UUID.randomUUID()}.db"
+        val now = Instant.parse("2026-12-11T08:00:00Z")
+        val start = LocalDate.parse("2026-12-11")
+        val monday = start.plusDays(3)
+        val tuesday = monday.plusDays(1)
+        val trip = this.trip.copy(destinations = "Example City", start = start, end = tuesday)
+        val train = booking.copy(date = monday.toString(), title = "Monday protected train",
+            start = "14:00", end = "14:45", travelTiming = null)
+        val hotel = booking.copy(id = "tuesday-protected", date = tuesday.toString(),
+            title = "Tuesday protected conference", start = "14:00", end = "23:59", travelTiming = null)
+        try {
+            withDatabase(context, file) { db ->
+                val dao = db.travelDao()
+                dao.create(TripRow(trip.id, trip.title, trip.destinations, start.toString(), tuesday.toString(),
+                    trip.travelers, trip.budget, trip.currency, trip.interests, trip.pace, false), listOf(train, hotel), emptyList())
+                assertTrue(TripRepository(dao).setConfirmedDayZone(trip.id, start, 0L, "Pacific/Honolulu"))
+                withCalendar(db, ParisGardenReviewRuntime({ now }) { error("No online sources") },
+                    selectedTrip = trip, nantesRuntime = NantesPreviewRuntime({ now }) { _, _, _ ->
+                        error("No online sources")
+                    }) {
+                    compose.waitUntil(10_000) {
+                        compose.onAllNodes(hasTestTag("calendar-assistant-open")).fetchSemanticsNodes().isNotEmpty()
+                    }
+                    compose.onNodeWithTag("calendar-assistant-open").performClick()
+                    val input = compose.onNodeWithTag("calendar-assistant-input")
+                    input.performTextReplacement("Find 45 minutes free next week after 14:00")
+                    input.performImeAction()
+                    val exact = context.getString(R.string.calendar_assistant_week_free_slot,
+                        "14:45", "15:30", "Pacific/Honolulu")
+                    awaitText(exact).assertExists()
+                    await(R.string.calendar_assistant_week_free_no_slot).assertExists()
+                    compose.onNodeWithTag("assistant-week-open-${tuesday.plusDays(1)}").assertDoesNotExist()
+                    assertEquals(1L, dao.trip(trip.id)?.revision)
+                    assertEquals(setOf(train, hotel), dao.events(trip.id).toSet())
+                    compose.onNodeWithTag("assistant-week-open-$tuesday").performScrollTo().performClick()
+                    awaitText("Tuesday protected conference").assertExists()
+                    compose.onNodeWithTag("calendar-assistant-sheet").assertDoesNotExist()
+                    assertEquals(1L, dao.trip(trip.id)?.revision)
+                    assertEquals(setOf(train, hotel), dao.events(trip.id).toSet())
+                }
+            }
+        } finally {
+            context.deleteDatabase(file)
+        }
+    }
+
+    @Test
     fun askVueltyChecksPinnedParisRouteAndStagesOnlyTheSecondStop() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val file = "vuelty-route-ask-${UUID.randomUUID()}.db"

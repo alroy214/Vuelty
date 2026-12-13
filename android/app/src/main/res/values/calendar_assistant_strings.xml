@@ -79,4 +79,11 @@
     <string name="travel_guide_plan_pair_no_room">Both activities couldn’t be fit safely on this day. Nothing was added. Try different times or durations.</string>
     <string name="calendar_assistant_break_trip_clock">Using the confirmed calendar time zone: %1$s</string>
     <string name="calendar_assistant_break_device_clock">No calendar time zone is confirmed. Using the device clock: %1$s</string>
+    <string name="calendar_assistant_week_free_title">Find %1$d minutes free</string>
+    <string name="calendar_assistant_week_free_local">Based on your saved calendar only. Travel time isn’t checked. Nothing will be added or moved.</string>
+    <string name="calendar_assistant_week_free_slot">%1$s–%2$s (%3$s)</string>
+    <string name="calendar_assistant_week_free_device_clock">No calendar time zone is confirmed. Using the device clock.</string>
+    <string name="calendar_assistant_week_free_no_days">No remaining trip days in the requested week.</string>
+    <string name="calendar_assistant_week_free_no_slot">Couldn’t confirm a free slot on this day.</string>
+    <string name="calendar_assistant_week_free_open">Open %1$s in calendar</string>
 </resources>
