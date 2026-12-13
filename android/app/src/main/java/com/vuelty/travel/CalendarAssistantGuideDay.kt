@@ -1,0 +1,51 @@
+package com.vuelty.travel
+
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+
+internal data class GuideDayActivity(val title: String, val minutes: Long)
+internal data class GuideDayOrder(
+    val page: TravelGuidePage, val date: LocalDate, val notBefore: LocalTime,
+    val first: GuideDayActivity, val second: GuideDayActivity,
+) {
+    fun reversed() = copy(first = second, second = first)
+}
+
+internal data class GuideDayOrderDraft(
+    val order: GuideDayOrder, val changes: List<AssistantChange>, val zone: ZoneId,
+    val starts: Map<String, Instant>, val checkedAt: Instant,
+) {
+    fun isFresh(now: Instant): Boolean = now >= checkedAt && now < checkedAt.plusSeconds(600)
+}
+
+internal fun fitGuideDayOrder(
+    order: GuideDayOrder,
+    workspace: CalendarWorkspace,
+    snapshot: SavedDayQuestionSnapshot,
+    now: Instant,
+    zone: ZoneId,
+): GuideDayOrderDraft {
+    val empty = GuideDayOrderDraft(order, emptyList(), zone, emptyMap(), now)
+    if (snapshot.timeline.trip != workspace.trip || snapshot.timeline.revision != workspace.calendar.revision) return empty
+    val localNow = now.atZone(zone)
+    if (order.date < localNow.toLocalDate()) return empty
+    val earliest = if (order.date == localNow.toLocalDate())
+        localNow.plusMinutes(1).takeIf { it.toLocalDate() == order.date }
+            ?.toLocalTime()?.withSecond(0)?.withNano(0) ?: LocalTime.MAX
+    else LocalTime.MIDNIGHT
+    val changes = assistantGuidePair(order.page, order.first.title, order.second.title,
+        maxOf(order.notBefore, earliest), order.first.minutes, order.second.minutes, workspace, order.date)
+    val visits = listOf(order.first, order.second)
+    if (changes.size != visits.size ||
+        changes.zip(visits).any { (change, visit) ->
+            !assistantBreakFitsClock(change.after, snapshot, zone, now, visit.minutes)
+        }
+    ) return empty
+    val starts = changes.associate { change ->
+        val event = change.after
+        event.title to event.date.atTime(event.start).atZone(zone).toInstant()
+    }
+    return empty.copy(changes = changes, starts = starts)
+}

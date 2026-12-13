@@ -123,4 +123,6 @@
     <string name="travel_guide_week_cancel_edit">Cancel edit</string>
     <string name="travel_guide_week_refit">Find a new slot</string>
     <string name="travel_guide_week_edit_no_room">No free time fits after that. Choose an earlier time. Your original suggestion is unchanged.</string>
+    <string name="travel_guide_day_reverse">Reverse activity order</string>
+    <string name="travel_guide_day_reverse_no_room">The other order doesn’t fit today. Your current plan hasn’t changed.</string>
 </resources>

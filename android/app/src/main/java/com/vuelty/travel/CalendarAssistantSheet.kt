@@ -53,7 +53,7 @@ private sealed interface AssistantAnswer {
         val confirmedZone: Boolean) : AssistantAnswer
     data class MoveDraft(val value: CalendarAssistantDraft, val zone: ZoneId, val confirmed: Boolean) : AssistantAnswer
     data class GuideDraft(val value: CalendarAssistantDraft) : AssistantAnswer
-    data class GuidePair(val date: LocalDate, val changes: List<AssistantChange>) : AssistantAnswer
+    data class GuidePair(val draft: GuideDayOrderDraft) : AssistantAnswer
     data class GuideWeek(val draft: GuideWeekDraft) : AssistantAnswer
     data class Guide(val kind: TravelGuideKind) : AssistantAnswer
     data class Stay(val night: LocalDate) : AssistantAnswer
@@ -161,8 +161,24 @@ internal fun CalendarAssistantSheet(
         date: LocalDate, page: TravelGuidePage, first: String, second: String,
         timing: GuideActivityTiming.FreeSlot, secondMinutes: Long,
     ) {
-        answer = AssistantAnswer.GuidePair(date,
-            assistantGuidePair(page, first, second, timing.notBefore, timing.minutes, secondMinutes, workspace, date))
+        val order = GuideDayOrder(page, date, timing.notBefore, GuideDayActivity(first, timing.minutes),
+            GuideDayActivity(second, secondMinutes))
+        answer = AssistantAnswer.Planning
+        scope.launch {
+            answer = try {
+                val draft = withContext(Dispatchers.IO) {
+                    val snapshot = repository.savedDayQuestionSnapshot(workspace.trip.id, date, workspace.calendar.revision)
+                        ?: return@withContext null
+                    fitGuideDayOrder(order, workspace, snapshot, nantes.now(), snapshot.confirmedZone ?: ZoneId.systemDefault())
+                }
+                if (draft == null) AssistantAnswer.Draft(CalendarAssistantDraft.Rejected.UnclearTiming)
+                else AssistantAnswer.GuidePair(draft)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                AssistantAnswer.Draft(CalendarAssistantDraft.Rejected.UnclearTiming)
+            }
+        }
     }
     fun planGuideWeek(selection: GuideWeekSelection, days: Set<LocalDate>) {
         answer = AssistantAnswer.Planning
@@ -406,23 +422,10 @@ internal fun CalendarAssistantSheet(
                         }
                     }
                 }
-                is AssistantAnswer.GuidePair -> {
-                    Text(result.date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL)))
-                    Text(stringResource(R.string.travel_guide_plan_unverified))
-                    if (result.changes.isEmpty()) Text(stringResource(R.string.travel_guide_plan_pair_no_room))
-                    else result.changes.forEach {
-                        val event = it.after
-                        Text("${event.start}–${event.end} · ${event.title}")
+                is AssistantAnswer.GuidePair ->
+                    AssistantGuideDayOrderReview(result.draft, repository, workspace, nantes.now, onApply) {
+                        answer = AssistantAnswer.Guide(TravelGuideKind.Activities)
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = { answer = AssistantAnswer.Guide(TravelGuideKind.Activities) }) {
-                            Text(stringResource(R.string.calendar_assistant_discard))
-                        }
-                        if (result.changes.isNotEmpty()) Button(onClick = { onApply(result.changes) }) {
-                            Text(stringResource(R.string.calendar_assistant_apply))
-                        }
-                    }
-                }
                 is AssistantAnswer.BreakDraft -> {
                     if (result.value is CalendarAssistantDraft.Ready) {
                         Text(stringResource(if (result.confirmedZone) R.string.calendar_assistant_break_trip_clock
@@ -609,6 +612,72 @@ private fun AssistantDraftReview(
     }
 }
 
+
+@Composable
+private fun AssistantGuideDayOrderReview(
+    original: GuideDayOrderDraft, repository: TripRepository, workspace: CalendarWorkspace,
+    now: () -> java.time.Instant, onApply: (List<AssistantChange>) -> Unit, onDiscard: () -> Unit,
+) {
+    var draft by remember(original) { mutableStateOf(original) }
+    var selected by remember(original) { mutableStateOf(original.changes.map { it.after.title }.toSet()) }
+    var busy by remember(original) { mutableStateOf(false) }
+    var expired by remember(original) { mutableStateOf(false) }
+    var noRoom by remember(original) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    Text(original.order.date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL)))
+    Text(stringResource(R.string.travel_guide_plan_unverified))
+    if (draft.changes.isEmpty()) Text(stringResource(R.string.travel_guide_plan_pair_no_room))
+    else {
+        draft.changes.forEach { change ->
+            val event = change.after
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Checkbox(checked = event.title in selected, enabled = !busy && !expired,
+                    onCheckedChange = { selected = if (it) selected + event.title else selected - event.title },
+                    modifier = Modifier.testTag("guide-day-choice-${event.title}"))
+                Text("${event.start}–${event.end} · ${event.title}")
+            }
+        }
+        TextButton(enabled = !busy && !expired, onClick = {
+            val instant = now()
+            if (!original.isFresh(instant)) {
+                expired = true
+            } else {
+                busy = true
+                noRoom = false
+                val target = draft.order.reversed()
+                scope.launch {
+                    try {
+                        val replacement = withContext(Dispatchers.IO) {
+                            val snapshot = repository.savedDayQuestionSnapshot(workspace.trip.id, target.date,
+                                workspace.calendar.revision) ?: return@withContext null
+                            fitGuideDayOrder(target, workspace, snapshot, now(), draft.zone)
+                        }
+                        if (replacement == null || !original.isFresh(now())) expired = true
+                        else if (replacement.changes.isEmpty()) noRoom = true
+                        else draft = replacement
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        expired = true
+                    } finally {
+                        busy = false
+                    }
+                }
+            }
+        }) { Text(stringResource(R.string.travel_guide_day_reverse)) }
+    }
+    if (noRoom) Text(stringResource(R.string.travel_guide_day_reverse_no_room))
+    if (expired) Text(stringResource(R.string.calendar_assistant_week_expired))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TextButton(onClick = onDiscard) { Text(stringResource(R.string.calendar_assistant_discard)) }
+        if (draft.changes.isNotEmpty()) Button(enabled = selected.isNotEmpty() && !busy && !expired, onClick = {
+            val instant = now()
+            if (!original.isFresh(instant) || selected.any { (draft.starts[it] ?: java.time.Instant.MIN) <= instant }) {
+                expired = true
+            } else onApply(draft.changes.filter { it.after.title in selected })
+        }) { Text(stringResource(R.string.calendar_assistant_apply)) }
+    }
+}
 
 @Composable
 private fun AssistantGuideWeekReview(

@@ -296,7 +296,12 @@ class CalendarAssistantGuideUiTest {
         }
     }
 
-    private fun exerciseGuideActivity(findFreeSlot: Boolean, pair: Boolean = false, stale: Boolean = false) {
+    @Test fun reversingTheSameDayPlanKeepsChoiceAndSavesOnlyTheChosenVisit() =
+        exerciseGuideActivity(findFreeSlot = true, pair = true, reverseSelect = true)
+
+    private fun exerciseGuideActivity(
+        findFreeSlot: Boolean, pair: Boolean = false, stale: Boolean = false, reverseSelect: Boolean = false,
+    ) {
         val target = InstrumentationRegistry.getInstrumentation().targetContext
         val date = LocalDate.of(2026, 12, 15)
         val trip = Trip(title = "Private trip title", destinations = "Tel Aviv, Israel",
@@ -318,6 +323,9 @@ class CalendarAssistantGuideUiTest {
                 else -> error("Unexpected travel guide request")
             }
         }
+        val clock = NantesPreviewRuntime({ java.time.Instant.parse("2026-12-14T00:00:00Z") }) { _, _, _ ->
+            error("No extra sources during guide review")
+        }
         val dbName = "guide-pair-${java.util.UUID.randomUUID()}.db"
         val db = if (pair) Room.databaseBuilder(target, TravelDatabase::class.java, dbName).build()
             else Room.inMemoryDatabaseBuilder(target, TravelDatabase::class.java).build()
@@ -335,7 +343,7 @@ class CalendarAssistantGuideUiTest {
                 scenario.onActivity { activity ->
                     activity.setContent {
                         MaterialTheme {
-                            CompositionLocalProvider(LocalOnlineTravelGuide provides guide) {
+                            CompositionLocalProvider(LocalOnlineTravelGuide provides guide, LocalNantesPreviewRuntime provides clock) {
                                 TripCalendar(activity, repository, trip, onTrips = {})
                             }
                         }
@@ -401,6 +409,17 @@ class CalendarAssistantGuideUiTest {
                     assertEquals(0L, dao.trip(trip.id)?.revision)
                     review(4)
                 }
+                if (reverseSelect) {
+                    compose.onNodeWithTag("guide-day-choice-Jaffa Clock Tower").performScrollTo().performClick().assertIsOff()
+                    val reverse = target.getString(R.string.travel_guide_day_reverse)
+                    compose.onNodeWithText(reverse).performScrollTo().performClick()
+                    await("11:00–11:30 · Jaffa Port")
+                    await("11:30–12:15 · Jaffa Clock Tower")
+                    compose.onNodeWithTag("guide-day-choice-Jaffa Clock Tower").assertIsOff()
+                    assertEquals(originalEvents, dao.events(trip.id))
+                    assertEquals(0L, dao.trip(trip.id)?.revision)
+                    assertEquals(4, calls.get())
+                }
                 val newer = if (!stale) null else Event(
                     title = "Newer appointment", date = date, start = LocalTime.of(11, 45),
                     end = LocalTime.of(12, 15), category = Category.OTHER)
@@ -419,18 +438,27 @@ class CalendarAssistantGuideUiTest {
                     assertEquals(1L, dao.trip(trip.id)?.revision)
                     return
                 }
-                val draft = persisted.single { it.title == "Jaffa Clock Tower" }
-                assertEquals(originalEvents,
-                    persisted.filter { it.id != draft.id && (!pair || it.title != "Jaffa Port") })
-                assertEquals(date.toString(), draft.date)
-                assertEquals(if (findFreeSlot) "11:00" else "10:15", draft.start)
-                assertEquals(if (findFreeSlot) "11:45" else "11:00", draft.end)
-                assertTrue(draft.notes.contains("https://en.wikivoyage.org/wiki/Tel_Aviv/Jaffa"))
-                if (pair) {
-                    val second = persisted.single { it.title == "Jaffa Port" }
-                    assertEquals("11:45", second.start)
-                    assertEquals("12:15", second.end)
-                    assertTrue(second.notes.contains("unverified"))
+                if (reverseSelect) {
+                    val port = persisted.single { it.title == "Jaffa Port" }
+                    assertEquals(originalEvents, persisted.filter { it.id != port.id })
+                    assertEquals(date.toString(), port.date)
+                    assertEquals("11:00", port.start)
+                    assertEquals("11:30", port.end)
+                    assertTrue(port.notes.contains("unverified"))
+                } else {
+                    val draft = persisted.single { it.title == "Jaffa Clock Tower" }
+                    assertEquals(originalEvents,
+                        persisted.filter { it.id != draft.id && (!pair || it.title != "Jaffa Port") })
+                    assertEquals(date.toString(), draft.date)
+                    assertEquals(if (findFreeSlot) "11:00" else "10:15", draft.start)
+                    assertEquals(if (findFreeSlot) "11:45" else "11:00", draft.end)
+                    assertTrue(draft.notes.contains("https://en.wikivoyage.org/wiki/Tel_Aviv/Jaffa"))
+                    if (pair) {
+                        val second = persisted.single { it.title == "Jaffa Port" }
+                        assertEquals("11:45", second.start)
+                        assertEquals("12:15", second.end)
+                        assertTrue(second.notes.contains("unverified"))
+                    }
                 }
                 assertEquals(if (pair) 4 else 2, calls.get())
             } finally {
@@ -442,7 +470,7 @@ class CalendarAssistantGuideUiTest {
                 try {
                     val saved = reopened.travelDao().events(trip.id)
                     assertEquals(originalEvents.single(), saved.single { it.id == booking.id })
-                    assertEquals(setOf("Jaffa Clock Tower", "Jaffa Port"),
+                    assertEquals(if (reverseSelect) setOf("Jaffa Port") else setOf("Jaffa Clock Tower", "Jaffa Port"),
                         saved.filter { it.id != booking.id }.map { it.title }.toSet())
                     assertEquals(1L, reopened.travelDao().trip(trip.id)?.revision)
                     assertEquals(4, calls.get())
