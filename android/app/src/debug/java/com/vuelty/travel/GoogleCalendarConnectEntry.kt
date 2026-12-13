@@ -41,6 +41,7 @@ internal fun GoogleCalendarConnectEntry(
     workspace: CalendarWorkspace, saving: Boolean = false,
     readDayZones: (Set<LocalDate>, Long) -> Map<LocalDate, ZoneId> = { _, _ -> emptyMap() },
     onApply: (GoogleCalendarInboundApproval) -> Unit = {},
+    readOutboundVisit: (GoogleCalendarOutboundReview) -> GoogleCalendarVisit? = { null },
 ) {
     var open by remember { mutableStateOf(false) }
     OutlinedButton(onClick = { open = true },
@@ -57,14 +58,15 @@ internal fun GoogleCalendarConnectEntry(
         )
         return
     }
-    GoogleCalendarConnectDialog(workspace, saving, readDayZones, onApply, onDismiss = { open = false })
+    GoogleCalendarConnectDialog(workspace, saving, readDayZones, onApply, readOutboundVisit, onDismiss = { open = false })
 }
 
 @Composable
 private fun GoogleCalendarConnectDialog(
     workspace: CalendarWorkspace, saving: Boolean,
     readDayZones: (Set<LocalDate>, Long) -> Map<LocalDate, ZoneId>,
-    onApply: (GoogleCalendarInboundApproval) -> Unit, onDismiss: () -> Unit,
+    onApply: (GoogleCalendarInboundApproval) -> Unit,
+    readOutboundVisit: (GoogleCalendarOutboundReview) -> GoogleCalendarVisit?, onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
     val client = remember(context) { Identity.getAuthorizationClient(context) }
@@ -75,6 +77,10 @@ private fun GoogleCalendarConnectDialog(
     var busy by remember { mutableStateOf(false) }
     var review by remember { mutableStateOf<GoogleCalendarReview?>(null) }
     var pending by remember { mutableStateOf<GoogleCalendarReview?>(null) }
+    var outboundOpen by remember { mutableStateOf(false) }
+    var outboundReview by remember { mutableStateOf<GoogleCalendarOutboundReview?>(null) }
+    var outboundBusy by remember { mutableStateOf(false) }
+    var outboundMessage by remember { mutableIntStateOf(0) }
     var currentRemote by remember { mutableStateOf<GoogleCalendarReviewSnapshot?>(null) }
     var clocks by remember { mutableStateOf<Map<LocalDate, ZoneId>>(emptyMap()) }
     var clockRevision by remember { mutableLongStateOf(-1L) }
@@ -243,6 +249,68 @@ private fun GoogleCalendarConnectDialog(
         }
     }
 
+    fun stageOutbound(event: Event) {
+        if (busy || reading || saving || outboundBusy) return
+        val account = confirmedAccount ?: return
+        val live = session ?: return
+        val reviewed = workspace
+        outboundBusy = true
+        outboundMessage = 0
+        task.launch {
+            try {
+                val staged = withContext(Dispatchers.IO) {
+                    val destination = store.boundDestination(account, live) ?: return@withContext null
+                    val zone = readDayZones(setOf(event.date), reviewed.calendar.revision)[event.date]
+                    prepareGoogleCalendarOutbound(reviewed, event, zone, destination)
+                }
+                if (validCallback && session === live) {
+                    outboundReview = staged
+                    if (staged == null) outboundMessage = R.string.google_calendar_outbound_clock_required
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                outboundMessage = R.string.google_calendar_outbound_stale
+            } finally {
+                outboundBusy = false
+            }
+        }
+    }
+    fun sendOutbound(reviewed: GoogleCalendarOutboundReview) {
+        if (outboundBusy || outboundReview !== reviewed || workspace.trip != reviewed.trip ||
+            workspace.calendar.revision != reviewed.revision) return
+        val account = confirmedAccount ?: return
+        val live = session ?: return
+        outboundBusy = true
+        outboundMessage = 0
+        task.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    sendGoogleCalendarOutbound(reviewed, true, account, live, store, readOutboundVisit)
+                }
+                if (validCallback && session === live) {
+                    outboundReview = null
+                    outboundMessage = when (result) {
+                        GoogleCalendarOutboundResult.SENT -> R.string.google_calendar_outbound_sent
+                        GoogleCalendarOutboundResult.ALREADY_SENT -> R.string.google_calendar_outbound_already_sent
+                        GoogleCalendarOutboundResult.CLOUD_CONFLICT -> R.string.google_calendar_outbound_conflict
+                        GoogleCalendarOutboundResult.CONNECTION_CHANGED -> R.string.google_calendar_outbound_connection_changed
+                        else -> R.string.google_calendar_outbound_stale
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (validCallback && session === live) {
+                    outboundReview = null
+                    outboundMessage = R.string.google_calendar_outbound_unknown
+                }
+            } finally {
+                outboundBusy = false
+            }
+        }
+    }
+
     val localCalendar = workspace.calendar
     val remote = currentRemote
     val preview = remember(remote, workspace.trip, localCalendar) {
@@ -251,34 +319,72 @@ private fun GoogleCalendarConnectDialog(
     }
     val proposal = review
     AlertDialog(
-        onDismissRequest = { if (!busy && !reading && !saving) onDismiss() },
+        onDismissRequest = { if (!busy && !reading && !saving && !outboundBusy) onDismiss() },
         title = { Text(stringResource(R.string.google_calendar_title)) },
         text = {
             if (session != null) {
                 Column(Modifier.heightIn(max = 390.dp).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(stringResource(R.string.google_calendar_review_account, confirmedAccount.orEmpty()))
-                    Text(stringResource(R.string.google_calendar_connected))
-                    if (reading) Text(stringResource(R.string.google_calendar_review_loading))
-                    if (readFailed) Text(stringResource(R.string.google_calendar_review_failed))
-                    preview?.let {
-                        GoogleCalendarInboundSelection(it, workspace,
-                            if (clockRevision == localCalendar.revision) clocks else emptyMap(),
-                            enabled = !saving && !reading && clockRevision == localCalendar.revision,
-                            onApply = onApply)
-                        if (clockRevision != localCalendar.revision)
-                            Text(stringResource(R.string.google_calendar_apply_stale))
+                    if (outboundOpen) {
+                        val staged = outboundReview
+                        if (staged != null) {
+                            GoogleCalendarOutboundConfirmation(staged, confirmedAccount.orEmpty(),
+                                enabled = !outboundBusy && staged.trip == workspace.trip &&
+                                    staged.revision == workspace.calendar.revision,
+                                onCancel = { outboundReview = null }, onSend = { sendOutbound(staged) },
+                                allowCancel = !outboundBusy)
+                            if (staged.trip != workspace.trip || staged.revision != workspace.calendar.revision)
+                                Text(stringResource(R.string.google_calendar_outbound_stale))
+                        } else {
+                            Text(stringResource(R.string.google_calendar_outbound_choose))
+                            val eligible = remember(workspace) {
+                                workspace.calendar.events.filter { isGoogleOutboundEligible(workspace, it) }
+                                    .sortedWith(compareBy({ it.date }, { it.start }, { it.title }))
+                            }
+                            if (eligible.isEmpty()) Text(stringResource(R.string.google_calendar_outbound_no_events))
+                            if (eligible.size > GOOGLE_OUTBOUND_VISIBLE_LIMIT)
+                                Text(stringResource(R.string.google_calendar_outbound_limit, GOOGLE_OUTBOUND_VISIBLE_LIMIT))
+                            eligible.take(GOOGLE_OUTBOUND_VISIBLE_LIMIT).forEach { event ->
+                                TextButton(enabled = !outboundBusy, onClick = { stageOutbound(event) }) {
+                                    Text(stringResource(R.string.google_calendar_outbound_option,
+                                        event.date.toString(), event.start.toString(), event.title))
+                                }
+                            }
+                        }
+                        if (outboundBusy) Text(stringResource(R.string.google_calendar_outbound_working))
+                        if (outboundMessage != 0) Text(stringResource(outboundMessage))
+                        TextButton(enabled = !outboundBusy, onClick = {
+                            outboundOpen = false
+                            outboundReview = null
+                            outboundMessage = 0
+                        }) { Text(stringResource(R.string.google_calendar_outbound_back)) }
+                    } else {
+                        Text(stringResource(R.string.google_calendar_connected))
+                        TextButton(enabled = !reading && !saving, onClick = { outboundOpen = true }) {
+                            Text(stringResource(R.string.google_calendar_outbound_entry))
+                        }
+                        if (reading) Text(stringResource(R.string.google_calendar_review_loading))
+                        if (readFailed) Text(stringResource(R.string.google_calendar_review_failed))
+                        preview?.let {
+                            GoogleCalendarInboundSelection(it, workspace,
+                                if (clockRevision == localCalendar.revision) clocks else emptyMap(),
+                                enabled = !saving && !reading && clockRevision == localCalendar.revision,
+                                onApply = onApply)
+                            if (clockRevision != localCalendar.revision)
+                                Text(stringResource(R.string.google_calendar_apply_stale))
+                        }
+                        TextButton(enabled = !reading && !saving, onClick = {
+                            session?.disconnect()
+                            session = null
+                            confirmedAccount = null
+                            currentRemote = null
+                            clocks = emptyMap()
+                            clockRevision = -1L
+                            readFailed = false
+                            message = R.string.google_calendar_disconnected
+                        }) { Text(stringResource(R.string.google_calendar_disconnect)) }
                     }
-                    TextButton(enabled = !reading && !saving, onClick = {
-                        session?.disconnect()
-                        session = null
-                        confirmedAccount = null
-                        currentRemote = null
-                        clocks = emptyMap()
-                        clockRevision = -1L
-                        readFailed = false
-                        message = R.string.google_calendar_disconnected
-                    }) { Text(stringResource(R.string.google_calendar_disconnect)) }
                 }
             } else Text(when {
                 proposal != null -> stringResource(
@@ -294,6 +400,7 @@ private fun GoogleCalendarConnectDialog(
                 proposal != null -> TextButton(onClick = { requestConsent(proposal) }) {
                     Text(stringResource(R.string.google_calendar_continue))
                 }
+                session != null && outboundOpen -> Unit
                 session != null -> TextButton(enabled = !reading && !saving, onClick = ::reviewChanges) {
                     Text(stringResource(if (preview == null) R.string.google_calendar_review_action
                         else R.string.google_calendar_review_refresh))
@@ -311,7 +418,7 @@ private fun GoogleCalendarConnectDialog(
                 }) { Text(stringResource(R.string.google_calendar_choose_account)) }
             }
         },
-        dismissButton = { TextButton(enabled = !busy && !reading && !saving, onClick = onDismiss) {
+        dismissButton = { TextButton(enabled = !busy && !reading && !saving && !outboundBusy, onClick = onDismiss) {
             Text(stringResource(android.R.string.cancel))
         } },
     )

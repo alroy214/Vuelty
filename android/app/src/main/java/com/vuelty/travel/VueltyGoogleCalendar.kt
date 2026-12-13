@@ -61,6 +61,9 @@ internal class VueltyGoogleCalendarSession private constructor(
     }
 
     @Synchronized
+    internal fun verifiedCalendarId(): String? = calendarId.takeIf { accessToken != null }
+
+    @Synchronized
     fun disconnect() {
         accessToken = null
         calendarId = null
@@ -178,6 +181,10 @@ internal class GoogleCalendarVisit private constructor(
     val id: String, val revision: Long, private val title: String,
     private val start: OffsetDateTime, private val end: OffsetDateTime, private val zone: ZoneId,
 ) {
+    internal fun matchesApprovedVisit(other: GoogleCalendarVisit): Boolean =
+        id == other.id && revision == other.revision && title == other.title &&
+            start == other.start && end == other.end && zone == other.zone
+
     internal fun json() = JSONObject()
         .put("id", id)
         .put("summary", title)
@@ -196,7 +203,7 @@ internal class GoogleCalendarVisit private constructor(
         ): GoogleCalendarVisit? {
             if (!selected || exactCalendarRevision < 0 || confirmedZone == null || event.locked ||
                 event.travelTiming != null || event.category != Category.SIGHTSEEING.name || event.title.isBlank() || event.title.length > 240 ||
-                event.tripId.isBlank() || event.id.isBlank() || event.end == null) return null
+                event.tripId.isBlank() || event.id.isBlank() || event.id.startsWith(GOOGLE_INBOUND_ID_PREFIX) || event.end == null) return null
             val start = toOffset(event.date, event.start, confirmedZone) ?: return null
             val end = toOffset(event.date, event.end, confirmedZone) ?: return null
             if (end <= start) return null

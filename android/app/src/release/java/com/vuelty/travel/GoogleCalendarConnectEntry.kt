@@ -11,4 +11,5 @@ internal fun GoogleCalendarConnectEntry(
     workspace: CalendarWorkspace, saving: Boolean,
     readDayZones: (Set<LocalDate>, Long) -> Map<LocalDate, ZoneId>,
     onApply: (GoogleCalendarInboundApproval) -> Unit,
+    readOutboundVisit: (GoogleCalendarOutboundReview) -> GoogleCalendarVisit?,
 ) = Unit

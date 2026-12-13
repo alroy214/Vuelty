@@ -3,8 +3,8 @@
 The ordinary Preview is deliberately unconfigured. Import → Google Calendar explains
 that local calendar and file import continue to work. Release has no connection UI
 or Google Identity dependency. This connects a separate calendar with an explicit,
-review of Google changes and explicit local-only additions. No Google writes,
-background synchronization, or live certification are enabled in this build.
+review of Google changes, explicit local-only additions, and an optional single-event
+upload. No background synchronization or live certification is enabled in this build.
 
 To test the connection when Google provisioning is approved:
 
@@ -28,6 +28,10 @@ To test the connection when Google provisioning is approved:
    destination day already has a confirmed time zone matching both of Google’s timestamps;
    a missing or different zone stays review-only. Dismissing never changes either calendar.
    Apply creates local events only, without touching Google or an existing local event.
+   Use **Review an event to send** to separately select an ordinary sightseeing event,
+   review the exact title, confirmed clock, chosen account and separate Vuelty calendar,
+   then explicitly Send. No notes, bookings or invitations are sent; a replay cannot
+   duplicate an event, and any differing existing Google version is left unchanged.
    A second check reads incremental changes while the session remains open. Restart and
    reconnect the same account; verify no duplicate.
    Declining and returning should leave the app usable offline.
@@ -37,7 +41,7 @@ To test the connection when Google provisioning is approved:
    If creation was interrupted after submission, Vuelty will not retry blindly.
    Do not clear the test app's data to bypass that guard.
 
-Remaining before active sync: signed-device consent verification, a reviewed
-outbound selection, setting a trip-day time zone from every supported destination,
+Remaining before active sync: signed-device consent and transfer verification,
+setting a trip-day time zone from every supported destination,
 sync checkpoint persistence and
 account-removal/recovery UX. No background sync is running.

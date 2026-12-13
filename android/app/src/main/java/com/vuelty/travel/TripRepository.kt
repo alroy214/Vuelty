@@ -186,6 +186,19 @@ abstract class TravelDao {
         check(events(tripId).associateBy{it.id}==rows.associateBy{it.id})
         return true
     }
+    /** One consistent read of the exact saved trip, event, revision and confirmed clock. */
+    @Transaction open fun readGoogleCalendarOutbound(review: GoogleCalendarOutboundReview): EventRow? {
+        val current = trip(review.trip.id) ?: return null
+        val date = review.event.date
+        if (current.model() != review.trip || current.revision != review.revision ||
+            !current.supportsConfirmedZone(date)) return null
+        val zone = meta(ConfirmedDayZone.key(current.id, date))?.let(ConfirmedDayZone::parse)
+        if (zone != review.zone) return null
+        val saved = event(current.id, review.event.id) ?: return null
+        if (saved.locked || saved.travelTiming != null || saved.model() != review.event) return null
+        return saved
+    }
+
     /** A Google review can insert only its exact selected rows, never update another event or booking. */
     @Transaction open fun writeGoogleCalendarInbound(approval: GoogleCalendarInboundApproval, next: CalendarSnapshot): Boolean {
         val row = trip(approval.trip.id) ?: return false
@@ -581,6 +594,9 @@ class TripRepository internal constructor(private val dao:TravelDao):CalendarWor
         dao.writeConfirmedDayZone(tripId, date, expectedRevision, zoneId)
     override fun workspace(id:String)=dao.readWorkspace(id)
     override fun stays(id:String)=dao.stays(id).map{it.model()}
+    internal fun readGoogleCalendarOutbound(review: GoogleCalendarOutboundReview): GoogleCalendarVisit? =
+        dao.readGoogleCalendarOutbound(review)?.let { GoogleCalendarVisit.approved(it, review.revision, review.zone, true) }
+
     internal fun persistGoogleCalendarInbound(approval: GoogleCalendarInboundApproval, snapshot: CalendarSnapshot) =
         dao.writeGoogleCalendarInbound(approval, snapshot)
     internal fun persistLocalResize(id: String, eventId: String, snapshot: CalendarSnapshot): Boolean =

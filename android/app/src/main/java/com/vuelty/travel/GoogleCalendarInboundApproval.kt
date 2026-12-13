@@ -12,10 +12,12 @@ class GoogleCalendarInboundApproval internal constructor(
     internal val events: List<Event>,
 )
 
+internal const val GOOGLE_INBOUND_ID_PREFIX = "google-inbound-v1-"
+
 internal fun stableGoogleInboundId(calendarId: String, eventId: String): String {
     val digest = MessageDigest.getInstance("SHA-256")
         .digest("${calendarId.length}:$calendarId$eventId".toByteArray(Charsets.UTF_8))
-    return "google-inbound-v1-" + digest.joinToString("") { "%02x".format(it.toInt() and 255) }
+    return GOOGLE_INBOUND_ID_PREFIX + digest.joinToString("") { "%02x".format(it.toInt() and 255) }
 }
 
 /** Reject clock ambiguity rather than converting, setting a zone, or guessing device time. */

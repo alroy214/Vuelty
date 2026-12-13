@@ -97,6 +97,15 @@ internal class GoogleCalendarConnectionCoordinator(private val store: GoogleCale
         }
     }
 
+    internal fun boundDestination(account: String, session: VueltyGoogleCalendarSession): GoogleCalendarBoundDestination? =
+        synchronized(lock) {
+            val binding = store.load() ?: return@synchronized null
+            val key = accountKey(account)
+            val id = binding.calendarId ?: return@synchronized null
+            if (binding.accountKey != key || session.verifiedCalendarId() != id) return@synchronized null
+            GoogleCalendarBoundDestination(key, id, session)
+        }
+
     private fun decide(key: String, previous: GoogleCalendarBinding?) = when {
         previous == null -> GoogleCalendarConnectionChoice.CREATE
         previous.accountKey != key -> GoogleCalendarConnectionChoice.DIFFERENT_ACCOUNT

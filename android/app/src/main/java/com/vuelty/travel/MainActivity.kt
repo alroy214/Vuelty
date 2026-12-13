@@ -501,7 +501,7 @@ class MainActivity:ComponentActivity(){
                                         repository.persistGoogleCalendarInbound(approval, next)
                                     }
                                 }
-                            })
+                            }, readOutboundVisit = repository::readGoogleCalendarOutbound)
                         BookingTextPreview(workspace, busy) { approval ->
                             model.applyImportedBooking(approval, repository::appendImportedBooking)
                         }
