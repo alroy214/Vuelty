@@ -56,6 +56,8 @@
     <string name="travel_guide_no_destination">No travel guide matched %1$s. Try the city name.</string>
     <string name="travel_guide_unavailable">Couldn’t reach the travel guide. Try again.</string>
     <string name="travel_guide_no_listings">No listings in this guide. Try a district or open the guide for more.</string>
+    <string name="travel_guide_try_district">No listings in the %1$s overview. Try a district guide below.</string>
+    <string name="travel_guide_choose_another">Choose a different guide</string>
     <string name="travel_guide_verify">From Wikivoyage. Hours, prices and availability haven’t been verified.</string>
     <string name="travel_guide_open">Open %1$s on Wikivoyage</string>
 </resources>

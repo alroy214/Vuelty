@@ -40,6 +40,24 @@ internal fun OnlineTravelGuideCard(destination: String, kind: TravelGuideKind) {
     var places by remember(lookup, kind) { mutableStateOf<List<String>?>(null) }
     var busy by remember(lookup, kind) { mutableStateOf(false) }
     var failed by remember(lookup, kind) { mutableStateOf(false) }
+    fun choose(page: TravelGuidePage) {
+        busy = true
+        failed = false
+        selected = page
+        places = null
+        scope.launch {
+            try {
+                places = withContext(Dispatchers.IO) { guide.places(page, kind) }
+            } catch (_: IOException) {
+                failed = true
+            } finally {
+                busy = false
+            }
+        }
+    }
+    val results = pages.orEmpty()
+    val districts = selected?.takeIf { !busy && places?.isEmpty() == true }
+        ?.let { districtGuideAlternatives(it, results) }.orEmpty()
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         TextButton(enabled = !busy, onClick = {
             busy = true
@@ -62,38 +80,24 @@ internal fun OnlineTravelGuideCard(destination: String, kind: TravelGuideKind) {
         }
         if (busy) Text(stringResource(R.string.itinerary_preview_loading))
         if (failed) Text(stringResource(R.string.travel_guide_unavailable))
-        val results = pages
-        if (!busy && results != null) {
+        if (!busy && pages != null && districts.isEmpty()) {
             if (results.isEmpty()) Text(stringResource(R.string.travel_guide_no_destination, lookup))
             else Text(stringResource(R.string.travel_guide_choose_destination, lookup))
-            results.forEach { page ->
-                TextButton(onClick = {
-                    busy = true
-                    failed = false
-                    selected = page
-                    places = null
-                    scope.launch {
-                        try {
-                            places = withContext(Dispatchers.IO) { guide.places(page, kind) }
-                        } catch (_: IOException) {
-                            failed = true
-                        } finally {
-                            busy = false
-                        }
-                    }
-                }) {
-                    Column {
-                        Text(page.title)
-                        page.description?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                    }
-                }
-            }
+            results.forEach { page -> GuideChoice(page, onClick = { choose(page) }) }
         }
         selected?.let { page ->
             val found = places
             if (!busy && found != null) {
-                if (found.isEmpty()) Text(stringResource(R.string.travel_guide_no_listings))
-                else {
+                if (districts.isNotEmpty()) {
+                    Text(stringResource(R.string.travel_guide_try_district, page.title))
+                    districts.forEach { district -> GuideChoice(district, onClick = { choose(district) }) }
+                    TextButton(onClick = {
+                        selected = null
+                        places = null
+                    }) { Text(stringResource(R.string.travel_guide_choose_another)) }
+                } else if (found.isEmpty()) {
+                    Text(stringResource(R.string.travel_guide_no_listings))
+                } else {
                     Text(stringResource(R.string.travel_guide_verify), style = MaterialTheme.typography.bodySmall)
                     found.forEach { Text(it) }
                 }
@@ -101,6 +105,16 @@ internal fun OnlineTravelGuideCard(destination: String, kind: TravelGuideKind) {
             TextButton(onClick = { links.openUri(page.source.toString()) }) {
                 Text(stringResource(R.string.travel_guide_open, page.title))
             }
+        }
+    }
+}
+
+@Composable
+private fun GuideChoice(page: TravelGuidePage, onClick: () -> Unit) {
+    TextButton(onClick = onClick) {
+        Column {
+            Text(page.title)
+            page.description?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         }
     }
 }

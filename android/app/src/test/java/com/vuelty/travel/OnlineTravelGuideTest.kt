@@ -37,6 +37,17 @@ class OnlineTravelGuideTest {
         assertTrue(parseGuidePlaces("No listings here", TravelGuideKind.Activities).isEmpty())
     }
 
+    @Test fun districtAlternativesAreOnlyCanonicalSubpagesInTheExistingResults() {
+        val city = TravelGuidePage("Barcelona", null, "Barcelona")
+        val district = TravelGuidePage("Ciutat Vella", null, "Barcelona/Ciutat_Vella")
+        val unrelated = TravelGuidePage("Barcelona Province", null, "Barcelona_Province/Barcelona")
+        val misleading = TravelGuidePage("Barcelona/Old Town", null, "Lisbon/Alfama")
+        val pages = listOf(city, unrelated, district, misleading, district)
+        assertEquals(listOf(district), districtGuideAlternatives(city, pages))
+        assertTrue(districtGuideAlternatives(district, pages).isEmpty())
+        assertTrue(districtGuideAlternatives(city, listOf(unrelated, misleading)).isEmpty())
+    }
+
     @Test(expected = java.io.IOException::class)
     fun responseMustMatchTheSelectedPage() {
         OnlineTravelGuide { """{"parse":{"title":"Another City","wikitext":""}}""" }

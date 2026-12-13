@@ -52,4 +52,52 @@ class OnlineTravelGuideUiTest {
         await(target.getString(R.string.travel_guide_verify))
         assertEquals(1, loaded.get())
     }
+
+    @Test fun emptyCityOverviewPromptsForAnExplicitDistrictChoice() {
+        val calls = AtomicInteger()
+        val runtime = OnlineTravelGuide { uri ->
+            when (calls.getAndIncrement()) {
+                0 -> {
+                    assertEquals("q=Barcelona&limit=5", uri.query)
+                    """{"pages":[
+                        {"title":"Barcelona","key":"Barcelona"},
+                        {"title":"Barcelona Province","key":"Barcelona_Province"},
+                        {"title":"Ciutat Vella","key":"Barcelona/Ciutat_Vella"}
+                    ]}"""
+                }
+                1 -> {
+                    assertEquals("action=parse&prop=wikitext&format=json&formatversion=2&page=Barcelona", uri.query)
+                    """{"parse":{"title":"Barcelona","wikitext":"* {{see | name=City Museum }}"}}"""
+                }
+                2 -> {
+                    assertEquals("action=parse&prop=wikitext&format=json&formatversion=2&page=Barcelona/Ciutat_Vella",
+                        uri.query)
+                    """{"parse":{"title":"Barcelona/Ciutat Vella","wikitext":"* {{sleep | name=District Hotel }}"}}"""
+                }
+                else -> error("Unexpected extra guide request")
+            }
+        }
+        val target = InstrumentationRegistry.getInstrumentation().targetContext
+        fun await(value: String) {
+            compose.waitUntil(10_000) { compose.onAllNodesWithText(value).fetchSemanticsNodes().isNotEmpty() }
+        }
+        compose.setContent {
+            MaterialTheme {
+                CompositionLocalProvider(LocalOnlineTravelGuide provides runtime) {
+                    OnlineTravelGuideCard("Barcelona, Spain", TravelGuideKind.Lodging)
+                }
+            }
+        }
+        assertEquals(0, calls.get())
+        compose.onNodeWithText(target.getString(R.string.travel_guide_find_lodging)).performClick()
+        await("Barcelona")
+        compose.onNodeWithText("Barcelona").performClick()
+        await(target.getString(R.string.travel_guide_try_district, "Barcelona"))
+        compose.onNodeWithText("Barcelona Province").assertDoesNotExist()
+        assertEquals(2, calls.get())
+        compose.onNodeWithText("Ciutat Vella").performClick()
+        await("District Hotel")
+        await(target.getString(R.string.travel_guide_verify))
+        assertEquals(3, calls.get())
+    }
 }

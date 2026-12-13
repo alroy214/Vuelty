@@ -15,6 +15,13 @@ internal data class TravelGuidePage(val title: String, val description: String?,
     val source: URI get() = URI.create("https://en.wikivoyage.org/wiki/${key.split('/').joinToString("/", transform = ::guideEncode)}")
 }
 
+/** Only reuse explicitly returned subpages under the chosen city's canonical guide key. */
+internal fun districtGuideAlternatives(city: TravelGuidePage, pages: List<TravelGuidePage>): List<TravelGuidePage> {
+    if ('/' in city.key) return emptyList()
+    return pages.filter { '/' in it.key && it.key.substringBefore('/') == city.key }
+        .distinctBy(TravelGuidePage::key)
+}
+
 internal class OnlineTravelGuide(private val read: (URI) -> String = ::readGuide) {
     fun search(destination: String): List<TravelGuidePage> {
         val query = destination.trim()
