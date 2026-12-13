@@ -1,6 +1,13 @@
 package com.vuelty.travel
 
+import android.util.AtomicFile
+import java.io.File
 import java.io.IOException
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
+import java.time.Duration
+import java.time.Instant
+import org.json.JSONArray
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URLEncoder
@@ -133,5 +140,81 @@ private fun readGuide(uri: URI): String {
         }
     } finally {
         c.disconnect()
+    }
+}
+
+private val savedTravelGuideDiskLock = Any()
+
+internal data class SavedTravelGuide(val page: TravelGuidePage, val places: List<String>, val fetchedAt: Instant)
+
+/** An app-private, bounded, read-only souvenir of an explicitly opened public guide. */
+internal class SavedTravelGuideStore(
+    private val directory: File,
+    private val now: () -> Instant = Instant::now,
+) {
+    private fun file(kind: TravelGuideKind) = AtomicFile(File(directory, "travel-guide-${kind.name}.json"))
+
+    private fun key(destination: String): String = MessageDigest.getInstance("SHA-256")
+        .digest(destination.trim().lowercase(java.util.Locale.ROOT).toByteArray(StandardCharsets.UTF_8))
+        .joinToString("") { "%02x".format(it.toInt() and 255) }
+
+    fun load(destination: String, kind: TravelGuideKind): SavedTravelGuide? = synchronized(savedTravelGuideDiskLock) {
+        try {
+            val data = file(kind).openRead().use { input ->
+                val limit = 8192
+                val bytes = ByteArray(limit + 1)
+                var used = 0
+                while (used < bytes.size) {
+                    val count = input.read(bytes, used, bytes.size - used)
+                    if (count < 0) break
+                    used += count
+                }
+                if (used > limit) null else JSONObject(String(bytes, 0, used, StandardCharsets.UTF_8))
+            }
+            data?.let {
+                if (it.optString("destination") != key(destination)) return@synchronized null
+                val fetched = Instant.ofEpochMilli(it.getLong("fetched"))
+                val instant = now()
+                if (fetched > instant || fetched.plus(Duration.ofDays(30)) <= instant) return@synchronized null
+                val page = parseGuidePages(JSONObject().put("pages", JSONArray().put(it.getJSONObject("page"))).toString())
+                    .singleOrNull()?.takeIf { candidate -> matchesSavedActivityGuide(candidate, destination) } ?: return@synchronized null
+                val entries = it.getJSONArray("places")
+                if (entries.length() !in 1..GUIDE_LISTING_LIMIT) return@synchronized null
+                val places = (0 until entries.length()).map { index ->
+                    entries.getString(index).takeIf { name -> name.length in 2..100 && name.none(Char::isISOControl) }
+                        ?: return@synchronized null
+                }
+                SavedTravelGuide(page, places, fetched)
+            }
+        } catch (_: IOException) {
+            null
+        } catch (_: JSONException) {
+            null
+        }
+    }
+
+    fun save(destination: String, kind: TravelGuideKind, page: TravelGuidePage, places: List<String>): SavedTravelGuide? = synchronized(savedTravelGuideDiskLock) {
+        if (!matchesSavedActivityGuide(page, destination) || places.size !in 1..GUIDE_LISTING_LIMIT ||
+            places.any { it.length !in 2..100 || it.any(Char::isISOControl) }
+        ) return@synchronized null
+        val fetched = now()
+        val data = JSONObject().put("destination", key(destination)).put("fetched", fetched.toEpochMilli())
+            .put("page", JSONObject().put("key", page.key).put("title", page.title))
+            .put("places", JSONArray(places))
+        val disk = file(kind)
+        try {
+            directory.mkdirs()
+            val stream = disk.startWrite()
+            try {
+                stream.write(data.toString().toByteArray(StandardCharsets.UTF_8))
+                disk.finishWrite(stream)
+                SavedTravelGuide(page, places, fetched)
+            } catch (_: IOException) {
+                disk.failWrite(stream)
+                null
+            }
+        } catch (_: IOException) {
+            null
+        }
     }
 }

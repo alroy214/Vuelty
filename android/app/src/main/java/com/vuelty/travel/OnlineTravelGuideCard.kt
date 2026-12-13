@@ -13,6 +13,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -20,6 +21,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -33,6 +35,7 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
 internal val LocalOnlineTravelGuide = staticCompositionLocalOf { OnlineTravelGuide() }
+internal val LocalSavedTravelGuideStore = staticCompositionLocalOf<SavedTravelGuideStore?> { null }
 
 internal fun canSearchOnlineTravelGuide(destination: String): Boolean {
     val lookup = destination.trim()
@@ -57,6 +60,16 @@ internal fun OnlineTravelGuideCard(
     val scope = rememberCoroutineScope()
     val guide = LocalOnlineTravelGuide.current
     val links = LocalUriHandler.current
+    val context = LocalContext.current
+    val suppliedStore = LocalSavedTravelGuideStore.current
+    val store = remember(context, suppliedStore) {
+        suppliedStore ?: SavedTravelGuideStore(context.applicationContext.noBackupFilesDir)
+    }
+    var savedGuide by remember(lookup, kind, store) { mutableStateOf<SavedTravelGuide?>(null) }
+    var savedGuideOpen by remember(lookup, kind, store) { mutableStateOf(false) }
+    LaunchedEffect(lookup, kind, store) {
+        savedGuide = withContext(Dispatchers.IO) { store.load(lookup, kind) }
+    }
     var pages by remember(lookup, kind) { mutableStateOf<List<TravelGuidePage>?>(null) }
     var selected by remember(lookup, kind) { mutableStateOf<TravelGuidePage?>(null) }
     var places by remember(lookup, kind) { mutableStateOf<List<String>?>(null) }
@@ -74,7 +87,12 @@ internal fun OnlineTravelGuideCard(
         places = null
         scope.launch {
             try {
-                places = withContext(Dispatchers.IO) { guide.places(page, kind) }
+                val result = withContext(Dispatchers.IO) {
+                    val listings = guide.places(page, kind)
+                    listings to store.save(lookup, kind, page, listings)
+                }
+                places = result.first
+                result.second?.let { savedGuide = it }
             } catch (_: IOException) {
                 failed = true
             } finally {
@@ -91,6 +109,7 @@ internal fun OnlineTravelGuideCard(
         TextButton(enabled = !busy, onClick = {
             busy = true
             failed = false
+            savedGuideOpen = false
             selected = null
             reviewedPlace = null
             suggestWeek = false
@@ -108,6 +127,22 @@ internal fun OnlineTravelGuideCard(
         }) {
             Text(stringResource(if (kind == TravelGuideKind.Activities)
                 R.string.travel_guide_find_activities else R.string.travel_guide_find_lodging))
+        }
+        if (!busy && places == null) savedGuide?.let { cached ->
+            TextButton(onClick = { savedGuideOpen = !savedGuideOpen }) {
+                Text(stringResource(if (savedGuideOpen) R.string.travel_guide_saved_hide
+                    else R.string.travel_guide_saved_open))
+            }
+            if (savedGuideOpen) {
+                Text(stringResource(R.string.travel_guide_saved_date,
+                    cached.fetchedAt.atZone(java.time.ZoneOffset.UTC).toLocalDate().toString()),
+                    style = MaterialTheme.typography.titleSmall)
+                Text(stringResource(R.string.travel_guide_saved_read_only), style = MaterialTheme.typography.bodySmall)
+                cached.places.forEach { Text(it) }
+                TextButton(onClick = { links.openUri(cached.page.source.toString()) }) {
+                    Text(stringResource(R.string.travel_guide_open, cached.page.title))
+                }
+            }
         }
         if (busy) Text(stringResource(R.string.itinerary_preview_loading))
         if (failed && selected == null) Text(stringResource(R.string.travel_guide_unavailable))

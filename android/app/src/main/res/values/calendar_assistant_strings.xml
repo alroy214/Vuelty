@@ -167,4 +167,8 @@
     <string name="travel_guide_day_handoff_gap">Time between visits: %1$d min in the calendar, not a travel estimate.</string>
     <string name="travel_guide_day_handoff_booking">Existing booking: %1$s–%2$s · %3$s</string>
     <string name="travel_guide_day_handoff_booking_no_end">Existing booking: %1$s · %2$s (end unknown)</string>
+    <string name="travel_guide_saved_open">Open saved guide</string>
+    <string name="travel_guide_saved_hide">Hide saved guide</string>
+    <string name="travel_guide_saved_date">Offline copy · Saved %1$s</string>
+    <string name="travel_guide_saved_read_only">These are saved listings, not live hours, availability, or prices. Search online to plan from the guide again.</string>
 </resources>

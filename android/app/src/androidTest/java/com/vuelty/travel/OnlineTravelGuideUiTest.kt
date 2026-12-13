@@ -62,6 +62,73 @@ class OnlineTravelGuideUiTest {
         assertEquals(1, loaded.get())
     }
 
+    @Test fun savedGuideReopensWithoutNetworkAndDoesNotLeakAcrossDestinationOrKind() {
+        val target = InstrumentationRegistry.getInstrumentation().targetContext
+        val dir = java.io.File(target.noBackupFilesDir, "guide-cache-test-${java.util.UUID.randomUUID()}")
+        val now = java.time.Instant.parse("2026-12-13T12:00:00Z")
+        val reads = AtomicInteger()
+        val reopenedReads = AtomicInteger()
+        val opened = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val initial = OnlineTravelGuide { uri ->
+            reads.incrementAndGet()
+            if (uri.path.endsWith("/search/title")) {
+                """{"pages":[{"title":"Kyoto/Higashiyama","key":"Kyoto/Higashiyama"}]}"""
+            } else {
+                """{"parse":{"title":"Kyoto/Higashiyama","wikitext":"* {{see | name=Saved temple }}\n* {{see | name=Saved garden }}"}}"""
+            }
+        }
+        val offline = OnlineTravelGuide { reopenedReads.incrementAndGet(); throw java.io.IOException("Offline test") }
+        val handler = object : androidx.compose.ui.platform.UriHandler {
+            override fun openUri(uri: String) { opened.add(uri) }
+        }
+        val phase = androidx.compose.runtime.mutableIntStateOf(0)
+        fun await(text: String) = compose.waitUntil(10_000) {
+            compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+        }
+        try {
+            compose.setContent {
+                MaterialTheme {
+                    androidx.compose.runtime.key(phase.intValue) {
+                        val store = androidx.compose.runtime.remember { SavedTravelGuideStore(dir) { now } }
+                        CompositionLocalProvider(LocalOnlineTravelGuide provides (if (phase.intValue == 0) initial else offline),
+                            LocalSavedTravelGuideStore provides store, androidx.compose.ui.platform.LocalUriHandler provides handler) {
+                            OnlineTravelGuideCard(if (phase.intValue == 2) "Osaka, Japan" else "Kyoto, Japan",
+                                if (phase.intValue == 3) TravelGuideKind.Lodging else TravelGuideKind.Activities)
+                        }
+                    }
+                }
+            }
+            compose.onNodeWithText(target.getString(R.string.travel_guide_find_activities)).performClick()
+            await("Kyoto/Higashiyama")
+            compose.onNodeWithText("Kyoto/Higashiyama").performClick()
+            await("Saved temple")
+            assertEquals(2, reads.get())
+            assertEquals(null, SavedTravelGuideStore(dir) { now.plus(java.time.Duration.ofDays(30)) }
+                .load("Kyoto, Japan", TravelGuideKind.Activities))
+            compose.runOnIdle { phase.intValue = 1 }
+            val reopen = target.getString(R.string.travel_guide_saved_open)
+            await(reopen)
+            compose.onNodeWithText("Saved temple").assertDoesNotExist()
+            compose.onNodeWithText(reopen).performClick()
+            await("Saved temple")
+            await(target.getString(R.string.travel_guide_saved_read_only))
+            await(target.getString(R.string.travel_guide_saved_date, "2026-12-13"))
+            compose.onNodeWithText(target.getString(R.string.travel_guide_day_suggest)).assertDoesNotExist()
+            assertEquals(0, opened.size)
+            compose.onNodeWithText(target.getString(R.string.travel_guide_open, "Kyoto/Higashiyama")).performClick()
+            compose.waitUntil(5_000) { opened.size == 1 }
+            assertEquals("https://en.wikivoyage.org/wiki/Kyoto/Higashiyama", opened.single())
+            assertEquals(0, reopenedReads.get())
+            compose.runOnIdle { phase.intValue = 2 }
+            compose.onNodeWithText(reopen).assertDoesNotExist()
+            compose.runOnIdle { phase.intValue = 3 }
+            compose.onNodeWithText(reopen).assertDoesNotExist()
+            assertEquals(0, reopenedReads.get())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun thinKyotoOverviewSuggestsOnlySameCityDistrictsAndRetriesOnDemand() {
         val calls = AtomicInteger()
         val runtime = OnlineTravelGuide { uri ->
