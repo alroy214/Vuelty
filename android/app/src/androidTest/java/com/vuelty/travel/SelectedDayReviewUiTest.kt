@@ -393,6 +393,7 @@ class SelectedDayReviewUiTest {
         }
     }
 
+    @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
     @Test
     fun zoomControlsWorkWithKeyboardAndTouchAndKeepEachDisplayModeIntact() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
