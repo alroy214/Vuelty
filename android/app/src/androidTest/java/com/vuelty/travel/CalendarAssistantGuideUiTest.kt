@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.printToString
@@ -140,7 +141,13 @@ class CalendarAssistantGuideUiTest {
         }
     }
 
-    @Test fun planMyWeekFitsTwoKnownActivitiesAndSavesOnlyTheSelectedOneOnApproval() {
+    @Test fun planMyWeekFitsTwoKnownActivitiesAndSavesOnlyTheEditedSelectionOnApproval() =
+        exerciseEditableGuideWeek(stale = false)
+
+    @Test fun editingAStaleWeekProposalAndDiscardingDoesNotWriteAnything() =
+        exerciseEditableGuideWeek(stale = true)
+
+    private fun exerciseEditableGuideWeek(stale: Boolean) {
         val target = InstrumentationRegistry.getInstrumentation().targetContext
         val date = LocalDate.of(2026, 12, 15)
         val later = date.plusDays(1)
@@ -172,13 +179,16 @@ class CalendarAssistantGuideUiTest {
             val dao = db.travelDao()
             dao.create(TripRow(trip.id, trip.title, trip.destinations, date.toString(), later.toString(), trip.travelers,
                 trip.budget, trip.currency, trip.interests, trip.pace, false), original.toList(), emptyList())
+            val repository = TripRepository(dao)
+            val newer = Event(title = "Other writer appointment", date = later, start = LocalTime.of(14, 30),
+                end = LocalTime.of(15, 0), category = Category.OTHER)
             val scenario = ActivityScenario.launch(ComponentActivity::class.java)
             try {
                 scenario.onActivity { activity ->
                     activity.setContent {
                         MaterialTheme {
                             CompositionLocalProvider(LocalOnlineTravelGuide provides guide, LocalNantesPreviewRuntime provides clock) {
-                                TripCalendar(activity, TripRepository(dao), trip, onTrips = {})
+                                TripCalendar(activity, repository, trip, onTrips = {})
                             }
                         }
                     }
@@ -229,9 +239,32 @@ class CalendarAssistantGuideUiTest {
                 assertEquals(original, dao.events(trip.id).toSet())
                 assertEquals(0L, dao.trip(trip.id)?.revision)
                 assertEquals(2, calls.get())
-                compose.onNodeWithTag("guide-week-visit-$date").performScrollTo().performClick()
-                click(target.getString(R.string.travel_guide_week_apply))
-                compose.waitUntil(12_000) { dao.trip(trip.id)?.revision == 1L }
+                compose.onNodeWithTag("guide-week-visit-$date").performScrollTo().performClick().assertIsOff()
+                compose.onNodeWithTag("guide-week-edit-$later").performScrollTo().performClick()
+                compose.onNodeWithTag("guide-week-edit-time").performScrollTo().performTextReplacement("14:30")
+                if (stale) {
+                    val before = repository.workspace(trip.id).calendar
+                    assertTrue(repository.persist(trip.id, CalendarSnapshot(1L, before.events + newer), emptySet()))
+                }
+                click(target.getString(R.string.travel_guide_week_refit))
+                if (stale) {
+                    await(target.getString(R.string.calendar_assistant_week_expired))
+                    compose.onNodeWithText(target.getString(R.string.travel_guide_week_apply)).assertIsNotEnabled()
+                    click(target.getString(R.string.calendar_assistant_discard))
+                    val current = dao.events(trip.id)
+                    assertEquals(original, current.filter { it.id != newer.id }.toSet())
+                    assertEquals(newer.title, current.single { it.id == newer.id }.title)
+                    assertEquals(1L, dao.trip(trip.id)?.revision)
+                } else {
+                    await(target.getString(R.string.nantes_auto_day_option, "Kyoto National Museum", "14:30", "15:30"))
+                    await(target.getString(R.string.nantes_auto_day_option, "Kiyomizu Temple", "12:00", "12:45"))
+                    compose.onNodeWithTag("guide-week-visit-$date").assertIsOff()
+                    assertEquals(original, dao.events(trip.id).toSet())
+                    assertEquals(0L, dao.trip(trip.id)?.revision)
+                    click(target.getString(R.string.travel_guide_week_apply))
+                    compose.waitUntil(12_000) { dao.trip(trip.id)?.revision == 1L }
+                }
+                assertEquals(2, calls.get())
             } finally {
                 scenario.close()
             }
@@ -244,11 +277,16 @@ class CalendarAssistantGuideUiTest {
                 val saved = reopened.travelDao().events(trip.id)
                 assertEquals(original, saved.filter { it.locked }.toSet())
                 val activity = saved.single { !it.locked }
-                assertEquals("Kyoto National Museum", activity.title)
+                if (stale) {
+                    assertEquals("Other writer appointment", activity.title)
+                    assertEquals("15:00", activity.end)
+                } else {
+                    assertEquals("Kyoto National Museum", activity.title)
+                    assertEquals("15:30", activity.end)
+                    assertTrue(activity.notes.contains("unverified"))
+                }
                 assertEquals(later.toString(), activity.date)
-                assertEquals("13:00", activity.start)
-                assertEquals("14:00", activity.end)
-                assertTrue(activity.notes.contains("unverified"))
+                assertEquals("14:30", activity.start)
                 assertEquals(2, calls.get())
             } finally {
                 reopened.close()

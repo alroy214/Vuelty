@@ -438,7 +438,7 @@ internal fun CalendarAssistantSheet(
                     }
                     AssistantDraftReview(result.value, { onApply(listOf(it)) }) { answer = AssistantAnswer.None }
                 }
-                is AssistantAnswer.GuideWeek -> AssistantGuideWeekReview(result.draft, nantes.now, onApplyWeek) {
+                is AssistantAnswer.GuideWeek -> AssistantGuideWeekReview(result.draft, repository, workspace, nantes.now, onApplyWeek) {
                     answer = AssistantAnswer.None
                 }
                 is AssistantAnswer.Draft -> AssistantDraftReview(result.value, { onApply(listOf(it)) }) {
@@ -612,21 +612,27 @@ private fun AssistantDraftReview(
 
 @Composable
 private fun AssistantGuideWeekReview(
-    draft: GuideWeekDraft, now: () -> java.time.Instant,
+    draft: GuideWeekDraft, repository: TripRepository, workspace: CalendarWorkspace, now: () -> java.time.Instant,
     onApply: (List<AssistantChange>) -> Unit, onDiscard: () -> Unit,
 ) {
+    var options by remember(draft) { mutableStateOf(draft.options) }
     var selected by remember(draft) { mutableStateOf(draft.options.map { it.change.after.id }.toSet()) }
     var expired by remember(draft) { mutableStateOf(false) }
+    var editing by remember(draft) { mutableStateOf<String?>(null) }
+    var busy by remember(draft) { mutableStateOf(false) }
+    var noRoom by remember(draft) { mutableStateOf(false) }
+    var start by remember(draft) { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
     val format = DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL)
     Text(stringResource(R.string.travel_guide_week_review), style = MaterialTheme.typography.titleMedium)
-    if (draft.options.isEmpty()) {
+    if (options.isEmpty()) {
         Text(stringResource(R.string.travel_guide_week_no_room))
     } else {
         Text(stringResource(R.string.travel_guide_plan_unverified))
-        draft.options.forEach { option ->
+        options.forEach { option ->
             val event = option.change.after
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Checkbox(checked = event.id in selected,
+                Checkbox(checked = event.id in selected, enabled = !busy && !expired,
                     onCheckedChange = { selected = if (it) selected + event.id else selected - event.id },
                     modifier = Modifier.testTag("guide-week-visit-${event.date}"))
                 Column {
@@ -634,6 +640,63 @@ private fun AssistantGuideWeekReview(
                     Text(stringResource(R.string.nantes_auto_day_option, event.title,
                         event.start.toString(), event.end.toString()))
                     Text(option.zone.id, style = MaterialTheme.typography.bodySmall)
+                    if (editing == event.id) {
+                        Text(stringResource(R.string.travel_guide_week_edit_same_day))
+                        OutlinedTextField(start, {
+                            if (it.length <= 5) {
+                                start = it
+                                noRoom = false
+                            }
+                        }, singleLine = true, enabled = !busy,
+                            label = { Text(stringResource(R.string.travel_guide_plan_not_before)) },
+                            modifier = Modifier.testTag("guide-week-edit-time"))
+                        if (noRoom) Text(stringResource(R.string.travel_guide_week_edit_no_room))
+                        val earliest = guideActivityTiming(start, option.visit.timing.minutes.toString(), true)
+                            as? GuideActivityTiming.FreeSlot
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            TextButton(enabled = !busy, onClick = { editing = null; noRoom = false }) {
+                                Text(stringResource(R.string.travel_guide_week_cancel_edit))
+                            }
+                            Button(enabled = earliest != null && !busy && !expired, onClick = {
+                                if (earliest != null) {
+                                    busy = true
+                                    noRoom = false
+                                    scope.launch {
+                                        try {
+                                            val result = withContext(Dispatchers.IO) {
+                                                val snapshot = repository.savedDayQuestionSnapshot(workspace.trip.id,
+                                                    event.date, option.change.revision)
+                                                refitGuideWeekOption(draft, option, earliest.notBefore, workspace, snapshot, now())
+                                            }
+                                            when (result) {
+                                                GuideWeekRefit.Stale -> { editing = null; expired = true }
+                                                GuideWeekRefit.NoRoom -> noRoom = true
+                                                is GuideWeekRefit.Ready -> {
+                                                    options = options.map { if (it.change.after.id == event.id) result.option else it }
+                                                    editing = null
+                                                }
+                                            }
+                                        } catch (cancelled: CancellationException) {
+                                            throw cancelled
+                                        } catch (_: Exception) {
+                                            editing = null
+                                            expired = true
+                                        } finally {
+                                            busy = false
+                                        }
+                                    }
+                                }
+                            }) { Text(stringResource(R.string.travel_guide_week_refit)) }
+                        }
+                    } else if (!expired) {
+                        TextButton(enabled = editing == null && !busy, onClick = {
+                            start = event.start.toString()
+                            editing = event.id
+                            noRoom = false
+                        }, modifier = Modifier.testTag("guide-week-edit-${event.date}")) {
+                            Text(stringResource(R.string.travel_guide_week_change_time))
+                        }
+                    }
                 }
             }
         }
@@ -641,9 +704,9 @@ private fun AssistantGuideWeekReview(
     if (expired) Text(stringResource(R.string.calendar_assistant_week_expired))
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         TextButton(onClick = onDiscard) { Text(stringResource(R.string.calendar_assistant_discard)) }
-        if (draft.options.isNotEmpty()) Button(enabled = selected.isNotEmpty() && !expired, onClick = {
+        if (options.isNotEmpty()) Button(enabled = selected.isNotEmpty() && !expired && editing == null && !busy, onClick = {
             val instant = now()
-            val changes = draft.options.filter { it.change.after.id in selected }
+            val changes = options.filter { it.change.after.id in selected }
             if (!draft.isFresh(instant) || changes.any { it.startsAt <= instant }) expired = true
             else onApply(changes.map { it.change })
         }) { Text(stringResource(R.string.travel_guide_week_apply)) }
