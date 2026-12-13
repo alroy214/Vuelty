@@ -17,7 +17,7 @@
 
 ## Try the Android preview
 
-The working features above are being developed in Preview branches. To see what’s currently being tested, start with the [destination search preview](https://github.com/alroy214/Vuelty/pull/133) and its linked checks. The [default branch](https://github.com/alroy214/Vuelty/tree/main) holds the early app baseline.
+The working features above are being developed in Preview branches. To see what’s currently being tested, start with the [consolidated Android Preview](https://github.com/alroy214/Vuelty/pull/134) and its linked checks. The [default branch](https://github.com/alroy214/Vuelty/tree/main) holds the early app baseline.
 
 Vuelty helps you plan. It does not book tickets or stays.
 
