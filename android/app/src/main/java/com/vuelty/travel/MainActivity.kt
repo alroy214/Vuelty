@@ -39,6 +39,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -314,12 +315,36 @@ class MainActivity:ComponentActivity(){
     }
     Scaffold(containerColor=MaterialTheme.colorScheme.background,bottomBar={
         Surface(color=MaterialTheme.colorScheme.background,shadowElevation=0.dp){
-            Row(Modifier.fillMaxWidth().navigationBarsPadding().height(54.dp),verticalAlignment=Alignment.CenterVertically){
-                listOf("Schedule","Stays","Places","Import").forEachIndexed{i,label->
-                    val selected=tab==i
-                    Column(Modifier.weight(1f).fillMaxHeight().clickable(role=Role.Tab){tab=i},horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
-                        Icon(when(i){0->Icons.Default.CalendarMonth;1->Icons.Default.Hotel;2->Icons.Default.Map;else->Icons.Default.AutoAwesome},null,Modifier.size(21.dp),tint=if(selected)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(label,fontSize=10.sp,lineHeight=12.sp,color=if(selected)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,fontWeight=if(selected)FontWeight.SemiBold else FontWeight.Normal)
+            Row(
+                Modifier.fillMaxWidth().navigationBarsPadding().height(54.dp).selectableGroup(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                listOf("Schedule", "Stays", "Places", "Import").forEachIndexed { index, label ->
+                    val selected = tab == index
+                    val foreground = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    Box(
+                        Modifier.weight(1f).fillMaxHeight().testTag("trip-tab-$index")
+                            .selectable(selected = selected, role = Role.Tab, onClick = { tab = index }),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (selected) {
+                            Box(
+                                Modifier.align(Alignment.TopCenter).padding(top = 4.dp).size(width = 20.dp, height = 3.dp)
+                                    .background(foreground, RoundedCornerShape(50))
+                                    .testTag("trip-tab-indicator"),
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            val icon = when (index) {
+                                0 -> Icons.Default.CalendarMonth
+                                1 -> Icons.Default.Hotel
+                                2 -> Icons.Default.Map
+                                else -> Icons.Default.AutoAwesome
+                            }
+                            Icon(icon, null, Modifier.size(21.dp), tint = foreground)
+                            Text(label, fontSize = 10.sp, lineHeight = 12.sp, color = foreground,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+                        }
                     }
                 }
             }
