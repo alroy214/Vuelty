@@ -8,8 +8,11 @@ private val activityGuidePrompt = Regex(
         """(?:חפש(?:י)?|מצא(?:י)?|תמצא(?:י)?|תציע(?:י)?)(?: לי)? (?:פעילויות|דברים לעשות)|מה אפשר לעשות)""",
 )
 private val lodgingGuidePrompt = Regex(
-    """(?:search(?: online)? for (?:places to stay|lodging|hotels)|""" +
-        """browse (?:places to stay|lodging|hotels)|חפש(?:י)? (?:באינטרנט )?(?:מלונות|מקומות לינה))""",
+    """(?:(?:search(?: online)? for|browse) (?:places to stay|lodging|hotels)|""" +
+        """(?:find|suggest|show)(?: me)? (?:some |a )?(?:places to stay|place to stay|lodging|hotels?)|""" +
+        """where (?:can|should|do) (?:i|we) (?:sleep|stay)|""" +
+        """(?:חפש(?:י)?|מצא(?:י)?|תמצא(?:י)?|תציע(?:י)?)(?: לי)?(?: באינטרנט)? (?:מלון|מלונות|מקום לישון|מקומות לינה)|""" +
+        """(?:איפה|היכן) (?:אפשר לישון|נישן))""",
 )
 
 /** Open destination-wide browsing only for unqualified prompts, never for a date or another city. */

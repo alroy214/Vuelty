@@ -282,8 +282,17 @@ internal fun CalendarAssistantSheet(
                 }
             }
             when (val result = answer) {
-                AssistantAnswer.None, AssistantAnswer.Unsupported ->
+                AssistantAnswer.None, AssistantAnswer.Unsupported -> {
                     Text(stringResource(R.string.calendar_assistant_examples))
+                    if (sourceEnabled && !workspace.trip.demo && canSearchOnlineTravelGuide(workspace.trip.destinations)) {
+                        TextButton(onClick = { submit("Find things to do") }) {
+                            Text(stringResource(R.string.calendar_assistant_discover_activities))
+                        }
+                        TextButton(onClick = { submit("Find places to stay") }) {
+                            Text(stringResource(R.string.calendar_assistant_discover_lodging))
+                        }
+                    }
+                }
                 AssistantAnswer.Planning -> Text(stringResource(R.string.itinerary_preview_loading))
                 AssistantAnswer.ClarifyDate -> Text(stringResource(R.string.calendar_assistant_one_date))
                 AssistantAnswer.OutsideTrip -> Text(stringResource(R.string.calendar_assistant_outside_trip))

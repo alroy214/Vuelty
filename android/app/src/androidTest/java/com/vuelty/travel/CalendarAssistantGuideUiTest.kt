@@ -42,6 +42,99 @@ class CalendarAssistantGuideUiTest {
     @Test fun guidePairCannotOverwriteANewerSavedCalendar() =
         exerciseGuideActivity(findFreeSlot = true, pair = true, stale = true)
 
+    @Test fun askLodgingUsesOnlyTheSavedCityAndSeparatesSearchFailureEmptyAndListingRetry() {
+        val target = InstrumentationRegistry.getInstrumentation().targetContext
+        val date = LocalDate.of(2026, 12, 15)
+        val trip = Trip(title = "Private holiday", destinations = "Kyoto, Japan", start = date, end = date.plusDays(1))
+        val calls = AtomicInteger()
+        val guide = OnlineTravelGuide { uri ->
+            assertEquals("en.wikivoyage.org", uri.host)
+            when (calls.getAndIncrement()) {
+                0 -> {
+                    assertEquals("q=Kyoto&limit=5", uri.query)
+                    throw java.io.IOException("offline")
+                }
+                1 -> {
+                    assertEquals("q=Kyoto&limit=5", uri.query)
+                    """{"pages":[]}"""
+                }
+                2 -> {
+                    assertEquals("q=Kyoto&limit=5", uri.query)
+                    """{"pages":[{"title":"Kyoto","key":"Kyoto"}]}"""
+                }
+                3 -> {
+                    assertEquals("action=parse&prop=wikitext&format=json&formatversion=2&page=Kyoto", uri.query)
+                    throw java.io.IOException("guide unavailable")
+                }
+                4 -> {
+                    assertEquals("action=parse&prop=wikitext&format=json&formatversion=2&page=Kyoto", uri.query)
+                    """{"parse":{"title":"Kyoto","wikitext":"* {{sleep | name=Kyoto guide inn }}"}}"""
+                }
+                else -> error("Unexpected guide request")
+            }
+        }
+        val db = Room.inMemoryDatabaseBuilder(target, TravelDatabase::class.java).build()
+        try {
+            val dao = db.travelDao()
+            dao.create(TripRow(trip.id, trip.title, trip.destinations, trip.start.toString(), trip.end.toString(),
+                trip.travelers, trip.budget, trip.currency, trip.interests, trip.pace, false), emptyList(), emptyList())
+            val scenario = ActivityScenario.launch(ComponentActivity::class.java)
+            try {
+                scenario.onActivity { activity ->
+                    activity.setContent {
+                        MaterialTheme {
+                            CompositionLocalProvider(LocalOnlineTravelGuide provides guide) {
+                                TripCalendar(activity, TripRepository(dao), trip, onTrips = {})
+                            }
+                        }
+                    }
+                }
+                fun await(text: String) = compose.waitUntil(10_000) {
+                    compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+                }
+                fun click(text: String) {
+                    await(text)
+                    compose.onNodeWithText(text).performScrollTo().performClick()
+                }
+                compose.waitUntil(10_000) {
+                    compose.onAllNodes(androidx.compose.ui.test.hasTestTag("calendar-assistant-open"))
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithTag("calendar-assistant-open").performClick()
+                await(target.getString(R.string.calendar_assistant_discover_lodging))
+                val input = compose.onNodeWithTag("calendar-assistant-input")
+                input.performTextReplacement("Where can I sleep?")
+                input.performImeAction()
+                val search = target.getString(R.string.travel_guide_find_lodging)
+                await(search)
+                assertEquals(0, calls.get())
+                click(search)
+                await(target.getString(R.string.travel_guide_unavailable))
+                assertEquals(1, calls.get())
+                click(search)
+                await(target.getString(R.string.travel_guide_no_destination, trip.destinations))
+                assertEquals(2, calls.get())
+                click(search)
+                click("Kyoto")
+                await(target.getString(R.string.travel_guide_listings_unavailable, "Kyoto"))
+                assertEquals(4, calls.get())
+                click(target.getString(R.string.travel_guide_retry_listings))
+                await(target.getString(R.string.travel_guide_lodging_verify))
+                click("Kyoto guide inn")
+                await(target.getString(R.string.travel_guide_listing_source, "Kyoto"))
+                assertEquals(5, calls.get())
+                assertTrue(dao.events(trip.id).isEmpty())
+                assertTrue(dao.stays(trip.id).isEmpty())
+                assertEquals(0L, dao.trip(trip.id)?.revision)
+                compose.onNodeWithText(target.getString(R.string.calendar_assistant_apply)).assertDoesNotExist()
+            } finally {
+                scenario.close()
+            }
+        } finally {
+            db.close()
+        }
+    }
+
     private fun exerciseGuideActivity(findFreeSlot: Boolean, pair: Boolean = false, stale: Boolean = false) {
         val target = InstrumentationRegistry.getInstrumentation().targetContext
         val date = LocalDate.of(2026, 12, 15)

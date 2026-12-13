@@ -73,6 +73,8 @@ internal fun OnlineTravelGuideCard(
         }
     }
     val results = pages.orEmpty()
+    val detailNotice = if (kind == TravelGuideKind.Lodging) R.string.travel_guide_lodging_verify
+        else R.string.travel_guide_verify
     val districts = selected?.takeIf { !busy && places?.isEmpty() == true }
         ?.let { districtGuideAlternatives(it, results) }.orEmpty()
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -97,7 +99,7 @@ internal fun OnlineTravelGuideCard(
                 R.string.travel_guide_find_activities else R.string.travel_guide_find_lodging))
         }
         if (busy) Text(stringResource(R.string.itinerary_preview_loading))
-        if (failed) Text(stringResource(R.string.travel_guide_unavailable))
+        if (failed && selected == null) Text(stringResource(R.string.travel_guide_unavailable))
         if (!busy && pages != null && districts.isEmpty()) {
             if (results.isEmpty()) Text(stringResource(R.string.travel_guide_no_destination, lookup))
             else Text(stringResource(R.string.travel_guide_choose_destination, lookup))
@@ -105,6 +107,12 @@ internal fun OnlineTravelGuideCard(
         }
         selected?.let { page ->
             val found = places
+            if (failed && !busy) {
+                Text(stringResource(R.string.travel_guide_listings_unavailable, page.title))
+                TextButton(onClick = { choose(page) }) {
+                    Text(stringResource(R.string.travel_guide_retry_listings))
+                }
+            }
             if (!busy && found != null) {
                 if (districts.isNotEmpty()) {
                     Text(stringResource(R.string.travel_guide_try_district, page.title))
@@ -116,7 +124,7 @@ internal fun OnlineTravelGuideCard(
                 } else if (found.isEmpty()) {
                     Text(stringResource(R.string.travel_guide_no_listings))
                 } else {
-                    Text(stringResource(R.string.travel_guide_verify), style = MaterialTheme.typography.bodySmall)
+                    Text(stringResource(detailNotice), style = MaterialTheme.typography.bodySmall)
                     found.forEach { place ->
                         TextButton(onClick = { reviewedPlace = place }) { Text(place) }
                     }
@@ -150,7 +158,7 @@ internal fun OnlineTravelGuideCard(
                     Column(Modifier.verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(stringResource(R.string.travel_guide_listing_source, page.title))
-                        Text(stringResource(R.string.travel_guide_verify))
+                        Text(stringResource(detailNotice))
                         if (canPlan && planDay != null) {
                             Text(stringResource(R.string.travel_guide_plan_day,
                                 planDay.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL))))

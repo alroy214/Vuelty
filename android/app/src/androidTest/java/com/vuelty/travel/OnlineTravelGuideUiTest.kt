@@ -106,7 +106,7 @@ class OnlineTravelGuideUiTest {
         assertEquals(2, calls.get())
         compose.onNodeWithText("Barcelona/Ciutat Vella").performClick()
         await("District Hotel")
-        await(target.getString(R.string.travel_guide_verify))
+        await(target.getString(R.string.travel_guide_lodging_verify))
         assertEquals(3, calls.get())
     }
 }
