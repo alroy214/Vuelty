@@ -62,7 +62,7 @@ class OnlineTravelGuideUiTest {
                     """{"pages":[
                         {"title":"Barcelona","key":"Barcelona"},
                         {"title":"Barcelona Province","key":"Barcelona_Province"},
-                        {"title":"Ciutat Vella","key":"Barcelona/Ciutat_Vella"}
+                        {"title":"Barcelona/Ciutat Vella","key":"Barcelona/Ciutat_Vella"}
                     ]}"""
                 }
                 1 -> {
@@ -95,7 +95,7 @@ class OnlineTravelGuideUiTest {
         await(target.getString(R.string.travel_guide_try_district, "Barcelona"))
         compose.onNodeWithText("Barcelona Province").assertDoesNotExist()
         assertEquals(2, calls.get())
-        compose.onNodeWithText("Ciutat Vella").performClick()
+        compose.onNodeWithText("Barcelona/Ciutat Vella").performClick()
         await("District Hotel")
         await(target.getString(R.string.travel_guide_verify))
         assertEquals(3, calls.get())
