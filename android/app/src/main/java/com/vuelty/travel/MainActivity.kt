@@ -20,7 +20,6 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -29,9 +28,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.Role
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
-import java.util.Locale
+
 import kotlin.math.roundToInt
 import kotlin.math.abs
 import androidx.compose.foundation.layout.*
@@ -135,7 +132,8 @@ class MainActivity:ComponentActivity(){
         edit=Event(title="",date=date,start=time,end=time.plusHours(1).takeIf{it>time},category=Category.SIGHTSEEING)
     }
     val visibleDays = calendarGridDays(trip.start, trip.end, day)
-    val calendarLocale = LocalConfiguration.current.locales[0] ?: Locale.getDefault()
+    val labels = rememberCalendarDisplayDates()
+    val calendarLocale = labels.locale
     val week = if (view == CalendarDisplay.WEEK) tripAgendaWeek(trip.start, trip.end, day, calendarLocale) else emptyList()
     fun pageTarget(delta: Long): LocalDate = when (view) {
         CalendarDisplay.DAY -> day.plusDays(delta).coerceIn(trip.start, trip.end)
@@ -361,7 +359,7 @@ class MainActivity:ComponentActivity(){
                     Row(Modifier.fillMaxWidth().height(50.dp).padding(start=14.dp,end=4.dp),verticalAlignment=Alignment.CenterVertically){
                         Column(Modifier.weight(1f).clickable(enabled=!busy,onClick=onTrips)){
                             Row(verticalAlignment=Alignment.CenterVertically){Text(trip.title,fontWeight=FontWeight.Bold,fontSize=18.sp,maxLines=1,overflow=TextOverflow.Ellipsis);Icon(Icons.Default.ArrowDropDown,"Trip settings",Modifier.size(18.dp),tint=MaterialTheme.colorScheme.onSurfaceVariant)}
-                            Text(if(trip.demo)"Sample itinerary" else trip.start.toString()+" – "+trip.end,color=MaterialTheme.colorScheme.onSurfaceVariant,fontSize=10.sp,lineHeight=12.sp)
+                            Text(if(trip.demo)"Sample itinerary" else labels.range(trip.start, trip.end, showYear = true),color=MaterialTheme.colorScheme.onSurfaceVariant,fontSize=10.sp,lineHeight=12.sp)
                         }
                         IconButton(onClick={tab=1},modifier=Modifier.size(44.dp)){Icon(Icons.Default.Hotel,"Accommodation",Modifier.size(21.dp))}
                         FilledTonalIconButton(onClick={newEvent()},modifier=Modifier.size(40.dp)){Icon(Icons.Default.Add,"Add event")}
@@ -369,7 +367,6 @@ class MainActivity:ComponentActivity(){
                     HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
                     Row(Modifier.fillMaxWidth().height(42.dp).padding(horizontal=4.dp),verticalAlignment=Alignment.CenterVertically){
                         IconButton(onClick={page(-1)},enabled=pageTarget(-1)!=day,modifier=Modifier.size(36.dp)){Icon(Icons.Default.ChevronLeft,"Previous dates",Modifier.size(20.dp))}
-                        val dateFormat=DateTimeFormatter.ofPattern("MMM d",Locale.ENGLISH)
                         Row(
                             Modifier.weight(1f).fillMaxHeight().testTag("calendar-date-jump")
                                 .clickable(role = Role.Button, onClickLabel = stringResource(R.string.calendar_jump_to_date)) {
@@ -379,13 +376,9 @@ class MainActivity:ComponentActivity(){
                         ) {
                             Text(
                                 when (view) {
-                                    CalendarDisplay.DAY -> day.format(dateFormat)
-                                    CalendarDisplay.FOUR_DAYS -> visibleDays.first().format(dateFormat) + " – " + visibleDays.last().format(dateFormat)
-                                    CalendarDisplay.WEEK -> {
-                                        val format = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(calendarLocale)
-                                        if (week.size == 1) week.single().format(format)
-                                        else week.first().format(format) + " – " + week.last().format(format)
-                                    }
+                                    CalendarDisplay.DAY -> labels.shortDate(day)
+                                    CalendarDisplay.FOUR_DAYS -> labels.range(visibleDays.first(), visibleDays.last())
+                                    CalendarDisplay.WEEK -> labels.range(week.first(), week.last(), showYear = true)
                                 },
                                 fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
                                 overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
@@ -426,7 +419,7 @@ class MainActivity:ComponentActivity(){
                                 Text(stringResource(R.string.itinerary_preview_open))
                             }
                             Text(
-                                day.format(DateTimeFormatter.ofPattern("EEE, MMM d", Locale.ENGLISH)),
+                                labels.shortDay(day),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 fontSize = 12.sp,
                                 modifier = Modifier.padding(start = 10.dp),
@@ -442,7 +435,7 @@ class MainActivity:ComponentActivity(){
                         }
                     } else if (view == CalendarDisplay.DAY) {
                         Column(Modifier.weight(1f).padding(horizontal=10.dp).verticalScroll(rememberScrollState())){
-                            Text(day.format(DateTimeFormatter.ofPattern("EEEE, MMMM d",Locale.ENGLISH)),fontSize=14.sp,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.padding(vertical=10.dp))
+                            Text(labels.longDay(day),fontSize=14.sp,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.padding(vertical=10.dp))
                             events.filter{it.date==day}.sortedBy{it.start}.forEach{e->EventCard(e,Modifier.fillMaxWidth().padding(vertical=4.dp).heightIn(min=64.dp)){detail=e}}
                             if(events.none{it.date==day})Text("No events",color=MaterialTheme.colorScheme.onSurfaceVariant)
                         }
@@ -616,7 +609,7 @@ private fun CalendarDateJump(
     val count = (end.toEpochDay() - start.toEpochDay() + 1L).coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
     val initial = (selected.toEpochDay() - start.toEpochDay()).coerceIn(0L, count - 1L).toInt()
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = initial)
-    val formatter = remember { DateTimeFormatter.ofPattern("EEE, MMM d, yyyy", Locale.getDefault()) }
+    val labels = rememberCalendarDisplayDates()
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.calendar_jump_to_date)) },
@@ -631,7 +624,7 @@ private fun CalendarDateJump(
                             .padding(horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(date.format(formatter))
+                        Text(labels.fullDate(date))
                     }
                 }
             }
@@ -669,6 +662,7 @@ private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: 
     timingRecords: Set<String>, onResize: (Event) -> Unit,
 ){
     val density=LocalDensity.current
+    val labels = rememberCalendarDisplayDates()
     var zoom by rememberSaveable { mutableFloatStateOf(CALENDAR_ZOOM_DEFAULT) }
     val shown=events.filter{it.date in days}
     val firstHour=0
@@ -712,7 +706,7 @@ private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: 
                 }
                 days.forEach{d->
                     val selected = d == selectedDay
-                    val fullDate = d.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL))
+                    val fullDate = labels.fullDate(d)
                     Column(
                         Modifier.width(colWidth).fillMaxHeight()
                             .padding(horizontal = 3.dp, vertical = 2.dp)
@@ -724,9 +718,9 @@ private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: 
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
-                        Text(d.dayOfWeek.name.take(3), color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                        Text(labels.weekday(d), color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 10.sp, lineHeight = 12.sp)
-                        Text(d.dayOfMonth.toString(), color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onBackground,
+                        Text(labels.dayNumber(d), color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onBackground,
                             fontWeight = FontWeight.SemiBold, fontSize = 18.sp, lineHeight = 20.sp)
                     }
                 }

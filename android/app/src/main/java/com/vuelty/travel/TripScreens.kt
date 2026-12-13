@@ -46,6 +46,7 @@ internal fun TripHome(
     onDarkModeChange: ((Boolean) -> Unit)? = null,
 ) {
     var appearanceOpen by rememberSaveable { mutableStateOf(false) }
+    val labels = rememberCalendarDisplayDates()
     val model:TripHomeViewModel=viewModel(factory=TripHomeViewModel.factory(context,repository))
     val ui by model.state.collectAsStateWithLifecycle()
     val trips=ui.trips
@@ -89,7 +90,7 @@ internal fun TripHome(
                                     Column(Modifier.weight(1f)){
                                         Text(trip.title,fontSize=19.sp,fontWeight=FontWeight.SemiBold)
                                         Text(trip.destinations)
-                                        Text(trip.start.toString()+" – "+trip.end,style=MaterialTheme.typography.bodySmall)
+                                        Text(labels.range(trip.start, trip.end, showYear = true), style = MaterialTheme.typography.bodySmall)
                                         Text(if(trip.demo)"Sample / recovered preview" else trip.travelers.toString()+" traveler(s) · "+trip.pace,style=MaterialTheme.typography.labelSmall)
                                     }
                                     Box {
