@@ -55,6 +55,23 @@ class TripDestinationEditorUiTest {
         }
     }
 
+    @Test fun blankTripNameUsesTheTrimmedDestinationOnlyOnSave() {
+        val start = LocalDate.of(2026, 12, 11)
+        val draft = Trip(title = "", destinations = "  Nantes, France  ", start = start, end = start.plusDays(2))
+        val saved = mutableListOf<Trip>()
+        compose.setContent {
+            MaterialTheme {
+                TripEditor(draft, busy = false, onDismiss = {}, onSave = { saved += it }, externalError = "")
+            }
+        }
+        compose.onNodeWithText("Trip name").performScrollTo().assertIsDisplayed()
+        compose.runOnIdle { assertTrue(saved.isEmpty()) }
+        compose.onNodeWithText("Open trip calendar").performScrollTo().performClick()
+        compose.runOnIdle {
+            assertEquals(listOf(draft.copy(title = "Nantes, France", destinations = "Nantes, France")), saved)
+        }
+    }
+
     @Test fun datePickerRequiresExplicitTripSave() {
         val start = LocalDate.of(2026, 12, 11)
         val draft = Trip(title = "Nantes weekend", destinations = "Nantes, France", start = start, end = start.plusDays(2))

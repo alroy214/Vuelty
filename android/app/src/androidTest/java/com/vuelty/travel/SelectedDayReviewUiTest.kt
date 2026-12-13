@@ -196,6 +196,49 @@ class SelectedDayReviewUiTest {
     }
 
     @Test
+    fun clearingAnOptionalEndIsDraftOnlyUntilEventSave() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "calendar-clear-end-${UUID.randomUUID()}.db"
+        try {
+            withDatabase(context, name) { database ->
+                val dao = database.travelDao()
+                dao.create(TripRow(trip.id, trip.title, trip.destinations, day.toString(),
+                    bookingDate.toString(), trip.travelers, trip.budget, trip.currency, trip.interests,
+                    trip.pace, false), listOf(booking), emptyList())
+                withCalendar(database, ParisGardenReviewRuntime(clock::instant) {
+                    error("Clearing an end time must not contact a provider")
+                }) {
+                    awaitText("Dec 11 – Dec 12").assertIsDisplayed()
+                    fun openAndClear() {
+                        compose.onNodeWithContentDescription("Add event").performClick()
+                        awaitText("Event editor").assertIsDisplayed()
+                        compose.onNodeWithTag("event-edit-end").assertTextContains("13:00")
+                        val clear = compose.onNodeWithTag("event-edit-clear-end")
+                        clear.performScrollTo().assertIsDisplayed().performClick()
+                        clear.assertDoesNotExist()
+                        assertUnchanged(dao)
+                    }
+                    openAndClear()
+                    awaitText("Cancel").performScrollTo().performClick()
+                    assertUnchanged(dao)
+                    openAndClear()
+                    compose.onNodeWithTag("event-edit-title").performScrollTo()
+                        .performTextReplacement("No fixed ending")
+                    awaitText("Save event").performScrollTo().performClick()
+                    compose.waitUntil(timeoutMillis = 12_000) { dao.trip(trip.id)?.revision == 1L }
+                    val saved = dao.events(trip.id).single { it.title == "No fixed ending" }
+                    assertEquals(day.toString(), saved.date)
+                    assertEquals("12:00", saved.start)
+                    assertNull(saved.end)
+                    assertEquals(booking, dao.event(trip.id, booking.id))
+                }
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
+    @Test
     fun lateSlotOpensAndSavesOnlyAfterConfirmation() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val name = "late-local-slot-${UUID.randomUUID()}.db"

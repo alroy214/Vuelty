@@ -163,7 +163,12 @@ internal fun TripDestinationField(destination: String, enabled: Boolean, onDesti
         ) {
             Text("Plan your trip",fontSize=24.sp,fontWeight=FontWeight.Bold)
             TripDestinationField(destinations, enabled = !busy) { destinations = it }
-            OutlinedTextField(title,{title=it},label={Text("Trip name")},modifier=Modifier.fillMaxWidth())
+            OutlinedTextField(
+                title, { title = it }, label = { Text("Trip name") }, modifier = Modifier.fillMaxWidth(),
+                supportingText = if (title.isBlank()) {
+                    { Text(stringResource(R.string.trip_name_default_destination)) }
+                } else null,
+            )
             TripDateInput(TripDateField.Start, start, !busy, { start = it }) { dateField = TripDateField.Start }
             TripDateInput(TripDateField.End, end, !busy, { end = it }) { dateField = TripDateField.End }
             val preferencesState = stringResource(
@@ -188,7 +193,15 @@ internal fun TripDestinationField(destination: String, enabled: Boolean, onDesti
             }
             if(error.isNotBlank()||externalError.isNotBlank())Text(error.ifBlank{externalError},color=MaterialTheme.colorScheme.error)
             Button(enabled=!busy,onClick={
-                val candidate=runCatching{trip.copy(title=title.trim(),destinations=destinations.trim(),start=LocalDate.parse(start),end=LocalDate.parse(end),travelers=travelers.toInt(),budget=budget.trim(),currency=currency.trim(),interests=interests.trim(),pace=pace)}.getOrNull()
+                val destination = destinations.trim()
+                val candidate = runCatching {
+                    trip.copy(
+                        title = title.trim().ifBlank { destination }, destinations = destination,
+                        start = LocalDate.parse(start), end = LocalDate.parse(end),
+                        travelers = travelers.toInt(), budget = budget.trim(), currency = currency.trim(),
+                        interests = interests.trim(), pace = pace,
+                    )
+                }.getOrNull()
                 if(candidate==null)error="Check the dates and number of travelers."
                 else {error=validateTrip(candidate).orEmpty();if(error.isEmpty())onSave(candidate)}
             },modifier=Modifier.fillMaxWidth()){Text(if(busy)"Saving…" else "Open trip calendar")}

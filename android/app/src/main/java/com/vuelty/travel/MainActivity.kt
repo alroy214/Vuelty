@@ -920,6 +920,12 @@ private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: 
                     },
                 )
             }
+            if (end.isNotBlank() && !e.locked) {
+                TextButton(
+                    onClick = { end = ""; error = "" },
+                    modifier = Modifier.align(Alignment.End).testTag("event-edit-clear-end"),
+                ) { Text(stringResource(R.string.event_clear_optional_end)) }
+            }
             Row(Modifier.horizontalScroll(rememberScrollState())){Category.entries.forEach{c->FilterChip(category==c,{category=c},{Text(c.name)});Spacer(Modifier.width(4.dp))}}
             OutlinedTextField(location,{location=it},label={Text("Location")},modifier=Modifier.fillMaxWidth())
             OutlinedTextField(notes,{notes=it},label={Text("Notes")},modifier=Modifier.fillMaxWidth())
