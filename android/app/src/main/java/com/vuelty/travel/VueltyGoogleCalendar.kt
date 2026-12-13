@@ -43,7 +43,7 @@ internal class VueltyGoogleCalendarSession private constructor(
         check(!creationAttempted) { "Calendar creation outcome is uncertain; do not retry automatically" }
         check(accessToken != null) { "Disconnected" }
         creationAttempted = true
-        val calendar = call(GoogleCalendarMethod.POST, "/calendars", JSONObject().put("summary", "Vuelty")).ok()
+        val calendar = call(GoogleCalendarMethod.POST, "/calendars?fields=id", JSONObject().put("summary", "Vuelty")).ok()
         calendarId = calendar.optString("id").takeIf { it.length in 1..300 && it != "primary" }
             ?: throw IOException("No secondary calendar returned")
         return true
@@ -81,13 +81,14 @@ internal class VueltyGoogleCalendarSession private constructor(
         if (approval.revision != currentRevision) return GoogleCalendarPublish.STALE
         val directory = eventPath()
         val body = approval.json()
-        val response = call(GoogleCalendarMethod.POST, "$directory?sendUpdates=none", body)
+        val response = call(GoogleCalendarMethod.POST, "$directory?sendUpdates=none&fields=id", body)
         if (response.status != 409) {
             val inserted = response.ok()
             if (inserted.optString("id") != approval.id) throw IOException("Unexpected event identity")
             return GoogleCalendarPublish.INSERTED
         }
-        val existing = call(GoogleCalendarMethod.GET, "$directory/${approval.id}").ok()
+        val existing = call(GoogleCalendarMethod.GET, "$directory/${approval.id}" +
+            "?fields=id,status,summary,start(dateTime),end(dateTime),extendedProperties(private)").ok()
         return if (approval.isSameGoogleCopy(existing)) GoogleCalendarPublish.ALREADY_PRESENT
         else GoogleCalendarPublish.CONFLICT
     }
@@ -166,7 +167,6 @@ internal class GoogleCalendarVisit private constructor(
     internal fun isSameGoogleCopy(row: JSONObject): Boolean =
         row.optString("id") == id && row.optString("status") != "cancelled" && row.optString("summary") == title &&
             row.optJSONObject("extendedProperties")?.optJSONObject("private")?.optString("vueltyEvent") == id &&
-            row.optJSONArray("attendees")?.length().let { it == null || it == 0 } &&
             row.optJSONObject("start").instant() == start.toInstant() && row.optJSONObject("end").instant() == end.toInstant()
 
     companion object {

@@ -72,7 +72,9 @@ class VueltyGoogleCalendarTest {
         assertEquals(GoogleCalendarPublish.CONFLICT, client.publishAfterApproval(visit, 8))
         val insert = wire.requests[1]
         assertEquals("/calendar/v3/calendars/created-cal@group.calendar.google.com/events", insert.uri.path)
-        assertEquals("sendUpdates=none", insert.uri.query)
+        assertEquals("sendUpdates=none&fields=id", insert.uri.query)
+        assertEquals("fields=id,status,summary,start(dateTime),end(dateTime),extendedProperties(private)",
+            wire.requests.last().uri.query)
         assertEquals(setOf("id", "summary", "start", "end", "extendedProperties"), insert.body!!.keySet())
         assertEquals("2026-12-14T14:00:00+09:00", insert.body!!.getJSONObject("start").getString("dateTime"))
         assertFalse(wire.requests.any { it.uri.toString().contains("primary") || it.uri.toString().contains("calendarList") })
