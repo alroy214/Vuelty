@@ -16,6 +16,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.room.Room
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -117,6 +119,25 @@ class TripHomeLayoutTest {
             val repository = TripRepository(dao)
             ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
                 scenario.onActivity { activity ->
+                    val localTrips = object : TripHomeRepository {
+                        override fun load() = repository.trips()
+                        override fun create(trip: Trip) = repository.create(trip)
+                        override fun edit(trip: Trip) = repository.edit(trip)
+                        override fun delete(id: String) = repository.delete(id)
+                        override fun demo() = repository.demo()
+                    }
+                    val localSelection = object : TripSelection {
+                        private var selected: String? = null
+                        override fun read() = selected
+                        override fun write(id: String?) { selected = id }
+                    }
+                    ViewModelProvider(activity, object : ViewModelProvider.Factory {
+                        @Suppress("UNCHECKED_CAST")
+                        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                            require(modelClass == TripHomeViewModel::class.java)
+                            return TripHomeViewModel(localTrips, localSelection) as T
+                        }
+                    })[TripHomeViewModel::class.java]
                     activity.setContent {
                         if (size == null) {
                             MaterialTheme { TripHome(activity, repository) }
