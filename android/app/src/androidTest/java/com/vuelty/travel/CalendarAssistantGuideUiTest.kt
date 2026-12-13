@@ -299,8 +299,12 @@ class CalendarAssistantGuideUiTest {
     @Test fun reversingTheSameDayPlanKeepsChoiceAndSavesOnlyTheChosenVisit() =
         exerciseGuideActivity(findFreeSlot = true, pair = true, reverseSelect = true)
 
+    @Test fun askDayWindowCarriesExplicitTimeAndDurationThroughCancelAndApprovedGuidePlan() =
+        exerciseGuideActivity(findFreeSlot = true, pair = true, askWindow = true)
+
     private fun exerciseGuideActivity(
         findFreeSlot: Boolean, pair: Boolean = false, stale: Boolean = false, reverseSelect: Boolean = false,
+        askWindow: Boolean = false,
     ) {
         val target = InstrumentationRegistry.getInstrumentation().targetContext
         val date = LocalDate.of(2026, 12, 15)
@@ -358,11 +362,16 @@ class CalendarAssistantGuideUiTest {
                 }
                 compose.onNodeWithTag("calendar-assistant-open").performClick()
                 val input = compose.onNodeWithTag("calendar-assistant-input")
-                input.performTextReplacement("Find things to do")
+                input.performTextReplacement(if (askWindow) "Plan my day after 10:15 for 45 minutes per activity"
+                    else "Find things to do")
                 input.performImeAction()
                 val search = target.getString(R.string.travel_guide_find_activities)
                 fun review(expectedReads: Int) {
                     await(search)
+                    if (askWindow) {
+                        await(target.getString(R.string.travel_guide_day_window_floor, "10:15"))
+                        await(target.getString(R.string.travel_guide_day_window_duration, 45L))
+                    }
                     assertEquals(expectedReads - 2, calls.get())
                     compose.onNodeWithText(search).performScrollTo().performClick()
                     await("Tel Aviv/Jaffa")
@@ -384,15 +393,27 @@ class CalendarAssistantGuideUiTest {
                     if (findFreeSlot) {
                         if (!pair) compose.onNodeWithText(target.getString(R.string.travel_guide_plan_find_slot))
                             .performScrollTo().performClick()
-                        compose.onNodeWithTag("guide-activity-start").performScrollTo().performTextReplacement("10:15")
-                        compose.onNodeWithTag("guide-activity-duration").performScrollTo().performTextReplacement("45")
+                        if (askWindow) {
+                            compose.onNodeWithTag("guide-activity-start").assertTextContains("10:15")
+                            compose.onNodeWithTag("guide-activity-duration").assertTextContains("45")
+                            compose.onNodeWithTag("guide-activity-start").performScrollTo().performTextReplacement("10:14")
+                        } else {
+                            compose.onNodeWithTag("guide-activity-start").performScrollTo().performTextReplacement("10:15")
+                            compose.onNodeWithTag("guide-activity-duration").performScrollTo().performTextReplacement("45")
+                        }
                     } else {
                         compose.onNodeWithTag("guide-activity-start").performScrollTo().performTextReplacement("10:15")
                         compose.onNodeWithTag("guide-activity-end").performScrollTo().performTextReplacement("11:00")
                     }
                     if (pair) {
                         compose.onNodeWithTag("guide-activity-second-Jaffa Port").performScrollTo().performClick()
-                        compose.onNodeWithTag("guide-activity-second-duration").performScrollTo().performTextReplacement("30")
+                        if (askWindow) {
+                            compose.onNodeWithTag("guide-activity-second-duration").assertTextContains("45")
+                            compose.onNodeWithText(review).assertIsNotEnabled()
+                            compose.onNodeWithTag("guide-activity-start").performScrollTo().performTextReplacement("10:15")
+                        } else {
+                            compose.onNodeWithTag("guide-activity-second-duration").performScrollTo().performTextReplacement("30")
+                        }
                     }
                     compose.onNodeWithText(review).performClick()
                     await(target.getString(R.string.travel_guide_plan_unverified))
@@ -403,7 +424,7 @@ class CalendarAssistantGuideUiTest {
                 review(2)
                 if (pair && !stale) {
                     await("11:00–11:45 · Jaffa Clock Tower")
-                    await("11:45–12:15 · Jaffa Port")
+                    await(if (askWindow) "11:45–12:30 · Jaffa Port" else "11:45–12:15 · Jaffa Port")
                     compose.onNodeWithText(target.getString(R.string.calendar_assistant_discard)).performScrollTo().performClick()
                     assertEquals(originalEvents, dao.events(trip.id))
                     assertEquals(0L, dao.trip(trip.id)?.revision)
@@ -456,7 +477,7 @@ class CalendarAssistantGuideUiTest {
                     if (pair) {
                         val second = persisted.single { it.title == "Jaffa Port" }
                         assertEquals("11:45", second.start)
-                        assertEquals("12:15", second.end)
+                        assertEquals(if (askWindow) "12:30" else "12:15", second.end)
                         assertTrue(second.notes.contains("unverified"))
                     }
                 }

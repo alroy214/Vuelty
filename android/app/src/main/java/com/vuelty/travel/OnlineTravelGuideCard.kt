@@ -46,6 +46,7 @@ internal fun OnlineTravelGuideCard(
     kind: TravelGuideKind,
     planDay: LocalDate? = null,
     onPlanPair: ((TravelGuidePage, String, String, GuideActivityTiming.FreeSlot, Long) -> Unit)? = null,
+    requestedWindow: GuideDayWindowRequest.Window? = null,
     weekDays: List<LocalDate> = emptyList(),
     onPlanWeek: ((GuideWeekSelection) -> Unit)? = null,
     onPlan: ((TravelGuidePage, String, GuideActivityTiming) -> Unit)? = null,
@@ -149,22 +150,30 @@ internal fun OnlineTravelGuideCard(
     }
     selected?.let { page ->
         reviewedPlace?.let { place ->
-            var start by remember(page, place, planDay) { mutableStateOf("") }
+            var start by remember(page, place, planDay, requestedWindow) {
+                mutableStateOf(requestedWindow?.notBefore?.toString().orEmpty())
+            }
             var end by remember(page, place, planDay) { mutableStateOf("") }
-            var duration by remember(page, place, planDay) { mutableStateOf("") }
+            var duration by remember(page, place, planDay, requestedWindow) {
+                mutableStateOf(requestedWindow?.minutesPerActivity?.toString().orEmpty())
+            }
             var findFreeSlot by remember(page, place, planDay) { mutableStateOf(false) }
             var pairing by remember(page, place, planDay) { mutableStateOf(false) }
             var second by remember(page, place, planDay) { mutableStateOf<String?>(null) }
-            var secondDuration by remember(page, place, planDay) { mutableStateOf("") }
+            var secondDuration by remember(page, place, planDay, requestedWindow) {
+                mutableStateOf(requestedWindow?.minutesPerActivity?.toString().orEmpty())
+            }
             var inWeek by remember(page, place, planDay) { mutableStateOf(false) }
             var firstDate by remember(page, place, weekDays) { mutableStateOf<LocalDate?>(null) }
             var secondDate by remember(page, place, weekDays) { mutableStateOf<LocalDate?>(null) }
             val alternatives = places.orEmpty().filterNot { it.equals(place, ignoreCase = true) }
-            val free = findFreeSlot || pairing || inWeek
+            val free = findFreeSlot || pairing || inWeek || requestedWindow != null
             val timing = guideActivityTiming(start, if (free) duration else end, free)
             val secondMinutes = guideActivityTiming(start, secondDuration, true)
                 .let { (it as? GuideActivityTiming.FreeSlot)?.minutes }
-            val valid = timing != null && (!(pairing || inWeek) || (second != null && secondMinutes != null)) &&
+            val earlierThanRequested = requestedWindow != null && timing is GuideActivityTiming.FreeSlot &&
+                timing.notBefore < requestedWindow.notBefore
+            val valid = timing != null && !earlierThanRequested && (!(pairing || inWeek) || (second != null && secondMinutes != null)) &&
                 (!inWeek || (firstDate != null && secondDate != null && firstDate != secondDate))
             val canPlan = kind == TravelGuideKind.Activities && planDay != null && onPlan != null
             AlertDialog(
@@ -186,7 +195,7 @@ internal fun OnlineTravelGuideCard(
                             if (inWeek) Text(stringResource(R.string.travel_guide_week_instructions))
                             else Text(stringResource(R.string.travel_guide_plan_day,
                                 planDay.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL))))
-                            if (!pairing && !inWeek) {
+                            if (!pairing && !inWeek && requestedWindow == null) {
                                 TextButton(onClick = { findFreeSlot = !findFreeSlot }) {
                                     Text(stringResource(if (findFreeSlot) R.string.travel_guide_plan_exact
                                         else R.string.travel_guide_plan_find_slot))
@@ -209,6 +218,9 @@ internal fun OnlineTravelGuideCard(
                                 label = { Text(stringResource(if (free) R.string.travel_guide_plan_not_before
                                     else R.string.travel_guide_plan_start)) },
                                 modifier = Modifier.testTag("guide-activity-start"))
+                            if (earlierThanRequested && requestedWindow != null) {
+                                Text(stringResource(R.string.travel_guide_day_window_floor, requestedWindow.notBefore.toString()))
+                            }
                             if (free) {
                                 OutlinedTextField(duration, { if (it.length <= 4) duration = it }, singleLine = true,
                                     label = { Text(stringResource(R.string.travel_guide_plan_duration)) },

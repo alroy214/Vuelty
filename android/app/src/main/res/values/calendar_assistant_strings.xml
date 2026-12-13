@@ -125,4 +125,7 @@
     <string name="travel_guide_week_edit_no_room">No free time fits after that. Choose an earlier time. Your original suggestion is unchanged.</string>
     <string name="travel_guide_day_reverse">Reverse activity order</string>
     <string name="travel_guide_day_reverse_no_room">The other order doesn’t fit today. Your current plan hasn’t changed.</string>
+    <string name="travel_guide_day_window_floor">Look for activities starting at %1$s or later.</string>
+    <string name="travel_guide_day_window_duration">%1$d minutes per activity to start with.</string>
+    <string name="travel_guide_day_window_invalid">Enter a time like “Plan my day after 14:00”, or add “for 45 minutes per activity”.</string>
 </resources>

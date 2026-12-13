@@ -17,6 +17,20 @@ class CalendarAssistantPlanTest {
     private fun draft(prompt: String, workspace: CalendarWorkspace) =
         assistantChange(checkNotNull(calendarAssistantIntent(prompt)), workspace, day)
 
+    @Test fun preservesAnExplicitDayWindowWithoutInventingADurationOrDate() {
+        assertEquals(GuideDayWindowRequest.Window(time("14:00"), null),
+            guideDayWindowRequest("Plan my day after 14:00"))
+        assertEquals(GuideDayWindowRequest.Window(time("09:30"), 45L),
+            guideDayWindowRequest("Plan the selected day after 9:30 for 45 minutes per activity."))
+        assertEquals(GuideDayWindowRequest.Window(time("14:15"), 25L),
+            guideDayWindowRequest("תכנן לי את היום אחרי 14:15 למשך 25 דקות לפעילות"))
+        assertEquals(GuideDayWindowRequest.Invalid, guideDayWindowRequest("Plan my day after 25:00"))
+        assertEquals(GuideDayWindowRequest.Invalid, guideDayWindowRequest("Plan my day after lunch"))
+        assertEquals(GuideDayWindowRequest.Invalid,
+            guideDayWindowRequest("Plan my day after 14:00 for 0 minutes per activity"))
+        assertNull(guideDayWindowRequest("Plan my week"))
+    }
+
     @Test fun recognizesDayPlanningAndTimeEditsInEnglishAndHebrew() {
         assertEquals(CalendarAssistantIntent.Plan, calendarAssistantIntent("plan my day"))
         assertEquals(CalendarAssistantIntent.Plan, calendarAssistantIntent("תכנן לי את היום"))

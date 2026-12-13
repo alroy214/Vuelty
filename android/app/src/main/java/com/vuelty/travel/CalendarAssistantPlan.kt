@@ -18,6 +18,32 @@ internal sealed interface MoveDestination {
     data class Date(val value: LocalDate) : MoveDestination
 }
 
+internal sealed interface GuideDayWindowRequest {
+    data class Window(val notBefore: LocalTime, val minutesPerActivity: Long?) : GuideDayWindowRequest
+    data object Invalid : GuideDayWindowRequest
+}
+
+private val guideDayWindow = Regex(
+    """^(?:please )?(?:plan (?:my |the |this |the selected )?day after |(?:תכנן|תתכנן|תכנני|תתכנני)(?: לי)? את היום אחרי )(.+)$""",
+    RegexOption.IGNORE_CASE,
+)
+private val guideDayWindowDetails = Regex(
+    """^((?:[01]?[0-9]|2[0-3]):[0-5][0-9])(?:(?: for | with | למשך )([0-9]{1,3}) (?:minutes? per activity|mins? per activity|דקות לפעילות))?$""",
+    RegexOption.IGNORE_CASE,
+)
+
+internal fun guideDayWindowRequest(raw: String): GuideDayWindowRequest? {
+    if (raw.length > 180 || raw.any(Char::isISOControl)) return null
+    val request = guideDayWindow.matchEntire(raw.trim().trimEnd('?', '!', '.')
+        .replace(Regex("""\s+"""), " ")) ?: return null
+    val details = guideDayWindowDetails.matchEntire(request.groupValues[1]) ?: return GuideDayWindowRequest.Invalid
+    val start = LocalTime.parse(details.groupValues[1].padStart(5, '0'))
+    val requestedDuration = details.groupValues[2]
+    val minutes = requestedDuration.toLongOrNull()?.takeIf { it in 1..180 }
+    if (requestedDuration.isNotEmpty() && minutes == null) return GuideDayWindowRequest.Invalid
+    return GuideDayWindowRequest.Window(start, minutes)
+}
+
 internal data class AssistantWindow(val from: LocalTime, val until: LocalTime?)
 internal data class AssistantChange(val before: Event?, val after: Event, val revision: Long)
 
