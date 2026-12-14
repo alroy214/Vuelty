@@ -11,8 +11,14 @@ private val showRoute = Regex(
     RegexOption.IGNORE_CASE,
 )
 
+private val askSavedRoute = Regex(
+    """^(?:what(?:['’]s| is) (?:my|the|our|this) (?:saved )?route(?: for (?:this|the selected) day)?|(?:מה (?:המסלול שלי|המסלול שלנו|המסלול)|מה המסלול ליום (?:הזה|שנבחר)))[.?!]?$""",
+    RegexOption.IGNORE_CASE,
+)
+
 internal fun isSavedRouteQuestion(raw: String): Boolean =
-    raw.length in 1..180 && raw.none(Char::isISOControl) && showRoute.matches(raw.trim())
+    raw.length in 1..180 && raw.none(Char::isISOControl) &&
+        (showRoute.matches(raw.trim()) || askSavedRoute.matches(raw.trim()))
 
 internal enum class AssistantSavedLeg { DirectionsMissing, LocationMissing, TimeUnclear, SavedWalkNeedsRecheck }
 internal data class AssistantRouteStop(

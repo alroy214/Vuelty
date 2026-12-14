@@ -4,7 +4,9 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CalendarAssistantRouteTest {
@@ -17,6 +19,17 @@ class CalendarAssistantRouteTest {
     private val first = stop("1", "Jardin Nelson Mandela", "10:00", "10:30")
     private val second = stop("2", "Jardin des Tuileries", "10:40", "11:10")
     private fun workspace(vararg events: Event) = CalendarWorkspace(trip, CalendarSnapshot(7, events.toList()), emptyList())
+
+    @Test fun recognizesNaturalRouteQuestionsWithoutTreatingReplansAsReadOnly() {
+        listOf("What's my route?", "What’s the saved route for this day?", "WHAT IS OUR ROUTE?",
+            "מה המסלול שלי?", "מה המסלול ליום שנבחר?", "Review the selected route").forEach { question ->
+            assertTrue(question, isSavedRouteQuestion(question))
+        }
+        listOf("What's my route tomorrow?", "What's the route to the pier?", "Change my route",
+            "Replan my route", "What is our route?\n", "מה המסלול מחר?").forEach { question ->
+            assertFalse(question, isSavedRouteQuestion(question))
+        }
+    }
 
     @Test fun reportsOnlySavedClockGapNotDirectionsOrCalendarChanges() {
         val prior = first.copy(location = "First place")

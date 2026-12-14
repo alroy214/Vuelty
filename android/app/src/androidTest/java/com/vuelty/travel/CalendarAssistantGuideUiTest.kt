@@ -36,6 +36,62 @@ import org.junit.runner.RunWith
 class CalendarAssistantGuideUiTest {
     @get:Rule val compose = createEmptyComposeRule()
 
+    @Test fun naturalRouteQuestionShowsSelectedDayScheduleGapWithoutNetworkOrWrites() {
+        val target = InstrumentationRegistry.getInstrumentation().targetContext
+        val date = LocalDate.of(2026, 12, 15)
+        val trip = Trip(title = "Route review", destinations = "Kyoto, Japan", start = date, end = date)
+        val calls = AtomicInteger()
+        val guide = OnlineTravelGuide {
+            calls.incrementAndGet()
+            error("Asking about the saved route must not search")
+        }
+        val clock = NantesPreviewRuntime({ java.time.Instant.parse("2026-12-15T07:00:00Z") }) { _, _, _ ->
+            error("Asking about the saved route must not check live directions")
+        }
+        val db = Room.inMemoryDatabaseBuilder(target, TravelDatabase::class.java).build()
+        try {
+            val dao = db.travelDao()
+            val first = EventRow(trip.id, "first-stop", "First visit", date.toString(),
+                "10:00", "10:30", Category.SIGHTSEEING.name, "First venue", "", false)
+            val next = EventRow(trip.id, "protected-stop", "Reserved lunch", date.toString(),
+                "10:55", "11:30", Category.FOOD.name, "Second venue", "", true)
+            val events = listOf(first, next)
+            dao.create(TripRow(trip.id, trip.title, trip.destinations, trip.start.toString(),
+                trip.end.toString(), trip.travelers, trip.budget, trip.currency, trip.interests,
+                trip.pace, false), events, emptyList())
+            val repository = TripRepository(dao)
+            val scenario = ActivityScenario.launch(ComponentActivity::class.java)
+            try {
+                scenario.onActivity { activity ->
+                    activity.setContent {
+                        MaterialTheme {
+                            CompositionLocalProvider(LocalOnlineTravelGuide provides guide, LocalNantesPreviewRuntime provides clock) {
+                                TripCalendar(activity, repository, trip, onTrips = {})
+                            }
+                        }
+                    }
+                }
+                compose.waitUntil(10_000) {
+                    compose.onAllNodes(androidx.compose.ui.test.hasTestTag("calendar-assistant-open"))
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithTag("calendar-assistant-open").performClick()
+                compose.onNodeWithTag("calendar-assistant-input").performTextReplacement("What's my route?")
+                compose.onNodeWithTag("calendar-assistant-input").performImeAction()
+                val gap = target.getString(R.string.calendar_assistant_route_scheduled_gap, 25)
+                compose.waitUntil(10_000) {
+                    compose.onAllNodesWithText(gap).fetchSemanticsNodes().isNotEmpty()
+                }
+                assertEquals(0, calls.get())
+                assertEquals(events, dao.events(trip.id))
+            } finally {
+                scenario.close()
+            }
+        } finally {
+            db.close()
+        }
+    }
+
     @Test fun guideActivityRequiresExplicitSameDayTimesAndReviewBeforeLocalApply() =
         exerciseGuideActivity(findFreeSlot = false)
 
