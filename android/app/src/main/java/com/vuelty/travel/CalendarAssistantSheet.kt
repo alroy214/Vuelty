@@ -313,9 +313,12 @@ internal fun CalendarAssistantSheet(
             }
             return
         }
-        if (isSavedRouteQuestion(raw)) {
-            answer = AssistantAnswer.RouteChecklist(savedAssistantRoute(workspace, day), requestedReplan = false,
-                askedInHebrew = raw.any { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HEBREW })
+        val explicitRouteDay = explicitSavedRouteDate(raw)
+        if (explicitRouteDay != null || isSavedRouteQuestion(raw)) {
+            val reviewDay = explicitRouteDay ?: day
+            answer = if (reviewDay !in workspace.trip.start..workspace.trip.end) AssistantAnswer.OutsideTrip
+                else AssistantAnswer.RouteChecklist(savedAssistantRoute(workspace, reviewDay), requestedReplan = false,
+                    askedInHebrew = raw.any { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HEBREW })
             return
         }
         calendarAssistantGuideIntent(raw)?.let { kind ->

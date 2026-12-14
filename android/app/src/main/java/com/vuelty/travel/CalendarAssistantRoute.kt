@@ -17,6 +17,17 @@ private val askSavedRoute = Regex(
     RegexOption.IGNORE_CASE,
 )
 
+private val datedSavedRoute = Regex(
+    """^(?:(?:show|review) (?:me )?(?:my |the )?(?:saved )?route (?:for|on) |what(?:['’]s| is) (?:my|the|our) (?:saved )?route (?:for|on) |(?:מה המסלול|הצג את המסלול|תראה לי את המסלול|תראי לי את המסלול) (?:ליום |בתאריך ))(\d{4}-\d{2}-\d{2})[.?!]?$""",
+    RegexOption.IGNORE_CASE,
+)
+
+internal fun explicitSavedRouteDate(raw: String): LocalDate? {
+    if (raw.length !in 1..180 || raw.any(Char::isISOControl)) return null
+    val value = datedSavedRoute.matchEntire(raw.trim())?.groupValues?.get(1) ?: return null
+    return runCatching { LocalDate.parse(value) }.getOrNull()
+}
+
 internal fun isSavedRouteQuestion(raw: String): Boolean =
     raw.length in 1..180 && raw.none(Char::isISOControl) &&
         (showRoute.matches(raw.trim()) || askSavedRoute.matches(raw.trim()))

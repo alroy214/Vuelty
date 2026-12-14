@@ -20,6 +20,14 @@ class CalendarAssistantRouteTest {
     private val second = stop("2", "Jardin des Tuileries", "10:40", "11:10")
     private fun workspace(vararg events: Event) = CalendarWorkspace(trip, CalendarSnapshot(7, events.toList()), emptyList())
 
+    @Test fun recognizesOnlyUnambiguousCalendarDatesForReadOnlyRoute() {
+        assertEquals(day, explicitSavedRouteDate("Show my saved route for 2026-12-12"))
+        assertEquals(day, explicitSavedRouteDate("מה המסלול ליום 2026-12-12?"))
+        assertNull(explicitSavedRouteDate("Show my route for 12/12/2026"))
+        assertNull(explicitSavedRouteDate("Show my route for 2026-02-30"))
+        assertNull(explicitSavedRouteDate("Replan my route for 2026-12-12"))
+    }
+
     @Test fun recognizesNaturalRouteQuestionsWithoutTreatingReplansAsReadOnly() {
         listOf("What's my route?", "What’s the saved route for this day?", "WHAT IS OUR ROUTE?",
             "מה המסלול שלי?", "מה המסלול ליום שנבחר?", "Review the selected route").forEach { question ->
