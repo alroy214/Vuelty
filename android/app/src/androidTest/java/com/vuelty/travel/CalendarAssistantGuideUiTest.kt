@@ -40,9 +40,9 @@ class CalendarAssistantGuideUiTest {
         exerciseSavedRoute("What's my route?")
 
     @Test fun hebrewRouteQuestionShowsSelectedDayGapAndOverlapWithoutNetworkOrWrites() =
-        exerciseSavedRoute("מה המסלול שלי?")
+        exerciseSavedRoute("מה המסלול שלי?", gapEndKnown = false)
 
-    private fun exerciseSavedRoute(question: String) {
+    private fun exerciseSavedRoute(question: String, gapEndKnown: Boolean = true) {
         val target = InstrumentationRegistry.getInstrumentation().targetContext
         val date = LocalDate.of(2026, 12, 15)
         val trip = Trip(title = "Route review", destinations = "Kyoto, Japan", start = date, end = date)
@@ -68,7 +68,7 @@ class CalendarAssistantGuideUiTest {
             val appointment = EventRow(trip.id, "appointment", "Local appointment", date.toString(),
                 "10:15", "10:25", Category.OTHER.name, "", "", false)
             val duringGap = EventRow(trip.id, "gap-appointment", "Check-in call", date.toString(),
-                "10:35", "10:45", Category.OTHER.name, "", "", false)
+                "10:35", if (gapEndKnown) "10:45" else null, Category.OTHER.name, "", "", false)
             val events = listOf(first, appointment, duringGap, next, overlap, later)
             dao.create(TripRow(trip.id, trip.title, trip.destinations, trip.start.toString(),
                 trip.end.toString(), trip.travelers, trip.budget, trip.currency, trip.interests,
@@ -92,7 +92,10 @@ class CalendarAssistantGuideUiTest {
                 compose.onNodeWithTag("calendar-assistant-open").performClick()
                 compose.onNodeWithTag("calendar-assistant-input").performTextReplacement(question)
                 compose.onNodeWithTag("calendar-assistant-input").performImeAction()
-                val gap = target.getString(R.string.calendar_assistant_route_scheduled_gap_busy, 25)
+                val gap = target.getString(
+                    if (gapEndKnown) R.string.calendar_assistant_route_scheduled_gap_busy
+                    else R.string.calendar_assistant_route_scheduled_gap_uncertain, 25,
+                )
                 val firstRange = target.getString(R.string.calendar_assistant_route_stop_range, "10:00", "10:30", first.title)
                 val firstLocation = target.getString(R.string.calendar_assistant_route_saved_location, first.location)
                 val repeatedLocation = target.getString(R.string.calendar_assistant_route_saved_location, later.location)

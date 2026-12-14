@@ -1364,8 +1364,11 @@ private fun AssistantRouteChecklist(route: AssistantSavedRoute) {
                 Text(stringResource(label, compared.title, event.title), style = MaterialTheme.typography.bodySmall)
             }
             stop.scheduledGapMinutes?.let { minutes ->
-                val label = if (stop.gapIncludesAppointment) R.string.calendar_assistant_route_scheduled_gap_busy
-                else R.string.calendar_assistant_route_scheduled_gap
+                val label = when {
+                    stop.gapIncludesAppointment -> R.string.calendar_assistant_route_scheduled_gap_busy
+                    stop.gapIncludesUncertainAppointment -> R.string.calendar_assistant_route_scheduled_gap_uncertain
+                    else -> R.string.calendar_assistant_route_scheduled_gap
+                }
                 Text(stringResource(label, minutes), style = MaterialTheme.typography.bodySmall)
             }
         }
