@@ -85,7 +85,9 @@ class CalendarAssistantGuideUiTest {
             val travel = EventRow(trip.id, "travel-stop", "Evening train", date.toString(),
                 "18:00", null, Category.TRANSIT.name, "Kyoto Station", "", true,
                 travelTiming = "1|${date}T18:00|Asia/Tokyo|+09:00|${arrivalDate}T02:00|Asia/Tokyo|+09:00")
-            val events = listOf(first, appointment, duringGap, next, overlap, later, travel)
+            val unverifiedTravel = travel.copy(id = "unverified-travel", title = "Unverified train",
+                start = "21:00", travelTiming = "1|${date}T21:00|Asia/Tokyo|+08:00|${arrivalDate}T03:00|Asia/Tokyo|+09:00")
+            val events = listOf(first, appointment, duringGap, next, overlap, later, travel, unverifiedTravel)
             dao.create(TripRow(trip.id, trip.title, trip.destinations, trip.start.toString(),
                 trip.end.toString(), trip.travelers, trip.budget, trip.currency, trip.interests,
                 trip.pace, false), events, emptyList())
@@ -149,6 +151,15 @@ class CalendarAssistantGuideUiTest {
                 }
                 compose.onNodeWithText(repeatedLocation).assertDoesNotExist()
                 if (!expectHebrew) {
+                    compose.onNodeWithTag("saved-route-travel-${unverifiedTravel.id}").performScrollTo().performClick()
+                    val unverified = target.getString(R.string.calendar_travel_timing_unverified)
+                    compose.waitUntil(10_000) {
+                        compose.onAllNodesWithText(unverified).fetchSemanticsNodes().isNotEmpty()
+                    }
+                    compose.onNodeWithText(unverified).assertIsDisplayed()
+                    compose.onNodeWithTag("open-route-arrival-day").assertDoesNotExist()
+                    compose.onNodeWithTag("open-route-departure-day").assertDoesNotExist()
+                    compose.onNodeWithTag("return-to-saved-route").performClick()
                     compose.onNodeWithTag("saved-route-travel-${travel.id}").performScrollTo().performClick()
                     val start = target.getString(R.string.calendar_assistant_route_departure_timing,
                         "${date}T18:00", "Asia/Tokyo", "+09:00")

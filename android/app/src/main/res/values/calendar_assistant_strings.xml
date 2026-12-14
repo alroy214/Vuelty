@@ -186,4 +186,6 @@
     <string name="calendar_assistant_route_arrival_entry">%1$s · %2$s (%3$s)</string>
     <string name="calendar_assistant_route_open_departure_day">Open departure day</string>
     <string name="calendar_grid_date_arrivals">%1$s · Transit arrivals: %2$d</string>
+    <string name="calendar_travel_timing_checking">Checking saved travel timing…</string>
+    <string name="calendar_travel_timing_unverified">Saved travel timing couldn’t be verified. Check the original booking for dates and times.</string>
 </resources>

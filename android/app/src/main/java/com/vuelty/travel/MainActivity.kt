@@ -666,13 +666,27 @@ class MainActivity:ComponentActivity(){
         ModalBottomSheet(onDismissRequest=::closeDetail){
             Column(Modifier.fillMaxWidth().padding(20.dp).navigationBarsPadding()){
                 Text(e.category.name,color=e.category.tint());Text(e.title,fontSize=26.sp,fontWeight=FontWeight.Bold)
-                Text(e.date.toString()+" · "+e.start+" – "+(e.end?:"End unknown"));Text(e.location)
-                if (e.id in workspace.eventsWithTimingRecord) {
-                    var timing by remember(e, snapshot.revision) { mutableStateOf<TravelInterval?>(null) }
+                val hasTimingRecord = e.id in workspace.eventsWithTimingRecord
+                if (!hasTimingRecord) Text(e.date.toString()+" · "+e.start+" – "+(e.end?:"End unknown"))
+                Text(e.location)
+                if (hasTimingRecord) {
+                    var timing by remember(repository, trip.id, e, snapshot.revision) { mutableStateOf<TravelInterval?>(null) }
+                    var checked by remember(repository, trip.id, e, snapshot.revision) { mutableStateOf(false) }
                     LaunchedEffect(repository, trip.id, e, snapshot.revision) {
                         timing = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                             repository.savedTravelTiming(trip.id, e, snapshot.revision)
                         }
+                        checked = true
+                    }
+                    if (timing == null) {
+                        val hebrew = routeDetailHebrew == true
+                        val message = when {
+                            !checked && hebrew -> R.string.calendar_travel_timing_checking_hebrew
+                            !checked -> R.string.calendar_travel_timing_checking
+                            hebrew -> R.string.calendar_travel_timing_unverified_hebrew
+                            else -> R.string.calendar_travel_timing_unverified
+                        }
+                        Text(stringResource(message), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     timing?.let { interval ->
                         Text(stringResource(R.string.calendar_assistant_route_departure_timing,

@@ -22,4 +22,6 @@
     <string name="calendar_assistant_route_arrivals_hebrew">מגיעים היום</string>
     <string name="calendar_assistant_route_arrival_entry_hebrew">%1$s · %2$s (%3$s)</string>
     <string name="calendar_assistant_route_open_departure_day_hebrew">פתיחת יום היציאה</string>
+    <string name="calendar_travel_timing_checking_hebrew">בודקים את זמני הנסיעה שנשמרו…</string>
+    <string name="calendar_travel_timing_unverified_hebrew">לא הצלחנו לאמת את זמני הנסיעה שנשמרו. כדאי לבדוק את התאריכים והשעות בהזמנה המקורית.</string>
 </resources>
