@@ -20,7 +20,9 @@ internal fun isSavedRouteQuestion(raw: String): Boolean =
     raw.length in 1..180 && raw.none(Char::isISOControl) &&
         (showRoute.matches(raw.trim()) || askSavedRoute.matches(raw.trim()))
 
-internal enum class AssistantSavedLeg { DirectionsMissing, LocationMissing, TimeUnclear, SavedWalkNeedsRecheck }
+internal enum class AssistantSavedLeg {
+    DirectionsMissing, LocationMissing, TimeUnclear, ScheduleOverlap, SavedWalkNeedsRecheck,
+}
 internal data class AssistantRouteStop(
     val event: Event,
     val protected: Boolean,
@@ -54,8 +56,11 @@ internal fun savedAssistantRoute(workspace: CalendarWorkspace, date: LocalDate):
                 previous.id in savedPairIds && current.id in savedPairIds &&
                 previous.end == reviewedWalk.start && reviewedWalk.end == current.start ->
                     AssistantSavedLeg.SavedWalkNeedsRecheck
+            previous.end != null && previous.end > previous.start && previous.end > current.start &&
+                previous.id !in workspace.eventsWithTimingRecord && current.id !in workspace.eventsWithTimingRecord ->
+                    AssistantSavedLeg.ScheduleOverlap
             previous.location.isBlank() || current.location.isBlank() -> AssistantSavedLeg.LocationMissing
-            previous.end == null || previous.end <= previous.start || previous.end > current.start ||
+            previous.end == null || previous.end <= previous.start ||
                 previous.id in workspace.eventsWithTimingRecord || current.id in workspace.eventsWithTimingRecord ->
                     AssistantSavedLeg.TimeUnclear
             else -> AssistantSavedLeg.DirectionsMissing

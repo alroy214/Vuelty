@@ -48,7 +48,7 @@ class CalendarAssistantRouteTest {
     @Test fun omitsGapWhenTimeOrPlaceIsUnclear() {
         val prior = first.copy(location = "First place")
         val next = second.copy(location = "Next place")
-        val uncertainTimes = listOf(null, time("09:50"), time("10:00"), time("11:00"))
+        val uncertainTimes = listOf(null, time("09:50"), time("10:00"))
         uncertainTimes.forEach { end ->
             val stop = savedAssistantRoute(workspace(prior.copy(end = end), next), day).stops.last()
             assertEquals(AssistantSavedLeg.TimeUnclear, stop.fromPrevious)
@@ -57,6 +57,21 @@ class CalendarAssistantRouteTest {
         val missingPlace = savedAssistantRoute(workspace(prior, next.copy(location = "")), day).stops.last()
         assertEquals(AssistantSavedLeg.LocationMissing, missingPlace.fromPrevious)
         assertNull(missingPlace.scheduledGapMinutes)
+    }
+
+    @Test fun distinguishesSavedScheduleOverlapFromMissingDirections() {
+        val prior = first.copy(end = time("11:00"), locked = true)
+        val next = second.copy(locked = true)
+        val data = workspace(prior, next)
+        val stop = savedAssistantRoute(data, day).stops.last()
+        assertEquals(AssistantSavedLeg.ScheduleOverlap, stop.fromPrevious)
+        assertNull(stop.scheduledGapMinutes)
+        assertTrue(stop.protected)
+        assertEquals(listOf(prior, next), data.calendar.events)
+        val uncertain = data.copy(eventsWithTimingRecord = setOf(prior.id),
+            calendar = data.calendar.copy(events = listOf(prior.copy(location = "First venue"),
+                next.copy(location = "Second venue"))))
+        assertEquals(AssistantSavedLeg.TimeUnclear, savedAssistantRoute(uncertain, day).stops.last().fromPrevious)
     }
 
     @Test fun recognizesOnlyUnambiguousSupportedAnchors() {

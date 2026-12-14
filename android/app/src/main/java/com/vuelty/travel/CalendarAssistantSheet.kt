@@ -1357,6 +1357,7 @@ private fun AssistantRouteChecklist(route: AssistantSavedRoute) {
                 AssistantSavedLeg.DirectionsMissing -> R.string.calendar_assistant_route_leg_directions
                 AssistantSavedLeg.LocationMissing -> R.string.calendar_assistant_route_leg_location
                 AssistantSavedLeg.TimeUnclear -> R.string.calendar_assistant_route_leg_time
+                AssistantSavedLeg.ScheduleOverlap -> R.string.calendar_assistant_route_leg_overlap
                 AssistantSavedLeg.SavedWalkNeedsRecheck -> R.string.calendar_assistant_route_leg_old
             }
             Text(stringResource(label, previous.title, event.title), style = MaterialTheme.typography.bodySmall)

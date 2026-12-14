@@ -103,6 +103,7 @@
     <string name="calendar_assistant_route_scheduled_gap">Schedule: %1$d min from the previous stop’s end. Not a travel estimate.</string>
     <string name="calendar_assistant_route_leg_location">%1$s → %2$s: a stop is missing a location</string>
     <string name="calendar_assistant_route_leg_time">%1$s → %2$s: check the timing before planning a route</string>
+    <string name="calendar_assistant_route_leg_overlap">%1$s and %2$s overlap in your saved calendar.</string>
     <string name="calendar_assistant_route_leg_old">%1$s → %2$s: saved walk, directions need rechecking</string>
     <string name="calendar_assistant_route_truncated">First 12 stops shown. See the calendar for the rest.</string>
     <string name="calendar_assistant_route_expired">That route proposal is no longer current. Ask to replan again. Nothing was moved.</string>

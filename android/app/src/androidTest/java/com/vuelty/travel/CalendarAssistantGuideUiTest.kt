@@ -36,7 +36,7 @@ import org.junit.runner.RunWith
 class CalendarAssistantGuideUiTest {
     @get:Rule val compose = createEmptyComposeRule()
 
-    @Test fun naturalRouteQuestionShowsSelectedDayScheduleGapWithoutNetworkOrWrites() {
+    @Test fun naturalRouteQuestionShowsSelectedDayGapAndOverlapWithoutNetworkOrWrites() {
         val target = InstrumentationRegistry.getInstrumentation().targetContext
         val date = LocalDate.of(2026, 12, 15)
         val trip = Trip(title = "Route review", destinations = "Kyoto, Japan", start = date, end = date)
@@ -55,7 +55,9 @@ class CalendarAssistantGuideUiTest {
                 "10:00", "10:30", Category.SIGHTSEEING.name, "First venue", "", false)
             val next = EventRow(trip.id, "protected-stop", "Reserved lunch", date.toString(),
                 "10:55", "11:30", Category.FOOD.name, "Second venue", "", true)
-            val events = listOf(first, next)
+            val overlap = EventRow(trip.id, "overlapping-stop", "Third visit", date.toString(),
+                "11:20", "12:00", Category.SIGHTSEEING.name, "", "", false)
+            val events = listOf(first, next, overlap)
             dao.create(TripRow(trip.id, trip.title, trip.destinations, trip.start.toString(),
                 trip.end.toString(), trip.travelers, trip.budget, trip.currency, trip.interests,
                 trip.pace, false), events, emptyList())
@@ -79,8 +81,10 @@ class CalendarAssistantGuideUiTest {
                 compose.onNodeWithTag("calendar-assistant-input").performTextReplacement("What's my route?")
                 compose.onNodeWithTag("calendar-assistant-input").performImeAction()
                 val gap = target.getString(R.string.calendar_assistant_route_scheduled_gap, 25)
+                val conflict = target.getString(R.string.calendar_assistant_route_leg_overlap, next.title, overlap.title)
                 compose.waitUntil(10_000) {
-                    compose.onAllNodesWithText(gap).fetchSemanticsNodes().isNotEmpty()
+                    compose.onAllNodesWithText(gap).fetchSemanticsNodes().isNotEmpty() &&
+                        compose.onAllNodesWithText(conflict).fetchSemanticsNodes().isNotEmpty()
                 }
                 assertEquals(0, calls.get())
                 assertEquals(events, dao.events(trip.id))
