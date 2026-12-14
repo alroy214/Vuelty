@@ -36,7 +36,13 @@ import org.junit.runner.RunWith
 class CalendarAssistantGuideUiTest {
     @get:Rule val compose = createEmptyComposeRule()
 
-    @Test fun naturalRouteQuestionShowsSelectedDayGapAndOverlapWithoutNetworkOrWrites() {
+    @Test fun naturalRouteQuestionShowsSelectedDayGapAndOverlapWithoutNetworkOrWrites() =
+        exerciseSavedRoute("What's my route?")
+
+    @Test fun hebrewRouteQuestionShowsSelectedDayGapAndOverlapWithoutNetworkOrWrites() =
+        exerciseSavedRoute("מה המסלול שלי?")
+
+    private fun exerciseSavedRoute(question: String) {
         val target = InstrumentationRegistry.getInstrumentation().targetContext
         val date = LocalDate.of(2026, 12, 15)
         val trip = Trip(title = "Route review", destinations = "Kyoto, Japan", start = date, end = date)
@@ -80,7 +86,7 @@ class CalendarAssistantGuideUiTest {
                         .fetchSemanticsNodes().isNotEmpty()
                 }
                 compose.onNodeWithTag("calendar-assistant-open").performClick()
-                compose.onNodeWithTag("calendar-assistant-input").performTextReplacement("What's my route?")
+                compose.onNodeWithTag("calendar-assistant-input").performTextReplacement(question)
                 compose.onNodeWithTag("calendar-assistant-input").performImeAction()
                 val gap = target.getString(R.string.calendar_assistant_route_scheduled_gap, 25)
                 val conflict = target.getString(R.string.calendar_assistant_route_leg_overlap, next.title, overlap.title)
