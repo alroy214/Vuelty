@@ -594,8 +594,9 @@ class MainActivity:ComponentActivity(){
                 Text(e.category.name,color=e.category.tint());Text(e.title,fontSize=26.sp,fontWeight=FontWeight.Bold)
                 Text(e.date.toString()+" · "+e.start+" – "+(e.end?:"End unknown"));Text(e.location)
                 if (e.id in workspace.eventsWithTimingRecord) {
-                    val timing by produceState<TravelInterval?>(null, e, snapshot.revision) {
-                        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    var timing by remember(e, snapshot.revision) { mutableStateOf<TravelInterval?>(null) }
+                    LaunchedEffect(repository, trip.id, e, snapshot.revision) {
+                        timing = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                             repository.savedTravelTiming(trip.id, e, snapshot.revision)
                         }
                     }
