@@ -67,7 +67,9 @@ class CalendarAssistantGuideUiTest {
                 "11:20", "12:00", Category.SIGHTSEEING.name, "Fourth venue", "", false)
             val appointment = EventRow(trip.id, "appointment", "Local appointment", date.toString(),
                 "10:15", "10:25", Category.OTHER.name, "", "", false)
-            val events = listOf(first, appointment, next, overlap, later)
+            val duringGap = EventRow(trip.id, "gap-appointment", "Check-in call", date.toString(),
+                "10:35", "10:45", Category.OTHER.name, "", "", false)
+            val events = listOf(first, appointment, duringGap, next, overlap, later)
             dao.create(TripRow(trip.id, trip.title, trip.destinations, trip.start.toString(),
                 trip.end.toString(), trip.travelers, trip.budget, trip.currency, trip.interests,
                 trip.pace, false), events, emptyList())
@@ -90,7 +92,7 @@ class CalendarAssistantGuideUiTest {
                 compose.onNodeWithTag("calendar-assistant-open").performClick()
                 compose.onNodeWithTag("calendar-assistant-input").performTextReplacement(question)
                 compose.onNodeWithTag("calendar-assistant-input").performImeAction()
-                val gap = target.getString(R.string.calendar_assistant_route_scheduled_gap, 25)
+                val gap = target.getString(R.string.calendar_assistant_route_scheduled_gap_busy, 25)
                 val conflict = target.getString(R.string.calendar_assistant_route_leg_overlap, next.title, overlap.title)
                 val nonAdjacentConflict = target.getString(
                     R.string.calendar_assistant_route_leg_overlap, next.title, later.title,

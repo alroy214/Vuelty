@@ -59,6 +59,18 @@ class CalendarAssistantRouteTest {
         assertNull(missingPlace.scheduledGapMinutes)
     }
 
+    @Test fun flagsAppointmentsInsideTheScheduledGapButNotTouchingItsEdges() {
+        val prior = first.copy(end = time("10:30"), location = "First venue")
+        val next = second.copy(start = time("10:55"), location = "Second venue")
+        val appointment = first.copy(id = "gap-appointment", category = Category.OTHER, location = "",
+            start = time("10:35"), end = time("10:45"), locked = false)
+        fun flag(event: Event) = savedAssistantRoute(workspace(prior, next, event), day)
+            .stops.last().gapIncludesAppointment
+        assertTrue(flag(appointment))
+        assertEquals(false, flag(appointment.copy(start = time("10:20"), end = time("10:30"))))
+        assertEquals(false, flag(appointment.copy(start = time("10:55"), end = time("11:00"))))
+    }
+
     @Test fun distinguishesSavedScheduleOverlapFromMissingDirections() {
         val prior = first.copy(end = time("11:00"), locked = true)
         val next = second.copy(locked = true)
