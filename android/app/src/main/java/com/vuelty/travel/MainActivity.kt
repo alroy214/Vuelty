@@ -490,10 +490,26 @@ class MainActivity:ComponentActivity(){
                     }
                     if (view == CalendarDisplay.WEEK) {
                         key(week.first()) {
-                            CalendarWeekAgenda(week, day, events, calendarLocale, Modifier.weight(1f), onOpenDay = {
-                                day = it
-                                view = CalendarDisplay.DAY
-                            }, onEvent = { detail = it })
+                            val revision = snapshot.revision
+                            var arrivals by remember(repository, trip.id, week, revision) {
+                                mutableStateOf<Map<LocalDate, List<Pair<Event, TravelEndpoint>>>?>(null)
+                            }
+                            LaunchedEffect(repository, trip.id, week, revision) {
+                                arrivals = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    repository.savedTransitArrivalsByDay(trip.id, week.toSet(), revision)
+                                }
+                            }
+                            CalendarWeekAgenda(week, day, events, calendarLocale, Modifier.weight(1f),
+                                arrivals = arrivals, onOpenDay = {
+                                    day = it
+                                    view = CalendarDisplay.DAY
+                                }, onEvent = { detail = it }, onArrival = { event, displayedDay ->
+                                    if (!busy) events.singleOrNull { it == event }?.let { current ->
+                                        routeDetailHebrew = false
+                                        routeDetailOriginDay = displayedDay
+                                        detail = current
+                                    }
+                                })
                         }
                     } else if (view == CalendarDisplay.DAY) {
                         Column(Modifier.weight(1f).padding(horizontal=10.dp).verticalScroll(rememberScrollState())){

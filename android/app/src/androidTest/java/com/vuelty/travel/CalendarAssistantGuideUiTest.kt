@@ -23,6 +23,7 @@ import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.room.Room
 import androidx.test.core.app.ActivityScenario
@@ -175,6 +176,21 @@ class CalendarAssistantGuideUiTest {
                     compose.onNodeWithText("Edit").assertDoesNotExist()
                     compose.onNodeWithTag("close-day-arrival").performClick()
                     compose.onNodeWithText("Wed, Dec 16").assertIsDisplayed()
+                    compose.onNodeWithTag("calendar-week-toggle").performClick()
+                    val weekArrivalTag = "calendar-week-arrival-${travel.id}"
+                    val agenda = compose.onNodeWithTag("calendar-week-agenda")
+                    compose.waitUntil(10_000) {
+                        compose.onAllNodesWithTag("calendar-week-arrivals-loading").fetchSemanticsNodes().isEmpty()
+                    }
+                    agenda.performScrollToNode(hasTestTag(weekArrivalTag))
+                    compose.onNodeWithTag(weekArrivalTag).assertIsDisplayed().performClick()
+                    compose.waitUntil(10_000) {
+                        compose.onAllNodesWithText(end).fetchSemanticsNodes().isNotEmpty()
+                    }
+                    compose.onNodeWithText("Edit").assertDoesNotExist()
+                    compose.onNodeWithTag("close-day-arrival").performClick()
+                    compose.onNodeWithTag("calendar-week-agenda").assertIsDisplayed()
+                    compose.onNodeWithTag("calendar-week-toggle").performClick()
                     compose.onNodeWithTag("calendar-assistant-open").performClick()
                     compose.onNodeWithTag("calendar-assistant-input").performTextReplacement(question)
                     compose.onNodeWithTag("calendar-assistant-input").performImeAction()
