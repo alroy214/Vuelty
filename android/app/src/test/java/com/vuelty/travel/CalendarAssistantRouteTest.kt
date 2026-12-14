@@ -18,6 +18,34 @@ class CalendarAssistantRouteTest {
     private val second = stop("2", "Jardin des Tuileries", "10:40", "11:10")
     private fun workspace(vararg events: Event) = CalendarWorkspace(trip, CalendarSnapshot(7, events.toList()), emptyList())
 
+    @Test fun reportsOnlySavedClockGapNotDirectionsOrCalendarChanges() {
+        val prior = first.copy(location = "First place")
+        val next = second.copy(location = "Next place", locked = true)
+        val data = workspace(next, prior)
+        val itinerary = savedAssistantRoute(data, day).stops
+        assertNull(itinerary.first().scheduledGapMinutes)
+        assertEquals(AssistantSavedLeg.DirectionsMissing, itinerary.last().fromPrevious)
+        assertEquals(10, itinerary.last().scheduledGapMinutes)
+        assertEquals(true, itinerary.last().protected)
+        assertEquals(listOf(next, prior), data.calendar.events)
+        val consecutive = savedAssistantRoute(workspace(prior, next.copy(start = time("10:30"))), day)
+        assertEquals(0, consecutive.stops.last().scheduledGapMinutes)
+    }
+
+    @Test fun omitsGapWhenTimeOrPlaceIsUnclear() {
+        val prior = first.copy(location = "First place")
+        val next = second.copy(location = "Next place")
+        val uncertainTimes = listOf(null, time("09:50"), time("10:00"), time("11:00"))
+        uncertainTimes.forEach { end ->
+            val stop = savedAssistantRoute(workspace(prior.copy(end = end), next), day).stops.last()
+            assertEquals(AssistantSavedLeg.TimeUnclear, stop.fromPrevious)
+            assertNull(stop.scheduledGapMinutes)
+        }
+        val missingPlace = savedAssistantRoute(workspace(prior, next.copy(location = "")), day).stops.last()
+        assertEquals(AssistantSavedLeg.LocationMissing, missingPlace.fromPrevious)
+        assertNull(missingPlace.scheduledGapMinutes)
+    }
+
     @Test fun recognizesOnlyUnambiguousSupportedAnchors() {
         val data = workspace(first, second)
         assertEquals(ParisWalkTarget.TUILERIES, assistantParisPair(data, day)?.target)

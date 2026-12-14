@@ -15,7 +15,12 @@ internal fun isSavedRouteQuestion(raw: String): Boolean =
     raw.length in 1..180 && raw.none(Char::isISOControl) && showRoute.matches(raw.trim())
 
 internal enum class AssistantSavedLeg { DirectionsMissing, LocationMissing, TimeUnclear, SavedWalkNeedsRecheck }
-internal data class AssistantRouteStop(val event: Event, val protected: Boolean, val fromPrevious: AssistantSavedLeg?)
+internal data class AssistantRouteStop(
+    val event: Event,
+    val protected: Boolean,
+    val fromPrevious: AssistantSavedLeg?,
+    val scheduledGapMinutes: Int? = null,
+)
 internal data class AssistantSavedRoute(val date: LocalDate, val stops: List<AssistantRouteStop>, val trimmed: Boolean)
 
 private const val SAVED_ROUTE_STOP_LIMIT = 12
@@ -44,12 +49,16 @@ internal fun savedAssistantRoute(workspace: CalendarWorkspace, date: LocalDate):
                 previous.end == reviewedWalk.start && reviewedWalk.end == current.start ->
                     AssistantSavedLeg.SavedWalkNeedsRecheck
             previous.location.isBlank() || current.location.isBlank() -> AssistantSavedLeg.LocationMissing
-            previous.end == null || previous.end > current.start ||
+            previous.end == null || previous.end <= previous.start || previous.end > current.start ||
                 previous.id in workspace.eventsWithTimingRecord || current.id in workspace.eventsWithTimingRecord ->
                     AssistantSavedLeg.TimeUnclear
             else -> AssistantSavedLeg.DirectionsMissing
         }
-        AssistantRouteStop(current, current.protected(), leg)
+        // Calendar clock time between these entries, not availability or a route ETA.
+        val scheduledGap = if (leg == AssistantSavedLeg.DirectionsMissing) {
+            previous?.end?.let { ChronoUnit.MINUTES.between(it, current.start).toInt() }
+        } else null
+        AssistantRouteStop(current, current.protected(), leg, scheduledGap)
     }, relevant.size > visible.size)
 }
 

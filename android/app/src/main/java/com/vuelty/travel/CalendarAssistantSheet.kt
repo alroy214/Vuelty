@@ -1360,6 +1360,10 @@ private fun AssistantRouteChecklist(route: AssistantSavedRoute) {
                 AssistantSavedLeg.SavedWalkNeedsRecheck -> R.string.calendar_assistant_route_leg_old
             }
             Text(stringResource(label, previous.title, event.title), style = MaterialTheme.typography.bodySmall)
+            stop.scheduledGapMinutes?.let { minutes ->
+                Text(stringResource(R.string.calendar_assistant_route_scheduled_gap, minutes),
+                    style = MaterialTheme.typography.bodySmall)
+            }
         }
         Text(stringResource(R.string.calendar_assistant_route_stop, event.start.toString(), event.title),
             style = MaterialTheme.typography.titleSmall)
