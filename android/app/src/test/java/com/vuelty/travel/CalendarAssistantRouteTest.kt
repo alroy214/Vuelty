@@ -85,6 +85,19 @@ class CalendarAssistantRouteTest {
             .stops.last().gapIncludesUncertainAppointment)
     }
 
+    @Test fun precedingRouteStopsCanOccupyTheNextGapToo() {
+        val prior = first.copy(location = "First venue")
+        val next = second.copy(location = "Second venue", start = time("10:55"))
+        val earlier = first.copy(id = "earlier", location = "Earlier venue", start = time("09:15"), end = null)
+        fun last(end: LocalTime?) = savedAssistantRoute(workspace(earlier.copy(end = end), prior, next), day)
+            .stops.last()
+        assertEquals(25, last(null).scheduledGapMinutes)
+        assertTrue(last(null).gapIncludesUncertainAppointment)
+        assertTrue(last(time("10:40")).gapIncludesAppointment)
+        assertFalse(last(time("10:30")).gapIncludesAppointment)
+        assertFalse(last(time("10:30")).gapIncludesUncertainAppointment)
+    }
+
     @Test fun displaysAnEndOnlyForAnUnambiguousSameDayRange() {
         val noEnd = second.copy(end = null)
         val stops = savedAssistantRoute(workspace(first, noEnd), day).stops

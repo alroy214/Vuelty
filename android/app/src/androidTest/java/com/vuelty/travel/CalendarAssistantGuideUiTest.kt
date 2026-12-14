@@ -67,8 +67,13 @@ class CalendarAssistantGuideUiTest {
                 "11:20", "12:00", Category.SIGHTSEEING.name, "Fourth visit", "", false)
             val appointment = EventRow(trip.id, "appointment", "Local appointment", date.toString(),
                 "10:15", "10:25", Category.OTHER.name, "", "", false)
-            val duringGap = EventRow(trip.id, "gap-appointment", "Check-in call", date.toString(),
-                "10:35", if (gapEndKnown) "10:45" else null, Category.OTHER.name, "", "", false)
+            val duringGap = if (gapEndKnown) {
+                EventRow(trip.id, "gap-appointment", "Check-in call", date.toString(),
+                    "10:35", "10:45", Category.OTHER.name, "", "", false)
+            } else {
+                EventRow(trip.id, "earlier-visit", "Earlier visit", date.toString(),
+                    "09:15", null, Category.SIGHTSEEING.name, "Earlier venue", "", false)
+            }
             val events = listOf(first, appointment, duringGap, next, overlap, later)
             dao.create(TripRow(trip.id, trip.title, trip.destinations, trip.start.toString(),
                 trip.end.toString(), trip.travelers, trip.budget, trip.currency, trip.interests,
