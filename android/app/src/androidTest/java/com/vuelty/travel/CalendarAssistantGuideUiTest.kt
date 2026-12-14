@@ -160,6 +160,18 @@ class CalendarAssistantGuideUiTest {
                     compose.onNodeWithTag("calendar-assistant-sheet").assertDoesNotExist()
                     compose.onNodeWithText("Day").assertIsDisplayed()
                     compose.onNodeWithText("Wed, Dec 16").assertIsDisplayed()
+                    val calendarArrivalTag = "calendar-day-arrival-${travel.id}"
+                    compose.waitUntil(10_000) {
+                        compose.onAllNodesWithTag(calendarArrivalTag).fetchSemanticsNodes().isNotEmpty()
+                    }
+                    compose.onNodeWithText("No events").assertDoesNotExist()
+                    compose.onNodeWithTag(calendarArrivalTag).performScrollTo().performClick()
+                    compose.waitUntil(10_000) {
+                        compose.onAllNodesWithText(end).fetchSemanticsNodes().isNotEmpty()
+                    }
+                    compose.onNodeWithText("Edit").assertDoesNotExist()
+                    compose.onNodeWithTag("close-day-arrival").performClick()
+                    compose.onNodeWithText("Wed, Dec 16").assertIsDisplayed()
                     compose.onNodeWithTag("calendar-assistant-open").performClick()
                     compose.onNodeWithTag("calendar-assistant-input").performTextReplacement(question)
                     compose.onNodeWithTag("calendar-assistant-input").performImeAction()

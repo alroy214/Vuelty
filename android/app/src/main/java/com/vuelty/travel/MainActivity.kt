@@ -498,8 +498,44 @@ class MainActivity:ComponentActivity(){
                     } else if (view == CalendarDisplay.DAY) {
                         Column(Modifier.weight(1f).padding(horizontal=10.dp).verticalScroll(rememberScrollState())){
                             Text(labels.longDay(day),fontSize=14.sp,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.padding(vertical=10.dp))
-                            events.filter{it.date==day}.sortedBy{it.start}.forEach{e->EventCard(e,Modifier.fillMaxWidth().padding(vertical=4.dp).heightIn(min=64.dp)){detail=e}}
-                            if(events.none{it.date==day})Text("No events",color=MaterialTheme.colorScheme.onSurfaceVariant)
+                            val dayEvents = events.filter { it.date == day }.sortedBy { it.start }
+                            dayEvents.forEach { event ->
+                                EventCard(event, Modifier.fillMaxWidth().padding(vertical = 4.dp).heightIn(min = 64.dp)) {
+                                    detail = event
+                                }
+                            }
+                            var arrivals by remember(repository, trip.id, day, snapshot.revision) {
+                                mutableStateOf<List<Pair<Event, TravelEndpoint>>?>(null)
+                            }
+                            LaunchedEffect(repository, trip.id, day, snapshot.revision) {
+                                arrivals = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    repository.savedTransitArrivals(trip.id, day, snapshot.revision)
+                                }
+                            }
+                            val savedArrivals = arrivals
+                            if (!savedArrivals.isNullOrEmpty()) {
+                                Text(stringResource(R.string.calendar_assistant_route_arrivals),
+                                    style = MaterialTheme.typography.titleSmall)
+                                savedArrivals.forEach { (event, arrival) ->
+                                    TextButton(
+                                        enabled = !busy,
+                                        modifier = Modifier.testTag("calendar-day-arrival-${event.id}"),
+                                        onClick = {
+                                            events.singleOrNull { it == event }?.let { current ->
+                                                routeDetailHebrew = false
+                                                routeDetailOriginDay = day
+                                                detail = current
+                                            }
+                                        },
+                                    ) {
+                                        Text(stringResource(R.string.calendar_assistant_route_arrival_entry,
+                                            event.title, arrival.localTime.toLocalTime().toString(), arrival.zone.id))
+                                    }
+                                }
+                            }
+                            if (dayEvents.isEmpty() && savedArrivals?.isEmpty() == true) {
+                                Text("No events", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
                     }else{
                         Box(Modifier.weight(1f)){
@@ -649,9 +685,15 @@ class MainActivity:ComponentActivity(){
                 }
                 val fromRoute = routeDetailHebrew
                 if (fromRoute != null) {
-                    TextButton(onClick = ::closeDetail, modifier = Modifier.testTag("return-to-saved-route")) {
-                        Text(stringResource(if (fromRoute) R.string.calendar_assistant_route_return_hebrew
-                            else R.string.calendar_assistant_route_return))
+                    TextButton(onClick = ::closeDetail,
+                        modifier = Modifier.testTag(if (showAssistant) "return-to-saved-route" else "close-day-arrival"),
+                    ) {
+                        val label = when {
+                            !showAssistant -> R.string.calendar_assistant_close
+                            fromRoute -> R.string.calendar_assistant_route_return_hebrew
+                            else -> R.string.calendar_assistant_route_return
+                        }
+                        Text(stringResource(label))
                     }
                 } else {
                     Text("No authentic ticket attached",Modifier.padding(vertical=14.dp),color=MaterialTheme.colorScheme.onSurfaceVariant)
