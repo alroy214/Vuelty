@@ -145,8 +145,12 @@ private fun unescapeIcsTitle(value: String): String? = buildString {
     while (i < value.length) {
         val char = value[i++]
         if (char == '\\') {
-            if (i >= value.length || value[i] !in "\\;,") return null
-            append(value[i++])
+            if (i >= value.length) return null
+            when (val escaped = value[i++]) {
+                '\\', ';', ',' -> append(escaped)
+                'n', 'N' -> append(' ')
+                else -> return null
+            }
         } else {
             if (char.isISOControl() || char == ',' || char == ';') return null
             append(char)
@@ -174,7 +178,7 @@ private fun unfoldUtf8(source: ByteArray): List<String>? {
     } catch (_: CharacterCodingException) {
         return null
     }
-    return decoded.split('\n').dropLast(1).takeIf { lines ->
+    return decoded.removePrefix("\uFEFF").split('\n').dropLast(1).takeIf { lines ->
         lines.all { line -> line.length in 1..4096 && line.none { it.isISOControl() && it != '\t' } }
     }
 }
