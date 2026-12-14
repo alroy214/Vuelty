@@ -77,11 +77,16 @@ internal fun parseSingleIcsPreviewResult(bytes: ByteArray): IcsPreviewRead {
             continue
         }
         val separator = line.indexOf(':')
-        if (separator <= 0 || separator == line.lastIndex) return invalid()
+        if (separator <= 0) return invalid()
         val key = line.substring(0, separator)
         val name = key.substringBefore(';').uppercase(Locale.ROOT)
         val parameters = key.drop(name.length)
         val value = line.substring(separator + 1)
+        if (value.isEmpty()) {
+            // Common exports leave these optional text fields blank; neither is imported.
+            if (insideEvent && parameters.isEmpty() && (name == "DESCRIPTION" || name == "LOCATION")) continue
+            return invalid()
+        }
         if (insideEvent) {
             when (name) {
                 "SUMMARY", "UID", "DTSTAMP", "DTSTART", "DTEND", "STATUS" ->
