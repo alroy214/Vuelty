@@ -46,22 +46,24 @@ internal fun savedAssistantRoute(workspace: CalendarWorkspace, date: LocalDate):
         ?.takeIf { reviewed.keys == savedPairIds && it.id in workspace.eventsWithTimingRecord }
     fun Event.protected() = locked || id in workspace.eventsWithTimingRecord ||
         id in savedPairIds || category in setOf(Category.STAY, Category.TRANSIT)
-    val relevant = day.filter { event ->
-        event.id != reviewedWalk?.id && (event.category != Category.OTHER || event.location.isNotBlank() || event.protected())
-    }.sortedWith(compareBy(Event::start, Event::id))
+    val calendarOrder = day.filterNot { it.id == reviewedWalk?.id }
+        .sortedWith(compareBy(Event::start, Event::id))
+    val (relevant, otherAppointments) = calendarOrder.partition { event ->
+        event.category != Category.OTHER || event.location.isNotBlank() || event.protected()
+    }
+    fun Event.exactEnd() = end?.takeIf { it > start && id !in workspace.eventsWithTimingRecord }
     val visible = relevant.take(SAVED_ROUTE_STOP_LIMIT)
     return AssistantSavedRoute(date, visible.mapIndexed { index, current ->
         val previous = visible.getOrNull(index - 1)
-        val overlappingEvent = if (current.id !in workspace.eventsWithTimingRecord &&
-            current.end?.let { it > current.start } == true
-        ) {
-            visible.take(index).lastOrNull { earlier ->
-                earlier.id !in workspace.eventsWithTimingRecord &&
-                    earlier.end?.let { it > earlier.start && it > current.start } == true
-            }
-        } else null
-        val leg = if (previous == null) null else when {
+        val overlappingEvent = current.exactEnd()?.let { end ->
+            visible.take(index).lastOrNull { it.exactEnd()?.isAfter(current.start) == true }
+                ?: otherAppointments.firstOrNull { appointment ->
+                    appointment.start < end && appointment.exactEnd()?.isAfter(current.start) == true
+                }
+        }
+        val leg = when {
             overlappingEvent != null -> AssistantSavedLeg.ScheduleOverlap
+            previous == null -> null
             reviewedWalk != null && previous.id.endsWith(":NELSON") && current.id.endsWith(":MONCEAU") &&
                 previous.id in savedPairIds && current.id in savedPairIds &&
                 previous.end == reviewedWalk.start && reviewedWalk.end == current.start ->

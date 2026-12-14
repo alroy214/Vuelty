@@ -65,7 +65,9 @@ class CalendarAssistantGuideUiTest {
                 "11:05", "11:15", Category.SIGHTSEEING.name, "", "", false)
             val later = EventRow(trip.id, "later-stop", "Fourth visit", date.toString(),
                 "11:20", "12:00", Category.SIGHTSEEING.name, "Fourth venue", "", false)
-            val events = listOf(first, next, overlap, later)
+            val appointment = EventRow(trip.id, "appointment", "Local appointment", date.toString(),
+                "10:15", "10:25", Category.OTHER.name, "", "", false)
+            val events = listOf(first, appointment, next, overlap, later)
             dao.create(TripRow(trip.id, trip.title, trip.destinations, trip.start.toString(),
                 trip.end.toString(), trip.travelers, trip.budget, trip.currency, trip.interests,
                 trip.pace, false), events, emptyList())
@@ -93,8 +95,12 @@ class CalendarAssistantGuideUiTest {
                 val nonAdjacentConflict = target.getString(
                     R.string.calendar_assistant_route_leg_overlap, next.title, later.title,
                 )
+                val appointmentConflict = target.getString(
+                    R.string.calendar_assistant_route_leg_overlap, appointment.title, first.title,
+                )
                 compose.waitUntil(10_000) {
-                    compose.onAllNodesWithText(gap).fetchSemanticsNodes().isNotEmpty() &&
+                    compose.onAllNodesWithText(appointmentConflict).fetchSemanticsNodes().isNotEmpty() &&
+                        compose.onAllNodesWithText(gap).fetchSemanticsNodes().isNotEmpty() &&
                         compose.onAllNodesWithText(conflict).fetchSemanticsNodes().isNotEmpty() &&
                         compose.onAllNodesWithText(nonAdjacentConflict).fetchSemanticsNodes().isNotEmpty()
                 }

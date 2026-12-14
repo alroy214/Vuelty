@@ -74,6 +74,18 @@ class CalendarAssistantRouteTest {
         assertEquals(AssistantSavedLeg.TimeUnclear, savedAssistantRoute(uncertain, day).stops.last().fromPrevious)
     }
 
+    @Test fun ordinaryAppointmentCanConflictWithTheFirstStopWithoutBecomingAStop() {
+        val appointment = stop("appointment", "Local appointment", "10:15", "10:25")
+            .copy(category = Category.OTHER)
+        val data = workspace(first, second, appointment)
+        val dayRoute = savedAssistantRoute(data, day)
+        assertEquals(listOf(first, second), dayRoute.stops.map { it.event })
+        assertEquals(AssistantSavedLeg.ScheduleOverlap, dayRoute.stops.first().fromPrevious)
+        assertEquals(appointment, dayRoute.stops.first().overlappingEvent)
+        assertNull(savedAssistantRoute(data.copy(eventsWithTimingRecord = setOf(appointment.id)), day)
+            .stops.first().overlappingEvent)
+    }
+
     @Test fun recognizesOnlyUnambiguousSupportedAnchors() {
         val data = workspace(first, second)
         assertEquals(ParisWalkTarget.TUILERIES, assistantParisPair(data, day)?.target)

@@ -1352,7 +1352,7 @@ private fun AssistantRouteChecklist(route: AssistantSavedRoute) {
     route.stops.forEachIndexed { index, stop ->
         val event = stop.event
         if (stop.fromPrevious != null) {
-            val previous = route.stops[index - 1].event
+            val compared = stop.overlappingEvent ?: route.stops.getOrNull(index - 1)?.event
             val label = when (stop.fromPrevious) {
                 AssistantSavedLeg.DirectionsMissing -> R.string.calendar_assistant_route_leg_directions
                 AssistantSavedLeg.LocationMissing -> R.string.calendar_assistant_route_leg_location
@@ -1360,8 +1360,9 @@ private fun AssistantRouteChecklist(route: AssistantSavedRoute) {
                 AssistantSavedLeg.ScheduleOverlap -> R.string.calendar_assistant_route_leg_overlap
                 AssistantSavedLeg.SavedWalkNeedsRecheck -> R.string.calendar_assistant_route_leg_old
             }
-            val compared = stop.overlappingEvent ?: previous
-            Text(stringResource(label, compared.title, event.title), style = MaterialTheme.typography.bodySmall)
+            if (compared != null) {
+                Text(stringResource(label, compared.title, event.title), style = MaterialTheme.typography.bodySmall)
+            }
             stop.scheduledGapMinutes?.let { minutes ->
                 Text(stringResource(R.string.calendar_assistant_route_scheduled_gap, minutes),
                     style = MaterialTheme.typography.bodySmall)
