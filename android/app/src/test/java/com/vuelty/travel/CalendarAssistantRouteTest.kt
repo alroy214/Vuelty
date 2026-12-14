@@ -105,7 +105,10 @@ class CalendarAssistantRouteTest {
         assertNull(stops.last().displayEnd)
         assertNull(savedAssistantRoute(workspace(first.copy(end = first.start)), day).stops.single().displayEnd)
         val recordedTime = workspace(first).copy(eventsWithTimingRecord = setOf(first.id))
-        assertNull(savedAssistantRoute(recordedTime, day).stops.single().displayEnd)
+        val travelStop = savedAssistantRoute(recordedTime, day).stops.single()
+        assertNull(travelStop.displayEnd)
+        assertTrue(travelStop.hasTravelTiming)
+        assertFalse(stops.first().hasTravelTiming)
     }
 
     @Test fun distinguishesSavedScheduleOverlapFromMissingDirections() {

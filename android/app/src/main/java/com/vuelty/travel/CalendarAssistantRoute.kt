@@ -33,6 +33,7 @@ internal data class AssistantRouteStop(
     val gapIncludesAppointment: Boolean = false,
     val displayEnd: LocalTime? = null,
     val gapIncludesUncertainAppointment: Boolean = false,
+    val hasTravelTiming: Boolean = false,
 )
 internal data class AssistantSavedRoute(val date: LocalDate, val stops: List<AssistantRouteStop>, val trimmed: Boolean)
 
@@ -90,7 +91,8 @@ internal fun savedAssistantRoute(workspace: CalendarWorkspace, date: LocalDate):
         val gapIncludesUncertainAppointment = scheduledGap != null && scheduledGap > 0 &&
             !gapIncludesAppointment && calendarOrder.any { it.start < current.start && it.exactEnd() == null }
         AssistantRouteStop(current, current.protected(), leg, scheduledGap, overlappingEvent,
-            gapIncludesAppointment, current.exactEnd(), gapIncludesUncertainAppointment)
+            gapIncludesAppointment, current.exactEnd(), gapIncludesUncertainAppointment,
+            hasTravelTiming = current.id in workspace.eventsWithTimingRecord)
     }, relevant.size > visible.size)
 }
 

@@ -1361,6 +1361,7 @@ private fun savedRouteLabel(@androidx.annotation.StringRes id: Int, hebrew: Bool
         R.string.calendar_assistant_route_stop -> R.string.calendar_assistant_route_stop_hebrew
         R.string.calendar_assistant_route_stop_range -> R.string.calendar_assistant_route_stop_range_hebrew
         R.string.calendar_assistant_route_saved_location -> R.string.calendar_assistant_route_saved_location_hebrew
+        R.string.calendar_assistant_route_travel_timing -> R.string.calendar_assistant_route_travel_timing_hebrew
         R.string.calendar_assistant_route_protected -> R.string.calendar_assistant_route_protected_hebrew
         R.string.calendar_assistant_route_leg_directions -> R.string.calendar_assistant_route_leg_directions_hebrew
         R.string.calendar_assistant_route_scheduled_gap -> R.string.calendar_assistant_route_scheduled_gap_hebrew
@@ -1427,6 +1428,10 @@ private fun SavedRouteText(route: AssistantSavedRoute, locale: java.util.Locale,
             Text(stringResource(savedRouteLabel(R.string.calendar_assistant_route_saved_location, hebrew), savedLocation),
                 style = MaterialTheme.typography.bodySmall)
         }
+        if (stop.hasTravelTiming) Text(
+            stringResource(savedRouteLabel(R.string.calendar_assistant_route_travel_timing, hebrew)),
+            style = MaterialTheme.typography.bodySmall,
+        )
         if (stop.protected) Text(stringResource(savedRouteLabel(R.string.calendar_assistant_route_protected, hebrew)),
             style = MaterialTheme.typography.bodySmall)
     }
