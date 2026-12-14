@@ -9,6 +9,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsSelected
@@ -157,7 +158,8 @@ class CalendarAssistantGuideUiTest {
                     }
                     compose.onNodeWithTag("open-route-arrival-day").performClick()
                     compose.onNodeWithTag("calendar-assistant-sheet").assertDoesNotExist()
-                    compose.onNodeWithTag("calendar-grid-date-$arrivalDate").assertIsSelected()
+                    compose.onNodeWithText("Day").assertIsDisplayed()
+                    compose.onNodeWithText("Wed, Dec 16").assertIsDisplayed()
                 }
                 assertEquals(0, calls.get())
                 assertEquals(initialRows, dao.events(trip.id))
