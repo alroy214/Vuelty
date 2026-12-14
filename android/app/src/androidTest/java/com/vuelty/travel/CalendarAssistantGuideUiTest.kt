@@ -4,6 +4,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -179,7 +182,8 @@ class CalendarAssistantGuideUiTest {
                     compose.waitUntil(10_000) {
                         compose.onAllNodesWithTag(arrivalTag).fetchSemanticsNodes().isNotEmpty()
                     }
-                    compose.onNodeWithText("Arriving today").performScrollTo().assertIsDisplayed()
+                    compose.onNode(hasText("Arriving today") and hasAnyAncestor(hasTestTag("calendar-assistant-sheet")))
+                        .performScrollTo().assertIsDisplayed()
                     compose.onNodeWithTag(arrivalTag).performScrollTo().performClick()
                     compose.waitUntil(10_000) {
                         compose.onAllNodesWithText(end).fetchSemanticsNodes().isNotEmpty() &&
