@@ -556,7 +556,18 @@ class MainActivity:ComponentActivity(){
                     }else{
                         Box(Modifier.weight(1f)){
                             gridState.SaveableStateProvider("four-day-grid") {
+                                val revision = snapshot.revision
+                                var arrivalCounts by remember(repository, trip.id, visibleDays, revision) {
+                                    mutableStateOf<Map<LocalDate, Int>>(emptyMap())
+                                }
+                                LaunchedEffect(repository, trip.id, visibleDays, revision) {
+                                    arrivalCounts = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        repository.savedTransitArrivalsByDay(trip.id, visibleDays.toSet(), revision)
+                                            .mapValues { (_, arrivals) -> arrivals.size }
+                                    }
+                                }
                                 CalendarGrid(visibleDays,day,events,stays,trip,{detail=it},{stayDraft=it},
+                                    arrivalCounts = arrivalCounts,
                                     onDay={if(it in trip.start..trip.end){day=it;view=CalendarDisplay.DAY}},onSlot={d,t->if(d in trip.start..trip.end){day=d;newEvent(d,t)}},
                                     onPage={page(it)},onMove={candidate->
                                         val problem=validate(candidate,events)
@@ -841,7 +852,7 @@ private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: 
 }
 
 @Composable private fun CalendarGrid(days:List<LocalDate>,selectedDay:LocalDate,events:List<Event>,stays:List<Stay>,trip:Trip,onEvent:(Event)->Unit,onStay:(Stay)->Unit,onDay:(LocalDate)->Unit,onSlot:(LocalDate,LocalTime)->Unit,onPage:(Long)->Unit,onMove:(Event)->Unit,
-    timingRecords: Set<String>, onResize: (Event) -> Unit,
+    timingRecords: Set<String>, arrivalCounts: Map<LocalDate, Int>, onResize: (Event) -> Unit,
 ){
     val density=LocalDensity.current
     val labels = rememberCalendarDisplayDates()
@@ -889,21 +900,31 @@ private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: 
                 days.forEach{d->
                     val selected = d == selectedDay
                     val fullDate = labels.fullDate(d)
+                    val count = arrivalCounts[d] ?: 0
+                    val description = if (count > 0) stringResource(R.string.calendar_grid_date_arrivals, fullDate, count)
+                        else fullDate
                     Column(
                         Modifier.width(colWidth).fillMaxHeight()
                             .padding(horizontal = 3.dp, vertical = 2.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
                             .selectable(selected, role = Role.Tab, onClick = { onDay(d) })
-                            .semantics { contentDescription = fullDate }
+                            .semantics { contentDescription = description }
                             .testTag("calendar-grid-date-$d"),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
                         Text(labels.weekday(d), color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 10.sp, lineHeight = 12.sp)
-                        Text(labels.dayNumber(d), color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onBackground,
-                            fontWeight = FontWeight.SemiBold, fontSize = 18.sp, lineHeight = 20.sp)
+                        val dayColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onBackground
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(labels.dayNumber(d), color = dayColor,
+                                fontWeight = FontWeight.SemiBold, fontSize = 18.sp, lineHeight = 20.sp)
+                            if (count > 0) {
+                                Icon(Icons.Default.Train, contentDescription = null,
+                                    modifier = Modifier.size(13.dp).testTag("calendar-grid-arrival-$d"), tint = dayColor)
+                            }
+                        }
                     }
                 }
             }

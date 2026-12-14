@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.assertContentDescriptionContains
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsEnabled
@@ -104,6 +105,15 @@ class CalendarAssistantGuideUiTest {
                 compose.waitUntil(10_000) {
                     compose.onAllNodes(androidx.compose.ui.test.hasTestTag("calendar-assistant-open"))
                         .fetchSemanticsNodes().isNotEmpty()
+                }
+                if (!expectHebrew) {
+                    val markerTag = "calendar-grid-arrival-$arrivalDate"
+                    compose.waitUntil(10_000) {
+                        compose.onAllNodesWithTag(markerTag, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+                    }
+                    compose.onNodeWithTag(markerTag, useUnmergedTree = true).assertIsDisplayed()
+                    compose.onNodeWithTag("calendar-grid-date-$arrivalDate")
+                        .assertContentDescriptionContains("Transit arrivals: 1", substring = true)
                 }
                 compose.onNodeWithTag("calendar-assistant-open").performClick()
                 compose.onNodeWithTag("calendar-assistant-input").performTextReplacement(question)
