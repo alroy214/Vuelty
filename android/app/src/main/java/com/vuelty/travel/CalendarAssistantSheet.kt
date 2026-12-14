@@ -1369,8 +1369,10 @@ private fun AssistantRouteChecklist(route: AssistantSavedRoute) {
                 Text(stringResource(label, minutes), style = MaterialTheme.typography.bodySmall)
             }
         }
-        Text(stringResource(R.string.calendar_assistant_route_stop, event.start.toString(), event.title),
-            style = MaterialTheme.typography.titleSmall)
+        val stopTitle = stop.displayEnd?.let { end ->
+            stringResource(R.string.calendar_assistant_route_stop_range, event.start.toString(), end.toString(), event.title)
+        } ?: stringResource(R.string.calendar_assistant_route_stop, event.start.toString(), event.title)
+        Text(stopTitle, style = MaterialTheme.typography.titleSmall)
         if (stop.protected) Text(stringResource(R.string.calendar_assistant_route_protected),
             style = MaterialTheme.typography.bodySmall)
     }

@@ -98,6 +98,7 @@
     <string name="calendar_assistant_route_saved_note">Shown in saved calendar order. This isn’t live directions and won’t move any stops.</string>
     <string name="calendar_assistant_route_too_few_stops">There aren’t two saved stops to compare on this day.</string>
     <string name="calendar_assistant_route_stop">%1$s · %2$s</string>
+    <string name="calendar_assistant_route_stop_range">%1$s–%2$s · %3$s</string>
     <string name="calendar_assistant_route_protected">Kept in place</string>
     <string name="calendar_assistant_route_leg_directions">%1$s → %2$s: no verified directions</string>
     <string name="calendar_assistant_route_scheduled_gap">Schedule: %1$d min from the previous stop’s end. Not a travel estimate.</string>

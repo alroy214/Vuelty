@@ -93,6 +93,7 @@ class CalendarAssistantGuideUiTest {
                 compose.onNodeWithTag("calendar-assistant-input").performTextReplacement(question)
                 compose.onNodeWithTag("calendar-assistant-input").performImeAction()
                 val gap = target.getString(R.string.calendar_assistant_route_scheduled_gap_busy, 25)
+                val firstRange = target.getString(R.string.calendar_assistant_route_stop_range, "10:00", "10:30", first.title)
                 val conflict = target.getString(R.string.calendar_assistant_route_leg_overlap, next.title, overlap.title)
                 val nonAdjacentConflict = target.getString(
                     R.string.calendar_assistant_route_leg_overlap, next.title, later.title,
@@ -102,6 +103,7 @@ class CalendarAssistantGuideUiTest {
                 )
                 compose.waitUntil(10_000) {
                     compose.onAllNodesWithText(appointmentConflict).fetchSemanticsNodes().isNotEmpty() &&
+                        compose.onAllNodesWithText(firstRange).fetchSemanticsNodes().isNotEmpty() &&
                         compose.onAllNodesWithText(gap).fetchSemanticsNodes().isNotEmpty() &&
                         compose.onAllNodesWithText(conflict).fetchSemanticsNodes().isNotEmpty() &&
                         compose.onAllNodesWithText(nonAdjacentConflict).fetchSemanticsNodes().isNotEmpty()

@@ -2,6 +2,7 @@ package com.vuelty.travel
 
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 import kotlin.math.ceil
@@ -30,6 +31,7 @@ internal data class AssistantRouteStop(
     val scheduledGapMinutes: Int? = null,
     val overlappingEvent: Event? = null,
     val gapIncludesAppointment: Boolean = false,
+    val displayEnd: LocalTime? = null,
 )
 internal data class AssistantSavedRoute(val date: LocalDate, val stops: List<AssistantRouteStop>, val trimmed: Boolean)
 
@@ -83,7 +85,8 @@ internal fun savedAssistantRoute(workspace: CalendarWorkspace, date: LocalDate):
             previous?.end?.let { gapStart ->
                 otherAppointments.any { it.start < current.start && it.exactEnd()?.isAfter(gapStart) == true }
             } == true
-        AssistantRouteStop(current, current.protected(), leg, scheduledGap, overlappingEvent, gapIncludesAppointment)
+        AssistantRouteStop(current, current.protected(), leg, scheduledGap, overlappingEvent,
+            gapIncludesAppointment, current.exactEnd())
     }, relevant.size > visible.size)
 }
 

@@ -71,6 +71,16 @@ class CalendarAssistantRouteTest {
         assertEquals(false, flag(appointment.copy(start = time("10:55"), end = time("11:00"))))
     }
 
+    @Test fun displaysAnEndOnlyForAnUnambiguousSameDayRange() {
+        val noEnd = second.copy(end = null)
+        val stops = savedAssistantRoute(workspace(first, noEnd), day).stops
+        assertEquals(first.end, stops.first().displayEnd)
+        assertNull(stops.last().displayEnd)
+        assertNull(savedAssistantRoute(workspace(first.copy(end = first.start)), day).stops.single().displayEnd)
+        val recordedTime = workspace(first).copy(eventsWithTimingRecord = setOf(first.id))
+        assertNull(savedAssistantRoute(recordedTime, day).stops.single().displayEnd)
+    }
+
     @Test fun distinguishesSavedScheduleOverlapFromMissingDirections() {
         val prior = first.copy(end = time("11:00"), locked = true)
         val next = second.copy(locked = true)
