@@ -24,6 +24,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
@@ -78,6 +82,7 @@ private sealed interface AssistantAnswer {
     data class Route(val checked: AssistantCheckedRoute, val saved: AssistantSavedRoute) : AssistantAnswer
     data class RouteChecklist(
         val saved: AssistantSavedRoute, val requestedReplan: Boolean, val expired: Boolean = false,
+        val askedInHebrew: Boolean = false,
     ) : AssistantAnswer
 }
 
@@ -306,7 +311,8 @@ internal fun CalendarAssistantSheet(
             return
         }
         if (isSavedRouteQuestion(raw)) {
-            answer = AssistantAnswer.RouteChecklist(savedAssistantRoute(workspace, day), requestedReplan = false)
+            answer = AssistantAnswer.RouteChecklist(savedAssistantRoute(workspace, day), requestedReplan = false,
+                askedInHebrew = raw.any { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HEBREW })
             return
         }
         calendarAssistantGuideIntent(raw)?.let { kind ->
@@ -605,7 +611,7 @@ internal fun CalendarAssistantSheet(
                 is AssistantAnswer.RouteChecklist -> {
                     if (result.requestedReplan) Text(stringResource(if (result.expired)
                         R.string.calendar_assistant_route_expired else R.string.calendar_assistant_route_not_verified))
-                    AssistantRouteChecklist(result.saved)
+                    AssistantRouteChecklist(result.saved, result.askedInHebrew)
                 }
             }
         }
@@ -1344,13 +1350,51 @@ private fun AssistantReplanReview(
 }
 
 
+// The saved-route card supports Hebrew while the rest of the assistant still uses its default copy.
+@androidx.annotation.StringRes
+private fun savedRouteLabel(@androidx.annotation.StringRes id: Int, hebrew: Boolean): Int {
+    if (!hebrew) return id
+    return when (id) {
+        R.string.calendar_assistant_route_saved_title -> R.string.calendar_assistant_route_saved_title_hebrew
+        R.string.calendar_assistant_route_saved_note -> R.string.calendar_assistant_route_saved_note_hebrew
+        R.string.calendar_assistant_route_too_few_stops -> R.string.calendar_assistant_route_too_few_stops_hebrew
+        R.string.calendar_assistant_route_stop -> R.string.calendar_assistant_route_stop_hebrew
+        R.string.calendar_assistant_route_stop_range -> R.string.calendar_assistant_route_stop_range_hebrew
+        R.string.calendar_assistant_route_saved_location -> R.string.calendar_assistant_route_saved_location_hebrew
+        R.string.calendar_assistant_route_protected -> R.string.calendar_assistant_route_protected_hebrew
+        R.string.calendar_assistant_route_leg_directions -> R.string.calendar_assistant_route_leg_directions_hebrew
+        R.string.calendar_assistant_route_scheduled_gap -> R.string.calendar_assistant_route_scheduled_gap_hebrew
+        R.string.calendar_assistant_route_scheduled_gap_busy -> R.string.calendar_assistant_route_scheduled_gap_busy_hebrew
+        R.string.calendar_assistant_route_scheduled_gap_uncertain -> R.string.calendar_assistant_route_scheduled_gap_uncertain_hebrew
+        R.string.calendar_assistant_route_leg_location -> R.string.calendar_assistant_route_leg_location_hebrew
+        R.string.calendar_assistant_route_leg_time -> R.string.calendar_assistant_route_leg_time_hebrew
+        R.string.calendar_assistant_route_leg_overlap -> R.string.calendar_assistant_route_leg_overlap_hebrew
+        R.string.calendar_assistant_route_leg_old -> R.string.calendar_assistant_route_leg_old_hebrew
+        R.string.calendar_assistant_route_truncated -> R.string.calendar_assistant_route_truncated_hebrew
+        else -> id
+    }
+}
+
 @Composable
-private fun AssistantRouteChecklist(route: AssistantSavedRoute) {
-    Text(stringResource(R.string.calendar_assistant_route_saved_title), style = MaterialTheme.typography.titleMedium)
-    val locale = LocalConfiguration.current.locales[0] ?: java.util.Locale.getDefault()
+private fun AssistantRouteChecklist(route: AssistantSavedRoute, askedInHebrew: Boolean) {
+    val uiLocale = LocalConfiguration.current.locales[0] ?: java.util.Locale.getDefault()
+    val hebrew = askedInHebrew || uiLocale.language == "he" || uiLocale.language == "iw"
+    val locale = if (hebrew && uiLocale.language != "he" && uiLocale.language != "iw")
+        java.util.Locale.forLanguageTag("he") else uiLocale
+    val direction = if (hebrew) LayoutDirection.Rtl else LocalLayoutDirection.current
+    CompositionLocalProvider(LocalLayoutDirection provides direction) {
+        Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.Start) {
+            SavedRouteText(route, locale, hebrew)
+        }
+    }
+}
+
+@Composable
+private fun SavedRouteText(route: AssistantSavedRoute, locale: java.util.Locale, hebrew: Boolean) {
+    Text(stringResource(savedRouteLabel(R.string.calendar_assistant_route_saved_title, hebrew)), style = MaterialTheme.typography.titleMedium)
     Text(route.date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL).withLocale(locale)))
-    Text(stringResource(R.string.calendar_assistant_route_saved_note))
-    if (route.stops.size < 2) Text(stringResource(R.string.calendar_assistant_route_too_few_stops))
+    Text(stringResource(savedRouteLabel(R.string.calendar_assistant_route_saved_note, hebrew)))
+    if (route.stops.size < 2) Text(stringResource(savedRouteLabel(R.string.calendar_assistant_route_too_few_stops, hebrew)))
     route.stops.forEachIndexed { index, stop ->
         val event = stop.event
         if (stop.fromPrevious != null) {
@@ -1363,7 +1407,7 @@ private fun AssistantRouteChecklist(route: AssistantSavedRoute) {
                 AssistantSavedLeg.SavedWalkNeedsRecheck -> R.string.calendar_assistant_route_leg_old
             }
             if (compared != null) {
-                Text(stringResource(label, compared.title, event.title), style = MaterialTheme.typography.bodySmall)
+                Text(stringResource(savedRouteLabel(label, hebrew), compared.title, event.title), style = MaterialTheme.typography.bodySmall)
             }
             stop.scheduledGapMinutes?.let { minutes ->
                 val label = when {
@@ -1371,22 +1415,22 @@ private fun AssistantRouteChecklist(route: AssistantSavedRoute) {
                     stop.gapIncludesUncertainAppointment -> R.string.calendar_assistant_route_scheduled_gap_uncertain
                     else -> R.string.calendar_assistant_route_scheduled_gap
                 }
-                Text(stringResource(label, minutes), style = MaterialTheme.typography.bodySmall)
+                Text(stringResource(savedRouteLabel(label, hebrew), minutes), style = MaterialTheme.typography.bodySmall)
             }
         }
         val stopTitle = stop.displayEnd?.let { end ->
-            stringResource(R.string.calendar_assistant_route_stop_range, event.start.toString(), end.toString(), event.title)
-        } ?: stringResource(R.string.calendar_assistant_route_stop, event.start.toString(), event.title)
+            stringResource(savedRouteLabel(R.string.calendar_assistant_route_stop_range, hebrew), event.start.toString(), end.toString(), event.title)
+        } ?: stringResource(savedRouteLabel(R.string.calendar_assistant_route_stop, hebrew), event.start.toString(), event.title)
         Text(stopTitle, style = MaterialTheme.typography.titleSmall)
         val savedLocation = event.location.trim()
         if (savedLocation.isNotEmpty() && !savedLocation.equals(event.title.trim(), ignoreCase = true)) {
-            Text(stringResource(R.string.calendar_assistant_route_saved_location, savedLocation),
+            Text(stringResource(savedRouteLabel(R.string.calendar_assistant_route_saved_location, hebrew), savedLocation),
                 style = MaterialTheme.typography.bodySmall)
         }
-        if (stop.protected) Text(stringResource(R.string.calendar_assistant_route_protected),
+        if (stop.protected) Text(stringResource(savedRouteLabel(R.string.calendar_assistant_route_protected, hebrew)),
             style = MaterialTheme.typography.bodySmall)
     }
-    if (route.trimmed) Text(stringResource(R.string.calendar_assistant_route_truncated))
+    if (route.trimmed) Text(stringResource(savedRouteLabel(R.string.calendar_assistant_route_truncated, hebrew)))
 }
 
 @Composable

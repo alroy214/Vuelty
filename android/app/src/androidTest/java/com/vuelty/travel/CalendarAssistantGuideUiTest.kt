@@ -1,14 +1,9 @@
 package com.vuelty.travel
 
-import android.content.res.Configuration
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -30,7 +25,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.time.LocalDate
 import java.time.LocalTime
-import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -46,13 +40,10 @@ class CalendarAssistantGuideUiTest {
         exerciseSavedRoute("What's my route?")
 
     @Test fun hebrewRouteQuestionShowsSelectedDayGapAndOverlapWithoutNetworkOrWrites() =
-        exerciseSavedRoute("מה המסלול שלי?", gapEndKnown = false, uiLocale = Locale.forLanguageTag("he"))
+        exerciseSavedRoute("מה המסלול שלי?", gapEndKnown = false, expectHebrew = true)
 
-    private fun exerciseSavedRoute(question: String, gapEndKnown: Boolean = true, uiLocale: Locale? = null) {
-        val app = InstrumentationRegistry.getInstrumentation().targetContext
-        val target = uiLocale?.let { app.createConfigurationContext(Configuration(app.resources.configuration).apply {
-            setLocale(it)
-        }) } ?: app
+    private fun exerciseSavedRoute(question: String, gapEndKnown: Boolean = true, expectHebrew: Boolean = false) {
+        val target = InstrumentationRegistry.getInstrumentation().targetContext
         val date = LocalDate.of(2026, 12, 15)
         val trip = Trip(title = "Route review", destinations = "Kyoto, Japan", start = date, end = date)
         val calls = AtomicInteger()
@@ -94,14 +85,7 @@ class CalendarAssistantGuideUiTest {
                 scenario.onActivity { activity ->
                     activity.setContent {
                         MaterialTheme {
-                            val config = target.resources.configuration
-                            CompositionLocalProvider(
-                                LocalContext provides target,
-                                LocalConfiguration provides config,
-                                LocalLayoutDirection provides if (uiLocale != null) LayoutDirection.Rtl else LayoutDirection.Ltr,
-                                LocalOnlineTravelGuide provides guide,
-                                LocalNantesPreviewRuntime provides clock,
-                            ) {
+                            CompositionLocalProvider(LocalOnlineTravelGuide provides guide, LocalNantesPreviewRuntime provides clock) {
                                 TripCalendar(activity, repository, trip, onTrips = {})
                             }
                         }
@@ -116,21 +100,23 @@ class CalendarAssistantGuideUiTest {
                 compose.onNodeWithTag("calendar-assistant-input").performImeAction()
                 val gap = target.getString(
                     if (gapEndKnown) R.string.calendar_assistant_route_scheduled_gap_busy
-                    else R.string.calendar_assistant_route_scheduled_gap_uncertain, 25,
+                    else R.string.calendar_assistant_route_scheduled_gap_uncertain_hebrew, 25,
                 )
-                if (uiLocale != null) {
-                    assertEquals("המסלול מהיומן שלך", target.getString(R.string.calendar_assistant_route_saved_title))
+                if (expectHebrew) {
+                    assertEquals("המסלול מהיומן שלך", target.getString(R.string.calendar_assistant_route_saved_title_hebrew))
                 }
-                val heading = target.getString(R.string.calendar_assistant_route_saved_title)
-                val firstRange = target.getString(R.string.calendar_assistant_route_stop_range, "10:00", "10:30", first.title)
-                val firstLocation = target.getString(R.string.calendar_assistant_route_saved_location, first.location)
-                val repeatedLocation = target.getString(R.string.calendar_assistant_route_saved_location, later.location)
-                val conflict = target.getString(R.string.calendar_assistant_route_leg_overlap, next.title, overlap.title)
+                fun label(default: Int, hebrew: Int) = if (expectHebrew) hebrew else default
+                val heading = target.getString(label(R.string.calendar_assistant_route_saved_title,
+                    R.string.calendar_assistant_route_saved_title_hebrew))
+                val firstRange = target.getString(label(R.string.calendar_assistant_route_stop_range, R.string.calendar_assistant_route_stop_range_hebrew), "10:00", "10:30", first.title)
+                val firstLocation = target.getString(label(R.string.calendar_assistant_route_saved_location, R.string.calendar_assistant_route_saved_location_hebrew), first.location)
+                val repeatedLocation = target.getString(label(R.string.calendar_assistant_route_saved_location, R.string.calendar_assistant_route_saved_location_hebrew), later.location)
+                val conflict = target.getString(label(R.string.calendar_assistant_route_leg_overlap, R.string.calendar_assistant_route_leg_overlap_hebrew), next.title, overlap.title)
                 val nonAdjacentConflict = target.getString(
-                    R.string.calendar_assistant_route_leg_overlap, next.title, later.title,
+                    label(R.string.calendar_assistant_route_leg_overlap, R.string.calendar_assistant_route_leg_overlap_hebrew), next.title, later.title,
                 )
                 val appointmentConflict = target.getString(
-                    R.string.calendar_assistant_route_leg_overlap, appointment.title, first.title,
+                    label(R.string.calendar_assistant_route_leg_overlap, R.string.calendar_assistant_route_leg_overlap_hebrew), appointment.title, first.title,
                 )
                 compose.waitUntil(10_000) {
                     compose.onAllNodesWithText(heading).fetchSemanticsNodes().isNotEmpty() &&
