@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="calendar_assistant_open">לשאול את Vuelty</string>
+    <string name="calendar_assistant_close">סגירה</string>
+    <string name="calendar_assistant_input">מה תרצה לעשות?</string>
+    <string name="calendar_assistant_send">שליחה</string>
+    <string name="calendar_assistant_route_saved_title">המסלול מהיומן שלך</string>
+    <string name="calendar_assistant_route_saved_note">התחנות מוצגות לפי הסדר ביומן. זו לא הנחיית ניווט, ואף תחנה לא תוזז.</string>
+    <string name="calendar_assistant_route_too_few_stops">אין ביום הזה שתי תחנות שאפשר להשוות ביניהן.</string>
+    <string name="calendar_assistant_route_stop">%2$s · %1$s</string>
+    <string name="calendar_assistant_route_stop_range">%3$s · %1$s–%2$s</string>
+    <string name="calendar_assistant_route_saved_location">המיקום ביומן: %1$s</string>
+    <string name="calendar_assistant_route_protected">התחנה תישאר במקומה</string>
+    <string name="calendar_assistant_route_leg_directions">אין הוראות ניווט מאומתות בין %1$s ל־%2$s</string>
+    <string name="calendar_assistant_route_scheduled_gap">ביומן: %1$d דקות מסיום התחנה הקודמת. זה לא זמן הנסיעה.</string>
+    <string name="calendar_assistant_route_scheduled_gap_busy">ביומן: %1$d דקות בין התחנות, וביניהן אירוע נוסף. זה לא זמן הנסיעה.</string>
+    <string name="calendar_assistant_route_scheduled_gap_uncertain">ביומן: %1$d דקות בין התחנות. ייתכן שאירוע אחר תופס חלק מהזמן. זה לא זמן הנסיעה.</string>
+    <string name="calendar_assistant_route_leg_location">במסלול מ־%1$s ל־%2$s חסר מיקום של אחת התחנות</string>
+    <string name="calendar_assistant_route_leg_time">כדאי לבדוק את השעות לפני תכנון המסלול מ־%1$s ל־%2$s</string>
+    <string name="calendar_assistant_route_leg_overlap">יש חפיפה ביומן בין %1$s ל־%2$s.</string>
+    <string name="calendar_assistant_route_leg_old">נשמר מסלול הליכה מ־%1$s ל־%2$s. יש לבדוק שוב את הוראות הניווט.</string>
+    <string name="calendar_assistant_route_truncated">מוצגות 12 התחנות הראשונות. שאר התחנות מופיעות ביומן.</string>
+</resources>

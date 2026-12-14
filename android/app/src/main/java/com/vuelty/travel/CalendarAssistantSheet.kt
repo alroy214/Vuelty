@@ -24,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
@@ -1346,7 +1347,8 @@ private fun AssistantReplanReview(
 @Composable
 private fun AssistantRouteChecklist(route: AssistantSavedRoute) {
     Text(stringResource(R.string.calendar_assistant_route_saved_title), style = MaterialTheme.typography.titleMedium)
-    Text(route.date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL)))
+    val locale = LocalConfiguration.current.locales[0] ?: java.util.Locale.getDefault()
+    Text(route.date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL).withLocale(locale)))
     Text(stringResource(R.string.calendar_assistant_route_saved_note))
     if (route.stops.size < 2) Text(stringResource(R.string.calendar_assistant_route_too_few_stops))
     route.stops.forEachIndexed { index, stop ->
