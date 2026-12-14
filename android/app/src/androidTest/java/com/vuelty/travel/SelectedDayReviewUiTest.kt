@@ -22,6 +22,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -2161,10 +2162,18 @@ class SelectedDayReviewUiTest {
     }
 
     private fun chooseReview(context: Context) {
-        compose.onNodeWithTag("selected-day-review-list").performScrollToNode(
-            hasText(context.getString(R.string.itinerary_approve_review))
-        )
-        await(R.string.itinerary_approve_review).performClick()
+        val review = compose.onNodeWithText(context.getString(R.string.itinerary_approve_review))
+        val list = compose.onNodeWithTag("selected-day-review-list")
+        compose.waitUntil(timeoutMillis = 12_000) { list.isDisplayed() }
+        // Drive the lazy list with touch. The framework's descendant scan can
+        // read a stale semantics node on the instrumentation thread during remeasure.
+        var swipes = 0
+        while (!review.isDisplayed() && swipes < 8) {
+            list.performTouchInput { swipeUp(durationMillis = 400) }
+            compose.waitForIdle()
+            swipes++
+        }
+        review.assertIsDisplayed().performClick()
         await(R.string.itinerary_approve_title).assertIsDisplayed()
         val frozen = context.getString(
             R.string.itinerary_approve_details, context.getString(R.string.itinerary_garden_title), trip.title,
