@@ -25,6 +25,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.Alignment
@@ -615,7 +616,7 @@ internal fun CalendarAssistantSheet(
                 is AssistantAnswer.RouteChecklist -> {
                     if (result.requestedReplan) Text(stringResource(if (result.expired)
                         R.string.calendar_assistant_route_expired else R.string.calendar_assistant_route_not_verified))
-                    AssistantRouteChecklist(result.saved, result.askedInHebrew, onOpenTravelEvent)
+                    AssistantRouteChecklist(result.saved, result.askedInHebrew, repository, workspace, onOpenTravelEvent)
                 }
             }
         }
@@ -1381,7 +1382,20 @@ private fun savedRouteLabel(@androidx.annotation.StringRes id: Int, hebrew: Bool
 }
 
 @Composable
-private fun AssistantRouteChecklist(route: AssistantSavedRoute, askedInHebrew: Boolean, onOpenTravelEvent: (Event, Boolean) -> Unit) {
+private fun AssistantRouteChecklist(
+    route: AssistantSavedRoute, askedInHebrew: Boolean, repository: TripRepository,
+    workspace: CalendarWorkspace, onOpenTravelEvent: (Event, Boolean) -> Unit,
+) {
+    val revision = workspace.calendar.revision
+    val tripId = workspace.trip.id
+    var arrivals by remember(repository, tripId, route.date, revision) {
+        mutableStateOf<List<Pair<Event, TravelEndpoint>>>(emptyList())
+    }
+    LaunchedEffect(repository, tripId, route.date, revision) {
+        arrivals = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            repository.savedTransitArrivals(tripId, route.date, revision)
+        }
+    }
     val uiLocale = LocalConfiguration.current.locales[0] ?: java.util.Locale.getDefault()
     val hebrew = askedInHebrew || uiLocale.language == "he" || uiLocale.language == "iw"
     val locale = if (hebrew && uiLocale.language != "he" && uiLocale.language != "iw")
@@ -1390,6 +1404,20 @@ private fun AssistantRouteChecklist(route: AssistantSavedRoute, askedInHebrew: B
     CompositionLocalProvider(LocalLayoutDirection provides direction) {
         Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.Start) {
             SavedRouteText(route, locale, hebrew, onOpenTravelEvent)
+            if (arrivals.isNotEmpty()) {
+                Text(stringResource(if (hebrew) R.string.calendar_assistant_route_arrivals_hebrew
+                    else R.string.calendar_assistant_route_arrivals), style = MaterialTheme.typography.titleMedium)
+                arrivals.forEach { (event, arrival) ->
+                    TextButton(
+                        modifier = Modifier.testTag("saved-route-arrival-${event.id}"),
+                        onClick = { onOpenTravelEvent(event, hebrew) },
+                    ) {
+                        Text(stringResource(if (hebrew) R.string.calendar_assistant_route_arrival_entry_hebrew
+                            else R.string.calendar_assistant_route_arrival_entry,
+                            event.title, arrival.localTime.toLocalTime().toString(), arrival.zone.id))
+                    }
+                }
+            }
         }
     }
 }

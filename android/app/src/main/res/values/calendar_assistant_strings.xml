@@ -182,4 +182,6 @@
     <string name="calendar_assistant_route_arrival_timing">End: %1$s · %2$s (%3$s)</string>
     <string name="calendar_assistant_route_return">Return to route</string>
     <string name="calendar_assistant_route_open_arrival_day">Open arrival day</string>
+    <string name="calendar_assistant_route_arrivals">Arriving today</string>
+    <string name="calendar_assistant_route_arrival_entry">%1$s · %2$s (%3$s)</string>
 </resources>

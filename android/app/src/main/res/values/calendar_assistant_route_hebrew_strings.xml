@@ -19,4 +19,6 @@
     <string name="calendar_assistant_route_travel_timing_hebrew">לפתיחת פרטי הנסיעה</string>
     <string name="calendar_assistant_route_return_hebrew">חזרה למסלול</string>
     <string name="calendar_assistant_route_open_arrival_day_hebrew">פתיחת יום ההגעה</string>
+    <string name="calendar_assistant_route_arrivals_hebrew">מגיעים היום</string>
+    <string name="calendar_assistant_route_arrival_entry_hebrew">%1$s · %2$s (%3$s)</string>
 </resources>
