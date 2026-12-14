@@ -78,6 +78,7 @@ class CalendarAssistantGuideUiTest {
             dao.create(TripRow(trip.id, trip.title, trip.destinations, trip.start.toString(),
                 trip.end.toString(), trip.travelers, trip.budget, trip.currency, trip.interests,
                 trip.pace, false), events, emptyList())
+            val initialRows = dao.events(trip.id)
             val repository = TripRepository(dao)
             val scenario = ActivityScenario.launch(ComponentActivity::class.java)
             try {
@@ -121,7 +122,7 @@ class CalendarAssistantGuideUiTest {
                 }
                 compose.onNodeWithText(repeatedLocation).assertDoesNotExist()
                 assertEquals(0, calls.get())
-                assertEquals(events, dao.events(trip.id))
+                assertEquals(initialRows, dao.events(trip.id))
             } finally {
                 scenario.close()
             }

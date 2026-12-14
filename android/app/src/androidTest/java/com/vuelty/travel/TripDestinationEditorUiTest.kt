@@ -2,6 +2,10 @@ package com.vuelty.travel
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,13 +39,23 @@ class TripDestinationEditorUiTest {
         val start = LocalDate.of(2026, 12, 11)
         val draft = Trip(title = "", destinations = "Nantes, France", start = start, end = start.plusDays(2))
         val saved = mutableListOf<Trip>()
+        lateinit var clearEditorFocus: () -> Unit
         compose.setContent {
+            val focusManager: FocusManager = LocalFocusManager.current
+            val keyboard = LocalSoftwareKeyboardController.current
+            SideEffect {
+                clearEditorFocus = {
+                    focusManager.clearFocus(force = true)
+                    keyboard?.hide()
+                }
+            }
             MaterialTheme {
                 TripEditor(draft, busy = false, onDismiss = {}, onSave = { saved += it }, externalError = "")
             }
         }
         val interests = "Interests (optional)"
         fun togglePreferences(expectExpanded: Boolean) {
+            compose.runOnIdle { clearEditorFocus() }
             compose.onNodeWithText("Trip preferences (optional)")
                 .performScrollTo().assertIsDisplayed()
                 // The text field can resize the window through the IME after scrolling.
