@@ -15,6 +15,7 @@ import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
@@ -53,7 +54,23 @@ class CalendarTabsAccessibilityTest {
                     screen.setContent { MaterialTheme { TripCalendar(screen, repository, trip, onTrips = {}) } }
                 }
                 fun tab(index: Int) = compose.onNodeWithTag("trip-tab-$index")
+                fun awaitInputFocus() {
+                    compose.waitUntil(timeoutMillis = 12_000) {
+                        var focused = false
+                        activity.onActivity { focused = it.window.decorView.hasWindowFocus() }
+                        focused
+                    }
+                }
                 fun assertActive(index: Int) {
+                    compose.waitUntil(timeoutMillis = 12_000) {
+                        (0..3).all { i ->
+                            compose.onAllNodesWithTag("trip-tab-$i").fetchSemanticsNodes().singleOrNull()
+                                ?.config?.let { config ->
+                                    SemanticsProperties.Selected in config &&
+                                        config[SemanticsProperties.Selected] == (i == index)
+                                } == true
+                        }
+                    }
                     for (i in 0..3) {
                         val current = tab(i).assertIsDisplayed()
                             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
@@ -68,6 +85,7 @@ class CalendarTabsAccessibilityTest {
                 compose.waitUntil(timeoutMillis = 12_000) {
                     compose.onAllNodes(androidx.compose.ui.test.hasTestTag("trip-tab-0")).fetchSemanticsNodes().isNotEmpty()
                 }
+                awaitInputFocus()
                 assertActive(0)
                 tab(1).performTouchInput { click() }
                 assertActive(1)
@@ -76,6 +94,7 @@ class CalendarTabsAccessibilityTest {
                 assertActive(1)
                 compose.onNodeWithText("Accommodation").assertIsDisplayed()
 
+                awaitInputFocus()
                 instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_TAB)
                 tab(2).performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
                 instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_ENTER)
