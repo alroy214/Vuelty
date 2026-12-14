@@ -32,6 +32,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
@@ -2167,9 +2168,13 @@ class SelectedDayReviewUiTest {
         compose.waitUntil(timeoutMillis = 12_000) { list.isDisplayed() }
         // Drive the lazy list with touch. The framework's descendant scan can
         // read a stale semantics node on the instrumentation thread during remeasure.
+        // Prior assertions may leave the list below the approval control.
+        if (!review.isDisplayed()) list.performScrollToIndex(0)
         var swipes = 0
-        while (!review.isDisplayed() && swipes < 8) {
-            list.performTouchInput { swipeUp(durationMillis = 400) }
+        while (!review.isDisplayed() && swipes < 12) {
+            list.performTouchInput {
+                swipeUp(startY = height * 0.80f, endY = height * 0.32f, durationMillis = 500)
+            }
             compose.waitForIdle()
             swipes++
         }
