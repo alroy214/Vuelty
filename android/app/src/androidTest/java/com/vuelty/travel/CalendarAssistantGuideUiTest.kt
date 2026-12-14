@@ -56,8 +56,10 @@ class CalendarAssistantGuideUiTest {
             val next = EventRow(trip.id, "protected-stop", "Reserved lunch", date.toString(),
                 "10:55", "11:30", Category.FOOD.name, "Second venue", "", true)
             val overlap = EventRow(trip.id, "overlapping-stop", "Third visit", date.toString(),
-                "11:20", "12:00", Category.SIGHTSEEING.name, "", "", false)
-            val events = listOf(first, next, overlap)
+                "11:05", "11:15", Category.SIGHTSEEING.name, "", "", false)
+            val later = EventRow(trip.id, "later-stop", "Fourth visit", date.toString(),
+                "11:20", "12:00", Category.SIGHTSEEING.name, "Fourth venue", "", false)
+            val events = listOf(first, next, overlap, later)
             dao.create(TripRow(trip.id, trip.title, trip.destinations, trip.start.toString(),
                 trip.end.toString(), trip.travelers, trip.budget, trip.currency, trip.interests,
                 trip.pace, false), events, emptyList())
@@ -82,9 +84,13 @@ class CalendarAssistantGuideUiTest {
                 compose.onNodeWithTag("calendar-assistant-input").performImeAction()
                 val gap = target.getString(R.string.calendar_assistant_route_scheduled_gap, 25)
                 val conflict = target.getString(R.string.calendar_assistant_route_leg_overlap, next.title, overlap.title)
+                val nonAdjacentConflict = target.getString(
+                    R.string.calendar_assistant_route_leg_overlap, next.title, later.title,
+                )
                 compose.waitUntil(10_000) {
                     compose.onAllNodesWithText(gap).fetchSemanticsNodes().isNotEmpty() &&
-                        compose.onAllNodesWithText(conflict).fetchSemanticsNodes().isNotEmpty()
+                        compose.onAllNodesWithText(conflict).fetchSemanticsNodes().isNotEmpty() &&
+                        compose.onAllNodesWithText(nonAdjacentConflict).fetchSemanticsNodes().isNotEmpty()
                 }
                 assertEquals(0, calls.get())
                 assertEquals(events, dao.events(trip.id))

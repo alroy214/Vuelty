@@ -1360,7 +1360,8 @@ private fun AssistantRouteChecklist(route: AssistantSavedRoute) {
                 AssistantSavedLeg.ScheduleOverlap -> R.string.calendar_assistant_route_leg_overlap
                 AssistantSavedLeg.SavedWalkNeedsRecheck -> R.string.calendar_assistant_route_leg_old
             }
-            Text(stringResource(label, previous.title, event.title), style = MaterialTheme.typography.bodySmall)
+            val compared = stop.overlappingEvent ?: previous
+            Text(stringResource(label, compared.title, event.title), style = MaterialTheme.typography.bodySmall)
             stop.scheduledGapMinutes?.let { minutes ->
                 Text(stringResource(R.string.calendar_assistant_route_scheduled_gap, minutes),
                     style = MaterialTheme.typography.bodySmall)

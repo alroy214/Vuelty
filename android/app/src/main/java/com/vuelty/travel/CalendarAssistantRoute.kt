@@ -28,6 +28,7 @@ internal data class AssistantRouteStop(
     val protected: Boolean,
     val fromPrevious: AssistantSavedLeg?,
     val scheduledGapMinutes: Int? = null,
+    val overlappingEvent: Event? = null,
 )
 internal data class AssistantSavedRoute(val date: LocalDate, val stops: List<AssistantRouteStop>, val trimmed: Boolean)
 
@@ -51,16 +52,22 @@ internal fun savedAssistantRoute(workspace: CalendarWorkspace, date: LocalDate):
     val visible = relevant.take(SAVED_ROUTE_STOP_LIMIT)
     return AssistantSavedRoute(date, visible.mapIndexed { index, current ->
         val previous = visible.getOrNull(index - 1)
+        val overlappingEvent = if (current.id !in workspace.eventsWithTimingRecord &&
+            current.end?.let { it > current.start } == true
+        ) {
+            visible.take(index).lastOrNull { earlier ->
+                earlier.id !in workspace.eventsWithTimingRecord &&
+                    earlier.end?.let { it > earlier.start && it > current.start } == true
+            }
+        } else null
         val leg = if (previous == null) null else when {
+            overlappingEvent != null -> AssistantSavedLeg.ScheduleOverlap
             reviewedWalk != null && previous.id.endsWith(":NELSON") && current.id.endsWith(":MONCEAU") &&
                 previous.id in savedPairIds && current.id in savedPairIds &&
                 previous.end == reviewedWalk.start && reviewedWalk.end == current.start ->
                     AssistantSavedLeg.SavedWalkNeedsRecheck
-            previous.end != null && previous.end > previous.start && previous.end > current.start &&
-                previous.id !in workspace.eventsWithTimingRecord && current.id !in workspace.eventsWithTimingRecord ->
-                    AssistantSavedLeg.ScheduleOverlap
             previous.location.isBlank() || current.location.isBlank() -> AssistantSavedLeg.LocationMissing
-            previous.end == null || previous.end <= previous.start ||
+            previous.end == null || previous.end <= previous.start || previous.end > current.start ||
                 previous.id in workspace.eventsWithTimingRecord || current.id in workspace.eventsWithTimingRecord ->
                     AssistantSavedLeg.TimeUnclear
             else -> AssistantSavedLeg.DirectionsMissing
@@ -69,7 +76,7 @@ internal fun savedAssistantRoute(workspace: CalendarWorkspace, date: LocalDate):
         val scheduledGap = if (leg == AssistantSavedLeg.DirectionsMissing) {
             previous?.end?.let { ChronoUnit.MINUTES.between(it, current.start).toInt() }
         } else null
-        AssistantRouteStop(current, current.protected(), leg, scheduledGap)
+        AssistantRouteStop(current, current.protected(), leg, scheduledGap, overlappingEvent)
     }, relevant.size > visible.size)
 }
 
