@@ -18,15 +18,25 @@ private val askSavedRoute = Regex(
 )
 
 private val datedSavedRoute = Regex(
-    """^(?:(?:show|review) (?:me )?(?:my |the )?(?:saved )?route (?:for|on) |what(?:['’]s| is) (?:my|the|our) (?:saved )?route (?:for|on) |(?:מה המסלול|הצג את המסלול|תראה לי את המסלול|תראי לי את המסלול) (?:ליום |בתאריך ))(\d{4}-\d{2}-\d{2})[.?!]?$""",
+    """^(?:(?:show|review) (?:me )?(?:my |the )?(?:saved )?route (?:for|on) |what(?:['’]s| is) (?:my|the|our) (?:saved )?route (?:for|on) |(?:מה המסלול|הצג את המסלול|תראה לי את המסלול|תראי לי את המסלול) (?:ליום |בתאריך ))([0-9][0-9./-]{0,18})[.?!]?$""",
     RegexOption.IGNORE_CASE,
 )
 
-internal fun explicitSavedRouteDate(raw: String): LocalDate? {
+private val isoRouteDate = Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}")
+
+private fun savedRouteDateText(raw: String): String? {
     if (raw.length !in 1..180 || raw.any(Char::isISOControl)) return null
-    val value = datedSavedRoute.matchEntire(raw.trim())?.groupValues?.get(1) ?: return null
+    // A trailing sentence period is punctuation, not part of the date.
+    return datedSavedRoute.matchEntire(raw.trim())?.groupValues?.get(1)?.removeSuffix(".")
+}
+
+internal fun explicitSavedRouteDate(raw: String): LocalDate? {
+    val value = savedRouteDateText(raw)?.takeIf(isoRouteDate::matches) ?: return null
     return runCatching { LocalDate.parse(value) }.getOrNull()
 }
+
+internal fun hasInvalidSavedRouteDate(raw: String): Boolean =
+    savedRouteDateText(raw) != null && explicitSavedRouteDate(raw) == null
 
 internal fun isSavedRouteQuestion(raw: String): Boolean =
     raw.length in 1..180 && raw.none(Char::isISOControl) &&

@@ -24,4 +24,5 @@
     <string name="calendar_assistant_route_open_departure_day_hebrew">פתיחת יום היציאה</string>
     <string name="calendar_travel_timing_checking_hebrew">בודקים את זמני הנסיעה שנשמרו…</string>
     <string name="calendar_travel_timing_unverified_hebrew">לא הצלחנו לאמת את זמני הנסיעה שנשמרו. כדאי לבדוק את התאריכים והשעות בהזמנה המקורית.</string>
+    <string name="calendar_assistant_route_invalid_date_he">כדי לראות מסלול שמור, יש להזין תאריך תקין בפורמט שנה-חודש-יום.</string>
 </resources>

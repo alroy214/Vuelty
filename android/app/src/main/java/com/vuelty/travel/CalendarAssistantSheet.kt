@@ -53,6 +53,7 @@ private sealed interface AssistantAnswer {
     data object Planning : AssistantAnswer
     data object ClarifyDate : AssistantAnswer
     data object OutsideTrip : AssistantAnswer
+    data class InvalidRouteDate(val askedInHebrew: Boolean) : AssistantAnswer
     data class Plan(
         val day: LocalDate, val options: List<NantesDayOption>, val needsZone: Boolean,
         val requestedWindow: GuideDayWindowRequest.Window? = null,
@@ -314,6 +315,12 @@ internal fun CalendarAssistantSheet(
             return
         }
         val explicitRouteDay = explicitSavedRouteDate(raw)
+        if (explicitRouteDay == null && hasInvalidSavedRouteDate(raw)) {
+            answer = AssistantAnswer.InvalidRouteDate(
+                raw.any { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HEBREW },
+            )
+            return
+        }
         if (explicitRouteDay != null || isSavedRouteQuestion(raw)) {
             val reviewDay = explicitRouteDay ?: day
             answer = if (reviewDay !in workspace.trip.start..workspace.trip.end) AssistantAnswer.OutsideTrip
@@ -460,6 +467,10 @@ internal fun CalendarAssistantSheet(
                 AssistantAnswer.ClarifyDate -> Text(stringResource(R.string.calendar_assistant_one_date))
                 AssistantAnswer.ClarifyDayBreak -> Text(stringResource(R.string.travel_guide_day_break_ask_clarify))
                 AssistantAnswer.OutsideTrip -> Text(stringResource(R.string.calendar_assistant_outside_trip))
+                is AssistantAnswer.InvalidRouteDate -> Text(stringResource(
+                    if (result.askedInHebrew) R.string.calendar_assistant_route_invalid_date_he
+                    else R.string.calendar_assistant_route_invalid_date,
+                ))
                 AssistantAnswer.InvalidDayWindow ->
                     Text(stringResource(R.string.travel_guide_day_window_invalid))
                 is AssistantAnswer.Plan -> {

@@ -26,6 +26,11 @@ class CalendarAssistantRouteTest {
         assertNull(explicitSavedRouteDate("Show my route for 12/12/2026"))
         assertNull(explicitSavedRouteDate("Show my route for 2026-02-30"))
         assertNull(explicitSavedRouteDate("Replan my route for 2026-12-12"))
+        assertEquals(day, explicitSavedRouteDate("Show my saved route for 2026-12-12."))
+        assertTrue(hasInvalidSavedRouteDate("Show my route for 12/12/2026"))
+        assertTrue(hasInvalidSavedRouteDate("מה המסלול ליום 2026-02-30?"))
+        assertFalse(hasInvalidSavedRouteDate("Replan my route for 12/12/2026"))
+        assertFalse(hasInvalidSavedRouteDate("Show my saved route for 2026-12-12."))
     }
 
     @Test fun recognizesNaturalRouteQuestionsWithoutTreatingReplansAsReadOnly() {
