@@ -98,7 +98,7 @@ internal fun CalendarAssistantSheet(
     onClose: () -> Unit,
     onOpenDay: (LocalDate) -> Unit,
     showing: Boolean,
-    onOpenTravelEvent: (Event, Boolean) -> Unit,
+    onOpenTravelEvent: (Event, Boolean, LocalDate) -> Unit,
     onApply: (List<AssistantChange>) -> Unit,
     onApplyWeek: (List<AssistantChange>) -> Unit,
 ) {
@@ -1384,7 +1384,7 @@ private fun savedRouteLabel(@androidx.annotation.StringRes id: Int, hebrew: Bool
 @Composable
 private fun AssistantRouteChecklist(
     route: AssistantSavedRoute, askedInHebrew: Boolean, repository: TripRepository,
-    workspace: CalendarWorkspace, onOpenTravelEvent: (Event, Boolean) -> Unit,
+    workspace: CalendarWorkspace, onOpenTravelEvent: (Event, Boolean, LocalDate) -> Unit,
 ) {
     val revision = workspace.calendar.revision
     val tripId = workspace.trip.id
@@ -1410,7 +1410,7 @@ private fun AssistantRouteChecklist(
                 arrivals.forEach { (event, arrival) ->
                     TextButton(
                         modifier = Modifier.testTag("saved-route-arrival-${event.id}"),
-                        onClick = { onOpenTravelEvent(event, hebrew) },
+                        onClick = { onOpenTravelEvent(event, hebrew, route.date) },
                     ) {
                         Text(stringResource(if (hebrew) R.string.calendar_assistant_route_arrival_entry_hebrew
                             else R.string.calendar_assistant_route_arrival_entry,
@@ -1423,7 +1423,7 @@ private fun AssistantRouteChecklist(
 }
 
 @Composable
-private fun SavedRouteText(route: AssistantSavedRoute, locale: java.util.Locale, hebrew: Boolean, onOpenTravelEvent: (Event, Boolean) -> Unit) {
+private fun SavedRouteText(route: AssistantSavedRoute, locale: java.util.Locale, hebrew: Boolean, onOpenTravelEvent: (Event, Boolean, LocalDate) -> Unit) {
     Text(stringResource(savedRouteLabel(R.string.calendar_assistant_route_saved_title, hebrew)), style = MaterialTheme.typography.titleMedium)
     Text(route.date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL).withLocale(locale)))
     Text(stringResource(savedRouteLabel(R.string.calendar_assistant_route_saved_note, hebrew)))
@@ -1462,7 +1462,7 @@ private fun SavedRouteText(route: AssistantSavedRoute, locale: java.util.Locale,
         }
         if (stop.hasTravelTiming) TextButton(
             modifier = Modifier.testTag("saved-route-travel-${event.id}"),
-            onClick = { onOpenTravelEvent(event, hebrew) },
+            onClick = { onOpenTravelEvent(event, hebrew, route.date) },
         ) {
             Text(stringResource(savedRouteLabel(R.string.calendar_assistant_route_travel_timing, hebrew)))
         }

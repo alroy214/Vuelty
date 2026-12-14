@@ -122,9 +122,11 @@ class MainActivity:ComponentActivity(){
     var resizeProposal by remember(trip.id) { mutableStateOf<Pair<Long, Event>?>(null) }
     var detail by remember{mutableStateOf<Event?>(null)}
     var routeDetailHebrew by remember(trip.id) { mutableStateOf<Boolean?>(null) }
+    var routeDetailOriginDay by remember(trip.id) { mutableStateOf<LocalDate?>(null) }
     fun closeDetail() {
         detail = null
         routeDetailHebrew = null
+        routeDetailOriginDay = null
     }
     var edit by remember{mutableStateOf<Event?>(null)}
     var reviewedVisitEdit by remember { mutableStateOf<Event?>(null) }
@@ -290,12 +292,13 @@ class MainActivity:ComponentActivity(){
                 }
             },
             showing = routeDetailHebrew == null,
-            onOpenTravelEvent = { requested, hebrew ->
+            onOpenTravelEvent = { requested, hebrew, originDay ->
                 if (!busy && requested.date in workspace.trip.start..workspace.trip.end &&
                     requested.id in workspace.eventsWithTimingRecord
                 ) {
                     events.singleOrNull { it == requested }?.let { current ->
                         routeDetailHebrew = hebrew
+                        routeDetailOriginDay = originDay
                         detail = current
                     }
                 }
@@ -615,22 +618,26 @@ class MainActivity:ComponentActivity(){
                             interval.end.localTime.toString(), interval.end.zone.id, interval.end.offset.id))
                         val arrivalDay = interval.end.localTime.toLocalDate()
                         val routeHebrew = routeDetailHebrew
+                        val openDeparture = routeDetailOriginDay == arrivalDay
+                        val destination = if (openDeparture) e.date else arrivalDay
                         if (routeHebrew != null && arrivalDay > e.date &&
-                            arrivalDay in workspace.trip.start..workspace.trip.end
+                            destination in workspace.trip.start..workspace.trip.end
                         ) {
-                            TextButton(enabled = !busy, modifier = Modifier.testTag("open-route-arrival-day"),
+                            val actionTag = if (openDeparture) "open-route-departure-day" else "open-route-arrival-day"
+                            val actionLabel = when {
+                                openDeparture && routeHebrew -> R.string.calendar_assistant_route_open_departure_day_hebrew
+                                openDeparture -> R.string.calendar_assistant_route_open_departure_day
+                                routeHebrew -> R.string.calendar_assistant_route_open_arrival_day_hebrew
+                                else -> R.string.calendar_assistant_route_open_arrival_day
+                            }
+                            TextButton(enabled = !busy, modifier = Modifier.testTag(actionTag),
                                 onClick = {
-                                    day = arrivalDay
+                                    day = destination
                                     view = CalendarDisplay.DAY
                                     showAssistant = false
                                     closeDetail()
                                 },
-                            ) {
-                                Text(stringResource(
-                                    if (routeHebrew) R.string.calendar_assistant_route_open_arrival_day_hebrew
-                                    else R.string.calendar_assistant_route_open_arrival_day,
-                                ))
-                            }
+                            ) { Text(stringResource(actionLabel)) }
                         }
                     }
                 }

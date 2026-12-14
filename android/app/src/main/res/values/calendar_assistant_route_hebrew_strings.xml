@@ -21,4 +21,5 @@
     <string name="calendar_assistant_route_open_arrival_day_hebrew">פתיחת יום ההגעה</string>
     <string name="calendar_assistant_route_arrivals_hebrew">מגיעים היום</string>
     <string name="calendar_assistant_route_arrival_entry_hebrew">%1$s · %2$s (%3$s)</string>
+    <string name="calendar_assistant_route_open_departure_day_hebrew">פתיחת יום היציאה</string>
 </resources>

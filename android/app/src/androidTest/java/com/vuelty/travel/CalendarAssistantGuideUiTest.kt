@@ -170,8 +170,14 @@ class CalendarAssistantGuideUiTest {
                     compose.onNodeWithText("Arriving today").performScrollTo().assertIsDisplayed()
                     compose.onNodeWithTag(arrivalTag).performScrollTo().performClick()
                     compose.waitUntil(10_000) {
-                        compose.onAllNodesWithText(end).fetchSemanticsNodes().isNotEmpty()
+                        compose.onAllNodesWithText(end).fetchSemanticsNodes().isNotEmpty() &&
+                            compose.onAllNodesWithTag("open-route-departure-day").fetchSemanticsNodes().isNotEmpty()
                     }
+                    compose.onNodeWithTag("open-route-arrival-day").assertDoesNotExist()
+                    compose.onNodeWithTag("open-route-departure-day").performClick()
+                    compose.onNodeWithTag("calendar-assistant-sheet").assertDoesNotExist()
+                    compose.onNodeWithText("Day").assertIsDisplayed()
+                    compose.onNodeWithText("Tue, Dec 15").assertIsDisplayed()
                 }
                 assertEquals(0, calls.get())
                 assertEquals(initialRows, dao.events(trip.id))
