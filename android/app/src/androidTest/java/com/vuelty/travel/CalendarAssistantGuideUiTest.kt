@@ -141,6 +141,14 @@ class CalendarAssistantGuideUiTest {
                         compose.onAllNodesWithText(start).fetchSemanticsNodes().isNotEmpty() &&
                             compose.onAllNodesWithText(end).fetchSemanticsNodes().isNotEmpty()
                     }
+                    compose.onNodeWithText("Edit").assertDoesNotExist()
+                    compose.onNodeWithText("Delete").assertDoesNotExist()
+                    compose.onNodeWithTag("return-to-saved-route").performClick()
+                    compose.waitUntil(10_000) {
+                        compose.onAllNodesWithText(heading).fetchSemanticsNodes().isNotEmpty() &&
+                            compose.onAllNodesWithText(gap).fetchSemanticsNodes().isNotEmpty()
+                    }
+                    compose.onNodeWithTag("calendar-assistant-input").assertTextContains(question)
                 }
                 assertEquals(0, calls.get())
                 assertEquals(initialRows, dao.events(trip.id))

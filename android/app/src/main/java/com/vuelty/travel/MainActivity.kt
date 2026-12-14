@@ -121,6 +121,11 @@ class MainActivity:ComponentActivity(){
     var moveProposal by remember{mutableStateOf<Event?>(null)}
     var resizeProposal by remember(trip.id) { mutableStateOf<Pair<Long, Event>?>(null) }
     var detail by remember{mutableStateOf<Event?>(null)}
+    var routeDetailHebrew by remember(trip.id) { mutableStateOf<Boolean?>(null) }
+    fun closeDetail() {
+        detail = null
+        routeDetailHebrew = null
+    }
     var edit by remember{mutableStateOf<Event?>(null)}
     var reviewedVisitEdit by remember { mutableStateOf<Event?>(null) }
     var sheet by remember{mutableStateOf("")}
@@ -284,10 +289,13 @@ class MainActivity:ComponentActivity(){
                     showAssistant = false
                 }
             },
-            onOpenTravelEvent = { requested ->
-                if (!busy && requested.date == day && requested.id in workspace.eventsWithTimingRecord) {
+            showing = routeDetailHebrew == null,
+            onOpenTravelEvent = { requested, hebrew ->
+                if (!busy && requested.date in workspace.trip.start..workspace.trip.end &&
+                    requested.id in workspace.eventsWithTimingRecord
+                ) {
                     events.singleOrNull { it == requested }?.let { current ->
-                        showAssistant = false
+                        routeDetailHebrew = hebrew
                         detail = current
                     }
                 }
@@ -589,7 +597,7 @@ class MainActivity:ComponentActivity(){
         AlertDialog(onDismissRequest={moveProposal=null},title={Text("Move event?")},text={Text(candidate.title+"\n"+candidate.date+" · "+candidate.start)},confirmButton={TextButton(onClick={commit(CalendarChangeSet(revision,upserts=listOf(candidate)),CalendarAction.MOVE)}){Text("Move")}},dismissButton={TextButton(onClick={moveProposal=null}){Text("Cancel")}})
     }
     detail?.let{e->
-        ModalBottomSheet(onDismissRequest={detail=null}){
+        ModalBottomSheet(onDismissRequest=::closeDetail){
             Column(Modifier.fillMaxWidth().padding(20.dp).navigationBarsPadding()){
                 Text(e.category.name,color=e.category.tint());Text(e.title,fontSize=26.sp,fontWeight=FontWeight.Bold)
                 Text(e.date.toString()+" · "+e.start+" – "+(e.end?:"End unknown"));Text(e.location)
@@ -613,8 +621,18 @@ class MainActivity:ComponentActivity(){
                     Text(stringResource(R.string.itinerary_saved_visit_source_heading), fontWeight = FontWeight.SemiBold)
                     Text(e.notes, Modifier.heightIn(max = 160.dp).verticalScroll(rememberScrollState()))
                 }
-                Text("No authentic ticket attached",Modifier.padding(vertical=14.dp),color=MaterialTheme.colorScheme.onSurfaceVariant)
-                if (paired) {
+                val fromRoute = routeDetailHebrew
+                if (fromRoute != null) {
+                    TextButton(onClick = ::closeDetail, modifier = Modifier.testTag("return-to-saved-route")) {
+                        Text(stringResource(if (fromRoute) R.string.calendar_assistant_route_return_hebrew
+                            else R.string.calendar_assistant_route_return))
+                    }
+                } else {
+                    Text("No authentic ticket attached",Modifier.padding(vertical=14.dp),color=MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (fromRoute != null) {
+                    // Route detail is read-only; ordinary calendar detail still exposes actions.
+                } else if (paired) {
                     Text(stringResource(R.string.itinerary_walk_saved_group))
                     OutlinedButton(enabled = !busy, onClick = { detail = null; sheet = "DeleteWalk:${e.date}" }) {
                         Text(stringResource(R.string.itinerary_walk_remove_open))
