@@ -18,4 +18,5 @@
     <string name="calendar_assistant_route_truncated_hebrew">מוצגות 12 התחנות הראשונות. שאר התחנות מופיעות ביומן.</string>
     <string name="calendar_assistant_route_travel_timing_hebrew">לפתיחת פרטי הנסיעה</string>
     <string name="calendar_assistant_route_return_hebrew">חזרה למסלול</string>
+    <string name="calendar_assistant_route_open_arrival_day_hebrew">פתיחת יום ההגעה</string>
 </resources>

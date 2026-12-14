@@ -5,6 +5,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -45,7 +46,8 @@ class CalendarAssistantGuideUiTest {
     private fun exerciseSavedRoute(question: String, gapEndKnown: Boolean = true, expectHebrew: Boolean = false) {
         val target = InstrumentationRegistry.getInstrumentation().targetContext
         val date = LocalDate.of(2026, 12, 15)
-        val trip = Trip(title = "Route review", destinations = "Kyoto, Japan", start = date, end = date)
+        val arrivalDate = date.plusDays(1)
+        val trip = Trip(title = "Route review", destinations = "Kyoto, Japan", start = date, end = arrivalDate)
         val calls = AtomicInteger()
         val guide = OnlineTravelGuide {
             calls.incrementAndGet()
@@ -75,8 +77,8 @@ class CalendarAssistantGuideUiTest {
                     "09:15", null, Category.SIGHTSEEING.name, "Earlier venue", "", false)
             }
             val travel = EventRow(trip.id, "travel-stop", "Evening train", date.toString(),
-                "18:00", "20:00", Category.TRANSIT.name, "Kyoto Station", "", true,
-                travelTiming = "1|${date}T18:00|Asia/Tokyo|+09:00|${date}T20:00|Asia/Tokyo|+09:00")
+                "18:00", null, Category.TRANSIT.name, "Kyoto Station", "", true,
+                travelTiming = "1|${date}T18:00|Asia/Tokyo|+09:00|${arrivalDate}T02:00|Asia/Tokyo|+09:00")
             val events = listOf(first, appointment, duringGap, next, overlap, later, travel)
             dao.create(TripRow(trip.id, trip.title, trip.destinations, trip.start.toString(),
                 trip.end.toString(), trip.travelers, trip.budget, trip.currency, trip.interests,
@@ -136,7 +138,7 @@ class CalendarAssistantGuideUiTest {
                     val start = target.getString(R.string.calendar_assistant_route_departure_timing,
                         "${date}T18:00", "Asia/Tokyo", "+09:00")
                     val end = target.getString(R.string.calendar_assistant_route_arrival_timing,
-                        "${date}T20:00", "Asia/Tokyo", "+09:00")
+                        "${arrivalDate}T02:00", "Asia/Tokyo", "+09:00")
                     compose.waitUntil(10_000) {
                         compose.onAllNodesWithText(start).fetchSemanticsNodes().isNotEmpty() &&
                             compose.onAllNodesWithText(end).fetchSemanticsNodes().isNotEmpty()
@@ -149,6 +151,13 @@ class CalendarAssistantGuideUiTest {
                             compose.onAllNodesWithText(gap).fetchSemanticsNodes().isNotEmpty()
                     }
                     compose.onNodeWithTag("calendar-assistant-input").assertTextContains(question)
+                    compose.onNodeWithTag("saved-route-travel-${travel.id}").performScrollTo().performClick()
+                    compose.waitUntil(10_000) {
+                        compose.onAllNodesWithTag("open-route-arrival-day").fetchSemanticsNodes().isNotEmpty()
+                    }
+                    compose.onNodeWithTag("open-route-arrival-day").performClick()
+                    compose.onNodeWithTag("calendar-assistant-sheet").assertDoesNotExist()
+                    compose.onNodeWithTag("calendar-grid-date-$arrivalDate").assertIsSelected()
                 }
                 assertEquals(0, calls.get())
                 assertEquals(initialRows, dao.events(trip.id))

@@ -613,6 +613,25 @@ class MainActivity:ComponentActivity(){
                             interval.start.localTime.toString(), interval.start.zone.id, interval.start.offset.id))
                         Text(stringResource(R.string.calendar_assistant_route_arrival_timing,
                             interval.end.localTime.toString(), interval.end.zone.id, interval.end.offset.id))
+                        val arrivalDay = interval.end.localTime.toLocalDate()
+                        val routeHebrew = routeDetailHebrew
+                        if (routeHebrew != null && arrivalDay > e.date &&
+                            arrivalDay in workspace.trip.start..workspace.trip.end
+                        ) {
+                            TextButton(enabled = !busy, modifier = Modifier.testTag("open-route-arrival-day"),
+                                onClick = {
+                                    day = arrivalDay
+                                    view = CalendarDisplay.DAY
+                                    showAssistant = false
+                                    closeDetail()
+                                },
+                            ) {
+                                Text(stringResource(
+                                    if (routeHebrew) R.string.calendar_assistant_route_open_arrival_day_hebrew
+                                    else R.string.calendar_assistant_route_open_arrival_day,
+                                ))
+                            }
+                        }
                     }
                 }
                 if(e.locked)Text("Protected calendar event",color=MaterialTheme.colorScheme.onSurfaceVariant)
