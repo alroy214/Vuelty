@@ -16,5 +16,5 @@
     <string name="calendar_assistant_route_leg_overlap_hebrew">יש חפיפה ביומן בין %1$s ל־%2$s.</string>
     <string name="calendar_assistant_route_leg_old_hebrew">נשמר מסלול הליכה מ־%1$s ל־%2$s. יש לבדוק שוב את הוראות הניווט.</string>
     <string name="calendar_assistant_route_truncated_hebrew">מוצגות 12 התחנות הראשונות. שאר התחנות מופיעות ביומן.</string>
-    <string name="calendar_assistant_route_travel_timing_hebrew">כל פרטי השעות מופיעים באירוע ביומן.</string>
+    <string name="calendar_assistant_route_travel_timing_hebrew">לפתיחת פרטי הנסיעה</string>
 </resources>

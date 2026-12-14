@@ -74,7 +74,10 @@ class CalendarAssistantGuideUiTest {
                 EventRow(trip.id, "earlier-visit", "Earlier visit", date.toString(),
                     "09:15", null, Category.SIGHTSEEING.name, "Earlier venue", "", false)
             }
-            val events = listOf(first, appointment, duringGap, next, overlap, later)
+            val travel = EventRow(trip.id, "travel-stop", "Evening train", date.toString(),
+                "18:00", "20:00", Category.TRANSIT.name, "Kyoto Station", "", true,
+                travelTiming = "1|${date}T18:00|Asia/Tokyo|+09:00|${date}T20:00|Asia/Tokyo|+09:00")
+            val events = listOf(first, appointment, duringGap, next, overlap, later, travel)
             dao.create(TripRow(trip.id, trip.title, trip.destinations, trip.start.toString(),
                 trip.end.toString(), trip.travelers, trip.budget, trip.currency, trip.interests,
                 trip.pace, false), events, emptyList())
@@ -128,6 +131,17 @@ class CalendarAssistantGuideUiTest {
                         compose.onAllNodesWithText(nonAdjacentConflict).fetchSemanticsNodes().isNotEmpty()
                 }
                 compose.onNodeWithText(repeatedLocation).assertDoesNotExist()
+                if (!expectHebrew) {
+                    compose.onNodeWithTag("saved-route-travel-${travel.id}").performScrollTo().performClick()
+                    val start = target.getString(R.string.calendar_assistant_route_departure_timing,
+                        "${date}T18:00", "Asia/Tokyo", "+09:00")
+                    val end = target.getString(R.string.calendar_assistant_route_arrival_timing,
+                        "${date}T20:00", "Asia/Tokyo", "+09:00")
+                    compose.waitUntil(10_000) {
+                        compose.onAllNodesWithText(start).fetchSemanticsNodes().isNotEmpty() &&
+                            compose.onAllNodesWithText(end).fetchSemanticsNodes().isNotEmpty()
+                    }
+                }
                 assertEquals(0, calls.get())
                 assertEquals(initialRows, dao.events(trip.id))
             } finally {

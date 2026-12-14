@@ -584,6 +584,12 @@ class TripRepository internal constructor(private val dao:TravelDao):CalendarWor
         return SelectedDayReviewData.Current(rows.snapshot(), zone)
     }
     /** Includes saved civil clocks even when the selected day has no confirmed time zone. */
+    internal fun savedTravelTiming(tripId: String, event: Event, revision: Long): TravelInterval? {
+        val (timeline, _) = dao.readSelectedDayRows(tripId, event.date, revision) ?: return null
+        val row = timeline.events.singleOrNull { it.id == event.id && it.model() == event } ?: return null
+        return (row.decodedTiming() as? TravelIntervalStorage.Read.Resolved)?.interval
+    }
+
     internal fun savedDayQuestionSnapshot(tripId: String, date: LocalDate, revision: Long): SavedDayQuestionSnapshot? {
         val (rows, storedZone) = dao.readSelectedDayRows(tripId, date, revision) ?: return null
         return SavedDayQuestionSnapshot(rows.snapshot(), storedZone)

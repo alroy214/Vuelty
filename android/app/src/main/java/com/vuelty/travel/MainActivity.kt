@@ -284,6 +284,14 @@ class MainActivity:ComponentActivity(){
                     showAssistant = false
                 }
             },
+            onOpenTravelEvent = { requested ->
+                if (!busy && requested.date == day && requested.id in workspace.eventsWithTimingRecord) {
+                    events.singleOrNull { it == requested }?.let { current ->
+                        showAssistant = false
+                        detail = current
+                    }
+                }
+            },
             onApplyWeek = { changes ->
                 val events = changes.map { it.after }
                 if (!busy && events.isNotEmpty() &&
@@ -585,6 +593,19 @@ class MainActivity:ComponentActivity(){
             Column(Modifier.fillMaxWidth().padding(20.dp).navigationBarsPadding()){
                 Text(e.category.name,color=e.category.tint());Text(e.title,fontSize=26.sp,fontWeight=FontWeight.Bold)
                 Text(e.date.toString()+" · "+e.start+" – "+(e.end?:"End unknown"));Text(e.location)
+                if (e.id in workspace.eventsWithTimingRecord) {
+                    val timing by produceState<TravelInterval?>(null, e, snapshot.revision) {
+                        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            repository.savedTravelTiming(trip.id, e, snapshot.revision)
+                        }
+                    }
+                    timing?.let { interval ->
+                        Text(stringResource(R.string.calendar_assistant_route_departure_timing,
+                            interval.start.localTime.toString(), interval.start.zone.id, interval.start.offset.id))
+                        Text(stringResource(R.string.calendar_assistant_route_arrival_timing,
+                            interval.end.localTime.toString(), interval.end.zone.id, interval.end.offset.id))
+                    }
+                }
                 if(e.locked)Text("Protected calendar event",color=MaterialTheme.colorScheme.onSurfaceVariant)
                 val paired = e.id in reviewedParisWalkPairIds(e.date)
                 if ((paired || isNantesReviewedEvent(e.id) || reviewedVenueForEventId(e.id)?.eventId(e.date) == e.id) && e.notes.isNotBlank()) {
