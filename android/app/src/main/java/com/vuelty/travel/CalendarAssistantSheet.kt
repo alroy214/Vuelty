@@ -1373,6 +1373,11 @@ private fun AssistantRouteChecklist(route: AssistantSavedRoute) {
             stringResource(R.string.calendar_assistant_route_stop_range, event.start.toString(), end.toString(), event.title)
         } ?: stringResource(R.string.calendar_assistant_route_stop, event.start.toString(), event.title)
         Text(stopTitle, style = MaterialTheme.typography.titleSmall)
+        val savedLocation = event.location.trim()
+        if (savedLocation.isNotEmpty() && !savedLocation.equals(event.title.trim(), ignoreCase = true)) {
+            Text(stringResource(R.string.calendar_assistant_route_saved_location, savedLocation),
+                style = MaterialTheme.typography.bodySmall)
+        }
         if (stop.protected) Text(stringResource(R.string.calendar_assistant_route_protected),
             style = MaterialTheme.typography.bodySmall)
     }

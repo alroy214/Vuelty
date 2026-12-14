@@ -64,7 +64,7 @@ class CalendarAssistantGuideUiTest {
             val overlap = EventRow(trip.id, "overlapping-stop", "Third visit", date.toString(),
                 "11:05", "11:15", Category.SIGHTSEEING.name, "", "", false)
             val later = EventRow(trip.id, "later-stop", "Fourth visit", date.toString(),
-                "11:20", "12:00", Category.SIGHTSEEING.name, "Fourth venue", "", false)
+                "11:20", "12:00", Category.SIGHTSEEING.name, "Fourth visit", "", false)
             val appointment = EventRow(trip.id, "appointment", "Local appointment", date.toString(),
                 "10:15", "10:25", Category.OTHER.name, "", "", false)
             val duringGap = EventRow(trip.id, "gap-appointment", "Check-in call", date.toString(),
@@ -94,6 +94,8 @@ class CalendarAssistantGuideUiTest {
                 compose.onNodeWithTag("calendar-assistant-input").performImeAction()
                 val gap = target.getString(R.string.calendar_assistant_route_scheduled_gap_busy, 25)
                 val firstRange = target.getString(R.string.calendar_assistant_route_stop_range, "10:00", "10:30", first.title)
+                val firstLocation = target.getString(R.string.calendar_assistant_route_saved_location, first.location)
+                val repeatedLocation = target.getString(R.string.calendar_assistant_route_saved_location, later.location)
                 val conflict = target.getString(R.string.calendar_assistant_route_leg_overlap, next.title, overlap.title)
                 val nonAdjacentConflict = target.getString(
                     R.string.calendar_assistant_route_leg_overlap, next.title, later.title,
@@ -104,10 +106,12 @@ class CalendarAssistantGuideUiTest {
                 compose.waitUntil(10_000) {
                     compose.onAllNodesWithText(appointmentConflict).fetchSemanticsNodes().isNotEmpty() &&
                         compose.onAllNodesWithText(firstRange).fetchSemanticsNodes().isNotEmpty() &&
+                        compose.onAllNodesWithText(firstLocation).fetchSemanticsNodes().isNotEmpty() &&
                         compose.onAllNodesWithText(gap).fetchSemanticsNodes().isNotEmpty() &&
                         compose.onAllNodesWithText(conflict).fetchSemanticsNodes().isNotEmpty() &&
                         compose.onAllNodesWithText(nonAdjacentConflict).fetchSemanticsNodes().isNotEmpty()
                 }
+                compose.onNodeWithText(repeatedLocation).assertDoesNotExist()
                 assertEquals(0, calls.get())
                 assertEquals(events, dao.events(trip.id))
             } finally {
