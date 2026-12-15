@@ -693,8 +693,8 @@ class MainActivity:ComponentActivity(){
                 val canRecordCompletion = routeDetailHebrew == null && !workspace.trip.demo &&
                     !hasTimingRecord && canRecordEventCompletion(e)
                 if (!hasTimingRecord) {
-                    if (canRecordCompletion) Text(stringResource(R.string.event_completion_current, e.date, e.start,
-                        e.end ?: stringResource(R.string.event_completion_current_unknown)))
+                    if (canRecordCompletion) Text(eventCompletionText(CompletionLabel.CURRENT, e.date, e.start,
+                        e.end ?: eventCompletionText(CompletionLabel.CURRENT_UNKNOWN)))
                     else Text(e.date.toString() + " · " + e.start + " – " + (e.end ?: "End unknown"))
                 }
                 Text(e.location)

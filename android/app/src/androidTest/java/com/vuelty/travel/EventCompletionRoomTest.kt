@@ -34,15 +34,15 @@ class EventCompletionRoomTest {
 
     @Test fun completionResourcesUseHebrewAndSpanishAndKeepOvernightEndpointsOrdered() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        fun text(language: String, id: Int, vararg values: String): String {
+        fun text(language: String, label: CompletionLabel, vararg values: String): String {
             val config = android.content.res.Configuration(context.resources.configuration)
             config.setLocale(Locale.forLanguageTag(language))
-            return context.createConfigurationContext(config).getString(id, *values)
+            return eventCompletionText(context.createConfigurationContext(config), label, *values)
         }
-        assertEquals("רישום השלמה", text("he", R.string.event_completion_open))
-        assertEquals("Registrar finalización", text("es", R.string.event_completion_open))
+        assertEquals("רישום השלמה", text("he", CompletionLabel.OPEN))
+        assertEquals("Registrar finalización", text("es", CompletionLabel.OPEN))
         assertEquals("השעות בפועל: מ־\u20662026-12-15 23:50\u2069 עד \u20662026-12-16 00:15\u2069",
-            text("he", R.string.event_completion_actual_dates, "2026-12-15", "23:50", "2026-12-16", "00:15"))
+            text("he", CompletionLabel.ACTUAL_DATES, "2026-12-15", "23:50", "2026-12-16", "00:15"))
     }
 
     @Test fun explicitCompletionPersistsWithoutChangingPlainScheduleOrProtectedBooking() {
