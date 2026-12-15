@@ -155,7 +155,7 @@ abstract class TravelDao {
             val parsed = EventCompletion.decode(next) ?: return false
             val baseline = if (previous == null) EventCompletion.fromPlanned(planned)
                 else EventCompletion.decode(previous) ?: return false
-            if (parsed.copy(actualStart = null, actualEnd = null) != baseline.copy(actualStart = null, actualEnd = null))
+            if (parsed.withoutActual() != baseline.withoutActual())
                 return false
             putMeta(MetaRow(key, next))
         }

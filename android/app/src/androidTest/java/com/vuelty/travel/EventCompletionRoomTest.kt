@@ -74,10 +74,11 @@ class EventCompletionRoomTest {
                     await("No actual times entered.")
                     assertEquals(EventCompletion.fromPlanned(event), repo.eventCompletion(trip.id, event.id, 0))
                     compose.onNodeWithTag("event-completion-open").performClick()
-                    compose.onNodeWithTag("event-actual-start").performScrollTo().performTextReplacement("12:10")
-                    compose.onNodeWithTag("event-actual-end").performScrollTo().performTextReplacement("12:55")
+                    compose.onNodeWithTag("event-actual-start").performScrollTo().performTextReplacement("23:50")
+                    compose.onNodeWithTag("event-actual-end").performScrollTo().performTextReplacement("00:15")
+                    compose.onNodeWithTag("event-actual-end-date").performScrollTo().performTextReplacement("2026-12-16")
                     compose.onNodeWithText("Save completion").performClick()
-                    await("Actual times entered for 2026-12-15: 12:10–12:55")
+                    await("Actual times entered: 2026-12-15 23:50 → 2026-12-16 00:15")
                     compose.onNodeWithText("Scheduled when recorded: 2026-12-15 · 12:00–13:00").assertIsDisplayed()
                 }
                 assertEquals(listOf(event.row(), protected.row()), dao.events(trip.id))
@@ -87,8 +88,14 @@ class EventCompletionRoomTest {
             try {
                 val dao = reopened.travelDao()
                 val repo = TripRepository(dao)
-                val recorded = EventCompletion.fromPlanned(event).copy(actualStart = LocalTime.of(12, 10), actualEnd = LocalTime.of(12, 55))
+                val recorded = EventCompletion.fromPlanned(event).copy(actualStart = LocalTime.of(23, 50), actualEnd = LocalTime.of(0, 15),
+                    actualStartDate = day, actualEndDate = day.plusDays(1))
                 assertEquals(recorded, repo.eventCompletion(trip.id, event.id, 0))
+                assertNull(EventCompletion.decode(recorded.copy(actualEndDate = day).encode()))
+                val oldFormat = EventCompletion.fromPlanned(event).copy(
+                    actualStart = LocalTime.of(12, 10), actualEnd = LocalTime.of(12, 55),
+                )
+                assertEquals(oldFormat, EventCompletion.decode(oldFormat.encode()))
                 val changed = event.copy(start = LocalTime.of(11, 30))
                 assertTrue(repo.persist(trip.id, CalendarSnapshot(1, listOf(changed, protected)), emptySet()))
                 assertEquals(recorded, repo.eventCompletion(trip.id, event.id, 1))
