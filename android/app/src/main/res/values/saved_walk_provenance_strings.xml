@@ -1,0 +1,8 @@
+<resources>
+    <string name="saved_walk_historical">Historical IGN route check. Not a live travel time or access check.</string>
+    <string name="saved_walk_checked">Last checked in Paris: %1$s at %2$s</string>
+    <string name="saved_walk_graph">Map data date: %1$s</string>
+    <string name="saved_walk_historical_he">בדיקת מסלול קודמת של IGN. אינה זמן נסיעה עדכני או בדיקת גישה.</string>
+    <string name="saved_walk_checked_he">בדיקה אחרונה בשעון פריז: %1$s בשעה %2$s</string>
+    <string name="saved_walk_graph_he">תאריך נתוני המפה: %1$s</string>
+</resources>

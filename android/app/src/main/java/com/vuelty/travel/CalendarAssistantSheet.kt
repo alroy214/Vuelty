@@ -1553,6 +1553,16 @@ private fun SavedRouteText(route: AssistantSavedRoute, locale: java.util.Locale,
             if (compared != null) {
                 Text(stringResource(savedRouteLabel(label, hebrew), compared.title, event.title), style = MaterialTheme.typography.bodySmall)
             }
+            stop.historicalWalk?.let { history ->
+                val paris = history.checkedAt.atZone(parisReviewZone)
+                Text(stringResource(if (hebrew) R.string.saved_walk_historical_he else R.string.saved_walk_historical),
+                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("saved-walk-historical"))
+                Text(stringResource(if (hebrew) R.string.saved_walk_checked_he else R.string.saved_walk_checked,
+                    paris.toLocalDate().toString(), paris.toLocalTime().withSecond(0).withNano(0).toString()),
+                    style = MaterialTheme.typography.bodySmall)
+                Text(stringResource(if (hebrew) R.string.saved_walk_graph_he else R.string.saved_walk_graph,
+                    history.graphDate.toString()), style = MaterialTheme.typography.bodySmall)
+            }
             stop.scheduledGapMinutes?.let { minutes ->
                 val label = when {
                     stop.gapIncludesAppointment -> R.string.calendar_assistant_route_scheduled_gap_busy
