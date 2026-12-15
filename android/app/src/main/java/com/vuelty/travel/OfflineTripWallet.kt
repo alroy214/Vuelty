@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -42,7 +43,7 @@ internal fun OfflineTripWalletEntry(tripId: String) {
             try {
                 tickets = withContext(Dispatchers.IO) { change(); store.list() }
             } catch (failure: Exception) {
-                if (failure is kotlinx.coroutines.CancellationException) throw failure
+                if (failure is CancellationException) throw failure
                 error = "Could not access the offline ticket. Use a PDF, PNG or JPEG up to 8 MB."
             } finally {
                 busy = false
@@ -106,10 +107,14 @@ private data class TicketPage(val bitmap: Bitmap, val pages: Int)
 @Composable
 private fun OfflineTicketViewer(store: OfflineTicketStore, ticket: OfflineTicketStore.Ticket, onClose: () -> Unit) {
     var page by remember { mutableIntStateOf(0) }
-    val result by produceState<Result<TicketPage>?>(null, page) {
-        value = null
-        value = withContext(Dispatchers.IO) {
-            runCatching { readTicketPage(store, ticket, page) }
+    var result by remember(store, ticket, page) { mutableStateOf<Result<TicketPage>?>(null) }
+    LaunchedEffect(store, ticket, page) {
+        result = try {
+            Result.success(withContext(Dispatchers.IO) { readTicketPage(store, ticket, page) })
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            Result.failure(failure)
         }
     }
     val image = result?.getOrNull()
