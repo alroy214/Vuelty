@@ -85,7 +85,7 @@ internal object TripBackupCodec {
         }
     }
 
-    private fun validate(value: TripBackupV1) {
+    fun validate(value: TripBackupV1) {
         require(value.title.isNotBlank() && value.title.length <= 256)
         require(value.destinations.isNotBlank() && value.destinations.length <= 512)
         require(value.start.year in 1..9999 && value.end.year in 1..9999 &&

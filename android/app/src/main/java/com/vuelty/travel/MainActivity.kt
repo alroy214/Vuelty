@@ -88,7 +88,7 @@ class MainActivity:ComponentActivity(){
     }
 }
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable fun TripCalendar(ctx:Context,repository:TripRepository,trip:Trip,onTrips:()->Unit){
+@Composable fun TripCalendar(ctx: Context, repository: TripRepository, trip: Trip, onBackupRestored: () -> Unit = {}, onTrips: () -> Unit){
     val model:CalendarViewModel=viewModel(key="calendar:"+trip.id,factory=CalendarViewModel.factory(trip.id,repository))
     val ui by model.state.collectAsStateWithLifecycle()
     val gardenRuntime = LocalParisGardenReviewRuntime.current
@@ -630,7 +630,7 @@ class MainActivity:ComponentActivity(){
                         if (!trip.demo) {
                             OfflineTripWalletEntry(trip.id)
                             TripIcsExportEntry(trip.id, repository)
-                            TripBackupEntry(trip.id, repository)
+                            TripBackupEntry(trip.id, repository, onBackupRestored)
                         }
                         BookingTextPreview(workspace, busy) { approval ->
                             model.applyImportedBooking(approval, repository::appendImportedBooking)

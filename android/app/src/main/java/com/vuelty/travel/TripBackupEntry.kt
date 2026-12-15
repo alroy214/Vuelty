@@ -22,7 +22,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun TripBackupEntry(tripId: String, repository: TripRepository) {
+internal fun TripBackupEntry(tripId: String?, repository: TripRepository, onRestored: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var busy by remember(tripId) { mutableStateOf(false) }
@@ -30,6 +30,7 @@ internal fun TripBackupEntry(tripId: String, repository: TripRepository) {
     var reviewExport by remember(tripId) { mutableStateOf(false) }
     var pending by remember(tripId) { mutableStateOf<ByteArray?>(null) }
     var preview by remember(tripId) { mutableStateOf<TripBackupV1?>(null) }
+    var reviewRestore by remember(tripId) { mutableStateOf<TripBackupV1?>(null) }
 
     fun work(error: String, action: suspend () -> Unit) {
         status = null
@@ -72,7 +73,9 @@ internal fun TripBackupEntry(tripId: String, repository: TripRepository) {
             }
         }
     }
-    TextButton(enabled = !busy && pending == null, onClick = { reviewExport = true }) { Text("Save trip backup") }
+    if (tripId != null) {
+        TextButton(enabled = !busy && pending == null, onClick = { reviewExport = true }) { Text("Save trip backup") }
+    }
     TextButton(enabled = !busy && pending == null, onClick = {
         status = null
         try {
@@ -86,7 +89,7 @@ internal fun TripBackupEntry(tripId: String, repository: TripRepository) {
         }
     }) { Text("Preview trip backup") }
     status?.let { Text(it) }
-    if (reviewExport) {
+    if (reviewExport && tripId != null) {
         AlertDialog(
             onDismissRequest = { reviewExport = false },
             title = { Text("Save this trip’s backup") },
@@ -130,7 +133,30 @@ internal fun TripBackupEntry(tripId: String, repository: TripRepository) {
                     if (backup.events.size > 20) Text("Showing the first 20 plans.")
                 }
             },
-            confirmButton = { TextButton(onClick = { preview = null }) { Text("Close preview") } },
+            confirmButton = {
+                TextButton(enabled = !busy, onClick = { preview = null; reviewRestore = backup }) { Text("Review restore") }
+            },
+            dismissButton = { TextButton(onClick = { preview = null }) { Text("Close preview") } },
+        )
+    }
+    reviewRestore?.let { backup ->
+        AlertDialog(
+            onDismissRequest = { if (!busy) reviewRestore = null },
+            title = { Text("Restore as a new trip?") },
+            text = {
+                Text("Creates a separate trip with ${backup.events.size} local plans. Existing trips and bookings stay unchanged. These plans are not booking confirmations. Unverified times stay unverified. Private notes and tickets are not restored.")
+            },
+            confirmButton = {
+                TextButton(enabled = !busy, onClick = {
+                    reviewRestore = null
+                    work("Could not restore the backup. Existing trips and bookings were not changed.") {
+                        withContext(Dispatchers.IO) { repository.restoreTripBackup(backup) }
+                        status = "Restored as a new trip. Find it under Your trips."
+                        onRestored()
+                    }
+                }) { Text("Create new trip") }
+            },
+            dismissButton = { TextButton(enabled = !busy, onClick = { reviewRestore = null }) { Text("Cancel") } },
         )
     }
 }

@@ -559,6 +559,20 @@ class TripRepository internal constructor(
         })
     }
 
+    internal fun restoreTripBackup(backup: TripBackupV1): Trip {
+        TripBackupCodec.validate(backup)
+        val trip = Trip(title = backup.title, destinations = backup.destinations, start = backup.start, end = backup.end)
+        check(validateTrip(trip) == null)
+        val rows = backup.events.map { plan ->
+            val localEnd = plan.end?.takeIf { plan.timing != null || it > plan.start }
+            Event(title = plan.title, date = plan.date, start = plan.start, end = localEnd, category = plan.category)
+                .row(trip.id)
+                .copy(travelTiming = plan.timing?.let(TravelIntervalStorage::encode))
+        }
+        dao.create(trip.row(), rows, emptyList())
+        return trip
+    }
+
     internal fun tripIcsExport(id: String, now: java.time.Instant): TripIcsDraft? {
         val (timeline, zones) = dao.readIcsExportRows(id) ?: return null
         return TripIcsExport.render(id, timeline.events.map { row ->
