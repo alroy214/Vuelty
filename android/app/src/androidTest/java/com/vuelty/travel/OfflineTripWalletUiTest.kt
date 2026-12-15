@@ -1,0 +1,133 @@
+package com.vuelty.travel
+
+import android.app.Activity
+import android.content.ContentValues
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.pdf.PdfDocument
+import android.provider.MediaStore
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.compose.setContent
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.core.app.ActivityOptionsCompat
+import androidx.room.Room
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.filters.SdkSuppress
+import androidx.test.platform.app.InstrumentationRegistry
+import java.time.LocalDate
+import java.util.UUID
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+@SdkSuppress(minSdkVersion = 29)
+class OfflineTripWalletUiTest {
+    @get:Rule val compose = createEmptyComposeRule()
+
+    @Test fun pickerCancellationThenPrivatePdfSurvivesLossOfSourceAndCanBeRemoved() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val resolver = context.contentResolver
+        val id = UUID.randomUUID().toString()
+        val day = LocalDate.of(2026, 12, 15)
+        val trip = Trip(id, "Synthetic wallet trip", "Paris", day, day)
+        val stores = TripTicketStores(context.noBackupFilesDir)
+        val picked = checkNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, "vuelty-wallet-$id.pdf")
+            put(MediaStore.Downloads.MIME_TYPE, "application/pdf")
+        }))
+        val db = Room.inMemoryDatabaseBuilder(context, TravelDatabase::class.java).build()
+        try {
+            PdfDocument().use { pdf ->
+                for (number in 1..2) {
+                    val page = pdf.startPage(PdfDocument.PageInfo.Builder(200, 240, number).create())
+                    page.canvas.drawColor(if (number == 1) Color.RED else Color.BLUE)
+                    pdf.finishPage(page)
+                }
+                checkNotNull(resolver.openOutputStream(picked)).use(pdf::writeTo)
+            }
+            val repo = TripRepository(db.travelDao(), stores)
+            assertTrue(repo.create(trip))
+            var launches = 0
+            val owner = object : ActivityResultRegistryOwner {
+                override val activityResultRegistry = object : ActivityResultRegistry() {
+                    override fun <I, O> onLaunch(
+                        requestCode: Int, contract: ActivityResultContract<I, O>, input: I,
+                        options: ActivityOptionsCompat?,
+                    ) {
+                        val request = contract.createIntent(context, input)
+                        check(request.action == Intent.ACTION_OPEN_DOCUMENT)
+                        check(request.getStringArrayExtra(Intent.EXTRA_MIME_TYPES)?.contains("application/pdf") == true)
+                        launches++
+                        if (launches == 1) dispatchResult(requestCode, Activity.RESULT_CANCELED, null)
+                        else dispatchResult(requestCode, Activity.RESULT_OK, Intent().setData(picked))
+                    }
+                }
+            }
+            ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.setContent {
+                        MaterialTheme {
+                            CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
+                                TripCalendar(activity, repo, trip, onTrips = {})
+                            }
+                        }
+                    }
+                }
+                fun awaitText(label: String) {
+                    compose.waitUntil(12_000) { compose.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
+                }
+                fun awaitPage(number: Int) {
+                    val description = "Ticket page $number"
+                    compose.waitUntil(12_000) {
+                        compose.onAllNodesWithContentDescription(description).fetchSemanticsNodes().isNotEmpty()
+                    }
+                    compose.onNodeWithContentDescription(description).assertIsDisplayed()
+                }
+                awaitText("Import")
+                compose.onNodeWithTag("trip-tab-3").performClick()
+                compose.onNodeWithText("Offline tickets").performClick()
+                awaitText("No tickets saved for this trip.")
+                compose.onNodeWithText("Choose file").performClick()
+                compose.onNodeWithText("No tickets saved for this trip.").assertIsDisplayed()
+                assertTrue(stores.forTrip(id).list().isEmpty())
+                compose.onNodeWithText("Choose file").performClick()
+                awaitText("Ticket 1 · PDF")
+                assertEquals(1, stores.forTrip(id).list().size)
+                assertEquals(1, resolver.delete(picked, null, null))
+                compose.onNodeWithText("View").performClick()
+                awaitPage(1)
+                compose.onNodeWithText("Next").performClick()
+                awaitPage(2)
+                compose.onNodeWithText("Close").performClick()
+                compose.onNodeWithText("Remove").performClick()
+                awaitText("Remove offline copy?")
+                compose.onNodeWithText("Remove").performClick()
+                awaitText("No tickets saved for this trip.")
+                assertTrue(stores.forTrip(id).list().isEmpty())
+                assertEquals(0L, db.travelDao().trip(id)?.revision)
+                assertTrue(db.travelDao().events(id).isEmpty())
+            }
+        } finally {
+            resolver.delete(picked, null, null)
+            stores.removeTrip(id)
+            db.close()
+        }
+    }
+}
