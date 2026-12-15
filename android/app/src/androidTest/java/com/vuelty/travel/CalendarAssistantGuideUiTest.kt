@@ -513,7 +513,8 @@ class CalendarAssistantGuideUiTest {
                     await("Choose activities and days")
                     val choices = listOf(date to "Kiyomizu Temple", later to "Kyoto National Museum", third to "Third known listing")
                     (if (pairDay) choices.take(2) else choices).forEach { (day, candidate) ->
-                        compose.onNodeWithTag("guide-multi-date-$day").performScrollTo().performClick().assertIsSelected()
+                        compose.onNodeWithTag("guide-multi-date-$day").performScrollTo().assertIsDisplayed()
+                            .performClick().assertIsSelected()
                         compose.onNodeWithTag("guide-multi-select").performScrollTo().performClick()
                         compose.onNodeWithTag("guide-multi-candidate-$candidate").performClick()
                         compose.onNodeWithTag("guide-multi-start").performScrollTo().performTextReplacement("11:15")
@@ -526,13 +527,15 @@ class CalendarAssistantGuideUiTest {
                         }
                     }
                     if (pairDay) {
-                        compose.onNodeWithTag("guide-multi-date-$date").performScrollTo().performClick().assertIsSelected()
+                        compose.onNodeWithTag("guide-multi-date-$date").performScrollTo().assertIsDisplayed()
+                            .performClick().assertIsSelected()
                         compose.onNodeWithTag("guide-multi-select").performScrollTo().assertTextContains("Kiyomizu Temple")
                         compose.onNodeWithTag("guide-multi-second").performScrollTo().assertTextContains("Third known listing")
                         compose.onNodeWithTag("guide-multi-duration").performScrollTo().assertTextContains("45")
                         compose.onNodeWithTag("guide-multi-second-duration").performScrollTo().assertTextContains("30")
                         compose.onNodeWithTag("guide-multi-pair-buffer").performScrollTo().assertTextContains("20")
-                        compose.onNodeWithTag("guide-multi-date-$later").performScrollTo().performClick().assertIsSelected()
+                        compose.onNodeWithTag("guide-multi-date-$later").performScrollTo().assertIsDisplayed()
+                            .performClick().assertIsSelected()
                         compose.onNodeWithTag("guide-multi-select").performScrollTo().assertTextContains("Kyoto National Museum")
                         compose.onNodeWithTag("guide-multi-duration").performScrollTo().assertTextContains("45")
                         compose.onNodeWithTag("guide-multi-second-duration").assertDoesNotExist()

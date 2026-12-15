@@ -51,12 +51,13 @@ internal fun GuideMultiDayDialog(
     }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Choose activities and days") },
-        text = {
-            Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Choose one or two listed activities per day, enter durations and earliest start, and choose a travel allowance if there are two. Leaving a day empty is fine. Guide hours, admission, prices and travel times are not checked.")
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Choose activities and days")
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     dates.forEach { date ->
                         FilterChip(selected = date == renderedDay, onClick = {
                             picker = null
@@ -67,6 +68,12 @@ internal fun GuideMultiDayDialog(
                             label = { Text(date.toString()) }, modifier = Modifier.testTag("guide-multi-date-$date"))
                     }
                 }
+            }
+        },
+        text = {
+            Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Choose one or two listed activities per day, enter durations and earliest start, and choose a travel allowance if there are two. Leaving a day empty is fine. Guide hours, admission, prices and travel times are not checked.")
                 Box {
                     Column {
                         TextButton(onClick = { picker = GuideCandidatePicker(renderedDay, second = false) }, modifier = Modifier.testTag("guide-multi-select")) {
