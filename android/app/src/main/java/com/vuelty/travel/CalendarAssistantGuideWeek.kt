@@ -13,6 +13,9 @@ internal data class GuideWeekOption(
 )
 internal data class GuideWeekDraft(
     val options: List<GuideWeekOption>, val checkedAt: Instant, val requestedFloor: LocalTime? = null,
+    val unplanned: List<GuideUnplannedDay> = emptyList(),
+    val multiDay: Boolean = false,
+    val stale: Boolean = false,
 ) {
     fun isFresh(now: Instant): Boolean = now >= checkedAt && now < checkedAt.plusSeconds(600)
 }
@@ -131,4 +134,40 @@ private fun fitGuideWeekVisit(
     val event = draft.change.after
     if (!assistantBreakFitsClock(event, snapshot, zone, now, timing.minutes)) return null
     return GuideWeekOption(draft.change, event.date.atTime(event.start).atZone(zone).toInstant(), zone, page, visit)
+}
+
+internal data class GuideUnplannedDay(val date: LocalDate, val reason: GuideUnplannedReason)
+internal enum class GuideUnplannedReason { NotSelected, ConfirmZone, NoFit }
+
+internal fun assistantGuideMultiDay(
+    selection: GuideWeekSelection,
+    days: List<LocalDate>,
+    workspace: CalendarWorkspace,
+    now: Instant,
+    read: (LocalDate) -> SavedDayQuestionSnapshot?,
+): GuideWeekDraft {
+    val empty = GuideWeekDraft(emptyList(), now, multiDay = true, stale = true)
+    if (days.size !in 3..7 || days != days.distinct().sorted() || days.any { it !in workspace.trip.start..workspace.trip.end } ||
+        selection.visits.isEmpty() || selection.visits.size > days.size ||
+        selection.visits.map { it.date }.distinct().size != selection.visits.size ||
+        selection.visits.map { it.title.trim().lowercase(java.util.Locale.ROOT) }.distinct().size != selection.visits.size ||
+        selection.visits.any { it.date !in days }
+    ) return empty
+    val visits = selection.visits.associateBy { it.date }
+    val options = mutableListOf<GuideWeekOption>()
+    val skipped = mutableListOf<GuideUnplannedDay>()
+    for (date in days) {
+        val visit = visits[date]
+        if (visit == null) {
+            skipped += GuideUnplannedDay(date, GuideUnplannedReason.NotSelected)
+            continue
+        }
+        val snapshot = read(date) ?: return empty
+        if (snapshot.timeline.trip != workspace.trip || snapshot.timeline.revision != workspace.calendar.revision) return empty
+        val zone = snapshot.confirmedZone
+        val option = zone?.let { fitGuideWeekVisit(selection.page, visit, workspace, snapshot, it, now) }
+        if (option != null) options += option
+        else skipped += GuideUnplannedDay(date, if (zone == null) GuideUnplannedReason.ConfirmZone else GuideUnplannedReason.NoFit)
+    }
+    return GuideWeekDraft(options, now, unplanned = skipped, multiDay = true)
 }

@@ -263,6 +263,22 @@ internal fun CalendarAssistantSheet(
             }
         }
     }
+    fun planGuideMultiDay(selection: GuideWeekSelection, days: List<LocalDate>) {
+        answer = AssistantAnswer.Planning
+        scope.launch {
+            answer = try {
+                AssistantAnswer.GuideWeek(withContext(Dispatchers.IO) {
+                    assistantGuideMultiDay(selection, days, workspace, nantes.now()) {
+                        repository.savedDayQuestionSnapshot(workspace.trip.id, it, workspace.calendar.revision)
+                    }
+                })
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                AssistantAnswer.Draft(CalendarAssistantDraft.Rejected.UnclearTiming)
+            }
+        }
+    }
     fun submit(raw: String) {
         if (raw.isBlank() || answer == AssistantAnswer.Planning) return
         keyboard?.hide()
@@ -489,6 +505,7 @@ internal fun CalendarAssistantSheet(
                         OnlineTravelGuideCard(trip.destinations, TravelGuideKind.Activities, day,
                             weekDays = planningDays,
                             onPlanWeek = { selection -> planGuideWeek(selection, planningDays.toSet(), confirmLocalDays = true) },
+                            onPlanMultiDay = { selection -> planGuideMultiDay(selection, planningDays) },
                         ) { page, title, timing ->
                             run {
                                 answer = AssistantAnswer.Planning
@@ -617,6 +634,7 @@ internal fun CalendarAssistantSheet(
                         OnlineTravelGuideCard(workspace.trip.destinations, TravelGuideKind.Activities, day,
                             weekDays = guideDates,
                             onPlanWeek = { planGuideWeek(it, guideDates.toSet()) },
+                            onPlanMultiDay = { planGuideMultiDay(it, guideDates) },
                             onPlanPair = { page, first, second, timing, minutes, buffer ->
                                 planGuidePair(day, page, first, second, timing, minutes, buffer)
                             }) { page, title, timing ->
@@ -1187,11 +1205,24 @@ private fun AssistantGuideWeekReview(
     val format = DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL)
     Text(stringResource(R.string.travel_guide_week_review), style = MaterialTheme.typography.titleMedium)
     draft.requestedFloor?.let { Text(stringResource(R.string.travel_guide_week_window_floor, it.toString())) }
+    if (draft.stale) {
+        Text(stringResource(R.string.calendar_assistant_week_expired))
+        TextButton(onClick = onDiscard) { Text(stringResource(R.string.calendar_assistant_discard)) }
+        return
+    }
+    if (draft.multiDay) draft.unplanned.forEach { skipped ->
+        val why = when (skipped.reason) {
+            GuideUnplannedReason.NotSelected -> "No activity selected"
+            GuideUnplannedReason.ConfirmZone -> "Confirm this day’s time zone first"
+            GuideUnplannedReason.NoFit -> "No fitting slot for the selected activity and duration"
+        }
+        Text("${skipped.date.format(format)} · $why", modifier = Modifier.testTag("guide-multi-skipped-${skipped.date}"))
+    }
     if (options.isEmpty()) {
         Text(stringResource(R.string.travel_guide_week_no_room))
     } else {
         Text(stringResource(R.string.travel_guide_plan_unverified))
-        if (options.size == 2 && !expired) {
+        if (!draft.multiDay && options.size == 2 && !expired) {
             TextButton(enabled = !busy && editing == null, onClick = {
                 val proposed = options
                 busy = true

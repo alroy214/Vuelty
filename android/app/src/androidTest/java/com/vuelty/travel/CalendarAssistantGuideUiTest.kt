@@ -387,13 +387,17 @@ class CalendarAssistantGuideUiTest {
     @Test fun emptyDestinationTripStartsReviewedTwoDayItineraryWithoutImplicitRequestsOrWrites() =
         exerciseEditableGuideWeek(stale = false, suggest = true, starter = true)
 
+    @Test fun threeDayReviewShowsNoFitAndAppliesOnlyChosenEditedDay() =
+        exerciseEditableGuideWeek(stale = false, multi = true)
+
     private fun exerciseEditableGuideWeek(stale: Boolean, suggest: Boolean = false, swap: Boolean = false,
-        timed: Boolean = false, starter: Boolean = false,
+        timed: Boolean = false, starter: Boolean = false, multi: Boolean = false,
     ) {
         val target = InstrumentationRegistry.getInstrumentation().targetContext
         val date = LocalDate.of(2026, 12, 15)
         val later = date.plusDays(1)
-        val trip = Trip(title = "Private trip", destinations = "Kyoto, Japan", start = date, end = later)
+        val third = later.plusDays(1)
+        val trip = Trip(title = "Private trip", destinations = "Kyoto, Japan", start = date, end = if (multi) third else later)
         val calls = AtomicInteger()
         val guide = OnlineTravelGuide { uri ->
             when (calls.getAndIncrement()) {
@@ -415,13 +419,18 @@ class CalendarAssistantGuideUiTest {
             "11:00", "12:00", Category.TRANSIT.name, "", "", true)
         val secondBooking = firstBooking.copy(id = "second-reservation", title = "Lunch reservation", date = later.toString(),
             start = "11:45", end = "13:00", category = Category.FOOD.name)
-        val original = if (starter) emptySet() else setOf(firstBooking, secondBooking)
+        val original = when {
+            starter -> emptySet()
+            multi -> setOf(firstBooking, secondBooking, firstBooking.copy(id = "protected-full-day", title = "Protected day",
+                date = third.toString(), start = "00:00", end = "23:59"))
+            else -> setOf(firstBooking, secondBooking)
+        }
         val db = Room.databaseBuilder(target, TravelDatabase::class.java, file).build()
         try {
             val dao = db.travelDao()
-            dao.create(TripRow(trip.id, trip.title, trip.destinations, date.toString(), later.toString(), trip.travelers,
+            dao.create(TripRow(trip.id, trip.title, trip.destinations, date.toString(), trip.end.toString(), trip.travelers,
                 trip.budget, trip.currency, trip.interests, trip.pace, false), original.toList(), emptyList())
-            if (starter) listOf(date, later).forEach {
+            if (starter || multi) listOf(date, later, third).filter { it <= trip.end }.forEach {
                 dao.putMeta(MetaRow(ConfirmedDayZone.key(trip.id, it), "Asia/Tokyo"))
             }
             val repository = TripRepository(dao)
@@ -477,6 +486,40 @@ class CalendarAssistantGuideUiTest {
                 click(search)
                 if (suggest) compose.onNodeWithText(auto).assertDoesNotExist()
                 click("Kyoto/Higashiyama")
+                if (multi) {
+                    click("Plan across several days")
+                    await("Choose activities and days")
+                    val choices = listOf(date to "Kiyomizu Temple", later to "Kyoto National Museum", third to "Third known listing")
+                    choices.forEach { (day, candidate) ->
+                        compose.onNodeWithTag("guide-multi-date-$day").performScrollTo().performClick()
+                        compose.onNodeWithTag("guide-multi-select").performScrollTo().performClick()
+                        compose.onNodeWithTag("guide-multi-candidate-$candidate").performClick()
+                        compose.onNodeWithTag("guide-multi-start").performScrollTo().performTextReplacement("11:15")
+                        compose.onNodeWithTag("guide-multi-duration").performScrollTo().performTextReplacement("45")
+                    }
+                    compose.onNodeWithText("Review selected days").performClick()
+                    await(target.getString(R.string.nantes_auto_day_option, "Kiyomizu Temple", "12:00", "12:45"))
+                    await(target.getString(R.string.nantes_auto_day_option, "Kyoto National Museum", "13:00", "13:45"))
+                    compose.onNodeWithTag("guide-multi-skipped-$third").performScrollTo().assertTextContains(
+                        "No fitting slot for the selected activity and duration", substring = true)
+                    assertEquals(original, dao.events(trip.id).toSet())
+                    assertEquals(0L, dao.trip(trip.id)?.revision)
+                    compose.onNodeWithTag("guide-week-visit-$date").performScrollTo().performClick().assertIsOff()
+                    compose.onNodeWithTag("guide-week-edit-$later").performScrollTo().performClick()
+                    compose.onNodeWithTag("guide-week-edit-time").performScrollTo().performTextReplacement("14:30")
+                    click(target.getString(R.string.travel_guide_week_refit))
+                    await(target.getString(R.string.nantes_auto_day_option, "Kyoto National Museum", "14:30", "15:15"))
+                    assertEquals(original, dao.events(trip.id).toSet())
+                    click(target.getString(R.string.travel_guide_week_apply))
+                    compose.waitUntil(10_000) { dao.trip(trip.id)?.revision == 1L }
+                    val rows = dao.events(trip.id).toSet()
+                    val addition = (rows - original).single()
+                    assertEquals("Kyoto National Museum", addition.title)
+                    assertEquals("14:30", addition.start)
+                    assertEquals(original, rows - addition)
+                    assertEquals(2, calls.get())
+                    return
+                }
                 if (suggest) {
                     await("Third known listing")
                     assertEquals(2, calls.get())
