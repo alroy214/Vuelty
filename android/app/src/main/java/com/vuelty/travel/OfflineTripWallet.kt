@@ -54,7 +54,10 @@ internal fun OfflineTripWalletEntry(tripId: String) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) refresh { importChosenTripTicket(context, tripId, uri) }
     }
-    TextButton(onClick = { wallet = true; refresh() }) { Text("Offline tickets") }
+    Row {
+        TextButton(onClick = { wallet = true; refresh() }) { Text("Offline tickets") }
+        OfflineTripNotesEntry(tripId)
+    }
     if (wallet && viewing == null && removing == null) {
         AlertDialog(
             onDismissRequest = { if (!busy) wallet = false },

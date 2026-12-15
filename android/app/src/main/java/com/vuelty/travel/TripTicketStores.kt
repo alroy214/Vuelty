@@ -9,6 +9,8 @@ internal class TripTicketStores(noBackupRoot: File) {
 
     fun forTrip(tripId: String): OfflineTicketStore = OfflineTicketStore(File(walletRoot, key(tripId)))
 
+    fun notesForTrip(tripId: String): OfflineTripNotesStore = OfflineTripNotesStore(File(walletRoot, key(tripId)))
+
     fun removeTrip(tripId: String): Boolean = File(walletRoot, key(tripId)).deleteRecursively()
 
     // A failed disk cleanup can be retried after the next successful authoritative trip list read.
