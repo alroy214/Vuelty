@@ -24,7 +24,7 @@ internal fun assistantGuideWeek(
     workspace: CalendarWorkspace,
     selectedDay: LocalDate,
     now: Instant,
-    deviceZone: ZoneId,
+    deviceZone: ZoneId?,
     floor: LocalTime? = null,
     read: (LocalDate) -> SavedDayQuestionSnapshot?,
 ): GuideWeekDraft {
@@ -39,7 +39,8 @@ internal fun assistantGuideWeek(
     val reference = readExact(selectedDay) ?: return empty
     val options = visits.sortedBy { it.date }.map { visit ->
         val snapshot = if (visit.date == selectedDay) reference else readExact(visit.date) ?: return empty
-        val zone = snapshot.confirmedZone ?: reference.confirmedZone ?: deviceZone
+        val zone = snapshot.confirmedZone ?: (if (deviceZone != null) reference.confirmedZone ?: deviceZone else null)
+            ?: return empty
         fitGuideWeekVisit(selection.page, visit, workspace, snapshot, zone, now) ?: return empty
     }
     return GuideWeekDraft(options, now, floor)
