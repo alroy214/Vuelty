@@ -42,7 +42,7 @@ class OriginalLocalScheduleUiTest {
         val trip = Trip(title = "Schedule fixture", destinations = "Madrid", start = day, end = day)
         val event = Event("plain", "Local lunch", day, LocalTime.of(12, 0), LocalTime.of(13, 0), Category.FOOD)
         val protected = event.copy(id = "booking", title = "Protected appointment", start = LocalTime.of(11, 0),
-            end = LocalTime.of(11, 25), locked = true)
+            end = LocalTime.of(11, 10), locked = true)
         fun Event.row() = EventRow(trip.id, id, title, date.toString(), start.toString(), end?.toString(),
             category.name, location, notes, locked)
         fun click(text: String) {
