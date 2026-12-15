@@ -77,11 +77,16 @@ internal fun parseSingleIcsPreviewResult(bytes: ByteArray): IcsPreviewRead {
             continue
         }
         val separator = line.indexOf(':')
-        if (separator <= 0 || separator == line.lastIndex) return invalid()
+        if (separator <= 0) return invalid()
         val key = line.substring(0, separator)
         val name = key.substringBefore(';').uppercase(Locale.ROOT)
         val parameters = key.drop(name.length)
         val value = line.substring(separator + 1)
+        if (value.isEmpty()) {
+            // Common exports leave these optional text fields blank; neither is imported.
+            if (insideEvent && parameters.isEmpty() && (name == "DESCRIPTION" || name == "LOCATION")) continue
+            return invalid()
+        }
         if (insideEvent) {
             when (name) {
                 "SUMMARY", "UID", "DTSTAMP", "DTSTART", "DTEND", "STATUS" ->
@@ -140,8 +145,12 @@ private fun unescapeIcsTitle(value: String): String? = buildString {
     while (i < value.length) {
         val char = value[i++]
         if (char == '\\') {
-            if (i >= value.length || value[i] !in "\\;,") return null
-            append(value[i++])
+            if (i >= value.length) return null
+            when (val escaped = value[i++]) {
+                '\\', ';', ',' -> append(escaped)
+                'n', 'N' -> append(' ')
+                else -> return null
+            }
         } else {
             if (char.isISOControl() || char == ',' || char == ';') return null
             append(char)
@@ -169,7 +178,7 @@ private fun unfoldUtf8(source: ByteArray): List<String>? {
     } catch (_: CharacterCodingException) {
         return null
     }
-    return decoded.split('\n').dropLast(1).takeIf { lines ->
+    return decoded.removePrefix("\uFEFF").split('\n').dropLast(1).takeIf { lines ->
         lines.all { line -> line.length in 1..4096 && line.none { it.isISOControl() && it != '\t' } }
     }
 }

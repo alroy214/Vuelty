@@ -121,6 +121,13 @@ class MainActivity:ComponentActivity(){
     var moveProposal by remember{mutableStateOf<Event?>(null)}
     var resizeProposal by remember(trip.id) { mutableStateOf<Pair<Long, Event>?>(null) }
     var detail by remember{mutableStateOf<Event?>(null)}
+    var routeDetailHebrew by remember(trip.id) { mutableStateOf<Boolean?>(null) }
+    var routeDetailOriginDay by remember(trip.id) { mutableStateOf<LocalDate?>(null) }
+    fun closeDetail() {
+        detail = null
+        routeDetailHebrew = null
+        routeDetailOriginDay = null
+    }
     var edit by remember{mutableStateOf<Event?>(null)}
     var reviewedVisitEdit by remember { mutableStateOf<Event?>(null) }
     var sheet by remember{mutableStateOf("")}
@@ -282,6 +289,18 @@ class MainActivity:ComponentActivity(){
                     day = date
                     view = CalendarDisplay.DAY
                     showAssistant = false
+                }
+            },
+            showing = routeDetailHebrew == null,
+            onOpenTravelEvent = { requested, hebrew, originDay ->
+                if (!busy && requested.date in workspace.trip.start..workspace.trip.end &&
+                    requested.id in workspace.eventsWithTimingRecord
+                ) {
+                    events.singleOrNull { it == requested }?.let { current ->
+                        routeDetailHebrew = hebrew
+                        routeDetailOriginDay = originDay
+                        detail = current
+                    }
                 }
             },
             onApplyWeek = { changes ->
@@ -471,21 +490,84 @@ class MainActivity:ComponentActivity(){
                     }
                     if (view == CalendarDisplay.WEEK) {
                         key(week.first()) {
-                            CalendarWeekAgenda(week, day, events, calendarLocale, Modifier.weight(1f), onOpenDay = {
-                                day = it
-                                view = CalendarDisplay.DAY
-                            }, onEvent = { detail = it })
+                            val revision = snapshot.revision
+                            var arrivals by remember(repository, trip.id, week, revision) {
+                                mutableStateOf<Map<LocalDate, List<Pair<Event, TravelEndpoint>>>?>(null)
+                            }
+                            LaunchedEffect(repository, trip.id, week, revision) {
+                                arrivals = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    repository.savedTransitArrivalsByDay(trip.id, week.toSet(), revision)
+                                }
+                            }
+                            CalendarWeekAgenda(week, day, events, calendarLocale, Modifier.weight(1f),
+                                arrivals = arrivals, onOpenDay = {
+                                    day = it
+                                    view = CalendarDisplay.DAY
+                                }, onEvent = { detail = it }, onArrival = { event, displayedDay ->
+                                    if (!busy) events.singleOrNull { it == event }?.let { current ->
+                                        routeDetailHebrew = false
+                                        routeDetailOriginDay = displayedDay
+                                        detail = current
+                                    }
+                                })
                         }
                     } else if (view == CalendarDisplay.DAY) {
                         Column(Modifier.weight(1f).padding(horizontal=10.dp).verticalScroll(rememberScrollState())){
                             Text(labels.longDay(day),fontSize=14.sp,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.padding(vertical=10.dp))
-                            events.filter{it.date==day}.sortedBy{it.start}.forEach{e->EventCard(e,Modifier.fillMaxWidth().padding(vertical=4.dp).heightIn(min=64.dp)){detail=e}}
-                            if(events.none{it.date==day})Text("No events",color=MaterialTheme.colorScheme.onSurfaceVariant)
+                            val dayEvents = events.filter { it.date == day }.sortedBy { it.start }
+                            dayEvents.forEach { event ->
+                                EventCard(event, Modifier.fillMaxWidth().padding(vertical = 4.dp).heightIn(min = 64.dp)) {
+                                    detail = event
+                                }
+                            }
+                            var arrivals by remember(repository, trip.id, day, snapshot.revision) {
+                                mutableStateOf<List<Pair<Event, TravelEndpoint>>?>(null)
+                            }
+                            LaunchedEffect(repository, trip.id, day, snapshot.revision) {
+                                arrivals = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    repository.savedTransitArrivals(trip.id, day, snapshot.revision)
+                                }
+                            }
+                            val savedArrivals = arrivals
+                            if (!savedArrivals.isNullOrEmpty()) {
+                                Text(stringResource(R.string.calendar_assistant_route_arrivals),
+                                    style = MaterialTheme.typography.titleSmall)
+                                savedArrivals.forEach { (event, arrival) ->
+                                    TextButton(
+                                        enabled = !busy,
+                                        modifier = Modifier.testTag("calendar-day-arrival-${event.id}"),
+                                        onClick = {
+                                            events.singleOrNull { it == event }?.let { current ->
+                                                routeDetailHebrew = false
+                                                routeDetailOriginDay = day
+                                                detail = current
+                                            }
+                                        },
+                                    ) {
+                                        Text(stringResource(R.string.calendar_assistant_route_arrival_entry,
+                                            event.title, arrival.localTime.toLocalTime().toString(), arrival.zone.id))
+                                    }
+                                }
+                            }
+                            if (dayEvents.isEmpty() && savedArrivals?.isEmpty() == true) {
+                                Text("No events", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
                     }else{
                         Box(Modifier.weight(1f)){
                             gridState.SaveableStateProvider("four-day-grid") {
+                                val revision = snapshot.revision
+                                var arrivalCounts by remember(repository, trip.id, visibleDays, revision) {
+                                    mutableStateOf<Map<LocalDate, Int>>(emptyMap())
+                                }
+                                LaunchedEffect(repository, trip.id, visibleDays, revision) {
+                                    arrivalCounts = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        repository.savedTransitArrivalsByDay(trip.id, visibleDays.toSet(), revision)
+                                            .mapValues { (_, arrivals) -> arrivals.size }
+                                    }
+                                }
                                 CalendarGrid(visibleDays,day,events,stays,trip,{detail=it},{stayDraft=it},
+                                    arrivalCounts = arrivalCounts,
                                     onDay={if(it in trip.start..trip.end){day=it;view=CalendarDisplay.DAY}},onSlot={d,t->if(d in trip.start..trip.end){day=d;newEvent(d,t)}},
                                     onPage={page(it)},onMove={candidate->
                                         val problem=validate(candidate,events)
@@ -581,18 +663,85 @@ class MainActivity:ComponentActivity(){
         AlertDialog(onDismissRequest={moveProposal=null},title={Text("Move event?")},text={Text(candidate.title+"\n"+candidate.date+" · "+candidate.start)},confirmButton={TextButton(onClick={commit(CalendarChangeSet(revision,upserts=listOf(candidate)),CalendarAction.MOVE)}){Text("Move")}},dismissButton={TextButton(onClick={moveProposal=null}){Text("Cancel")}})
     }
     detail?.let{e->
-        ModalBottomSheet(onDismissRequest={detail=null}){
+        ModalBottomSheet(onDismissRequest=::closeDetail){
             Column(Modifier.fillMaxWidth().padding(20.dp).navigationBarsPadding()){
                 Text(e.category.name,color=e.category.tint());Text(e.title,fontSize=26.sp,fontWeight=FontWeight.Bold)
-                Text(e.date.toString()+" · "+e.start+" – "+(e.end?:"End unknown"));Text(e.location)
+                val hasTimingRecord = e.id in workspace.eventsWithTimingRecord
+                if (!hasTimingRecord) Text(e.date.toString()+" · "+e.start+" – "+(e.end?:"End unknown"))
+                Text(e.location)
+                if (hasTimingRecord) {
+                    var timing by remember(repository, trip.id, e, snapshot.revision) { mutableStateOf<TravelInterval?>(null) }
+                    var checked by remember(repository, trip.id, e, snapshot.revision) { mutableStateOf(false) }
+                    LaunchedEffect(repository, trip.id, e, snapshot.revision) {
+                        timing = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            repository.savedTravelTiming(trip.id, e, snapshot.revision)
+                        }
+                        checked = true
+                    }
+                    if (timing == null) {
+                        val hebrew = routeDetailHebrew == true
+                        val message = when {
+                            !checked && hebrew -> R.string.calendar_travel_timing_checking_hebrew
+                            !checked -> R.string.calendar_travel_timing_checking
+                            hebrew -> R.string.calendar_travel_timing_unverified_hebrew
+                            else -> R.string.calendar_travel_timing_unverified
+                        }
+                        Text(stringResource(message), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    timing?.let { interval ->
+                        Text(stringResource(R.string.calendar_assistant_route_departure_timing,
+                            interval.start.localTime.toString(), interval.start.zone.id, interval.start.offset.id))
+                        Text(stringResource(R.string.calendar_assistant_route_arrival_timing,
+                            interval.end.localTime.toString(), interval.end.zone.id, interval.end.offset.id))
+                        val arrivalDay = interval.end.localTime.toLocalDate()
+                        val routeHebrew = routeDetailHebrew
+                        val openDeparture = routeDetailOriginDay == arrivalDay
+                        val destination = if (openDeparture) e.date else arrivalDay
+                        if (routeHebrew != null && arrivalDay > e.date &&
+                            destination in workspace.trip.start..workspace.trip.end
+                        ) {
+                            val actionTag = if (openDeparture) "open-route-departure-day" else "open-route-arrival-day"
+                            val actionLabel = when {
+                                openDeparture && routeHebrew -> R.string.calendar_assistant_route_open_departure_day_hebrew
+                                openDeparture -> R.string.calendar_assistant_route_open_departure_day
+                                routeHebrew -> R.string.calendar_assistant_route_open_arrival_day_hebrew
+                                else -> R.string.calendar_assistant_route_open_arrival_day
+                            }
+                            TextButton(enabled = !busy, modifier = Modifier.testTag(actionTag),
+                                onClick = {
+                                    day = destination
+                                    view = CalendarDisplay.DAY
+                                    showAssistant = false
+                                    closeDetail()
+                                },
+                            ) { Text(stringResource(actionLabel)) }
+                        }
+                    }
+                }
                 if(e.locked)Text("Protected calendar event",color=MaterialTheme.colorScheme.onSurfaceVariant)
                 val paired = e.id in reviewedParisWalkPairIds(e.date)
                 if ((paired || isNantesReviewedEvent(e.id) || reviewedVenueForEventId(e.id)?.eventId(e.date) == e.id) && e.notes.isNotBlank()) {
                     Text(stringResource(R.string.itinerary_saved_visit_source_heading), fontWeight = FontWeight.SemiBold)
                     Text(e.notes, Modifier.heightIn(max = 160.dp).verticalScroll(rememberScrollState()))
                 }
-                Text("No authentic ticket attached",Modifier.padding(vertical=14.dp),color=MaterialTheme.colorScheme.onSurfaceVariant)
-                if (paired) {
+                val fromRoute = routeDetailHebrew
+                if (fromRoute != null) {
+                    TextButton(onClick = ::closeDetail,
+                        modifier = Modifier.testTag(if (showAssistant) "return-to-saved-route" else "close-day-arrival"),
+                    ) {
+                        val label = when {
+                            !showAssistant -> R.string.calendar_assistant_close
+                            fromRoute -> R.string.calendar_assistant_route_return_hebrew
+                            else -> R.string.calendar_assistant_route_return
+                        }
+                        Text(stringResource(label))
+                    }
+                } else {
+                    Text("No authentic ticket attached",Modifier.padding(vertical=14.dp),color=MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (fromRoute != null) {
+                    // Route detail is read-only; ordinary calendar detail still exposes actions.
+                } else if (paired) {
                     Text(stringResource(R.string.itinerary_walk_saved_group))
                     OutlinedButton(enabled = !busy, onClick = { detail = null; sheet = "DeleteWalk:${e.date}" }) {
                         Text(stringResource(R.string.itinerary_walk_remove_open))
@@ -717,7 +866,7 @@ private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: 
 }
 
 @Composable private fun CalendarGrid(days:List<LocalDate>,selectedDay:LocalDate,events:List<Event>,stays:List<Stay>,trip:Trip,onEvent:(Event)->Unit,onStay:(Stay)->Unit,onDay:(LocalDate)->Unit,onSlot:(LocalDate,LocalTime)->Unit,onPage:(Long)->Unit,onMove:(Event)->Unit,
-    timingRecords: Set<String>, onResize: (Event) -> Unit,
+    timingRecords: Set<String>, arrivalCounts: Map<LocalDate, Int>, onResize: (Event) -> Unit,
 ){
     val density=LocalDensity.current
     val labels = rememberCalendarDisplayDates()
@@ -765,21 +914,31 @@ private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: 
                 days.forEach{d->
                     val selected = d == selectedDay
                     val fullDate = labels.fullDate(d)
+                    val count = arrivalCounts[d] ?: 0
+                    val description = if (count > 0) stringResource(R.string.calendar_grid_date_arrivals, fullDate, count)
+                        else fullDate
                     Column(
                         Modifier.width(colWidth).fillMaxHeight()
                             .padding(horizontal = 3.dp, vertical = 2.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
                             .selectable(selected, role = Role.Tab, onClick = { onDay(d) })
-                            .semantics { contentDescription = fullDate }
+                            .semantics { contentDescription = description }
                             .testTag("calendar-grid-date-$d"),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
                         Text(labels.weekday(d), color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 10.sp, lineHeight = 12.sp)
-                        Text(labels.dayNumber(d), color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onBackground,
-                            fontWeight = FontWeight.SemiBold, fontSize = 18.sp, lineHeight = 20.sp)
+                        val dayColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onBackground
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(labels.dayNumber(d), color = dayColor,
+                                fontWeight = FontWeight.SemiBold, fontSize = 18.sp, lineHeight = 20.sp)
+                            if (count > 0) {
+                                Icon(Icons.Default.Train, contentDescription = null,
+                                    modifier = Modifier.size(13.dp).testTag("calendar-grid-arrival-$d"), tint = dayColor)
+                            }
+                        }
                     }
                 }
             }

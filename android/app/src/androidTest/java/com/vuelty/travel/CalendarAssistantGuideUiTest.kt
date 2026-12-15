@@ -4,10 +4,16 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.assertContentDescriptionContains
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsSelected
@@ -18,6 +24,7 @@ import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.room.Room
 import androidx.test.core.app.ActivityScenario
@@ -35,6 +42,216 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class CalendarAssistantGuideUiTest {
     @get:Rule val compose = createEmptyComposeRule()
+
+    @Test fun naturalRouteQuestionShowsSelectedDayGapAndOverlapWithoutNetworkOrWrites() =
+        exerciseSavedRoute("What's my route?")
+
+    @Test fun hebrewRouteQuestionShowsSelectedDayGapAndOverlapWithoutNetworkOrWrites() =
+        exerciseSavedRoute("מה המסלול שלי?", gapEndKnown = false, expectHebrew = true)
+
+    private fun exerciseSavedRoute(question: String, gapEndKnown: Boolean = true, expectHebrew: Boolean = false) {
+        val target = InstrumentationRegistry.getInstrumentation().targetContext
+        val date = LocalDate.of(2026, 12, 15)
+        val arrivalDate = date.plusDays(1)
+        val trip = Trip(title = "Route review", destinations = "Kyoto, Japan", start = date, end = arrivalDate)
+        val calls = AtomicInteger()
+        val guide = OnlineTravelGuide {
+            calls.incrementAndGet()
+            error("Asking about the saved route must not search")
+        }
+        val clock = NantesPreviewRuntime({ java.time.Instant.parse("2026-12-15T07:00:00Z") }) { _, _, _ ->
+            error("Asking about the saved route must not check live directions")
+        }
+        val db = Room.inMemoryDatabaseBuilder(target, TravelDatabase::class.java).build()
+        try {
+            val dao = db.travelDao()
+            val first = EventRow(trip.id, "first-stop", "First visit", date.toString(),
+                "10:00", "10:30", Category.SIGHTSEEING.name, "First venue", "", false)
+            val next = EventRow(trip.id, "protected-stop", "Reserved lunch", date.toString(),
+                "10:55", "11:30", Category.FOOD.name, "Second venue", "", true)
+            val overlap = EventRow(trip.id, "overlapping-stop", "Third visit", date.toString(),
+                "11:05", "11:15", Category.SIGHTSEEING.name, "", "", false)
+            val later = EventRow(trip.id, "later-stop", "Fourth visit", date.toString(),
+                "11:20", "12:00", Category.SIGHTSEEING.name, "Fourth visit", "", false)
+            val appointment = EventRow(trip.id, "appointment", "Local appointment", date.toString(),
+                "10:15", "10:25", Category.OTHER.name, "", "", false)
+            val duringGap = if (gapEndKnown) {
+                EventRow(trip.id, "gap-appointment", "Check-in call", date.toString(),
+                    "10:35", "10:45", Category.OTHER.name, "", "", false)
+            } else {
+                EventRow(trip.id, "earlier-visit", "Earlier visit", date.toString(),
+                    "09:15", null, Category.SIGHTSEEING.name, "Earlier venue", "", false)
+            }
+            val travel = EventRow(trip.id, "travel-stop", "Evening train", date.toString(),
+                "18:00", null, Category.TRANSIT.name, "Kyoto Station", "", true,
+                travelTiming = "1|${date}T18:00|Asia/Tokyo|+09:00|${arrivalDate}T02:00|Asia/Tokyo|+09:00")
+            val unverifiedTravel = travel.copy(id = "unverified-travel", title = "Unverified train",
+                start = "21:00", travelTiming = "1|${date}T21:00|Asia/Tokyo|+08:00|${arrivalDate}T03:00|Asia/Tokyo|+09:00")
+            val events = listOf(first, appointment, duringGap, next, overlap, later, travel, unverifiedTravel)
+            dao.create(TripRow(trip.id, trip.title, trip.destinations, trip.start.toString(),
+                trip.end.toString(), trip.travelers, trip.budget, trip.currency, trip.interests,
+                trip.pace, false), events, emptyList())
+            val initialRows = dao.events(trip.id)
+            val repository = TripRepository(dao)
+            val scenario = ActivityScenario.launch(ComponentActivity::class.java)
+            try {
+                scenario.onActivity { activity ->
+                    activity.setContent {
+                        MaterialTheme {
+                            CompositionLocalProvider(LocalOnlineTravelGuide provides guide, LocalNantesPreviewRuntime provides clock) {
+                                TripCalendar(activity, repository, trip, onTrips = {})
+                            }
+                        }
+                    }
+                }
+                compose.waitUntil(10_000) {
+                    compose.onAllNodes(androidx.compose.ui.test.hasTestTag("calendar-assistant-open"))
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
+                if (!expectHebrew) {
+                    val markerTag = "calendar-grid-arrival-$arrivalDate"
+                    compose.waitUntil(10_000) {
+                        compose.onAllNodesWithTag(markerTag, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+                    }
+                    compose.onNodeWithTag(markerTag, useUnmergedTree = true).assertIsDisplayed()
+                    compose.onNodeWithTag("calendar-grid-date-$arrivalDate")
+                        .assertContentDescriptionContains("Transit arrivals: 1", substring = true)
+                }
+                compose.onNodeWithTag("calendar-assistant-open").performClick()
+                compose.onNodeWithTag("calendar-assistant-input").performTextReplacement(question)
+                compose.onNodeWithTag("calendar-assistant-input").performImeAction()
+                val gap = target.getString(
+                    if (gapEndKnown) R.string.calendar_assistant_route_scheduled_gap_busy
+                    else R.string.calendar_assistant_route_scheduled_gap_uncertain_hebrew, 25,
+                )
+                if (expectHebrew) {
+                    assertEquals("המסלול מהיומן שלך", target.getString(R.string.calendar_assistant_route_saved_title_hebrew))
+                }
+                fun label(default: Int, hebrew: Int) = if (expectHebrew) hebrew else default
+                val heading = target.getString(label(R.string.calendar_assistant_route_saved_title,
+                    R.string.calendar_assistant_route_saved_title_hebrew))
+                val firstRange = target.getString(label(R.string.calendar_assistant_route_stop_range, R.string.calendar_assistant_route_stop_range_hebrew), "10:00", "10:30", first.title)
+                val firstLocation = target.getString(label(R.string.calendar_assistant_route_saved_location, R.string.calendar_assistant_route_saved_location_hebrew), first.location)
+                val repeatedLocation = target.getString(label(R.string.calendar_assistant_route_saved_location, R.string.calendar_assistant_route_saved_location_hebrew), later.location)
+                val conflict = target.getString(label(R.string.calendar_assistant_route_leg_overlap, R.string.calendar_assistant_route_leg_overlap_hebrew), next.title, overlap.title)
+                val nonAdjacentConflict = target.getString(
+                    label(R.string.calendar_assistant_route_leg_overlap, R.string.calendar_assistant_route_leg_overlap_hebrew), next.title, later.title,
+                )
+                val appointmentConflict = target.getString(
+                    label(R.string.calendar_assistant_route_leg_overlap, R.string.calendar_assistant_route_leg_overlap_hebrew), appointment.title, first.title,
+                )
+                compose.waitUntil(10_000) {
+                    compose.onAllNodesWithText(heading).fetchSemanticsNodes().isNotEmpty() &&
+                        compose.onAllNodesWithText(appointmentConflict).fetchSemanticsNodes().isNotEmpty() &&
+                        compose.onAllNodesWithText(firstRange).fetchSemanticsNodes().isNotEmpty() &&
+                        compose.onAllNodesWithText(firstLocation).fetchSemanticsNodes().isNotEmpty() &&
+                        compose.onAllNodesWithText(gap).fetchSemanticsNodes().isNotEmpty() &&
+                        compose.onAllNodesWithText(conflict).fetchSemanticsNodes().isNotEmpty() &&
+                        compose.onAllNodesWithText(nonAdjacentConflict).fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithText(repeatedLocation).assertDoesNotExist()
+                if (!expectHebrew) {
+                    compose.onNodeWithTag("saved-route-travel-${unverifiedTravel.id}").performScrollTo().performClick()
+                    val unverified = target.getString(R.string.calendar_travel_timing_unverified)
+                    compose.waitUntil(10_000) {
+                        compose.onAllNodesWithText(unverified).fetchSemanticsNodes().isNotEmpty()
+                    }
+                    compose.onNodeWithText(unverified).assertIsDisplayed()
+                    compose.onNodeWithTag("open-route-arrival-day").assertDoesNotExist()
+                    compose.onNodeWithTag("open-route-departure-day").assertDoesNotExist()
+                    compose.onNodeWithTag("return-to-saved-route").performClick()
+                    compose.onNodeWithTag("saved-route-travel-${travel.id}").performScrollTo().performClick()
+                    val start = target.getString(R.string.calendar_assistant_route_departure_timing,
+                        "${date}T18:00", "Asia/Tokyo", "+09:00")
+                    val end = target.getString(R.string.calendar_assistant_route_arrival_timing,
+                        "${arrivalDate}T02:00", "Asia/Tokyo", "+09:00")
+                    compose.waitUntil(10_000) {
+                        compose.onAllNodesWithText(start).fetchSemanticsNodes().isNotEmpty() &&
+                            compose.onAllNodesWithText(end).fetchSemanticsNodes().isNotEmpty()
+                    }
+                    compose.onNodeWithText("Edit").assertDoesNotExist()
+                    compose.onNodeWithText("Delete").assertDoesNotExist()
+                    compose.onNodeWithTag("return-to-saved-route").performClick()
+                    compose.waitUntil(10_000) {
+                        compose.onAllNodesWithText(heading).fetchSemanticsNodes().isNotEmpty() &&
+                            compose.onAllNodesWithText(gap).fetchSemanticsNodes().isNotEmpty()
+                    }
+                    compose.onNodeWithTag("calendar-assistant-input").assertTextContains(question)
+                    compose.onNodeWithTag("saved-route-travel-${travel.id}").performScrollTo().performClick()
+                    compose.waitUntil(10_000) {
+                        compose.onAllNodesWithTag("open-route-arrival-day").fetchSemanticsNodes().isNotEmpty()
+                    }
+                    compose.onNodeWithTag("open-route-arrival-day").performClick()
+                    compose.onNodeWithTag("calendar-assistant-sheet").assertDoesNotExist()
+                    compose.onNodeWithText("Day").assertIsDisplayed()
+                    compose.onNodeWithText("Wed, Dec 16").assertIsDisplayed()
+                    val calendarArrivalTag = "calendar-day-arrival-${travel.id}"
+                    compose.waitUntil(10_000) {
+                        compose.onAllNodesWithTag(calendarArrivalTag).fetchSemanticsNodes().isNotEmpty()
+                    }
+                    compose.onNodeWithText("No events").assertDoesNotExist()
+                    compose.onNodeWithTag(calendarArrivalTag).performScrollTo().performClick()
+                    compose.waitUntil(10_000) {
+                        compose.onAllNodesWithText(end).fetchSemanticsNodes().isNotEmpty()
+                    }
+                    compose.onNodeWithText("Edit").assertDoesNotExist()
+                    compose.onNodeWithTag("close-day-arrival").performClick()
+                    compose.onNodeWithText("Wed, Dec 16").assertIsDisplayed()
+                    compose.onNodeWithTag("calendar-week-toggle").performClick()
+                    val weekArrivalTag = "calendar-week-arrival-${travel.id}"
+                    val agenda = compose.onNodeWithTag("calendar-week-agenda")
+                    compose.waitUntil(10_000) {
+                        compose.onAllNodesWithTag("calendar-week-arrivals-loading").fetchSemanticsNodes().isEmpty()
+                    }
+                    agenda.performScrollToNode(hasTestTag(weekArrivalTag))
+                    compose.onNodeWithTag(weekArrivalTag).assertIsDisplayed().performClick()
+                    compose.waitUntil(10_000) {
+                        compose.onAllNodesWithText(end).fetchSemanticsNodes().isNotEmpty()
+                    }
+                    compose.onNodeWithText("Edit").assertDoesNotExist()
+                    compose.onNodeWithTag("close-day-arrival").performClick()
+                    compose.onNodeWithTag("calendar-week-agenda").assertIsDisplayed()
+                    compose.onNodeWithTag("calendar-week-toggle").performClick()
+                    compose.onNodeWithTag("calendar-assistant-open").performClick()
+                    compose.onNodeWithTag("calendar-assistant-input").performTextReplacement(question)
+                    compose.onNodeWithTag("calendar-assistant-input").performImeAction()
+                    val arrivalTag = "saved-route-arrival-${travel.id}"
+                    compose.waitUntil(10_000) {
+                        compose.onAllNodesWithTag(arrivalTag).fetchSemanticsNodes().isNotEmpty()
+                    }
+                    compose.onNode(hasText("Arriving today") and hasAnyAncestor(hasTestTag("calendar-assistant-sheet")))
+                        .performScrollTo().assertIsDisplayed()
+                    compose.onNodeWithTag(arrivalTag).performScrollTo().performClick()
+                    compose.waitUntil(10_000) {
+                        compose.onAllNodesWithText(end).fetchSemanticsNodes().isNotEmpty() &&
+                            compose.onAllNodesWithTag("open-route-departure-day").fetchSemanticsNodes().isNotEmpty()
+                    }
+                    compose.onNodeWithTag("open-route-arrival-day").assertDoesNotExist()
+                    compose.onNodeWithTag("open-route-departure-day").performClick()
+                    compose.onNodeWithTag("calendar-assistant-sheet").assertDoesNotExist()
+                    compose.onNodeWithText("Day").assertIsDisplayed()
+                    compose.onNodeWithText("Tue, Dec 15").assertIsDisplayed()
+                    compose.onNodeWithTag("calendar-assistant-open").performClick()
+                    compose.onNodeWithTag("calendar-assistant-input")
+                        .performTextReplacement("Show my saved route for $arrivalDate")
+                    compose.onNodeWithTag("calendar-assistant-input").performImeAction()
+                    compose.waitUntil(10_000) {
+                        compose.onAllNodesWithTag(arrivalTag).fetchSemanticsNodes().isNotEmpty()
+                    }
+                    compose.onNodeWithTag(arrivalTag).performScrollTo().assertIsDisplayed()
+                    compose.onNodeWithText(target.getString(R.string.calendar_assistant_close))
+                        .performScrollTo().performClick()
+                    compose.onNodeWithText("Tue, Dec 15").assertIsDisplayed()
+                }
+                assertEquals(0, calls.get())
+                assertEquals(initialRows, dao.events(trip.id))
+            } finally {
+                scenario.close()
+            }
+        } finally {
+            db.close()
+        }
+    }
 
     @Test fun guideActivityRequiresExplicitSameDayTimesAndReviewBeforeLocalApply() =
         exerciseGuideActivity(findFreeSlot = false)

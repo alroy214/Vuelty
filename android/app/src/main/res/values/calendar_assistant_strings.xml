@@ -98,10 +98,16 @@
     <string name="calendar_assistant_route_saved_note">Shown in saved calendar order. This isn’t live directions and won’t move any stops.</string>
     <string name="calendar_assistant_route_too_few_stops">There aren’t two saved stops to compare on this day.</string>
     <string name="calendar_assistant_route_stop">%1$s · %2$s</string>
+    <string name="calendar_assistant_route_stop_range">%1$s–%2$s · %3$s</string>
+    <string name="calendar_assistant_route_saved_location">Saved location: %1$s</string>
     <string name="calendar_assistant_route_protected">Kept in place</string>
     <string name="calendar_assistant_route_leg_directions">%1$s → %2$s: no verified directions</string>
+    <string name="calendar_assistant_route_scheduled_gap">Schedule: %1$d min from the previous stop’s end. Not a travel estimate.</string>
+    <string name="calendar_assistant_route_scheduled_gap_busy">Schedule: %1$d min between stops, with another calendar event in that time. Not a travel estimate.</string>
+    <string name="calendar_assistant_route_scheduled_gap_uncertain">Schedule: %1$d min between stops. Another appointment may take up some of that time. Not a travel estimate.</string>
     <string name="calendar_assistant_route_leg_location">%1$s → %2$s: a stop is missing a location</string>
     <string name="calendar_assistant_route_leg_time">%1$s → %2$s: check the timing before planning a route</string>
+    <string name="calendar_assistant_route_leg_overlap">%1$s and %2$s overlap in your saved calendar.</string>
     <string name="calendar_assistant_route_leg_old">%1$s → %2$s: saved walk, directions need rechecking</string>
     <string name="calendar_assistant_route_truncated">First 12 stops shown. See the calendar for the rest.</string>
     <string name="calendar_assistant_route_expired">That route proposal is no longer current. Ask to replan again. Nothing was moved.</string>
@@ -171,4 +177,16 @@
     <string name="travel_guide_saved_hide">Hide saved guide</string>
     <string name="travel_guide_saved_date">Offline copy · Saved %1$s</string>
     <string name="travel_guide_saved_read_only">These are saved listings, not live hours, availability, or prices. Search online to plan from the guide again.</string>
+    <string name="calendar_assistant_route_travel_timing">Open travel timing</string>
+    <string name="calendar_assistant_route_departure_timing">Start: %1$s · %2$s (%3$s)</string>
+    <string name="calendar_assistant_route_arrival_timing">End: %1$s · %2$s (%3$s)</string>
+    <string name="calendar_assistant_route_return">Return to route</string>
+    <string name="calendar_assistant_route_open_arrival_day">Open arrival day</string>
+    <string name="calendar_assistant_route_arrivals">Arriving today</string>
+    <string name="calendar_assistant_route_arrival_entry">%1$s · %2$s (%3$s)</string>
+    <string name="calendar_assistant_route_open_departure_day">Open departure day</string>
+    <string name="calendar_grid_date_arrivals">%1$s · Transit arrivals: %2$d</string>
+    <string name="calendar_travel_timing_checking">Checking saved travel timing…</string>
+    <string name="calendar_travel_timing_unverified">Saved travel timing couldn’t be verified. Check the original booking for dates and times.</string>
+    <string name="calendar_assistant_route_invalid_date">Use a valid date in YYYY-MM-DD format to review a saved route.</string>
 </resources>

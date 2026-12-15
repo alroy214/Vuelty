@@ -584,6 +584,33 @@ class TripRepository internal constructor(private val dao:TravelDao):CalendarWor
         return SelectedDayReviewData.Current(rows.snapshot(), zone)
     }
     /** Includes saved civil clocks even when the selected day has no confirmed time zone. */
+    internal fun savedTransitArrivals(tripId: String, date: LocalDate, revision: Long): List<Pair<Event, TravelEndpoint>> =
+        savedTransitArrivalsByDay(tripId, setOf(date), revision)[date].orEmpty()
+
+    internal fun savedTransitArrivalsByDay(
+        tripId: String, dates: Set<LocalDate>, revision: Long,
+    ): Map<LocalDate, List<Pair<Event, TravelEndpoint>>> {
+        val first = dates.minOrNull() ?: return emptyMap()
+        val (timeline, _) = dao.readSelectedDayRows(tripId, first, revision) ?: return emptyMap()
+        val tripDates = LocalDate.parse(timeline.trip.start)..LocalDate.parse(timeline.trip.end)
+        val last = dates.maxOrNull().toString()
+        return timeline.events.mapNotNull { row ->
+            if (row.category != Category.TRANSIT.name || row.date >= last) return@mapNotNull null
+            val interval = (row.decodedTiming() as? TravelIntervalStorage.Read.Resolved)?.interval
+                ?: return@mapNotNull null
+            val date = interval.end.localTime.toLocalDate()
+            if (date !in dates || date !in tripDates || row.date >= date.toString()) return@mapNotNull null
+            row.model() to interval.end
+        }.groupBy { it.second.localTime.toLocalDate() }
+            .mapValues { (_, arrivals) -> arrivals.sortedWith(compareBy({ it.second.localTime }, { it.first.id })) }
+    }
+
+    internal fun savedTravelTiming(tripId: String, event: Event, revision: Long): TravelInterval? {
+        val (timeline, _) = dao.readSelectedDayRows(tripId, event.date, revision) ?: return null
+        val row = timeline.events.singleOrNull { it.id == event.id && it.model() == event } ?: return null
+        return (row.decodedTiming() as? TravelIntervalStorage.Read.Resolved)?.interval
+    }
+
     internal fun savedDayQuestionSnapshot(tripId: String, date: LocalDate, revision: Long): SavedDayQuestionSnapshot? {
         val (rows, storedZone) = dao.readSelectedDayRows(tripId, date, revision) ?: return null
         return SavedDayQuestionSnapshot(rows.snapshot(), storedZone)

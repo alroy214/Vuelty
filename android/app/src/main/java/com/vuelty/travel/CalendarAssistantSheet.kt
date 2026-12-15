@@ -24,6 +24,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
@@ -47,6 +53,7 @@ private sealed interface AssistantAnswer {
     data object Planning : AssistantAnswer
     data object ClarifyDate : AssistantAnswer
     data object OutsideTrip : AssistantAnswer
+    data class InvalidRouteDate(val askedInHebrew: Boolean) : AssistantAnswer
     data class Plan(
         val day: LocalDate, val options: List<NantesDayOption>, val needsZone: Boolean,
         val requestedWindow: GuideDayWindowRequest.Window? = null,
@@ -77,6 +84,7 @@ private sealed interface AssistantAnswer {
     data class Route(val checked: AssistantCheckedRoute, val saved: AssistantSavedRoute) : AssistantAnswer
     data class RouteChecklist(
         val saved: AssistantSavedRoute, val requestedReplan: Boolean, val expired: Boolean = false,
+        val askedInHebrew: Boolean = false,
     ) : AssistantAnswer
 }
 
@@ -90,6 +98,8 @@ internal fun CalendarAssistantSheet(
     sourceEnabled: Boolean,
     onClose: () -> Unit,
     onOpenDay: (LocalDate) -> Unit,
+    showing: Boolean,
+    onOpenTravelEvent: (Event, Boolean, LocalDate) -> Unit,
     onApply: (List<AssistantChange>) -> Unit,
     onApplyWeek: (List<AssistantChange>) -> Unit,
 ) {
@@ -304,8 +314,18 @@ internal fun CalendarAssistantSheet(
             }
             return
         }
-        if (isSavedRouteQuestion(raw)) {
-            answer = AssistantAnswer.RouteChecklist(savedAssistantRoute(workspace, day), requestedReplan = false)
+        val explicitRouteDay = explicitSavedRouteDate(raw)
+        if (explicitRouteDay == null && hasInvalidSavedRouteDate(raw)) {
+            answer = AssistantAnswer.InvalidRouteDate(
+                raw.any { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HEBREW },
+            )
+            return
+        }
+        if (explicitRouteDay != null || isSavedRouteQuestion(raw)) {
+            val reviewDay = explicitRouteDay ?: day
+            answer = if (reviewDay !in workspace.trip.start..workspace.trip.end) AssistantAnswer.OutsideTrip
+                else AssistantAnswer.RouteChecklist(savedAssistantRoute(workspace, reviewDay), requestedReplan = false,
+                    askedInHebrew = raw.any { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HEBREW })
             return
         }
         calendarAssistantGuideIntent(raw)?.let { kind ->
@@ -397,9 +417,11 @@ internal fun CalendarAssistantSheet(
             }
         }
     }
+    val reviewScroll = rememberScrollState()
+    if (!showing) return
     ModalBottomSheet(onDismissRequest = onClose) {
         Column(
-            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)
+            Modifier.fillMaxWidth().verticalScroll(reviewScroll).padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp).testTag("calendar-assistant-sheet"),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -445,6 +467,10 @@ internal fun CalendarAssistantSheet(
                 AssistantAnswer.ClarifyDate -> Text(stringResource(R.string.calendar_assistant_one_date))
                 AssistantAnswer.ClarifyDayBreak -> Text(stringResource(R.string.travel_guide_day_break_ask_clarify))
                 AssistantAnswer.OutsideTrip -> Text(stringResource(R.string.calendar_assistant_outside_trip))
+                is AssistantAnswer.InvalidRouteDate -> Text(stringResource(
+                    if (result.askedInHebrew) R.string.calendar_assistant_route_invalid_date_he
+                    else R.string.calendar_assistant_route_invalid_date,
+                ))
                 AssistantAnswer.InvalidDayWindow ->
                     Text(stringResource(R.string.travel_guide_day_window_invalid))
                 is AssistantAnswer.Plan -> {
@@ -604,7 +630,7 @@ internal fun CalendarAssistantSheet(
                 is AssistantAnswer.RouteChecklist -> {
                     if (result.requestedReplan) Text(stringResource(if (result.expired)
                         R.string.calendar_assistant_route_expired else R.string.calendar_assistant_route_not_verified))
-                    AssistantRouteChecklist(result.saved)
+                    AssistantRouteChecklist(result.saved, result.askedInHebrew, repository, workspace, onOpenTravelEvent)
                 }
             }
         }
@@ -1343,30 +1369,121 @@ private fun AssistantReplanReview(
 }
 
 
+// The saved-route card supports Hebrew while the rest of the assistant still uses its default copy.
+@androidx.annotation.StringRes
+private fun savedRouteLabel(@androidx.annotation.StringRes id: Int, hebrew: Boolean): Int {
+    if (!hebrew) return id
+    return when (id) {
+        R.string.calendar_assistant_route_saved_title -> R.string.calendar_assistant_route_saved_title_hebrew
+        R.string.calendar_assistant_route_saved_note -> R.string.calendar_assistant_route_saved_note_hebrew
+        R.string.calendar_assistant_route_too_few_stops -> R.string.calendar_assistant_route_too_few_stops_hebrew
+        R.string.calendar_assistant_route_stop -> R.string.calendar_assistant_route_stop_hebrew
+        R.string.calendar_assistant_route_stop_range -> R.string.calendar_assistant_route_stop_range_hebrew
+        R.string.calendar_assistant_route_saved_location -> R.string.calendar_assistant_route_saved_location_hebrew
+        R.string.calendar_assistant_route_travel_timing -> R.string.calendar_assistant_route_travel_timing_hebrew
+        R.string.calendar_assistant_route_protected -> R.string.calendar_assistant_route_protected_hebrew
+        R.string.calendar_assistant_route_leg_directions -> R.string.calendar_assistant_route_leg_directions_hebrew
+        R.string.calendar_assistant_route_scheduled_gap -> R.string.calendar_assistant_route_scheduled_gap_hebrew
+        R.string.calendar_assistant_route_scheduled_gap_busy -> R.string.calendar_assistant_route_scheduled_gap_busy_hebrew
+        R.string.calendar_assistant_route_scheduled_gap_uncertain -> R.string.calendar_assistant_route_scheduled_gap_uncertain_hebrew
+        R.string.calendar_assistant_route_leg_location -> R.string.calendar_assistant_route_leg_location_hebrew
+        R.string.calendar_assistant_route_leg_time -> R.string.calendar_assistant_route_leg_time_hebrew
+        R.string.calendar_assistant_route_leg_overlap -> R.string.calendar_assistant_route_leg_overlap_hebrew
+        R.string.calendar_assistant_route_leg_old -> R.string.calendar_assistant_route_leg_old_hebrew
+        R.string.calendar_assistant_route_truncated -> R.string.calendar_assistant_route_truncated_hebrew
+        else -> id
+    }
+}
+
 @Composable
-private fun AssistantRouteChecklist(route: AssistantSavedRoute) {
-    Text(stringResource(R.string.calendar_assistant_route_saved_title), style = MaterialTheme.typography.titleMedium)
-    Text(route.date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL)))
-    Text(stringResource(R.string.calendar_assistant_route_saved_note))
-    if (route.stops.size < 2) Text(stringResource(R.string.calendar_assistant_route_too_few_stops))
+private fun AssistantRouteChecklist(
+    route: AssistantSavedRoute, askedInHebrew: Boolean, repository: TripRepository,
+    workspace: CalendarWorkspace, onOpenTravelEvent: (Event, Boolean, LocalDate) -> Unit,
+) {
+    val revision = workspace.calendar.revision
+    val tripId = workspace.trip.id
+    var arrivals by remember(repository, tripId, route.date, revision) {
+        mutableStateOf<List<Pair<Event, TravelEndpoint>>>(emptyList())
+    }
+    LaunchedEffect(repository, tripId, route.date, revision) {
+        arrivals = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            repository.savedTransitArrivals(tripId, route.date, revision)
+        }
+    }
+    val uiLocale = LocalConfiguration.current.locales[0] ?: java.util.Locale.getDefault()
+    val hebrew = askedInHebrew || uiLocale.language == "he" || uiLocale.language == "iw"
+    val locale = if (hebrew && uiLocale.language != "he" && uiLocale.language != "iw")
+        java.util.Locale.forLanguageTag("he") else uiLocale
+    val direction = if (hebrew) LayoutDirection.Rtl else LocalLayoutDirection.current
+    CompositionLocalProvider(LocalLayoutDirection provides direction) {
+        Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.Start) {
+            SavedRouteText(route, locale, hebrew, onOpenTravelEvent)
+            if (arrivals.isNotEmpty()) {
+                Text(stringResource(if (hebrew) R.string.calendar_assistant_route_arrivals_hebrew
+                    else R.string.calendar_assistant_route_arrivals), style = MaterialTheme.typography.titleMedium)
+                arrivals.forEach { (event, arrival) ->
+                    TextButton(
+                        modifier = Modifier.testTag("saved-route-arrival-${event.id}"),
+                        onClick = { onOpenTravelEvent(event, hebrew, route.date) },
+                    ) {
+                        Text(stringResource(if (hebrew) R.string.calendar_assistant_route_arrival_entry_hebrew
+                            else R.string.calendar_assistant_route_arrival_entry,
+                            event.title, arrival.localTime.toLocalTime().toString(), arrival.zone.id))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SavedRouteText(route: AssistantSavedRoute, locale: java.util.Locale, hebrew: Boolean, onOpenTravelEvent: (Event, Boolean, LocalDate) -> Unit) {
+    Text(stringResource(savedRouteLabel(R.string.calendar_assistant_route_saved_title, hebrew)), style = MaterialTheme.typography.titleMedium)
+    Text(route.date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL).withLocale(locale)))
+    Text(stringResource(savedRouteLabel(R.string.calendar_assistant_route_saved_note, hebrew)))
+    if (route.stops.size < 2) Text(stringResource(savedRouteLabel(R.string.calendar_assistant_route_too_few_stops, hebrew)))
     route.stops.forEachIndexed { index, stop ->
         val event = stop.event
         if (stop.fromPrevious != null) {
-            val previous = route.stops[index - 1].event
+            val compared = stop.overlappingEvent ?: route.stops.getOrNull(index - 1)?.event
             val label = when (stop.fromPrevious) {
                 AssistantSavedLeg.DirectionsMissing -> R.string.calendar_assistant_route_leg_directions
                 AssistantSavedLeg.LocationMissing -> R.string.calendar_assistant_route_leg_location
                 AssistantSavedLeg.TimeUnclear -> R.string.calendar_assistant_route_leg_time
+                AssistantSavedLeg.ScheduleOverlap -> R.string.calendar_assistant_route_leg_overlap
                 AssistantSavedLeg.SavedWalkNeedsRecheck -> R.string.calendar_assistant_route_leg_old
             }
-            Text(stringResource(label, previous.title, event.title), style = MaterialTheme.typography.bodySmall)
+            if (compared != null) {
+                Text(stringResource(savedRouteLabel(label, hebrew), compared.title, event.title), style = MaterialTheme.typography.bodySmall)
+            }
+            stop.scheduledGapMinutes?.let { minutes ->
+                val label = when {
+                    stop.gapIncludesAppointment -> R.string.calendar_assistant_route_scheduled_gap_busy
+                    stop.gapIncludesUncertainAppointment -> R.string.calendar_assistant_route_scheduled_gap_uncertain
+                    else -> R.string.calendar_assistant_route_scheduled_gap
+                }
+                Text(stringResource(savedRouteLabel(label, hebrew), minutes), style = MaterialTheme.typography.bodySmall)
+            }
         }
-        Text(stringResource(R.string.calendar_assistant_route_stop, event.start.toString(), event.title),
-            style = MaterialTheme.typography.titleSmall)
-        if (stop.protected) Text(stringResource(R.string.calendar_assistant_route_protected),
+        val stopTitle = stop.displayEnd?.let { end ->
+            stringResource(savedRouteLabel(R.string.calendar_assistant_route_stop_range, hebrew), event.start.toString(), end.toString(), event.title)
+        } ?: stringResource(savedRouteLabel(R.string.calendar_assistant_route_stop, hebrew), event.start.toString(), event.title)
+        Text(stopTitle, style = MaterialTheme.typography.titleSmall)
+        val savedLocation = event.location.trim()
+        if (savedLocation.isNotEmpty() && !savedLocation.equals(event.title.trim(), ignoreCase = true)) {
+            Text(stringResource(savedRouteLabel(R.string.calendar_assistant_route_saved_location, hebrew), savedLocation),
+                style = MaterialTheme.typography.bodySmall)
+        }
+        if (stop.hasTravelTiming) TextButton(
+            modifier = Modifier.testTag("saved-route-travel-${event.id}"),
+            onClick = { onOpenTravelEvent(event, hebrew, route.date) },
+        ) {
+            Text(stringResource(savedRouteLabel(R.string.calendar_assistant_route_travel_timing, hebrew)))
+        }
+        if (stop.protected) Text(stringResource(savedRouteLabel(R.string.calendar_assistant_route_protected, hebrew)),
             style = MaterialTheme.typography.bodySmall)
     }
-    if (route.trimmed) Text(stringResource(R.string.calendar_assistant_route_truncated))
+    if (route.trimmed) Text(stringResource(savedRouteLabel(R.string.calendar_assistant_route_truncated, hebrew)))
 }
 
 @Composable

@@ -2,6 +2,7 @@ package com.vuelty.travel
 
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 import kotlin.math.ceil
@@ -11,11 +12,50 @@ private val showRoute = Regex(
     RegexOption.IGNORE_CASE,
 )
 
-internal fun isSavedRouteQuestion(raw: String): Boolean =
-    raw.length in 1..180 && raw.none(Char::isISOControl) && showRoute.matches(raw.trim())
+private val askSavedRoute = Regex(
+    """^(?:what(?:['’]s| is) (?:my|the|our|this) (?:saved )?route(?: for (?:this|the selected) day)?|(?:מה (?:המסלול שלי|המסלול שלנו|המסלול)|מה המסלול ליום (?:הזה|שנבחר)))[.?!]?$""",
+    RegexOption.IGNORE_CASE,
+)
 
-internal enum class AssistantSavedLeg { DirectionsMissing, LocationMissing, TimeUnclear, SavedWalkNeedsRecheck }
-internal data class AssistantRouteStop(val event: Event, val protected: Boolean, val fromPrevious: AssistantSavedLeg?)
+private val datedSavedRoute = Regex(
+    """^(?:(?:show|review) (?:me )?(?:my |the )?(?:saved )?route (?:for|on) |what(?:['’]s| is) (?:my|the|our) (?:saved )?route (?:for|on) |(?:מה המסלול|הצג את המסלול|תראה לי את המסלול|תראי לי את המסלול) (?:ליום |בתאריך ))([0-9][0-9./-]{0,18})[.?!]?$""",
+    RegexOption.IGNORE_CASE,
+)
+
+private val isoRouteDate = Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}")
+
+private fun savedRouteDateText(raw: String): String? {
+    if (raw.length !in 1..180 || raw.any(Char::isISOControl)) return null
+    // A trailing sentence period is punctuation, not part of the date.
+    return datedSavedRoute.matchEntire(raw.trim())?.groupValues?.get(1)?.removeSuffix(".")
+}
+
+internal fun explicitSavedRouteDate(raw: String): LocalDate? {
+    val value = savedRouteDateText(raw)?.takeIf(isoRouteDate::matches) ?: return null
+    return runCatching { LocalDate.parse(value) }.getOrNull()
+}
+
+internal fun hasInvalidSavedRouteDate(raw: String): Boolean =
+    savedRouteDateText(raw) != null && explicitSavedRouteDate(raw) == null
+
+internal fun isSavedRouteQuestion(raw: String): Boolean =
+    raw.length in 1..180 && raw.none(Char::isISOControl) &&
+        (showRoute.matches(raw.trim()) || askSavedRoute.matches(raw.trim()))
+
+internal enum class AssistantSavedLeg {
+    DirectionsMissing, LocationMissing, TimeUnclear, ScheduleOverlap, SavedWalkNeedsRecheck,
+}
+internal data class AssistantRouteStop(
+    val event: Event,
+    val protected: Boolean,
+    val fromPrevious: AssistantSavedLeg?,
+    val scheduledGapMinutes: Int? = null,
+    val overlappingEvent: Event? = null,
+    val gapIncludesAppointment: Boolean = false,
+    val displayEnd: LocalTime? = null,
+    val gapIncludesUncertainAppointment: Boolean = false,
+    val hasTravelTiming: Boolean = false,
+)
 internal data class AssistantSavedRoute(val date: LocalDate, val stops: List<AssistantRouteStop>, val trimmed: Boolean)
 
 private const val SAVED_ROUTE_STOP_LIMIT = 12
@@ -32,24 +72,48 @@ internal fun savedAssistantRoute(workspace: CalendarWorkspace, date: LocalDate):
         ?.takeIf { reviewed.keys == savedPairIds && it.id in workspace.eventsWithTimingRecord }
     fun Event.protected() = locked || id in workspace.eventsWithTimingRecord ||
         id in savedPairIds || category in setOf(Category.STAY, Category.TRANSIT)
-    val relevant = day.filter { event ->
-        event.id != reviewedWalk?.id && (event.category != Category.OTHER || event.location.isNotBlank() || event.protected())
-    }.sortedWith(compareBy(Event::start, Event::id))
+    val calendarOrder = day.filterNot { it.id == reviewedWalk?.id }
+        .sortedWith(compareBy(Event::start, Event::id))
+    val (relevant, otherAppointments) = calendarOrder.partition { event ->
+        event.category != Category.OTHER || event.location.isNotBlank() || event.protected()
+    }
+    fun Event.exactEnd() = end?.takeIf { it > start && id !in workspace.eventsWithTimingRecord }
     val visible = relevant.take(SAVED_ROUTE_STOP_LIMIT)
     return AssistantSavedRoute(date, visible.mapIndexed { index, current ->
         val previous = visible.getOrNull(index - 1)
-        val leg = if (previous == null) null else when {
+        val overlappingEvent = current.exactEnd()?.let { end ->
+            visible.take(index).lastOrNull { it.exactEnd()?.isAfter(current.start) == true }
+                ?: otherAppointments.firstOrNull { appointment ->
+                    appointment.start < end && appointment.exactEnd()?.isAfter(current.start) == true
+                }
+        }
+        val leg = when {
+            overlappingEvent != null -> AssistantSavedLeg.ScheduleOverlap
+            previous == null -> null
             reviewedWalk != null && previous.id.endsWith(":NELSON") && current.id.endsWith(":MONCEAU") &&
                 previous.id in savedPairIds && current.id in savedPairIds &&
                 previous.end == reviewedWalk.start && reviewedWalk.end == current.start ->
                     AssistantSavedLeg.SavedWalkNeedsRecheck
             previous.location.isBlank() || current.location.isBlank() -> AssistantSavedLeg.LocationMissing
-            previous.end == null || previous.end > current.start ||
+            previous.end == null || previous.end <= previous.start || previous.end > current.start ||
                 previous.id in workspace.eventsWithTimingRecord || current.id in workspace.eventsWithTimingRecord ->
                     AssistantSavedLeg.TimeUnclear
             else -> AssistantSavedLeg.DirectionsMissing
         }
-        AssistantRouteStop(current, current.protected(), leg)
+        // Calendar clock time between these entries, not availability or a route ETA.
+        val scheduledGap = if (leg == AssistantSavedLeg.DirectionsMissing) {
+            previous?.end?.let { ChronoUnit.MINUTES.between(it, current.start).toInt() }
+        } else null
+        val gapIncludesAppointment = scheduledGap != null && scheduledGap > 0 &&
+            previous?.end?.let { gapStart ->
+                calendarOrder.any { it.start < current.start && it.exactEnd()?.isAfter(gapStart) == true }
+            } == true
+        // A preceding same-day appointment with no usable end may still occupy this gap.
+        val gapIncludesUncertainAppointment = scheduledGap != null && scheduledGap > 0 &&
+            !gapIncludesAppointment && calendarOrder.any { it.start < current.start && it.exactEnd() == null }
+        AssistantRouteStop(current, current.protected(), leg, scheduledGap, overlappingEvent,
+            gapIncludesAppointment, current.exactEnd(), gapIncludesUncertainAppointment,
+            hasTravelTiming = current.id in workspace.eventsWithTimingRecord)
     }, relevant.size > visible.size)
 }
 
@@ -65,8 +129,10 @@ internal data class AssistantCheckedRoute(
     val pair: AssistantParisPair, val evidence: ParisDirectedWalkReview, val minutes: Int, val fit: AssistantRouteFit,
 )
 
+// An explicit calendar location takes precedence over its descriptive title.
+// Do not query the pinned route when a saved stop might actually be elsewhere.
 private fun matchesPlace(event: Event, name: String): Boolean =
-    event.title.trim().equals(name, ignoreCase = true) || event.location.trim().equals(name, ignoreCase = true)
+    event.location.trim().ifEmpty { event.title.trim() }.equals(name, ignoreCase = true)
 
 internal fun assistantParisPair(workspace: CalendarWorkspace, date: LocalDate): AssistantParisPair? {
     if (workspace.trip.demo || !workspace.trip.destinations.trim().equals("Paris, France", ignoreCase = true) ||
@@ -106,7 +172,15 @@ internal fun fitAssistantRoute(
             event.start < arrival.toLocalTime() && walkStart.toLocalTime() < end
         }
     ) return AssistantRouteFit.NoSafeMove
-    if (pair.second.start >= arrival.toLocalTime()) return AssistantRouteFit.ExistingSchedule
+    // A clear walking window is not enough if either visit collides with another appointment.
+    if (validate(pair.first, other) != null) return AssistantRouteFit.NoSafeMove
+    if (pair.second.start >= arrival.toLocalTime()) {
+        return if (validate(pair.second, other) == null) {
+            AssistantRouteFit.ExistingSchedule
+        } else {
+            AssistantRouteFit.NoSafeMove
+        }
+    }
     if (pair.second.locked) return AssistantRouteFit.NoSafeMove
     val end = arrival.plusNanos(ChronoUnit.NANOS.between(pair.second.start, secondEnd))
     if (end.toLocalDate() != date) return AssistantRouteFit.NoSafeMove

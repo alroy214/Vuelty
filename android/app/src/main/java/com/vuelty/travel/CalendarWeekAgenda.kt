@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -28,8 +29,10 @@ internal fun CalendarWeekAgenda(
     events: List<Event>,
     locale: Locale,
     modifier: Modifier = Modifier,
+    arrivals: Map<LocalDate, List<Pair<Event, TravelEndpoint>>>?,
     onOpenDay: (LocalDate) -> Unit,
     onEvent: (Event) -> Unit,
+    onArrival: (Event, LocalDate) -> Unit,
 ) {
     val byDate = remember(dates, events) {
         events.filter { it.date in dates }.groupBy { it.date }
@@ -37,6 +40,11 @@ internal fun CalendarWeekAgenda(
     }
     val format = remember(locale) { DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL).withLocale(locale) }
     LazyColumn(modifier.fillMaxWidth().testTag("calendar-week-agenda").padding(horizontal = 10.dp)) {
+        if (arrivals == null) {
+            item(key = "arrivals-loading") {
+                LinearProgressIndicator(Modifier.fillMaxWidth().testTag("calendar-week-arrivals-loading"))
+            }
+        }
         for (date in dates) {
             item(key = "day:$date") {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -52,13 +60,25 @@ internal fun CalendarWeekAgenda(
                 }
             }
             val entries = byDate[date].orEmpty()
-            if (entries.isEmpty()) {
+            val incoming = arrivals?.get(date).orEmpty()
+            if (entries.isEmpty() && incoming.isEmpty() && arrivals != null) {
                 item(key = "empty:$date") {
                     Text(
                         stringResource(R.string.calendar_week_no_events),
                         Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+            }
+            for ((event, arrival) in incoming) {
+                item(key = "arrival:${event.id}") {
+                    TextButton(
+                        modifier = Modifier.testTag("calendar-week-arrival-${event.id}"),
+                        onClick = { onArrival(event, date) },
+                    ) {
+                        Text(stringResource(R.string.calendar_assistant_route_arrival_entry,
+                            event.title, arrival.localTime.toLocalTime().toString(), arrival.zone.id))
+                    }
                 }
             }
             for (event in entries) {

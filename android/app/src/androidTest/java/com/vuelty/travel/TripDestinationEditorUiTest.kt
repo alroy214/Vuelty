@@ -2,10 +2,15 @@ package com.vuelty.travel
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -14,6 +19,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -33,21 +39,38 @@ class TripDestinationEditorUiTest {
         val start = LocalDate.of(2026, 12, 11)
         val draft = Trip(title = "", destinations = "Nantes, France", start = start, end = start.plusDays(2))
         val saved = mutableListOf<Trip>()
+        lateinit var clearEditorFocus: () -> Unit
         compose.setContent {
+            val focusManager: FocusManager = LocalFocusManager.current
+            val keyboard = LocalSoftwareKeyboardController.current
+            SideEffect {
+                clearEditorFocus = {
+                    focusManager.clearFocus(force = true)
+                    keyboard?.hide()
+                }
+            }
             MaterialTheme {
                 TripEditor(draft, busy = false, onDismiss = {}, onSave = { saved += it }, externalError = "")
             }
         }
-        fun togglePreferences() {
+        val interests = "Interests (optional)"
+        fun togglePreferences(expectExpanded: Boolean) {
+            compose.runOnIdle { clearEditorFocus() }
             compose.onNodeWithText("Trip preferences (optional)")
-                .performScrollTo().assertIsDisplayed().performClick()
+                .performScrollTo().assertIsDisplayed()
+                // The text field can resize the window through the IME after scrolling.
+                // Invoke the same visible control's action without a screen-coordinate race.
+                .performSemanticsAction(SemanticsActions.OnClick)
+            compose.waitUntil(5_000) {
+                compose.onAllNodesWithText(interests).fetchSemanticsNodes().isNotEmpty() == expectExpanded
+            }
         }
-        compose.onNodeWithText("Interests (optional)").assertDoesNotExist()
+        compose.onNodeWithText(interests).assertDoesNotExist()
         compose.onNodeWithText("Trip name").performScrollTo().performTextReplacement("Nantes weekend")
-        togglePreferences()
-        compose.onNodeWithText("Interests (optional)").performScrollTo().performTextReplacement("Museums")
-        togglePreferences()
-        compose.onNodeWithText("Interests (optional)").assertDoesNotExist()
+        togglePreferences(expectExpanded = true)
+        compose.onNodeWithText(interests).performScrollTo().assertIsDisplayed().performTextReplacement("Museums")
+        togglePreferences(expectExpanded = false)
+        compose.onNodeWithText(interests).assertDoesNotExist()
         compose.runOnIdle { assertTrue(saved.isEmpty()) }
         compose.onNodeWithText("Open trip calendar").performScrollTo().performClick()
         compose.runOnIdle {

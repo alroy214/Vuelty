@@ -23,6 +23,21 @@ class IcsBookingPreviewTest {
             parseSingleIcsPreview(paris.toByteArray()))
     }
 
+    @Test fun emptyOptionalTextIsIgnoredButRequiredFieldsCannotBeEmpty() {
+        val ordinary = parseSingleIcsPreview(calendar().toByteArray())
+        assertEquals(ordinary, parseSingleIcsPreview(calendar("DESCRIPTION:\r\nLOCATION:\r\n").toByteArray()))
+        assertNull(parseSingleIcsPreview(calendar(start = "DTSTART:").toByteArray()))
+        assertNull(parseSingleIcsPreview(calendar(title = "").toByteArray()))
+        assertNull(parseSingleIcsPreview(calendar("ATTACH:\r\n").toByteArray()))
+    }
+
+    @Test fun acceptsUtf8BomAndKeepsAnEscapedMultilineTitleOnOneLine() {
+        val input = "\uFEFF" + calendar(title = "Museum\\nWest")
+        assertEquals(BookingTextFields("Museum West", "2026-12-11", "10:00", "11:00", "UTC"),
+            parseSingleIcsPreview(input.toByteArray()))
+        assertNull(parseSingleIcsPreview(calendar(title = "Museum\\tWest").toByteArray()))
+    }
+
     @Test fun rejectsMultiEventRecurrenceAttachmentsCanceledOrTruncatedCalendars() {
         for (extra in listOf("RRULE:FREQ=DAILY", "RDATE:20261212T100000Z", "STATUS:CANCELLED",
             "ATTACH:https://example.invalid", "EXDATE:20261212T100000Z", "RECURRENCE-ID:20261212T110000Z",

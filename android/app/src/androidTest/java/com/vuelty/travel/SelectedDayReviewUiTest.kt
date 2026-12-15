@@ -22,6 +22,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -31,6 +32,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
@@ -2089,13 +2091,26 @@ class SelectedDayReviewUiTest {
     }
 
     @Test
-    fun askVueltyChecksPinnedParisRouteAndStagesOnlyTheSecondStop() {
+    fun askVueltyChecksPinnedParisRouteAndStagesOnlyTheSecondStop() =
+        verifyPinnedParisRoute(conflictingVisit = false)
+
+    @Test
+    fun askVueltyDoesNotCallTheRouteFeasibleWhenAVisitConflicts() =
+        verifyPinnedParisRoute(conflictingVisit = true)
+
+    private fun verifyPinnedParisRoute(conflictingVisit: Boolean) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val file = "vuelty-route-ask-${UUID.randomUUID()}.db"
         val first = booking.copy(id = "first", date = day.toString(), title = "Jardin Nelson Mandela",
-            start = "10:00", end = "10:30", category = Category.SIGHTSEEING.name, travelTiming = null)
+            start = "10:00", end = "10:30", category = Category.SIGHTSEEING.name,
+            location = "Jardin Nelson Mandela", travelTiming = null)
         val second = booking.copy(id = "second", date = day.toString(), title = "Jardin des Tuileries",
-            start = "10:40", end = "11:10", category = Category.SIGHTSEEING.name, locked = false, travelTiming = null)
+            start = "10:40", end = "11:10", category = Category.SIGHTSEEING.name,
+            location = "Jardin des Tuileries", locked = false, travelTiming = null)
+        val scheduledSecond = if (conflictingVisit) second.copy(start = "11:00", end = "11:30") else second
+        val protectedVisit = booking.copy(id = "protected-appointment", date = day.toString(),
+            start = "11:10", end = "11:25", category = Category.OTHER.name, travelTiming = null)
+        val savedEvents = if (conflictingVisit) listOf(first, scheduledSecond, protectedVisit) else listOf(first, second)
         val calls = AtomicInteger()
         val routeClock = AtomicReference(now)
         val walks = ParisWalkReviewSources(route = { from, to ->
@@ -2112,7 +2127,7 @@ class SelectedDayReviewUiTest {
                 val dao = db.travelDao()
                 dao.create(TripRow(trip.id, trip.title, trip.destinations, day.toString(), bookingDate.toString(),
                     trip.travelers, trip.budget, trip.currency, trip.interests, trip.pace, false),
-                    listOf(first, second), emptyList())
+                    savedEvents, emptyList())
                 assertTrue(dao.writeConfirmedDayZone(trip.id, day, 0, "Europe/Paris"))
                 withCalendar(db, ParisGardenReviewRuntime(routeClock::get) { error("No garden hours requested") },
                     walkSources = walks, nantesRuntime = NantesPreviewRuntime(routeClock::get)) {
@@ -2123,6 +2138,16 @@ class SelectedDayReviewUiTest {
                     input.performImeAction()
                     awaitText(context.getString(R.string.calendar_assistant_route_minutes, first.title, second.title, 18))
                         .assertExists()
+                    if (conflictingVisit) {
+                        await(R.string.calendar_assistant_route_conflict).assertExists()
+                        compose.onNodeWithText(context.getString(R.string.calendar_assistant_apply)).assertDoesNotExist()
+                        assertEquals(1, calls.get())
+                        assertEquals(1L, dao.trip(trip.id)?.revision)
+                        assertEquals(first, dao.event(trip.id, first.id))
+                        assertEquals(scheduledSecond, dao.event(trip.id, second.id))
+                        assertEquals(protectedVisit, dao.event(trip.id, protectedVisit.id))
+                        return@withCalendar
+                    }
                     awaitText(context.getString(R.string.calendar_assistant_after, second.title, "10:48", "11:18"))
                         .assertExists()
                     assertEquals(1, calls.get())
@@ -2161,10 +2186,22 @@ class SelectedDayReviewUiTest {
     }
 
     private fun chooseReview(context: Context) {
-        compose.onNodeWithTag("selected-day-review-list").performScrollToNode(
-            hasText(context.getString(R.string.itinerary_approve_review))
-        )
-        await(R.string.itinerary_approve_review).performClick()
+        val review = compose.onNodeWithText(context.getString(R.string.itinerary_approve_review))
+        val list = compose.onNodeWithTag("selected-day-review-list")
+        compose.waitUntil(timeoutMillis = 12_000) { list.isDisplayed() }
+        // Drive the lazy list with touch. The framework's descendant scan can
+        // read a stale semantics node on the instrumentation thread during remeasure.
+        // Prior assertions may leave the list below the approval control.
+        if (!review.isDisplayed()) list.performScrollToIndex(0)
+        var swipes = 0
+        while (!review.isDisplayed() && swipes < 12) {
+            list.performTouchInput {
+                swipeUp(startY = height * 0.80f, endY = height * 0.32f, durationMillis = 500)
+            }
+            compose.waitForIdle()
+            swipes++
+        }
+        review.assertIsDisplayed().performClick()
         await(R.string.itinerary_approve_title).assertIsDisplayed()
         val frozen = context.getString(
             R.string.itinerary_approve_details, context.getString(R.string.itinerary_garden_title), trip.title,
