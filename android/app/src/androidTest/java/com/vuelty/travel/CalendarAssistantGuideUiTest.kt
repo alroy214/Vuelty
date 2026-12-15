@@ -543,8 +543,17 @@ class CalendarAssistantGuideUiTest {
                                 "Kyoto National Museum", "13:00", "13:45"), useUnmergedTree = true)
                                 .performScrollTo().assertIsDisplayed()
                         } catch (failure: Throwable) {
-                            throw AssertionError("Paired review or exact clocks missing:\n" +
-                                compose.onRoot(useUnmergedTree = true).printToString(), failure)
+                            val snapshot = runCatching {
+                                val roots = compose.onAllNodes(androidx.compose.ui.test.SemanticsMatcher("is root") {
+                                    it.parent == null
+                                }, useUnmergedTree = true)
+                                roots.fetchSemanticsNodes().indices.joinToString("\n") { ordinal ->
+                                    val root = runCatching { roots[ordinal].printToString() }
+                                        .getOrElse { "Root unavailable: ${it.message}" }
+                                    "Window $ordinal:\n${root.take(8000)}"
+                                }
+                            }.getOrElse { "Window snapshot unavailable: ${it.message}" }
+                            throw AssertionError("Paired review failed: ${failure.message}\n$snapshot", failure)
                         }
                         compose.onNodeWithTag("guide-multi-skipped-$third").performScrollTo()
                             .assertTextContains("No activity selected", substring = true)
