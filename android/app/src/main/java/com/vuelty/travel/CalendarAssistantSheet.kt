@@ -866,6 +866,9 @@ private fun AssistantGuideDayOrderReview(
     if (draft.changes.isNotEmpty() && draft.order.travelBufferMinutes > 0) {
         Text(stringResource(R.string.travel_guide_travel_buffer_review, draft.order.travelBufferMinutes))
     }
+    if (draft.order.restMinutes > 0) {
+        Text("Minimum rest before the second activity: ${draft.order.restMinutes} min")
+    }
     if (draft.changes.isEmpty()) Text(stringResource(R.string.travel_guide_plan_pair_no_room))
     else {
         if (previousVisits.isNotEmpty()) {
@@ -1019,6 +1022,15 @@ private fun AssistantGuideDayOrderReview(
                     }
                 }) { Text(stringResource(R.string.travel_guide_day_delay_refit)) }
             }
+        }
+        GuidePaceCompare(
+            draft, repository, workspace, now,
+            enabled = selected.size == 2 && !busy && !expired && breakSlot == null && !breakOpen && !refitOpen,
+            originalFresh = original::isFresh,
+        ) { replacement ->
+            previousVisits = emptyList()
+            previousBreak = null
+            draft = replacement
         }
         TextButton(enabled = !busy && !expired && breakSlot == null && !refitOpen, onClick = {
             val instant = now()
