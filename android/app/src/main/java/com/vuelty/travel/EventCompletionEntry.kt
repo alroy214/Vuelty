@@ -21,6 +21,7 @@ import kotlinx.coroutines.withContext
 internal fun EventCompletionEntry(repository: TripRepository, tripId: String, event: Event, revision: Long) {
     val scope = rememberCoroutineScope()
     var record by remember(repository, tripId, event, revision) { mutableStateOf<EventCompletion?>(null) }
+    var original by remember(repository, tripId, event, revision) { mutableStateOf<EventCompletion?>(null) }
     var ready by remember(repository, tripId, event, revision) { mutableStateOf(false) }
     var editing by remember(repository, tripId, event, revision) { mutableStateOf(false) }
     var busy by remember(repository, tripId, event, revision) { mutableStateOf(false) }
@@ -29,7 +30,12 @@ internal fun EventCompletionEntry(repository: TripRepository, tripId: String, ev
     var endText by remember(repository, tripId, event, revision) { mutableStateOf("") }
     LaunchedEffect(repository, tripId, event, revision) {
         try {
-            record = withContext(Dispatchers.IO) { repository.eventCompletion(tripId, event.id, revision) }
+            val records = withContext(Dispatchers.IO) {
+                repository.originalLocalSchedule(tripId, event.id, revision) to
+                    repository.eventCompletion(tripId, event.id, revision)
+            }
+            original = records.first
+            record = records.second
             ready = true
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -38,6 +44,10 @@ internal fun EventCompletionEntry(repository: TripRepository, tripId: String, ev
         }
     }
     val previous = record
+    original?.let { prior ->
+        Text("Earliest known schedule: ${prior.scheduledDate} · ${prior.scheduledStart}–${prior.scheduledEnd ?: "Unknown end"}",
+            Modifier.testTag("event-original-schedule"))
+    }
     if (previous != null) {
         Text("Marked complete on this device", Modifier.testTag("event-completion-saved"))
         Text("Scheduled when recorded: ${previous.scheduledDate} · ${previous.scheduledStart}–${previous.scheduledEnd ?: "Unknown end"}")

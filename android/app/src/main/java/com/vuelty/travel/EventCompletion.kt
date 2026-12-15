@@ -44,3 +44,6 @@ internal fun eventCompletionKey(tripId: String, eventId: String): String = event
 internal fun parseActualClock(value: String): LocalTime? =
     value.takeIf { it.matches(Regex("[0-9]{2}:[0-9]{2}")) }
         ?.let { runCatching { LocalTime.parse(it) }.getOrNull() }
+
+internal fun originalLocalSchedulePrefix(tripId: String): String = "original-schedule:1:${tripId.length}:$tripId:"
+internal fun originalLocalScheduleKey(tripId: String, eventId: String): String = originalLocalSchedulePrefix(tripId) + eventId

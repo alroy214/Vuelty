@@ -57,6 +57,13 @@ class CalendarViewModel(
     fun apply(change:CalendarChangeSet,action:CalendarAction,date:LocalDate?=null){
         transact(action,date){current->current.apply(change)}
     }
+    internal fun applyManualClockEdit(
+        change: CalendarChangeSet, action: CalendarAction, date: LocalDate?,
+        write: (CalendarSnapshot, Set<String>) -> Boolean,
+    ) {
+        transact(action, date) { current -> current.apply(change, write) }
+    }
+
     internal fun applyGoogleCalendarInbound(
         approval: GoogleCalendarInboundApproval, write: (CalendarSnapshot) -> Boolean,
     ) {

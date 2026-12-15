@@ -162,11 +162,41 @@ abstract class TravelDao {
         return true
     }
 
+    @Transaction open fun readOriginalLocalSchedule(tripId: String, eventId: String, revision: Long): String? {
+        val current = trip(tripId) ?: return null
+        val row = event(tripId, eventId) ?: return null
+        if (current.demo || current.revision != revision || row.travelTiming != null ||
+            !canRecordEventCompletion(row.model())) return null
+        return meta(originalLocalScheduleKey(tripId, eventId))
+    }
+
+    /** The old clocks and successful one-row manual edit commit in the same transaction. */
+    @Transaction open fun writeManualClockEdit(
+        tripId: String, eventId: String, next: CalendarSnapshot, authorizedProtectedIds: Set<String>,
+    ): Boolean {
+        val current = trip(tripId) ?: return false
+        if (current.revision == Long.MAX_VALUE || next.revision != current.revision + 1) return false
+        val before = events(tripId)
+        val row = before.singleOrNull { it.id == eventId } ?: return false
+        val old = row.model()
+        val edited = next.events.singleOrNull { it.id == eventId } ?: return false
+        val expected = before.associate { it.id to if (it.id == eventId) edited else it.model() }
+        if (next.events.size != expected.size || next.events.associateBy(Event::id) != expected) return false
+        val key = originalLocalScheduleKey(tripId, eventId)
+        val capture = !current.demo && row.travelTiming == null && canRecordEventCompletion(old) &&
+            canRecordEventCompletion(edited) &&
+            (old.date != edited.date || old.start != edited.start || old.end != edited.end) && meta(key) == null
+        if (!writeCalendar(tripId, next, authorizedProtectedIds)) return false
+        if (capture) putMeta(MetaRow(key, EventCompletion.fromPlanned(old).encode()))
+        return true
+    }
+
     @Transaction open fun deleteTrip(id:String):Int {
         val deleted = deleteTripRow(id)
         if (deleted == 1) {
             deleteMetaPrefix(ConfirmedDayZone.tripPrefix(id))
             deleteMetaPrefix(eventCompletionPrefix(id))
+            deleteMetaPrefix(originalLocalSchedulePrefix(id))
         }
         return deleted
     }
@@ -226,7 +256,10 @@ abstract class TravelDao {
         if(advance(tripId,current.revision,next.revision)!=1)return false
         if (removed.isNotEmpty()) {
             deleteEvents(tripId, removed)
-            removed.forEach { deleteMeta(eventCompletionKey(tripId, it)) }
+            removed.forEach {
+                deleteMeta(eventCompletionKey(tripId, it))
+                deleteMeta(originalLocalScheduleKey(tripId, it))
+            }
         }
         val changed=rows.filter{previous[it.id]!=it}
         if(changed.isNotEmpty())upsertEvents(changed)
@@ -278,7 +311,7 @@ abstract class TravelDao {
         if (next.events.size != rows.size ||
             next.events.associateBy { it.id } != rows.associate { it.id to if (it.id == eventId) edited else it.model() }
         ) return false
-        return writeCalendar(tripId, next, emptySet())
+        return writeManualClockEdit(tripId, eventId, next, emptySet())
     }
 
     /** Add one explicitly confirmed local plan; never upsert or alter a previously stored event. */
@@ -608,6 +641,14 @@ class TripRepository internal constructor(
         dao.create(trip.row(), rows, emptyList())
         return trip
     }
+
+    internal fun originalLocalSchedule(tripId: String, eventId: String, revision: Long): EventCompletion? =
+        dao.readOriginalLocalSchedule(tripId, eventId, revision)
+            ?.let(EventCompletion::decode)?.takeIf { it.actualStart == null && it.actualEnd == null }
+
+    internal fun persistManualClockEdit(
+        tripId: String, eventId: String, snapshot: CalendarSnapshot, authorizedProtectedIds: Set<String>,
+    ): Boolean = dao.writeManualClockEdit(tripId, eventId, snapshot, authorizedProtectedIds)
 
     internal fun eventCompletion(tripId: String, eventId: String, revision: Long): EventCompletion? =
         dao.readEventCompletion(tripId, eventId, revision)?.let(EventCompletion::decode)
