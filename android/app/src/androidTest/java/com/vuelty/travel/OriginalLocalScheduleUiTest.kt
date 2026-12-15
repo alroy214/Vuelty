@@ -41,21 +41,21 @@ class OriginalLocalScheduleUiTest {
         val day = LocalDate.of(2026, 12, 15)
         val trip = Trip(title = "Schedule fixture", destinations = "Madrid", start = day, end = day)
         val event = Event("plain", "Local lunch", day, LocalTime.of(12, 0), LocalTime.of(13, 0), Category.FOOD)
-        val protected = event.copy(id = "booking", title = "Protected appointment", start = LocalTime.of(15, 0),
-            end = LocalTime.of(16, 0), locked = true)
+        val protected = event.copy(id = "booking", title = "Protected appointment", start = LocalTime.of(11, 0),
+            end = LocalTime.of(11, 25), locked = true)
         fun Event.row() = EventRow(trip.id, id, title, date.toString(), start.toString(), end?.toString(),
             category.name, location, notes, locked)
         fun click(text: String) {
             compose.waitUntil(10_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText(text).performClick()
         }
-        fun withCalendar(repository: TripRepository, block: () -> Unit) {
+        fun withCalendar(repository: TripRepository, title: String = event.title, block: () -> Unit) {
             ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
                 scenario.onActivity { activity ->
                     activity.setContent { MaterialTheme { TripCalendar(activity, repository, trip, onTrips = {}) } }
                 }
                 click("4 days")
-                click(event.title)
+                click(title)
                 val expand = SemanticsMatcher.keyIsDefined(SemanticsActions.Expand)
                 if (compose.onAllNodes(expand).fetchSemanticsNodes().isNotEmpty()) {
                     compose.onNode(expand).performSemanticsAction(SemanticsActions.Expand)
@@ -78,7 +78,16 @@ class OriginalLocalScheduleUiTest {
                 assertFalse(repository.persistManualClockEdit(trip.id, event.id,
                     CalendarSnapshot(2, listOf(event.copy(start = LocalTime.of(11, 0)), protected)), emptySet()))
                 assertNull(repository.originalLocalSchedule(trip.id, event.id, 0))
+                withCalendar(repository, protected.title) {
+                    compose.onNodeWithText("Protected calendar event").assertIsDisplayed()
+                    compose.onNodeWithTag("calendar-event-edit").assertDoesNotExist()
+                    compose.onNodeWithTag("event-completion-open").assertDoesNotExist()
+                    compose.onNodeWithText("Delete").assertIsDisplayed()
+                    assertEquals(0L, dao.trip(trip.id)?.revision)
+                    assertEquals(protected.row(), dao.event(trip.id, protected.id))
+                }
                 withCalendar(repository) {
+                    compose.onNodeWithTag("calendar-event-edit").assertIsDisplayed()
                     click("Edit")
                     compose.onNodeWithTag("event-edit-start").performScrollTo().performTextReplacement("11:30")
                     compose.onNodeWithText("Save event").performScrollTo().performClick()

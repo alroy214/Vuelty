@@ -781,11 +781,13 @@ class MainActivity:ComponentActivity(){
                 } else if (isNantesReviewedEvent(e.id)) {
                     OutlinedButton(onClick = { detail = null; sheet = "Delete:" + e.id }) { Text("Delete") }
                 } else Row {
-                    Button(onClick = {
-                        detail = null
-                        if (reviewedVenueForEventId(e.id) != null && !e.locked) reviewedVisitEdit = e else edit = e
-                    }) { Text("Edit") }
-                    Spacer(Modifier.width(8.dp))
+                    if (!e.locked) {
+                        Button(onClick = {
+                            detail = null
+                            if (reviewedVenueForEventId(e.id) != null) reviewedVisitEdit = e else edit = e
+                        }, modifier = Modifier.testTag("calendar-event-edit")) { Text("Edit") }
+                        Spacer(Modifier.width(8.dp))
+                    }
                     OutlinedButton(onClick = { detail = null; sheet = "Delete:" + e.id }) { Text("Delete") }
                 }
             }
