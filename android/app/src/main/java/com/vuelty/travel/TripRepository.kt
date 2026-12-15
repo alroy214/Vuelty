@@ -97,6 +97,17 @@ abstract class TravelDao {
         val zone = meta(ConfirmedDayZone.key(tripId, date))?.let(ConfirmedDayZone::parse)
         return TripTimelineRows(current, events(tripId)) to zone
     }
+    @Transaction open fun readIcsExportRows(tripId: String): Pair<TripTimelineRows, Map<LocalDate, ZoneId>>? {
+        val current = trip(tripId)?.takeUnless { it.demo } ?: return null
+        val rows = events(tripId)
+        val dates = rows.map { LocalDate.parse(it.date) }.distinct()
+        val zones = dates.mapNotNull { date ->
+            if (!current.supportsConfirmedZone(date)) return@mapNotNull null
+            meta(ConfirmedDayZone.key(tripId, date))?.let(ConfirmedDayZone::parse)?.let { date to it }
+        }.toMap()
+        return TripTimelineRows(current, rows) to zones
+    }
+
     @Transaction open fun readConfirmedDayZone(
         tripId: String, date: LocalDate, expectedRevision: Long
     ): ZoneId? {
@@ -538,6 +549,14 @@ class TripRepository internal constructor(
     }
     fun calendar(id:String)=dao.readCalendar(id)
     // Null means the event itself does not exist, distinct from a legacy event without timing.
+    internal fun tripIcsExport(id: String, now: java.time.Instant): TripIcsDraft? {
+        val (timeline, zones) = dao.readIcsExportRows(id) ?: return null
+        return TripIcsExport.render(id, timeline.events.map { row ->
+            val event = row.model()
+            IcsExportEvent(event.id, event.title, resolveIcsExportTiming(event, row.decodedTiming(), zones[event.date]))
+        }, now)
+    }
+
     internal fun appendImportedBooking(approval: ApprovedBookingImport): ReviewedVisitWrite {
         val draft = approval.draft
         val record = Event(
