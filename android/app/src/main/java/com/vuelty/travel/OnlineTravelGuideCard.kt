@@ -78,6 +78,7 @@ internal fun OnlineTravelGuideCard(
     var suggestBuffer by remember(lookup, planDay, requestedWindow) { mutableStateOf("") }
     var suggestWeek by remember(lookup, kind) { mutableStateOf(false) }
     var multiDay by remember(lookup, kind) { mutableStateOf(false) }
+    var cachedMultiDay by remember(lookup, kind, store) { mutableStateOf<SavedTravelGuide?>(null) }
     var busy by remember(lookup, kind) { mutableStateOf(false) }
     var failed by remember(lookup, kind) { mutableStateOf(false) }
     fun choose(page: TravelGuidePage) {
@@ -141,6 +142,12 @@ internal fun OnlineTravelGuideCard(
                     style = MaterialTheme.typography.titleSmall)
                 Text(stringResource(R.string.travel_guide_saved_read_only), style = MaterialTheme.typography.bodySmall)
                 cached.places.forEach { Text(it) }
+                if (kind == TravelGuideKind.Activities && onPlanMultiDay != null &&
+                    weekDays.distinct().size in 3..7 && matchesSavedActivityGuide(cached.page, lookup)
+                ) {
+                    Text("Saved listing names can be used offline. Opening hours, admission, prices and travel times are not verified.")
+                    TextButton(onClick = { cachedMultiDay = cached }) { Text("Plan with saved activities") }
+                }
                 TextButton(onClick = { links.openUri(cached.page.source.toString()) }) {
                     Text(stringResource(R.string.travel_guide_open, cached.page.title))
                 }
@@ -217,6 +224,14 @@ internal fun OnlineTravelGuideCard(
             }
             TextButton(onClick = { links.openUri(page.source.toString()) }) {
                 Text(stringResource(R.string.travel_guide_open, page.title))
+            }
+        }
+    }
+    cachedMultiDay?.let { cached ->
+        if (onPlanMultiDay != null) {
+            GuideMultiDayDialog(cached.page, cached.places.distinct(), weekDays.distinct(), onDismiss = { cachedMultiDay = null }) { selection ->
+                cachedMultiDay = null
+                onPlanMultiDay(selection.copy(visits = selection.visits.map { it.copy(cachedListingAt = cached.fetchedAt) }))
             }
         }
     }

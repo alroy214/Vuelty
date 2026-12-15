@@ -34,6 +34,7 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -390,8 +391,11 @@ class CalendarAssistantGuideUiTest {
     @Test fun threeDayReviewShowsNoFitAndAppliesOnlyChosenEditedDay() =
         exerciseEditableGuideWeek(stale = false, multi = true)
 
+    @Test fun savedGuideReopensForMultiDayPlanningAndAppliesWithoutAProviderRead() =
+        exerciseEditableGuideWeek(stale = false, multi = true, cachedGuide = true)
+
     private fun exerciseEditableGuideWeek(stale: Boolean, suggest: Boolean = false, swap: Boolean = false,
-        timed: Boolean = false, starter: Boolean = false, multi: Boolean = false,
+        timed: Boolean = false, starter: Boolean = false, multi: Boolean = false, cachedGuide: Boolean = false,
     ) {
         val target = InstrumentationRegistry.getInstrumentation().targetContext
         val date = LocalDate.of(2026, 12, 15)
@@ -414,6 +418,11 @@ class CalendarAssistantGuideUiTest {
         }
         val now = java.time.Instant.parse("2026-12-14T00:00:00Z")
         val clock = NantesPreviewRuntime({ now }) { _, _, _ -> error("No extra online providers") }
+        val cacheDirectory = java.io.File(target.noBackupFilesDir, "offline-week-fixture-${java.util.UUID.randomUUID()}")
+        if (cachedGuide) assertNotNull(SavedTravelGuideStore(cacheDirectory) { now.minusSeconds(86_400) }.save(
+            trip.destinations, TravelGuideKind.Activities, TravelGuidePage("Kyoto/Higashiyama", null, "Kyoto/Higashiyama"),
+            listOf("Kiyomizu Temple", "Kyoto National Museum", "Third known listing"),
+        ))
         val file = "vuelty-guide-week-${java.util.UUID.randomUUID()}.db"
         val firstBooking = EventRow(trip.id, "train", "Train", date.toString(),
             "11:00", "12:00", Category.TRANSIT.name, "", "", true)
@@ -441,7 +450,8 @@ class CalendarAssistantGuideUiTest {
                 scenario.onActivity { activity ->
                     activity.setContent {
                         MaterialTheme {
-                            CompositionLocalProvider(LocalOnlineTravelGuide provides guide, LocalNantesPreviewRuntime provides clock) {
+                            CompositionLocalProvider(LocalOnlineTravelGuide provides guide, LocalNantesPreviewRuntime provides clock,
+                                LocalSavedTravelGuideStore provides SavedTravelGuideStore(cacheDirectory) { now }) {
                                 TripCalendar(activity, repository, trip, onTrips = {})
                             }
                         }
@@ -482,12 +492,17 @@ class CalendarAssistantGuideUiTest {
                 assertEquals(0, calls.get())
                 val auto = target.getString(R.string.travel_guide_week_suggest)
                 val review = target.getString(R.string.travel_guide_week_review)
-                if (suggest) compose.onNodeWithText(auto).assertDoesNotExist()
-                click(search)
-                if (suggest) compose.onNodeWithText(auto).assertDoesNotExist()
-                click("Kyoto/Higashiyama")
+                if (cachedGuide) {
+                    click(target.getString(R.string.travel_guide_saved_open))
+                    await(target.getString(R.string.travel_guide_saved_date, "2026-12-13"))
+                } else {
+                    if (suggest) compose.onNodeWithText(auto).assertDoesNotExist()
+                    click(search)
+                    if (suggest) compose.onNodeWithText(auto).assertDoesNotExist()
+                    click("Kyoto/Higashiyama")
+                }
                 if (multi) {
-                    click("Plan across several days")
+                    click(if (cachedGuide) "Plan with saved activities" else "Plan across several days")
                     await("Choose activities and days")
                     val choices = listOf(date to "Kiyomizu Temple", later to "Kyoto National Museum", third to "Third known listing")
                     choices.forEach { (day, candidate) ->
@@ -517,7 +532,11 @@ class CalendarAssistantGuideUiTest {
                     assertEquals("Kyoto National Museum", addition.title)
                     assertEquals("14:30", addition.start)
                     assertEquals(original, rows - addition)
-                    assertEquals(2, calls.get())
+                    if (cachedGuide) {
+                        assertTrue(addition.notes.contains("Saved guide listing from 2026-12-13T00:00:00Z"))
+                        assertTrue(addition.notes.contains("https://en.wikivoyage.org/wiki/Kyoto/Higashiyama"))
+                    }
+                    assertEquals(if (cachedGuide) 0 else 2, calls.get())
                     return
                 }
                 if (suggest) {
@@ -653,6 +672,7 @@ class CalendarAssistantGuideUiTest {
             }
         } finally {
             target.deleteDatabase(file)
+            cacheDirectory.deleteRecursively()
         }
     }
 

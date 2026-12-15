@@ -5,7 +5,9 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 
-internal data class GuideWeekVisit(val title: String, val date: LocalDate, val timing: GuideActivityTiming.FreeSlot)
+internal data class GuideWeekVisit(
+    val title: String, val date: LocalDate, val timing: GuideActivityTiming.FreeSlot, val cachedListingAt: Instant? = null,
+)
 internal data class GuideWeekSelection(val page: TravelGuidePage, val visits: List<GuideWeekVisit>)
 internal data class GuideWeekOption(
     val change: AssistantChange, val startsAt: Instant, val zone: ZoneId,
@@ -133,7 +135,10 @@ private fun fitGuideWeekVisit(
         as? CalendarAssistantDraft.Ready ?: return null
     val event = draft.change.after
     if (!assistantBreakFitsClock(event, snapshot, zone, now, timing.minutes)) return null
-    return GuideWeekOption(draft.change, event.date.atTime(event.start).atZone(zone).toInstant(), zone, page, visit)
+    val change = visit.cachedListingAt?.let { fetched ->
+        draft.change.copy(after = event.copy(notes = event.notes + "\nSaved guide listing from $fetched. Not refreshed online."))
+    } ?: draft.change
+    return GuideWeekOption(change, event.date.atTime(event.start).atZone(zone).toInstant(), zone, page, visit)
 }
 
 internal data class GuideUnplannedDay(val date: LocalDate, val reason: GuideUnplannedReason)
