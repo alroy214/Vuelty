@@ -54,13 +54,16 @@ class OfflineTripWalletUiTest {
         }))
         val db = Room.inMemoryDatabaseBuilder(context, TravelDatabase::class.java).build()
         try {
-            PdfDocument().use { pdf ->
+            val pdf = PdfDocument()
+            try {
                 for (number in 1..2) {
                     val page = pdf.startPage(PdfDocument.PageInfo.Builder(200, 240, number).create())
                     page.canvas.drawColor(if (number == 1) Color.RED else Color.BLUE)
                     pdf.finishPage(page)
                 }
-                checkNotNull(resolver.openOutputStream(picked)).use(pdf::writeTo)
+                checkNotNull(resolver.openOutputStream(picked)).use { pdf.writeTo(it) }
+            } finally {
+                pdf.close()
             }
             val repo = TripRepository(db.travelDao(), stores)
             assertTrue(repo.create(trip))
