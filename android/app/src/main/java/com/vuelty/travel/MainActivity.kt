@@ -630,6 +630,7 @@ class MainActivity:ComponentActivity(){
                         if (!trip.demo) {
                             OfflineTripWalletEntry(trip.id)
                             TripIcsExportEntry(trip.id, repository)
+                            TripBackupEntry(trip.id, repository)
                         }
                         BookingTextPreview(workspace, busy) { approval ->
                             model.applyImportedBooking(approval, repository::appendImportedBooking)

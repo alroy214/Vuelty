@@ -549,6 +549,16 @@ class TripRepository internal constructor(
     }
     fun calendar(id:String)=dao.readCalendar(id)
     // Null means the event itself does not exist, distinct from a legacy event without timing.
+    internal fun tripBackup(id: String): TripBackupV1? {
+        val (timeline, zones) = dao.readIcsExportRows(id) ?: return null
+        val trip = timeline.trip.model()
+        return TripBackupV1(trip.title, trip.destinations, trip.start, trip.end, timeline.events.mapIndexed { index, row ->
+            val event = row.model()
+            BackupEventV1(index, event.title, event.date, event.start, event.end, event.category,
+                resolveIcsExportTiming(event, row.decodedTiming(), zones[event.date]))
+        })
+    }
+
     internal fun tripIcsExport(id: String, now: java.time.Instant): TripIcsDraft? {
         val (timeline, zones) = dao.readIcsExportRows(id) ?: return null
         return TripIcsExport.render(id, timeline.events.map { row ->
