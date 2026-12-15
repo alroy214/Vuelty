@@ -132,9 +132,42 @@ abstract class TravelDao {
         return true
     }
 
+    @Transaction open fun readEventCompletion(tripId: String, eventId: String, expectedRevision: Long): String? {
+        val current = trip(tripId) ?: return null
+        val row = event(tripId, eventId) ?: return null
+        if (current.demo || current.revision != expectedRevision || row.travelTiming != null ||
+            !canRecordEventCompletion(row.model())) return null
+        return meta(eventCompletionKey(tripId, eventId))
+    }
+
+    @Transaction open fun writeEventCompletion(
+        tripId: String, eventId: String, expectedRevision: Long,
+        previous: String?, next: String?,
+    ): Boolean {
+        val current = trip(tripId) ?: return false
+        val row = event(tripId, eventId) ?: return false
+        val planned = row.model()
+        if (current.demo || current.revision != expectedRevision || row.travelTiming != null ||
+            !canRecordEventCompletion(planned)) return false
+        val key = eventCompletionKey(tripId, eventId)
+        if (meta(key) != previous) return false
+        if (next == null) deleteMeta(key) else {
+            val parsed = EventCompletion.decode(next) ?: return false
+            val baseline = if (previous == null) EventCompletion.fromPlanned(planned)
+                else EventCompletion.decode(previous) ?: return false
+            if (parsed.copy(actualStart = null, actualEnd = null) != baseline.copy(actualStart = null, actualEnd = null))
+                return false
+            putMeta(MetaRow(key, next))
+        }
+        return true
+    }
+
     @Transaction open fun deleteTrip(id:String):Int {
         val deleted = deleteTripRow(id)
-        if (deleted == 1) deleteMetaPrefix(ConfirmedDayZone.tripPrefix(id))
+        if (deleted == 1) {
+            deleteMetaPrefix(ConfirmedDayZone.tripPrefix(id))
+            deleteMetaPrefix(eventCompletionPrefix(id))
+        }
         return deleted
     }
 
@@ -191,7 +224,10 @@ abstract class TravelDao {
         val nextIds=rows.map{it.id}.toSet()
         val removed=previous.keys.filter{it !in nextIds}
         if(advance(tripId,current.revision,next.revision)!=1)return false
-        if(removed.isNotEmpty())deleteEvents(tripId,removed)
+        if (removed.isNotEmpty()) {
+            deleteEvents(tripId, removed)
+            removed.forEach { deleteMeta(eventCompletionKey(tripId, it)) }
+        }
         val changed=rows.filter{previous[it.id]!=it}
         if(changed.isNotEmpty())upsertEvents(changed)
         check(events(tripId).associateBy{it.id}==rows.associateBy{it.id})
@@ -572,6 +608,13 @@ class TripRepository internal constructor(
         dao.create(trip.row(), rows, emptyList())
         return trip
     }
+
+    internal fun eventCompletion(tripId: String, eventId: String, revision: Long): EventCompletion? =
+        dao.readEventCompletion(tripId, eventId, revision)?.let(EventCompletion::decode)
+
+    internal fun saveEventCompletion(
+        tripId: String, event: Event, revision: Long, previous: EventCompletion?, next: EventCompletion?,
+    ): Boolean = dao.writeEventCompletion(tripId, event.id, revision, previous?.encode(), next?.encode())
 
     internal fun tripIcsExport(id: String, now: java.time.Instant): TripIcsDraft? {
         val (timeline, zones) = dao.readIcsExportRows(id) ?: return null

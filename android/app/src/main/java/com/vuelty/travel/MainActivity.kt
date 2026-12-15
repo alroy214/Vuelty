@@ -729,6 +729,9 @@ class MainActivity:ComponentActivity(){
                         }
                     }
                 }
+                if (routeDetailHebrew == null && !workspace.trip.demo && !hasTimingRecord && canRecordEventCompletion(e)) {
+                    EventCompletionEntry(repository, trip.id, e, snapshot.revision)
+                }
                 if(e.locked)Text("Protected calendar event",color=MaterialTheme.colorScheme.onSurfaceVariant)
                 val paired = e.id in reviewedParisWalkPairIds(e.date)
                 if ((paired || isNantesReviewedEvent(e.id) || reviewedVenueForEventId(e.id)?.eventId(e.date) == e.id) && e.notes.isNotBlank()) {
