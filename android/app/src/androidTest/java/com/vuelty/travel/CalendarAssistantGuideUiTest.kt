@@ -219,8 +219,16 @@ class CalendarAssistantGuideUiTest {
                     compose.waitUntil(10_000) {
                         compose.onAllNodesWithTag(arrivalTag).fetchSemanticsNodes().isNotEmpty()
                     }
-                    compose.onNode(hasText("Arriving today") and hasAnyAncestor(hasTestTag("calendar-assistant-sheet")))
-                        .performScrollTo().assertIsDisplayed()
+                    val arriving = compose.onNode(
+                        hasText("Arriving today") and hasAnyAncestor(hasTestTag("calendar-assistant-sheet")),
+                    )
+                    observeCalendarInputFailure("calendar-route-arriving-label", geometry = {
+                        val label = arriving.fetchSemanticsNode().boundsInRoot
+                        val sheet = compose.onNodeWithTag("calendar-assistant-sheet").fetchSemanticsNode().boundsInRoot
+                        "labelBounds=$label sheetBounds=$sheet"
+                    }) {
+                        arriving.performScrollTo().assertIsDisplayed()
+                    }
                     compose.onNodeWithTag(arrivalTag).performScrollTo().performClick()
                     compose.waitUntil(10_000) {
                         compose.onAllNodesWithText(end).fetchSemanticsNodes().isNotEmpty() &&

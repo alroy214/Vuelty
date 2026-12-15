@@ -54,7 +54,7 @@ class CalendarTabsAccessibilityTest {
                     screen.setContent { MaterialTheme { TripCalendar(screen, repository, trip, onTrips = {}) } }
                 }
                 fun tab(index: Int) = compose.onNodeWithTag("trip-tab-$index")
-                fun awaitInputFocus() {
+                fun awaitInputFocus() = observeCalendarInputFailure("calendar-tabs-focus") {
                     compose.waitUntil(timeoutMillis = 12_000) {
                         var focused = false
                         activity.onActivity { focused = it.window.decorView.hasWindowFocus() }
