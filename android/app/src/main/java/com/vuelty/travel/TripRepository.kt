@@ -162,6 +162,16 @@ abstract class TravelDao {
         return true
     }
 
+    /** Read only: planned overnight markers are not written or exposed by the app. */
+    @Transaction open fun readPlannedOvernight(tripId: String, eventId: String, revision: Long): PlannedOvernightRead? {
+        val current = trip(tripId) ?: return null
+        val row = event(tripId, eventId) ?: return null
+        if (current.demo || current.revision != revision) return null
+        val saved = meta(plannedOvernightKey(tripId, eventId)) ?: return PlannedOvernightRead.Legacy
+        if (row.travelTiming != null || !canRecordEventCompletion(row.model())) return PlannedOvernightRead.Unsupported
+        return decodePlannedOvernight(row, saved)
+    }
+
     @Transaction open fun readOriginalLocalSchedule(tripId: String, eventId: String, revision: Long): String? {
         val current = trip(tripId) ?: return null
         val row = event(tripId, eventId) ?: return null
