@@ -528,9 +528,14 @@ abstract class TravelDatabase:RoomDatabase(){
 }
 
 /** Blocking DAO methods; callers must execute these on Dispatchers.IO. */
-class TripRepository internal constructor(private val dao:TravelDao):CalendarWorkspaceRepository {
-    constructor(context:Context):this(TravelDatabase.get(context).travelDao())
-    fun trips()=dao.trips().map{it.model()}
+class TripRepository internal constructor(
+    private val dao: TravelDao,
+    private val ticketStores: TripTicketStores? = null,
+): CalendarWorkspaceRepository {
+    constructor(context: Context): this(TravelDatabase.get(context).travelDao(), TripTicketStores(context.noBackupFilesDir))
+    fun trips() = dao.trips().map { it.model() }.also { trips ->
+        runCatching { ticketStores?.removeOrphans(trips.map { it.id }) }
+    }
     fun calendar(id:String)=dao.readCalendar(id)
     // Null means the event itself does not exist, distinct from a legacy event without timing.
     internal fun appendImportedBooking(approval: ApprovedBookingImport): ReviewedVisitWrite {
@@ -635,7 +640,11 @@ class TripRepository internal constructor(private val dao:TravelDao):CalendarWor
         dao.create(trip.row(),emptyList(),emptyList());return true
     }
     fun edit(trip:Trip)=dao.changeTrip(trip)
-    fun delete(id:String)=dao.deleteTrip(id)==1
+    fun delete(id: String): Boolean {
+        val deleted = dao.deleteTrip(id) == 1
+        if (deleted) runCatching { ticketStores?.removeTrip(id) }
+        return deleted
+    }
     override fun saveStay(id:String,stay:Stay)=dao.saveStay(id,stay)
     override fun deleteStay(id:String,stayId:String)=dao.deleteStay(id,stayId)==1
     fun migrateLegacyIfNeeded(read:()->List<Event>?){

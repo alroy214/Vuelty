@@ -627,6 +627,7 @@ class MainActivity:ComponentActivity(){
                                     }
                                 }
                             }, readOutboundVisit = repository::readGoogleCalendarOutbound)
+                        if (!trip.demo) OfflineTripWalletEntry(trip.id)
                         BookingTextPreview(workspace, busy) { approval ->
                             model.applyImportedBooking(approval, repository::appendImportedBooking)
                         }
