@@ -1,0 +1,24 @@
+<resources>
+    <string name="event_completion_original">המועד המוקדם ביותר שתועד: \u2066%1$s\u2069 · \u2066%2$s\u2069 עד %3$s</string>
+    <string name="event_completion_current">המועד המתוכנן כעת: \u2066%1$s\u2069 · \u2066%2$s\u2069 עד %3$s</string>
+    <string name="event_completion_unknown">שעת סיום לא ידועה</string>
+    <string name="event_completion_current_unknown">שעת סיום לא ידועה</string>
+    <string name="event_completion_recorded">סומן כהושלם במכשיר הזה</string>
+    <string name="event_completion_planned">התכנון בעת הרישום: \u2066%1$s\u2069 · \u2066%2$s\u2069 עד %3$s</string>
+    <string name="event_completion_no_clocks">לא הוזנו שעות בפועל.</string>
+    <string name="event_completion_actual_same">השעות בפועל בתאריך \u2066%1$s\u2069: \u2066%2$s–%3$s\u2069</string>
+    <string name="event_completion_actual_dates">השעות בפועל: מ־\u2066%1$s %2$s\u2069 עד \u2066%3$s %4$s\u2069</string>
+    <string name="event_completion_read_error">לא ניתן היה לקרוא או לעדכן את ההשלמה. יש לסגור את האירוע ולפתוח אותו שוב.</string>
+    <string name="event_completion_open">רישום השלמה</string>
+    <string name="event_completion_edit">עריכת השלמה</string>
+    <string name="event_completion_help">אפשר להזין שעות מקומיות בפועל ולשנות כל תאריך לפי הצורך. לא ייקבע אזור זמן. כדי לסמן השלמה בלי לרשום שעות, יש להשאיר את שני שדות השעה ריקים. התכנון וההזמנות לא ישתנו.</string>
+    <string name="event_completion_start_date">תאריך התחלה בפועל (\u2066YYYY-MM-DD\u2069)</string>
+    <string name="event_completion_start">שעת התחלה בפועל (\u2066HH:MM\u2069)</string>
+    <string name="event_completion_end_date">תאריך סיום בפועל (\u2066YYYY-MM-DD\u2069)</string>
+    <string name="event_completion_end">שעת סיום בפועל (\u2066HH:MM\u2069)</string>
+    <string name="event_completion_invalid">יש להזין תאריכים ושעות תקינים, כך שהסיום יהיה אחרי ההתחלה, או להשאיר את שני שדות השעה ריקים.</string>
+    <string name="event_completion_clear">הסרת סימון השלמה</string>
+    <string name="event_completion_save_error">ההשלמה לא נשמרה. ייתכן שהתכנון השתנה. יש לסגור את האירוע ולפתוח אותו שוב.</string>
+    <string name="event_completion_save">שמירת השלמה</string>
+    <string name="event_completion_cancel">ביטול</string>
+</resources>

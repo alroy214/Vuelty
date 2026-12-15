@@ -692,8 +692,11 @@ class MainActivity:ComponentActivity(){
                 val hasTimingRecord = e.id in workspace.eventsWithTimingRecord
                 val canRecordCompletion = routeDetailHebrew == null && !workspace.trip.demo &&
                     !hasTimingRecord && canRecordEventCompletion(e)
-                if (!hasTimingRecord) Text((if (canRecordCompletion) "Current schedule: " else "") +
-                    e.date.toString() + " · " + e.start + " – " + (e.end ?: "End unknown"))
+                if (!hasTimingRecord) {
+                    if (canRecordCompletion) Text(stringResource(R.string.event_completion_current, e.date, e.start,
+                        e.end ?: stringResource(R.string.event_completion_current_unknown)))
+                    else Text(e.date.toString() + " · " + e.start + " – " + (e.end ?: "End unknown"))
+                }
                 Text(e.location)
                 if (hasTimingRecord) {
                     var timing by remember(repository, trip.id, e, snapshot.revision) { mutableStateOf<TravelInterval?>(null) }

@@ -11,6 +11,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -47,21 +48,23 @@ internal fun EventCompletionEntry(repository: TripRepository, tripId: String, ev
     }
     val previous = record
     original?.let { prior ->
-        Text("Earliest known schedule: ${prior.scheduledDate} · ${prior.scheduledStart}–${prior.scheduledEnd ?: "Unknown end"}",
+        Text(stringResource(R.string.event_completion_original, prior.scheduledDate, prior.scheduledStart,
+            prior.scheduledEnd ?: stringResource(R.string.event_completion_unknown)),
             Modifier.testTag("event-original-schedule"))
     }
     if (previous != null) {
-        Text("Marked complete on this device", Modifier.testTag("event-completion-saved"))
-        Text("Scheduled when recorded: ${previous.scheduledDate} · ${previous.scheduledStart}–${previous.scheduledEnd ?: "Unknown end"}")
-        Text(if (previous.actualStart == null) "No actual times entered."
+        Text(stringResource(R.string.event_completion_recorded), Modifier.testTag("event-completion-saved"))
+        Text(stringResource(R.string.event_completion_planned, previous.scheduledDate, previous.scheduledStart,
+            previous.scheduledEnd ?: stringResource(R.string.event_completion_unknown)))
+        Text(if (previous.actualStart == null) stringResource(R.string.event_completion_no_clocks)
             else {
                 val first = previous.actualStartDate ?: previous.scheduledDate
                 val last = previous.actualEndDate ?: previous.scheduledDate
-                if (first == last) "Actual times entered for ${first}: ${previous.actualStart}–${previous.actualEnd}"
-                else "Actual times entered: ${first} ${previous.actualStart} → ${last} ${previous.actualEnd}"
+                if (first == last) stringResource(R.string.event_completion_actual_same, first, previous.actualStart, previous.actualEnd?.toString().orEmpty())
+                else stringResource(R.string.event_completion_actual_dates, first, previous.actualStart, last, previous.actualEnd?.toString().orEmpty())
             })
     }
-    if (!editing && failure) Text("Could not read or update completion. Close and reopen the event to review.")
+    if (!editing && failure) Text(stringResource(R.string.event_completion_read_error))
     if (ready) TextButton(onClick = {
         startText = previous?.actualStart?.toString().orEmpty()
         endText = previous?.actualEnd?.toString().orEmpty()
@@ -70,7 +73,7 @@ internal fun EventCompletionEntry(repository: TripRepository, tripId: String, ev
         failure = false
         editing = true
     }, modifier = Modifier.testTag("event-completion-open")) {
-        Text(if (previous == null) "Record completion" else "Edit completion")
+        Text(if (previous == null) stringResource(R.string.event_completion_open) else stringResource(R.string.event_completion_edit))
     }
     if (!editing) return
     val planned = previous ?: EventCompletion.fromPlanned(event)
@@ -102,32 +105,32 @@ internal fun EventCompletionEntry(repository: TripRepository, tripId: String, ev
     }
     AlertDialog(
         onDismissRequest = { if (!busy) editing = false },
-        title = { Text("Record completion") },
+        title = { Text(stringResource(R.string.event_completion_open)) },
         text = {
             Column(Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState())) {
-                Text("Actual times are optional local times. Change either date if needed; no time zone is assigned. Leave both times blank to mark completed without recording times. Your schedule and bookings won’t change.")
+                Text(stringResource(R.string.event_completion_help))
                 OutlinedTextField(startDateText, { if (it.length <= 10) startDateText = it }, singleLine = true,
-                    enabled = !busy, label = { Text("Actual start date (YYYY-MM-DD)") },
+                    enabled = !busy, label = { Text(stringResource(R.string.event_completion_start_date)) },
                     modifier = Modifier.testTag("event-actual-start-date"))
                 OutlinedTextField(startText, { if (it.length <= 5) startText = it }, singleLine = true,
-                    enabled = !busy, label = { Text("Actual start (HH:MM)") }, modifier = Modifier.testTag("event-actual-start"))
+                    enabled = !busy, label = { Text(stringResource(R.string.event_completion_start)) }, modifier = Modifier.testTag("event-actual-start"))
                 OutlinedTextField(endDateText, { if (it.length <= 10) endDateText = it }, singleLine = true,
-                    enabled = !busy, label = { Text("Actual end date (YYYY-MM-DD)") },
+                    enabled = !busy, label = { Text(stringResource(R.string.event_completion_end_date)) },
                     modifier = Modifier.testTag("event-actual-end-date"))
                 OutlinedTextField(endText, { if (it.length <= 5) endText = it }, singleLine = true,
-                    enabled = !busy, label = { Text("Actual end (HH:MM)") }, modifier = Modifier.testTag("event-actual-end"))
-                if (!valid) Text("Enter valid dates and both times, with end after start, or leave both times blank.")
-                if (previous != null) TextButton(enabled = !busy, onClick = { persist(null) }) { Text("Clear completion") }
-                if (failure) Text("Completion was not saved. The schedule may have changed; close and reopen this event.")
+                    enabled = !busy, label = { Text(stringResource(R.string.event_completion_end)) }, modifier = Modifier.testTag("event-actual-end"))
+                if (!valid) Text(stringResource(R.string.event_completion_invalid))
+                if (previous != null) TextButton(enabled = !busy, onClick = { persist(null) }) { Text(stringResource(R.string.event_completion_clear)) }
+                if (failure) Text(stringResource(R.string.event_completion_save_error))
             }
         },
         confirmButton = {
             TextButton(enabled = valid && !busy, onClick = { if (!busy && valid) persist(planned.copy(actualStart = a, actualEnd = b,
                     actualStartDate = firstDate?.takeUnless { noClocks },
                     actualEndDate = lastDate?.takeUnless { noClocks })) }) {
-                Text("Save completion")
+                Text(stringResource(R.string.event_completion_save))
             }
         },
-        dismissButton = { TextButton(enabled = !busy, onClick = { editing = false }) { Text("Cancel") } },
+        dismissButton = { TextButton(enabled = !busy, onClick = { editing = false }) { Text(stringResource(R.string.event_completion_cancel)) } },
     )
 }

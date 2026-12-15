@@ -1,0 +1,24 @@
+<resources>
+    <string name="event_completion_original">Earliest known schedule: %1$s · %2$s–%3$s</string>
+    <string name="event_completion_current">Current schedule: %1$s · %2$s – %3$s</string>
+    <string name="event_completion_unknown">Unknown end</string>
+    <string name="event_completion_current_unknown">End unknown</string>
+    <string name="event_completion_recorded">Marked complete on this device</string>
+    <string name="event_completion_planned">Scheduled when recorded: %1$s · %2$s–%3$s</string>
+    <string name="event_completion_no_clocks">No actual times entered.</string>
+    <string name="event_completion_actual_same">Actual times entered for %1$s: %2$s–%3$s</string>
+    <string name="event_completion_actual_dates">Actual times entered: %1$s %2$s → %3$s %4$s</string>
+    <string name="event_completion_read_error">Could not read or update completion. Close and reopen the event to review.</string>
+    <string name="event_completion_open">Record completion</string>
+    <string name="event_completion_edit">Edit completion</string>
+    <string name="event_completion_help">Actual times are optional local times. Change either date if needed; no time zone is assigned. Leave both times blank to mark completed without recording times. Your schedule and bookings won’t change.</string>
+    <string name="event_completion_start_date">Actual start date (YYYY-MM-DD)</string>
+    <string name="event_completion_start">Actual start (HH:MM)</string>
+    <string name="event_completion_end_date">Actual end date (YYYY-MM-DD)</string>
+    <string name="event_completion_end">Actual end (HH:MM)</string>
+    <string name="event_completion_invalid">Enter valid dates and both times, with end after start, or leave both times blank.</string>
+    <string name="event_completion_clear">Clear completion</string>
+    <string name="event_completion_save_error">Completion was not saved. The schedule may have changed; close and reopen this event.</string>
+    <string name="event_completion_save">Save completion</string>
+    <string name="event_completion_cancel">Cancel</string>
+</resources>

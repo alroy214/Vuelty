@@ -18,6 +18,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.time.LocalDate
 import java.time.LocalTime
+import java.util.Locale
 import java.util.UUID
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -30,6 +31,19 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class EventCompletionRoomTest {
     @get:Rule val compose = createEmptyComposeRule()
+
+    @Test fun completionResourcesUseHebrewAndSpanishAndKeepOvernightEndpointsOrdered() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        fun text(language: String, id: Int, vararg values: String): String {
+            val config = android.content.res.Configuration(context.resources.configuration)
+            config.setLocale(Locale.forLanguageTag(language))
+            return context.createConfigurationContext(config).getString(id, *values)
+        }
+        assertEquals("רישום השלמה", text("he", R.string.event_completion_open))
+        assertEquals("Registrar finalización", text("es", R.string.event_completion_open))
+        assertEquals("השעות בפועל: מ־\u20662026-12-15 23:50\u2069 עד \u20662026-12-16 00:15\u2069",
+            text("he", R.string.event_completion_actual_dates, "2026-12-15", "23:50", "2026-12-16", "00:15"))
+    }
 
     @Test fun explicitCompletionPersistsWithoutChangingPlainScheduleOrProtectedBooking() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
