@@ -394,8 +394,12 @@ class CalendarAssistantGuideUiTest {
     @Test fun savedGuideReopensForMultiDayPlanningAndAppliesWithoutAProviderRead() =
         exerciseEditableGuideWeek(stale = false, multi = true, cachedGuide = true)
 
+    @Test fun offlineMultiDayPairUsesExplicitDurationsAndBufferAndAppliesTogether() =
+        exerciseEditableGuideWeek(stale = false, multi = true, cachedGuide = true, pairDay = true)
+
     private fun exerciseEditableGuideWeek(stale: Boolean, suggest: Boolean = false, swap: Boolean = false,
         timed: Boolean = false, starter: Boolean = false, multi: Boolean = false, cachedGuide: Boolean = false,
+        pairDay: Boolean = false,
     ) {
         val target = InstrumentationRegistry.getInstrumentation().targetContext
         val date = LocalDate.of(2026, 12, 15)
@@ -505,14 +509,39 @@ class CalendarAssistantGuideUiTest {
                     click(if (cachedGuide) "Plan with saved activities" else "Plan across several days")
                     await("Choose activities and days")
                     val choices = listOf(date to "Kiyomizu Temple", later to "Kyoto National Museum", third to "Third known listing")
-                    choices.forEach { (day, candidate) ->
+                    (if (pairDay) choices.take(2) else choices).forEach { (day, candidate) ->
                         compose.onNodeWithTag("guide-multi-date-$day").performScrollTo().performClick()
                         compose.onNodeWithTag("guide-multi-select").performScrollTo().performClick()
                         compose.onNodeWithTag("guide-multi-candidate-$candidate").performClick()
                         compose.onNodeWithTag("guide-multi-start").performScrollTo().performTextReplacement("11:15")
                         compose.onNodeWithTag("guide-multi-duration").performScrollTo().performTextReplacement("45")
+                        if (pairDay && day == date) {
+                            compose.onNodeWithTag("guide-multi-second").performScrollTo().performClick()
+                            compose.onNodeWithTag("guide-multi-candidate-Third known listing").performClick()
+                            compose.onNodeWithTag("guide-multi-second-duration").performScrollTo().performTextReplacement("30")
+                            compose.onNodeWithTag("guide-multi-pair-buffer").performScrollTo().performTextReplacement("20")
+                        }
                     }
                     compose.onNodeWithText("Review selected days").performClick()
+                    if (pairDay) {
+                        await(target.getString(R.string.nantes_auto_day_option, "Kiyomizu Temple", "12:00", "12:45"))
+                        await(target.getString(R.string.nantes_auto_day_option, "Third known listing", "13:05", "13:35"))
+                        await(target.getString(R.string.nantes_auto_day_option, "Kyoto National Museum", "13:00", "13:45"))
+                        compose.onNodeWithTag("guide-multi-skipped-$third").performScrollTo()
+                            .assertTextContains("No activity selected", substring = true)
+                        assertEquals(original, dao.events(trip.id).toSet())
+                        assertEquals(0L, dao.trip(trip.id)?.revision)
+                        compose.onNodeWithTag("guide-week-visit-$later").performScrollTo().performClick().assertIsOff()
+                        click(target.getString(R.string.travel_guide_week_apply))
+                        compose.waitUntil(10_000) { dao.trip(trip.id)?.revision == 1L }
+                        val rows = dao.events(trip.id).toSet()
+                        val additions = rows - original
+                        assertEquals(setOf("Kiyomizu Temple", "Third known listing"), additions.map { it.title }.toSet())
+                        assertTrue(additions.all { it.date == date.toString() && it.notes.contains("Saved guide listing") })
+                        assertEquals(original, rows - additions)
+                        assertEquals(0, calls.get())
+                        return
+                    }
                     await(target.getString(R.string.nantes_auto_day_option, "Kiyomizu Temple", "12:00", "12:45"))
                     await(target.getString(R.string.nantes_auto_day_option, "Kyoto National Museum", "13:00", "13:45"))
                     compose.onNodeWithTag("guide-multi-skipped-$third").performScrollTo().assertTextContains(

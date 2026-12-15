@@ -1194,7 +1194,7 @@ private fun AssistantGuideWeekReview(
     onApply: (List<AssistantChange>) -> Unit, onDiscard: () -> Unit,
 ) {
     var options by remember(draft) { mutableStateOf(draft.options) }
-    var selected by remember(draft) { mutableStateOf(draft.options.map { it.change.after.id }.toSet()) }
+    var selected by remember(draft) { mutableStateOf((draft.options.map { it.change.after.id } + draft.pairs.map { it.key }).toSet()) }
     var expired by remember(draft) { mutableStateOf(false) }
     var editing by remember(draft) { mutableStateOf<String?>(null) }
     var busy by remember(draft) { mutableStateOf(false) }
@@ -1218,7 +1218,7 @@ private fun AssistantGuideWeekReview(
         }
         Text("${skipped.date.format(format)} · $why", modifier = Modifier.testTag("guide-multi-skipped-${skipped.date}"))
     }
-    if (options.isEmpty()) {
+    if (options.isEmpty() && draft.pairs.isEmpty()) {
         Text(stringResource(R.string.travel_guide_week_no_room))
     } else {
         Text(stringResource(R.string.travel_guide_plan_unverified))
@@ -1251,6 +1251,22 @@ private fun AssistantGuideWeekReview(
                 }
             }) { Text(stringResource(R.string.travel_guide_week_swap_dates)) }
             if (swapNoRoom) Text(stringResource(R.string.travel_guide_week_swap_no_room))
+        }
+        draft.pairs.forEach { pair ->
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Checkbox(checked = pair.key in selected, enabled = !busy && !expired,
+                    onCheckedChange = { selected = if (it) selected + pair.key else selected - pair.key },
+                    modifier = Modifier.testTag("guide-week-pair-${pair.date}"))
+                Column {
+                    Text(pair.date.format(format))
+                    pair.draft.changes.forEach { change ->
+                        val event = change.after
+                        Text(stringResource(R.string.nantes_auto_day_option, event.title,
+                            event.start.toString(), event.end.toString()))
+                    }
+                    Text("Apply both activities together. Your travel allowance: ${pair.draft.order.travelBufferMinutes} min; this is not a travel estimate.")
+                }
+            }
         }
         options.forEach { option ->
             val event = option.change.after
@@ -1328,11 +1344,13 @@ private fun AssistantGuideWeekReview(
     if (expired) Text(stringResource(R.string.calendar_assistant_week_expired))
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         TextButton(onClick = onDiscard) { Text(stringResource(R.string.calendar_assistant_discard)) }
-        if (options.isNotEmpty()) Button(enabled = selected.isNotEmpty() && !expired && editing == null && !busy, onClick = {
+        if (options.isNotEmpty() || draft.pairs.isNotEmpty()) Button(enabled = selected.isNotEmpty() && !expired && editing == null && !busy, onClick = {
             val instant = now()
             val changes = options.filter { it.change.after.id in selected }
-            if (!draft.isFresh(instant) || changes.any { it.startsAt <= instant }) expired = true
-            else onApply(changes.map { it.change })
+            val pairs = draft.pairs.filter { it.key in selected }
+            if (!draft.isFresh(instant) || changes.any { it.startsAt <= instant } ||
+                pairs.any { it.draft.starts.values.any { start -> start <= instant } }) expired = true
+            else onApply(changes.map { it.change } + pairs.flatMap { it.draft.changes })
         }) { Text(stringResource(R.string.travel_guide_week_apply)) }
     }
 }
