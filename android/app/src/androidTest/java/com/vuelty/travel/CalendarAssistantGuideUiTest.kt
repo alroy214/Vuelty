@@ -524,9 +524,28 @@ class CalendarAssistantGuideUiTest {
                     }
                     compose.onNodeWithText("Review selected days").performClick()
                     if (pairDay) {
-                        await(target.getString(R.string.nantes_auto_day_option, "Kiyomizu Temple", "12:00", "12:45"))
-                        await(target.getString(R.string.nantes_auto_day_option, "Third known listing", "13:05", "13:35"))
-                        await(target.getString(R.string.nantes_auto_day_option, "Kyoto National Museum", "13:00", "13:45"))
+                        try {
+                            // The guide and its replacement review share a scrolling sheet. Locate and
+                            // scroll to the actual pair before checking the exact rendered clocks.
+                            val pair = "guide-week-pair-$date"
+                            compose.waitUntil(10_000) {
+                                compose.onAllNodes(androidx.compose.ui.test.hasTestTag(pair), useUnmergedTree = true)
+                                    .fetchSemanticsNodes().isNotEmpty()
+                            }
+                            compose.onNodeWithTag(pair, useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+                            compose.onNodeWithText(target.getString(R.string.nantes_auto_day_option,
+                                "Kiyomizu Temple", "12:00", "12:45"), useUnmergedTree = true)
+                                .performScrollTo().assertIsDisplayed()
+                            compose.onNodeWithText(target.getString(R.string.nantes_auto_day_option,
+                                "Third known listing", "13:05", "13:35"), useUnmergedTree = true)
+                                .performScrollTo().assertIsDisplayed()
+                            compose.onNodeWithText(target.getString(R.string.nantes_auto_day_option,
+                                "Kyoto National Museum", "13:00", "13:45"), useUnmergedTree = true)
+                                .performScrollTo().assertIsDisplayed()
+                        } catch (failure: Throwable) {
+                            throw AssertionError("Paired review or exact clocks missing:\n" +
+                                compose.onRoot(useUnmergedTree = true).printToString(), failure)
+                        }
                         compose.onNodeWithTag("guide-multi-skipped-$third").performScrollTo()
                             .assertTextContains("No activity selected", substring = true)
                         assertEquals(original, dao.events(trip.id).toSet())
