@@ -179,6 +179,21 @@ class CalendarAssistantRouteTest {
         assertEquals(listOf(first, second), data.calendar.events)
     }
 
+    @Test fun clearWalkingWindowDoesNotMakeConflictingVisitsFeasible() {
+        val later = second.copy(start = time("11:00"), end = time("11:30"))
+        val pair = AssistantParisPair(first, later, ParisWalkTarget.TUILERIES)
+        val overlapsArrivalVisit = stop("3", "Protected booking", "11:10", "11:25").copy(locked = true)
+        val overlapsDepartureVisit = stop("4", "Protected booking", "10:10", "10:20").copy(locked = true)
+        val touchesVisitEnd = stop("5", "Later booking", "11:30", "12:00").copy(locked = true)
+
+        assertEquals(AssistantRouteFit.NoSafeMove,
+            fitAssistantRoute(pair, workspace(first, later, overlapsArrivalVisit), parisReviewZone, now, 18))
+        assertEquals(AssistantRouteFit.NoSafeMove,
+            fitAssistantRoute(pair, workspace(first, later, overlapsDepartureVisit), parisReviewZone, now, 18))
+        assertEquals(AssistantRouteFit.ExistingSchedule,
+            fitAssistantRoute(pair, workspace(first, later, touchesVisitEnd), parisReviewZone, now, 18))
+    }
+
     @Test fun neverMovesLockedStopsOrFitsWalkThroughAnotherBooking() {
         val locked = workspace(first, second.copy(locked = true))
         assertEquals(AssistantRouteFit.NoSafeMove,

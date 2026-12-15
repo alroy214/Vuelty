@@ -172,7 +172,15 @@ internal fun fitAssistantRoute(
             event.start < arrival.toLocalTime() && walkStart.toLocalTime() < end
         }
     ) return AssistantRouteFit.NoSafeMove
-    if (pair.second.start >= arrival.toLocalTime()) return AssistantRouteFit.ExistingSchedule
+    // A clear walking window is not enough if either visit collides with another appointment.
+    if (validate(pair.first, other) != null) return AssistantRouteFit.NoSafeMove
+    if (pair.second.start >= arrival.toLocalTime()) {
+        return if (validate(pair.second, other) == null) {
+            AssistantRouteFit.ExistingSchedule
+        } else {
+            AssistantRouteFit.NoSafeMove
+        }
+    }
     if (pair.second.locked) return AssistantRouteFit.NoSafeMove
     val end = arrival.plusNanos(ChronoUnit.NANOS.between(pair.second.start, secondEnd))
     if (end.toLocalDate() != date) return AssistantRouteFit.NoSafeMove
