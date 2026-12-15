@@ -619,10 +619,15 @@ class CalendarAssistantGuideUiTest {
         exerciseGuideActivity(findFreeSlot = true, pair = true, askWindow = true, suggest = true,
             travelBuffer = true, handoff = true)
 
+    @Test fun comparePaceStagesOnlyChosenRestWithoutMovingBookingsOrFetchingAgain() =
+        exerciseGuideActivity(findFreeSlot = true, pair = true, askWindow = true, suggest = true,
+            travelBuffer = true, comparePace = true)
+
     private fun exerciseGuideActivity(
         findFreeSlot: Boolean, pair: Boolean = false, stale: Boolean = false, reverseSelect: Boolean = false,
         askWindow: Boolean = false, suggest: Boolean = false, travelBuffer: Boolean = false, dated: Boolean = false,
         stagedBreak: Boolean = false, combined: Boolean = false, delayed: Boolean = false, handoff: Boolean = false,
+        comparePace: Boolean = false,
     ) {
         val target = InstrumentationRegistry.getInstrumentation().targetContext
         val date = LocalDate.of(2026, 12, 15)
@@ -672,6 +677,7 @@ class CalendarAssistantGuideUiTest {
             dao.create(TripRow(trip.id, trip.title, trip.destinations, trip.start.toString(),
                 trip.end.toString(), trip.travelers, trip.budget, trip.currency, trip.interests,
                 trip.pace, false), originalEvents, emptyList())
+            if (comparePace) dao.putMeta(MetaRow(ConfirmedDayZone.key(trip.id, date), "Asia/Jerusalem"))
             val repository = TripRepository(dao)
             val scenario = ActivityScenario.launch(ComponentActivity::class.java)
             try {
@@ -878,6 +884,25 @@ class CalendarAssistantGuideUiTest {
                     assertEquals(0L, dao.trip(trip.id)?.revision)
                     assertEquals(4, calls.get())
                 }
+                if (comparePace) {
+                    compose.onNodeWithText("Compare pace").performScrollTo().performClick()
+                    await("Relaxed: minimum rest in minutes")
+                    await("Balanced: minimum rest in minutes")
+                    await("Intensive: minimum rest in minutes")
+                    compose.onNodeWithText("Balanced: minimum rest in minutes").performScrollTo().performTextReplacement("30")
+                    compose.onNodeWithText("Compare", substring = false).performClick()
+                    await("11:00–11:45 · 13:35–14:20. Elapsed gap: 110 min; not all of it is free time.")
+                    await("11:00–11:45 · 13:20–14:05. Elapsed gap: 95 min; not all of it is free time.")
+                    await("11:00–11:45 · 13:00–13:45. Elapsed gap: 75 min; not all of it is free time.")
+                    assertEquals(originalEvents, dao.events(trip.id))
+                    assertEquals(0L, dao.trip(trip.id)?.revision)
+                    compose.onNodeWithText("Review balanced").performScrollTo().performClick()
+                    await("11:00–11:45 · Jaffa Clock Tower")
+                    await("13:20–14:05 · Jaffa Port")
+                    assertEquals(originalEvents, dao.events(trip.id))
+                    assertEquals(0L, dao.trip(trip.id)?.revision)
+                    assertEquals(4, calls.get())
+                }
                 if (reverseSelect) {
                     compose.onNodeWithTag("guide-day-choice-Jaffa Clock Tower").performScrollTo().performClick().assertIsOff()
                     val reverse = target.getString(R.string.travel_guide_day_reverse)
@@ -932,8 +957,8 @@ class CalendarAssistantGuideUiTest {
                     assertTrue(draft.notes.contains("https://en.wikivoyage.org/wiki/Tel_Aviv/Jaffa"))
                     if (pair) {
                         val second = persisted.single { it.title == "Jaffa Port" }
-                        assertEquals(if (delayed) "14:15" else if (travelBuffer) "12:50" else "11:45", second.start)
-                        assertEquals(if (delayed) "15:00" else if (travelBuffer) "13:35" else if (askWindow) "12:30" else "12:15", second.end)
+                        assertEquals(if (comparePace) "13:20" else if (delayed) "14:15" else if (travelBuffer) "12:50" else "11:45", second.start)
+                        assertEquals(if (comparePace) "14:05" else if (delayed) "15:00" else if (travelBuffer) "13:35" else if (askWindow) "12:30" else "12:15", second.end)
                         assertTrue(second.notes.contains("unverified"))
                     }
                 }
