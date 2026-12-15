@@ -2095,9 +2095,11 @@ class SelectedDayReviewUiTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val file = "vuelty-route-ask-${UUID.randomUUID()}.db"
         val first = booking.copy(id = "first", date = day.toString(), title = "Jardin Nelson Mandela",
-            start = "10:00", end = "10:30", category = Category.SIGHTSEEING.name, travelTiming = null)
+            start = "10:00", end = "10:30", category = Category.SIGHTSEEING.name,
+            location = "Jardin Nelson Mandela", travelTiming = null)
         val second = booking.copy(id = "second", date = day.toString(), title = "Jardin des Tuileries",
-            start = "10:40", end = "11:10", category = Category.SIGHTSEEING.name, locked = false, travelTiming = null)
+            start = "10:40", end = "11:10", category = Category.SIGHTSEEING.name,
+            location = "Jardin des Tuileries", locked = false, travelTiming = null)
         val calls = AtomicInteger()
         val routeClock = AtomicReference(now)
         val walks = ParisWalkReviewSources(route = { from, to ->

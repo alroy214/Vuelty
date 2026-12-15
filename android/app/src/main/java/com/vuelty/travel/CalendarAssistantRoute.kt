@@ -129,8 +129,10 @@ internal data class AssistantCheckedRoute(
     val pair: AssistantParisPair, val evidence: ParisDirectedWalkReview, val minutes: Int, val fit: AssistantRouteFit,
 )
 
+// An explicit calendar location takes precedence over its descriptive title.
+// Do not query the pinned route when a saved stop might actually be elsewhere.
 private fun matchesPlace(event: Event, name: String): Boolean =
-    event.title.trim().equals(name, ignoreCase = true) || event.location.trim().equals(name, ignoreCase = true)
+    event.location.trim().ifEmpty { event.title.trim() }.equals(name, ignoreCase = true)
 
 internal fun assistantParisPair(workspace: CalendarWorkspace, date: LocalDate): AssistantParisPair? {
     if (workspace.trip.demo || !workspace.trip.destinations.trim().equals("Paris, France", ignoreCase = true) ||

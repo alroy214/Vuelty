@@ -158,6 +158,18 @@ class CalendarAssistantRouteTest {
         assertNull(assistantParisPair(workspace(first, second, second.copy(id = "twin")), day))
     }
 
+    @Test fun usesExplicitLocationsAndDoesNotRouteByAConflictingTitle() {
+        val firstWithLocation = first.copy(title = "Morning visit", location = "  jardin nelson mandela  ")
+        val secondWithLocation = second.copy(title = "Afternoon visit", location = "Jardin des Tuileries")
+        assertEquals(ParisWalkTarget.TUILERIES,
+            assistantParisPair(workspace(firstWithLocation, secondWithLocation), day)?.target)
+
+        assertNull(assistantParisPair(workspace(first.copy(location = "Gare du Nord"), second), day))
+        assertNull(assistantParisPair(workspace(first, second.copy(location = "Gare du Nord")), day))
+        assertEquals(ParisWalkTarget.MONCEAU,
+            assistantParisPair(workspace(first, second.copy(location = "Parc Monceau")), day)?.target)
+    }
+
     @Test fun proposesTimeForSecondStopWithoutChangingFirst() {
         val data = workspace(first, second)
         val proposal = fitAssistantRoute(checkNotNull(assistantParisPair(data, day)), data,
