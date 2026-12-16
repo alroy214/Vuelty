@@ -1,0 +1,3 @@
+<resources>
+    <string name="calendar_overnight_continuation">Continues from previous day: %1$s · %2$s–%3$s</string>
+</resources>

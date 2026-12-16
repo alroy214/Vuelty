@@ -548,7 +548,7 @@ class MainActivity:ComponentActivity(){
                                             "24:00"
                                         }
                                         Text(
-                                            "Continues from previous day: ${event.title} · ${segment.start.toLocalTime()}–$last",
+                                            androidx.compose.ui.res.stringResource(R.string.calendar_overnight_continuation, event.title, segment.start.toLocalTime().toString(), last),
                                             modifier = Modifier.padding(vertical = 4.dp)
                                                 .testTag("overnight-continuation-${event.id}"),
                                             style = MaterialTheme.typography.bodyMedium,
