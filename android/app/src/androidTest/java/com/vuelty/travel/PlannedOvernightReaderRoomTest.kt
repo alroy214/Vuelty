@@ -7,6 +7,7 @@ import java.time.LocalDate
 import java.time.LocalTime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertNotNull
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -29,9 +30,12 @@ class PlannedOvernightReaderRoomTest {
             fun mark(id: String, value: String) = dao.putMeta(MetaRow(plannedOvernightKey(trip.id, id), value))
             assertEquals(PlannedOvernightRead.Legacy, dao.readPlannedOvernight(trip.id, row.id, 0))
             assertNull(dao.readPlannedOvernight(trip.id, row.id, 1))
+            assertNotNull(dao.readIcsExportRows(trip.id))
             mark(row.id, "2|2026-12-16")
+            assertNull(dao.readIcsExportRows(trip.id))
             assertEquals(PlannedOvernightRead.Unsupported, dao.readPlannedOvernight(trip.id, row.id, 0))
             mark(row.id, "1|2026-12-16")
+            assertNull(dao.readIcsExportRows(trip.id))
             mark(protected.id, "1|2026-12-16")
             assertEquals(PlannedOvernightRead.Explicit(date.atTime(LocalTime.of(23, 0)), next.atTime(LocalTime.of(1, 0))),
                 dao.readPlannedOvernight(trip.id, row.id, 0))

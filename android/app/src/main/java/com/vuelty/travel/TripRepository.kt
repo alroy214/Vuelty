@@ -101,6 +101,8 @@ abstract class TravelDao {
     }
     @Transaction open fun readIcsExportRows(tripId: String): Pair<TripTimelineRows, Map<LocalDate, ZoneId>>? {
         val current = trip(tripId)?.takeUnless { it.demo } ?: return null
+        // Neither the current backup envelope nor calendar export can preserve this marker.
+        if (metadataWithPrefix(plannedOvernightPrefix(tripId)).isNotEmpty()) return null
         val rows = events(tripId)
         val dates = rows.map { LocalDate.parse(it.date) }.distinct()
         val zones = dates.mapNotNull { date ->
