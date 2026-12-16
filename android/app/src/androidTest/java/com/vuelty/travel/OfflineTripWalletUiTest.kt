@@ -15,6 +15,7 @@ import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -116,8 +117,15 @@ class OfflineTripWalletUiTest {
                 assertEquals(1, resolver.delete(picked, null, null))
                 compose.onNodeWithText("View").performClick()
                 awaitPage(1)
+                compose.onNodeWithText("Page 1 of 2").assertIsDisplayed()
+                compose.onNodeWithText("Previous").assertIsNotEnabled()
                 compose.onNodeWithText("Next").performClick()
                 awaitPage(2)
+                compose.onNodeWithText("Page 2 of 2").assertIsDisplayed()
+                compose.onNodeWithText("Next").assertIsNotEnabled()
+                compose.onNodeWithText("Previous").performClick()
+                awaitPage(1)
+                compose.onNodeWithText("Page 1 of 2").assertIsDisplayed()
                 compose.onNodeWithText("Close").performClick()
                 compose.onNodeWithText("Remove").performClick()
                 awaitText("Remove offline copy?")
