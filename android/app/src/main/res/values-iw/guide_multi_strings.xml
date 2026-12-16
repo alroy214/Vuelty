@@ -1,0 +1,15 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="guide_multi_title">בחירת פעילויות וימים</string>
+    <string name="guide_multi_help">אפשר לבחור פעילות אחת מהמדריך לכל יום, ולציין משך ושעת התחלה מוקדמת. אפשר להשאיר יום ריק. שעות פתיחה, כניסה, מחירים וזמני נסיעה לא נבדקו.</string>
+    <string name="guide_multi_choose_activity">בחירת פעילות</string>
+    <string name="guide_multi_earliest">שעת התחלה מוקדמת (HH:MM)</string>
+    <string name="guide_multi_duration">משך בדקות</string>
+    <string name="guide_multi_leave_empty">השארת היום ריק</string>
+    <string name="guide_multi_review">סקירת הימים שנבחרו</string>
+    <string name="guide_multi_incomplete">יש להשלים שעה ומשך עבור %1$s</string>
+    <plurals name="guide_multi_ready">
+        <item quantity="one">יום אחד מוכן לסקירה</item>
+        <item quantity="other">%1$d ימים מוכנים לסקירה</item>
+    </plurals>
+</resources>

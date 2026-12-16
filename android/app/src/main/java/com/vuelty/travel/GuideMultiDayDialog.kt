@@ -7,6 +7,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 
@@ -22,34 +24,39 @@ internal fun GuideMultiDayDialog(
     page: TravelGuidePage, candidates: List<String>, days: List<LocalDate>,
     onDismiss: () -> Unit, onReview: (GuideWeekSelection) -> Unit,
 ) {
+    val displayDates = rememberCalendarDisplayDates()
     val dates = days.distinct().sorted()
     if (dates.size !in 3..7) return
     var selectedDay by remember(dates) { mutableStateOf(dates.first()) }
     var inputs by remember(dates) { mutableStateOf(emptyMap<LocalDate, MultiDayInput>()) }
     var showCandidates by remember { mutableStateOf(false) }
     val selected = inputs[selectedDay] ?: MultiDayInput()
+    val chooseActivity = stringResource(R.string.guide_multi_choose_activity)
     val visits = dates.mapNotNull { inputs[it]?.visit(it) }
-    val complete = visits.isNotEmpty() && visits.size == inputs.values.count { it.title.isNotBlank() }
+    val firstIncomplete = dates.firstOrNull { date ->
+        inputs[date]?.let { it.title.isNotBlank() && it.visit(date) == null } == true
+    }
+    val complete = visits.isNotEmpty() && firstIncomplete == null
     fun update(input: MultiDayInput) { inputs = inputs + (selectedDay to input) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Choose activities and days") },
+        title = { Text(stringResource(R.string.guide_multi_title)) },
         text = {
             Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Choose at most one listed activity per day and enter its duration and earliest start. Leaving a day empty is fine. Guide hours, admission, prices and travel times are not checked.")
+                Text(stringResource(R.string.guide_multi_help))
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     dates.forEach { date ->
                         FilterChip(selected = date == selectedDay, onClick = { selectedDay = date; showCandidates = false },
-                            label = { Text(date.toString()) }, modifier = Modifier.testTag("guide-multi-date-$date"))
+                            label = { Text(displayDates.shortDay(date)) }, modifier = Modifier.testTag("guide-multi-date-$date"))
                     }
                 }
                 Box {
                     TextButton(onClick = { showCandidates = true }, modifier = Modifier.testTag("guide-multi-select")) {
-                        Text(selected.title.ifBlank { "Choose activity" })
+                        Text(selected.title.ifBlank { chooseActivity })
                     }
                     DropdownMenu(expanded = showCandidates, onDismissRequest = { showCandidates = false }) {
                         candidates.forEach { candidate ->
@@ -64,15 +71,24 @@ internal fun GuideMultiDayDialog(
                 }
                 if (selected.title.isNotBlank()) {
                     OutlinedTextField(selected.earliest, { if (it.length <= 5) update(selected.copy(earliest = it)) },
-                        label = { Text("Earliest start (HH:MM)") }, singleLine = true, modifier = Modifier.testTag("guide-multi-start"))
+                        label = { Text(stringResource(R.string.guide_multi_earliest)) }, singleLine = true, modifier = Modifier.testTag("guide-multi-start"))
                     OutlinedTextField(selected.length, { if (it.length <= 4) update(selected.copy(length = it)) },
-                        label = { Text("Duration in minutes") }, singleLine = true, modifier = Modifier.testTag("guide-multi-duration"))
-                    TextButton(onClick = { inputs = inputs - selectedDay }) { Text("Leave this day empty") }
+                        label = { Text(stringResource(R.string.guide_multi_duration)) }, singleLine = true, modifier = Modifier.testTag("guide-multi-duration"))
+                    TextButton(onClick = { inputs = inputs - selectedDay }) { Text(stringResource(R.string.guide_multi_leave_empty)) }
                 }
-                Text("${visits.size} days ready for review")
+                Text(pluralStringResource(R.plurals.guide_multi_ready, visits.size, visits.size))
+                val incomplete = firstIncomplete
+                if (incomplete != null) {
+                    TextButton(
+                        onClick = { selectedDay = incomplete; showCandidates = false },
+                        modifier = Modifier.testTag("guide-multi-fix-incomplete"),
+                    ) {
+                        Text(stringResource(R.string.guide_multi_incomplete, displayDates.shortDay(incomplete)))
+                    }
+                }
             }
         },
-        confirmButton = { TextButton(enabled = complete, onClick = { onReview(GuideWeekSelection(page, visits)) }) { Text("Review selected days") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        confirmButton = { TextButton(enabled = complete, onClick = { onReview(GuideWeekSelection(page, visits)) }) { Text(stringResource(R.string.guide_multi_review)) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(android.R.string.cancel)) } },
     )
 }

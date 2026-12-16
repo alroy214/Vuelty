@@ -1,0 +1,15 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="guide_multi_title">Choose activities and days</string>
+    <string name="guide_multi_help">Choose at most one listed activity per day and enter its duration and earliest start. Leaving a day empty is fine. Guide hours, admission, prices and travel times are not checked.</string>
+    <string name="guide_multi_choose_activity">Choose activity</string>
+    <string name="guide_multi_earliest">Earliest start (HH:MM)</string>
+    <string name="guide_multi_duration">Duration in minutes</string>
+    <string name="guide_multi_leave_empty">Leave this day empty</string>
+    <string name="guide_multi_review">Review selected days</string>
+    <string name="guide_multi_incomplete">Complete the time and duration for %1$s</string>
+    <plurals name="guide_multi_ready">
+        <item quantity="one">%1$d day ready for review</item>
+        <item quantity="other">%1$d days ready for review</item>
+    </plurals>
+</resources>

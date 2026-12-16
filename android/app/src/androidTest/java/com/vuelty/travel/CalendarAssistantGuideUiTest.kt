@@ -503,16 +503,21 @@ class CalendarAssistantGuideUiTest {
                 }
                 if (multi) {
                     click(if (cachedGuide) "Plan with saved activities" else "Plan across several days")
-                    await("Choose activities and days")
+                    await(target.getString(R.string.guide_multi_title))
                     val choices = listOf(date to "Kiyomizu Temple", later to "Kyoto National Museum", third to "Third known listing")
                     choices.forEach { (day, candidate) ->
                         compose.onNodeWithTag("guide-multi-date-$day").performScrollTo().performClick()
                         compose.onNodeWithTag("guide-multi-select").performScrollTo().performClick()
                         compose.onNodeWithTag("guide-multi-candidate-$candidate").performClick()
+                        if (day == date) {
+                            compose.onNodeWithText(target.getString(R.string.guide_multi_review)).assertIsNotEnabled()
+                            compose.onNodeWithTag("guide-multi-date-$later").performScrollTo().performClick()
+                            compose.onNodeWithTag("guide-multi-fix-incomplete").performScrollTo().performClick()
+                        }
                         compose.onNodeWithTag("guide-multi-start").performScrollTo().performTextReplacement("11:15")
                         compose.onNodeWithTag("guide-multi-duration").performScrollTo().performTextReplacement("45")
                     }
-                    compose.onNodeWithText("Review selected days").performClick()
+                    compose.onNodeWithText(target.getString(R.string.guide_multi_review)).performClick()
                     await(target.getString(R.string.nantes_auto_day_option, "Kiyomizu Temple", "12:00", "12:45"))
                     await(target.getString(R.string.nantes_auto_day_option, "Kyoto National Museum", "13:00", "13:45"))
                     compose.onNodeWithTag("guide-multi-skipped-$third").performScrollTo().assertTextContains(
