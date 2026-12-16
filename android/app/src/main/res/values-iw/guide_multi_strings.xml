@@ -10,6 +10,7 @@
     <string name="guide_multi_incomplete">יש להשלים שעה ומשך עבור %1$s</string>
     <plurals name="guide_multi_ready">
         <item quantity="one">יום אחד מוכן לסקירה</item>
+        <item quantity="two">יומיים מוכנים לסקירה</item>
         <item quantity="other">%1$d ימים מוכנים לסקירה</item>
     </plurals>
 </resources>
