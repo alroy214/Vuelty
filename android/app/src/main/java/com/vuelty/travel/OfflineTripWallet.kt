@@ -44,7 +44,11 @@ internal fun OfflineTripWalletEntry(tripId: String) {
                 tickets = withContext(Dispatchers.IO) { change(); store.list() }
             } catch (failure: Exception) {
                 if (failure is CancellationException) throw failure
-                error = "Could not access the offline ticket. Use a PDF, PNG or JPEG up to 8 MB."
+                error = when ((failure as? OfflineTicketStore.Rejected)?.reason) {
+                    OfflineTicketStore.Rejection.Unsupported -> "Choose a PDF, PNG, or JPEG that opens on this device."
+                    OfflineTicketStore.Rejection.TooLarge -> "This file is over 8 MiB. Choose a smaller copy."
+                    null -> "Could not access offline tickets. Your original files have not changed."
+                }
             } finally {
                 busy = false
             }
