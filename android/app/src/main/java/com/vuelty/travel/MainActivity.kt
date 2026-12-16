@@ -137,6 +137,18 @@ class MainActivity:ComponentActivity(){
         if(change.upserts.any{it.date !in workspace.trip.start..workspace.trip.end}){notice="Choose a date inside your trip.";return}
         model.apply(change,action,date)
     }
+    fun commitManualEdit(revision: Long, event: Event, action: CalendarAction) {
+        if (event.date !in workspace.trip.start..workspace.trip.end) {
+            notice = "Choose a date inside your trip."
+            return
+        }
+        val change = CalendarChangeSet(revision, upserts = listOf(event))
+        if (snapshot.events.any { it.id == event.id }) {
+            model.applyManualClockEdit(change, action, event.date.takeIf { action == CalendarAction.EDIT }) { next, protected ->
+                repository.persistManualClockEdit(trip.id, event.id, next, protected)
+            }
+        } else commit(change, action, event.date)
+    }
     fun newEvent(date:LocalDate=day,time:LocalTime=LocalTime.of(12,0)){
         if(date !in trip.start..trip.end){notice="Choose a date inside your trip.";return}
         edit=Event(title="",date=date,start=time,end=time.plusHours(1).takeIf{it>time},category=Category.SIGHTSEEING)
@@ -671,14 +683,20 @@ class MainActivity:ComponentActivity(){
     }
     moveProposal?.let{candidate->
         val revision=remember(candidate){snapshot.revision}
-        AlertDialog(onDismissRequest={moveProposal=null},title={Text("Move event?")},text={Text(candidate.title+"\n"+candidate.date+" · "+candidate.start)},confirmButton={TextButton(onClick={commit(CalendarChangeSet(revision,upserts=listOf(candidate)),CalendarAction.MOVE)}){Text("Move")}},dismissButton={TextButton(onClick={moveProposal=null}){Text("Cancel")}})
+        AlertDialog(onDismissRequest={moveProposal=null},title={Text("Move event?")},text={Text(candidate.title+"\n"+candidate.date+" · "+candidate.start)},confirmButton={TextButton(onClick={commitManualEdit(revision, candidate, CalendarAction.MOVE)}){Text("Move")}},dismissButton={TextButton(onClick={moveProposal=null}){Text("Cancel")}})
     }
     detail?.let{e->
         ModalBottomSheet(onDismissRequest=::closeDetail){
             Column(Modifier.fillMaxWidth().padding(20.dp).navigationBarsPadding()){
                 Text(e.category.name,color=e.category.tint());Text(e.title,fontSize=26.sp,fontWeight=FontWeight.Bold)
                 val hasTimingRecord = e.id in workspace.eventsWithTimingRecord
-                if (!hasTimingRecord) Text(e.date.toString()+" · "+e.start+" – "+(e.end?:"End unknown"))
+                val canRecordCompletion = routeDetailHebrew == null && !workspace.trip.demo &&
+                    !hasTimingRecord && canRecordEventCompletion(e)
+                if (!hasTimingRecord) {
+                    if (canRecordCompletion) Text(eventCompletionText(CompletionLabel.CURRENT, e.date, e.start,
+                        e.end ?: eventCompletionText(CompletionLabel.CURRENT_UNKNOWN)))
+                    else Text(e.date.toString() + " · " + e.start + " – " + (e.end ?: "End unknown"))
+                }
                 Text(e.location)
                 if (hasTimingRecord) {
                     var timing by remember(repository, trip.id, e, snapshot.revision) { mutableStateOf<TravelInterval?>(null) }
@@ -729,6 +747,9 @@ class MainActivity:ComponentActivity(){
                         }
                     }
                 }
+                if (canRecordCompletion) {
+                    EventCompletionEntry(repository, trip.id, e, snapshot.revision)
+                }
                 if(e.locked)Text("Protected calendar event",color=MaterialTheme.colorScheme.onSurfaceVariant)
                 val paired = e.id in reviewedParisWalkPairIds(e.date)
                 if ((paired || isNantesReviewedEvent(e.id) || reviewedVenueForEventId(e.id)?.eventId(e.date) == e.id) && e.notes.isNotBlank()) {
@@ -760,11 +781,13 @@ class MainActivity:ComponentActivity(){
                 } else if (isNantesReviewedEvent(e.id)) {
                     OutlinedButton(onClick = { detail = null; sheet = "Delete:" + e.id }) { Text("Delete") }
                 } else Row {
-                    Button(onClick = {
-                        detail = null
-                        if (reviewedVenueForEventId(e.id) != null && !e.locked) reviewedVisitEdit = e else edit = e
-                    }) { Text("Edit") }
-                    Spacer(Modifier.width(8.dp))
+                    if (!e.locked) {
+                        Button(onClick = {
+                            detail = null
+                            if (reviewedVenueForEventId(e.id) != null) reviewedVisitEdit = e else edit = e
+                        }, modifier = Modifier.testTag("calendar-event-edit")) { Text("Edit") }
+                        Spacer(Modifier.width(8.dp))
+                    }
                     OutlinedButton(onClick = { detail = null; sheet = "Delete:" + e.id }) { Text("Delete") }
                 }
             }
@@ -782,7 +805,7 @@ class MainActivity:ComponentActivity(){
         val revision=remember(e.id){snapshot.revision}
         EventEditor(e,events,workspace.trip.start..workspace.trip.end,onClose={edit=null},onSave={changed->
         if(e.locked&&changed!=e){edit=null;detail=null;notice="Protected event: changes not applied."}
-        else commit(CalendarChangeSet(revision,upserts=listOf(changed)),CalendarAction.EDIT,changed.date)
+        else commitManualEdit(revision, changed, CalendarAction.EDIT)
     })}
     if(sheet.isNotEmpty()){
         val revision=remember(sheet){snapshot.revision}

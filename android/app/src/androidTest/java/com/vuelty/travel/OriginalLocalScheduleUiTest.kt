@@ -1,0 +1,124 @@
+package com.vuelty.travel
+
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextReplacement
+import androidx.room.Room
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import java.time.LocalDate
+import java.time.LocalTime
+import java.util.UUID
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class OriginalLocalScheduleUiTest {
+    @get:Rule val compose = createEmptyComposeRule()
+
+    @Test fun manualRescheduleSavesEarliestKnownClocksAndActualTimesStaySeparateOnOfflineReopen() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "original-clock-${UUID.randomUUID()}.db"
+        fun database() = Room.databaseBuilder(context, TravelDatabase::class.java, name).build()
+        val day = LocalDate.of(2026, 12, 15)
+        val trip = Trip(title = "Schedule fixture", destinations = "Madrid", start = day, end = day)
+        val event = Event("plain", "Local lunch", day, LocalTime.of(12, 0), LocalTime.of(13, 0), Category.FOOD)
+        val protected = event.copy(id = "booking", title = "Protected appointment", start = LocalTime.of(11, 0),
+            end = LocalTime.of(11, 10), locked = true)
+        fun Event.row() = EventRow(trip.id, id, title, date.toString(), start.toString(), end?.toString(),
+            category.name, location, notes, locked)
+        fun click(text: String) {
+            compose.waitUntil(10_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(text).performClick()
+        }
+        fun withCalendar(repository: TripRepository, title: String = event.title, block: () -> Unit) {
+            ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.setContent { MaterialTheme { TripCalendar(activity, repository, trip, onTrips = {}) } }
+                }
+                click("4 days")
+                click(title)
+                val expand = SemanticsMatcher.keyIsDefined(SemanticsActions.Expand)
+                if (compose.onAllNodes(expand).fetchSemanticsNodes().isNotEmpty()) {
+                    compose.onNode(expand).performSemanticsAction(SemanticsActions.Expand)
+                }
+                block()
+            }
+        }
+
+        try {
+            val seed = database()
+            try {
+                val dao = seed.travelDao()
+                dao.create(TripRow(trip.id, trip.title, trip.destinations, day.toString(), day.toString(),
+                    trip.travelers, trip.budget, trip.currency, trip.interests, trip.pace, false),
+                    listOf(event.row(), protected.row()), emptyList())
+                val repository = TripRepository(dao)
+                val actual = EventCompletion.fromPlanned(event).copy(actualStart = LocalTime.of(12, 10), actualEnd = LocalTime.of(12, 55))
+                assertTrue(repository.saveEventCompletion(trip.id, event, 0, null, actual))
+                assertNull(repository.originalLocalSchedule(trip.id, event.id, 0))
+                assertFalse(repository.persistManualClockEdit(trip.id, event.id,
+                    CalendarSnapshot(2, listOf(event.copy(start = LocalTime.of(11, 0)), protected)), emptySet()))
+                assertNull(repository.originalLocalSchedule(trip.id, event.id, 0))
+                withCalendar(repository, protected.title) {
+                    compose.onNodeWithText("Protected calendar event").assertIsDisplayed()
+                    compose.onNodeWithTag("calendar-event-edit").assertDoesNotExist()
+                    compose.onNodeWithTag("event-completion-open").assertDoesNotExist()
+                    compose.onNodeWithText("Delete").assertIsDisplayed()
+                    assertEquals(0L, dao.trip(trip.id)?.revision)
+                    assertEquals(protected.row(), dao.event(trip.id, protected.id))
+                }
+                withCalendar(repository) {
+                    compose.onNodeWithTag("calendar-event-edit").assertIsDisplayed()
+                    click("Edit")
+                    compose.onNodeWithTag("event-edit-start").performScrollTo().performTextReplacement("11:30")
+                    compose.onNodeWithText("Save event").performScrollTo().performClick()
+                    compose.waitUntil(10_000) { dao.trip(trip.id)?.revision == 1L }
+                    assertEquals(LocalTime.of(11, 30).toString(), dao.event(trip.id, event.id)?.start)
+                    assertEquals(protected.row(), dao.event(trip.id, protected.id))
+                }
+            } finally { seed.close() }
+
+            val reopened = database()
+            try {
+                val dao = reopened.travelDao()
+                val repository = TripRepository(dao)
+                assertEquals(EventCompletion.fromPlanned(event), repository.originalLocalSchedule(trip.id, event.id, 1))
+                val again = event.copy(start = LocalTime.of(11, 15))
+                assertTrue(repository.persistManualClockEdit(trip.id, event.id,
+                    CalendarSnapshot(2, listOf(again, protected)), emptySet()))
+                assertEquals(EventCompletion.fromPlanned(event), repository.originalLocalSchedule(trip.id, event.id, 2))
+                withCalendar(repository) {
+                    compose.waitUntil(10_000) {
+                        compose.onAllNodesWithTag("event-original-schedule").fetchSemanticsNodes().isNotEmpty()
+                    }
+                    compose.onNodeWithTag("event-original-schedule").assertIsDisplayed()
+                    compose.onNodeWithText("Earliest known schedule: 2026-12-15 · 12:00–13:00").assertIsDisplayed()
+                    compose.onNodeWithText("Current schedule: 2026-12-15 · 11:15 – 13:00").assertIsDisplayed()
+                    compose.onNodeWithText("Actual times entered for 2026-12-15: 12:10–12:55").assertIsDisplayed()
+                }
+                assertEquals(protected.row(), dao.event(trip.id, protected.id))
+                assertTrue(repository.persist(trip.id, CalendarSnapshot(3, listOf(protected)), emptySet()))
+                assertNull(dao.meta(originalLocalScheduleKey(trip.id, event.id)))
+            } finally { reopened.close() }
+        } finally { context.deleteDatabase(name) }
+    }
+}
