@@ -555,6 +555,18 @@ class MainActivity:ComponentActivity(){
                     } else if (view == CalendarDisplay.DAY) {
                         Column(Modifier.weight(1f).padding(horizontal=10.dp).verticalScroll(rememberScrollState())){
                             Text(labels.longDay(day),fontSize=14.sp,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.padding(vertical=10.dp))
+                            val dayStays = stays.filter { day >= it.checkIn && day < it.checkOut }
+                            dayStays.forEach { stay ->
+                                ListItem(
+                                    headlineContent = { Text(stay.name) },
+                                    supportingContent = {
+                                        Text(stringResource(R.string.calendar_day_stay_dates,
+                                            labels.shortDate(stay.checkIn), labels.shortDate(stay.checkOut)))
+                                    },
+                                    leadingContent = { Icon(Icons.Default.Hotel, null) },
+                                    modifier = Modifier.testTag("calendar-day-stay-${stay.id}"),
+                                )
+                            }
                             val dayEvents = events.filter { it.date == day }.sortedBy { it.start }
                             dayEvents.forEach { event ->
                                 EventCard(event, Modifier.fillMaxWidth().padding(vertical = 4.dp).heightIn(min = 64.dp)) {

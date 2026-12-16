@@ -608,12 +608,17 @@ class SelectedDayReviewUiTest {
                     val lastNight = "calendar-month-day-${last.minusDays(1)}"
                     month.performScrollToNode(hasTestTag(lastNight))
                     compose.onNode(hasTestTag(lastNight) and overnight).assertIsDisplayed()
+                    compose.onNodeWithTag(lastNight).performClick()
+                    compose.onNodeWithTag("calendar-day-stay-${stay.id}").assertIsDisplayed()
+                    awaitText(stay.name).assertIsDisplayed()
+                    compose.onNodeWithTag("calendar-month-toggle").performClick()
                     val target = "calendar-month-day-$last"
                     month.performScrollToNode(hasTestTag(target))
                     compose.onNodeWithContentDescription("Next dates").assertIsNotEnabled()
                     compose.onNodeWithTag("calendar-month-day-${last.plusDays(1)}").assertDoesNotExist()
                     compose.onNode(hasTestTag(target) and overnight).assertDoesNotExist()
-                    compose.onNodeWithTag(target).assertIsSelected().performClick()
+                    compose.onNodeWithTag(target).performClick()
+                    compose.onNodeWithTag("calendar-day-stay-${stay.id}").assertDoesNotExist()
                     compose.onNodeWithTag("calendar-month-overview").assertDoesNotExist()
                     awaitText("Mon, Jan 4").assertIsDisplayed()
                     assertUnchanged(dao)
