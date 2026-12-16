@@ -13,6 +13,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -43,6 +44,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -54,6 +56,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.format.DateTimeFormatter
 
 private fun LocalTime.minutes()=hour*60+minute
 internal fun loadLegacy(ctx:Context):List<Event>? {
@@ -161,6 +164,7 @@ class MainActivity:ComponentActivity(){
         CalendarDisplay.DAY -> day.plusDays(delta).coerceIn(trip.start, trip.end)
         CalendarDisplay.FOUR_DAYS -> stepCalendarGridDate(trip.start, trip.end, day, delta)
         CalendarDisplay.WEEK -> stepCalendarWeek(trip.start, trip.end, day, calendarLocale, delta)
+        CalendarDisplay.MONTH -> stepCalendarMonth(trip.start, trip.end, day, delta)
     }
     fun page(delta: Long) {
         day = pageTarget(delta)
@@ -437,6 +441,11 @@ class MainActivity:ComponentActivity(){
                                     })
                             }
                         }
+                        IconToggleButton(
+                            checked = view == CalendarDisplay.MONTH,
+                            onCheckedChange = { view = if (it) CalendarDisplay.MONTH else CalendarDisplay.DAY },
+                            modifier = Modifier.size(44.dp).testTag("calendar-month-toggle"),
+                        ) { Icon(Icons.Default.CalendarMonth, stringResource(R.string.calendar_month)) }
                         IconButton(onClick={tab=1},modifier=Modifier.size(44.dp)){Icon(Icons.Default.Hotel,"Accommodation",Modifier.size(21.dp))}
                         FilledTonalIconButton(onClick={newEvent()},modifier=Modifier.size(40.dp)){Icon(Icons.Default.Add,"Add event")}
                     }
@@ -455,6 +464,7 @@ class MainActivity:ComponentActivity(){
                                     CalendarDisplay.DAY -> labels.shortDate(day)
                                     CalendarDisplay.FOUR_DAYS -> labels.range(visibleDays.first(), visibleDays.last())
                                     CalendarDisplay.WEEK -> labels.range(week.first(), week.last(), showYear = true)
+                                    CalendarDisplay.MONTH -> day.format(DateTimeFormatter.ofPattern("LLLL uuuu", calendarLocale))
                                 },
                                 fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
                                 overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
@@ -506,7 +516,20 @@ class MainActivity:ComponentActivity(){
                             )
                         }
                     }
-                    if (view == CalendarDisplay.WEEK) {
+                    if (view == CalendarDisplay.MONTH) {
+                        CalendarMonthOverview(
+                            tripMonthRows(trip.start, trip.end, day, calendarLocale),
+                            day,
+                            events,
+                            stays,
+                            labels,
+                            Modifier.weight(1f),
+                            onPage = ::page,
+                        ) { selectedDate ->
+                            day = selectedDate
+                            view = CalendarDisplay.DAY
+                        }
+                    } else if (view == CalendarDisplay.WEEK) {
                         key(week.first()) {
                             val revision = snapshot.revision
                             var arrivals by remember(repository, trip.id, week, revision) {
@@ -518,7 +541,7 @@ class MainActivity:ComponentActivity(){
                                 }
                             }
                             CalendarWeekAgenda(week, day, events, calendarLocale, Modifier.weight(1f),
-                                arrivals = arrivals, overnight = workspace.plannedOvernight,
+                                arrivals = arrivals, stays = stays, onPage = ::page, overnight = workspace.plannedOvernight,
                                 revision = revision, onOpenDay = {
                                     day = it
                                     view = CalendarDisplay.DAY
@@ -533,6 +556,18 @@ class MainActivity:ComponentActivity(){
                     } else if (view == CalendarDisplay.DAY) {
                         Column(Modifier.weight(1f).padding(horizontal=10.dp).verticalScroll(rememberScrollState())){
                             Text(labels.longDay(day),fontSize=14.sp,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.padding(vertical=10.dp))
+                            val dayStays = stays.filter { day >= it.checkIn && day < it.checkOut }
+                            dayStays.forEach { stay ->
+                                ListItem(
+                                    headlineContent = { Text(stay.name) },
+                                    supportingContent = {
+                                        Text(stringResource(R.string.calendar_day_stay_dates,
+                                            labels.shortDate(stay.checkIn), labels.shortDate(stay.checkOut)))
+                                    },
+                                    leadingContent = { Icon(Icons.Default.Hotel, null) },
+                                    modifier = Modifier.testTag("calendar-day-stay-${stay.id}"),
+                                )
+                            }
                             val dayEvents = events.filter { it.date == day }.sortedBy { it.start }
                             dayEvents.forEach { event ->
                                 EventCard(event, Modifier.fillMaxWidth().padding(vertical = 4.dp).heightIn(min = 64.dp)) {
@@ -939,18 +974,36 @@ private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: 
         // Initial focus is separate from the full scroll range; user scroll is retained.
         val scroll=rememberScrollState(initial=(hourPx*initialHour).roundToInt())
         val scope = rememberCoroutineScope()
+        var pendingZoomAnchor by remember { mutableStateOf<CalendarZoomAnchor?>(null) }
+        val updateZoom: (Float, Float) -> Unit = { next, focalY ->
+            if (next != zoom) {
+                pendingZoomAnchor = pendingZoomAnchor
+                    ?: CalendarZoomAnchor.capture(scroll.value, focalY, hourPx)
+                zoom = next
+            }
+        }
+        val applyPinchZoom by rememberUpdatedState<(Float, Float) -> Unit> { factor, focalY ->
+            updateZoom(scaleCalendarZoom(zoom, factor), focalY)
+        }
+        LaunchedEffect(zoom, hourPx) {
+            val anchor = pendingZoomAnchor ?: return@LaunchedEffect
+            // Let the resized content establish its new scroll range before restoring the hour.
+            withFrameNanos { }
+            scroll.scrollTo(anchor.offsetAt(hourPx))
+            pendingZoomAnchor = null
+        }
         var hourJumpOpen by remember { mutableStateOf(false) }
         if (hourJumpOpen) {
             val currentHour = (scroll.value / hourPx).toInt().coerceIn(firstHour, lastHour - 1)
             CalendarHourJump(currentHour, { hourJumpOpen = false }) { hour ->
                 hourJumpOpen = false
-                scope.launch { scroll.scrollTo((hourPx * hour).roundToInt()) }
+                scope.launch { scroll.scrollTo(calendarZoomAnchorOffset(hour.toFloat(), hourPx)) }
             }
         }
         val colPx=with(density){colWidth.toPx()}
         var dragPreview by remember(trip.id, days, hourPx, colPx) { mutableStateOf<Event?>(null) }
         Column(Modifier.fillMaxSize()){
-            CalendarZoomControls(zoom, onZoom = { zoom = it })
+            CalendarZoomControls(zoom, onZoom = { updateZoom(it, 0f) })
             Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).height(44.dp).testTag("calendar-grid-dates").pointerInput(Unit){
                 var dx=0f
                 detectHorizontalDragGestures(onDragStart={dx=0f},onDragEnd={if(abs(dx)>60f)currentPage(if(dx<0)1L else -1L)}){change,amount->change.consume();dx+=amount}
@@ -1015,11 +1068,19 @@ private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: 
             Row(Modifier.weight(1f).fillMaxWidth().testTag("calendar-grid-body").pointerInput(Unit){
                 awaitEachGesture{
                     awaitFirstDown(requireUnconsumed=false)
+                    var focalY: Float? = null
                     do{
                         val event=awaitPointerEvent()
                         if(event.changes.count{it.pressed}>=2){
-                            zoom = scaleCalendarZoom(zoom, event.calculateZoom())
+                            val centroid = event.calculateCentroid()
+                            if (centroid != Offset.Unspecified) {
+                                val anchor = focalY ?: centroid.y.coerceIn(0f, size.height.toFloat())
+                                focalY = anchor
+                                applyPinchZoom(event.calculateZoom(), anchor)
+                            }
                             event.changes.forEach{if(it.pressed)it.consume()}
+                        } else {
+                            focalY = null
                         }
                     }while(event.changes.any{it.pressed})
                 }

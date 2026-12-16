@@ -4,7 +4,7 @@ import java.time.LocalDate
 import java.time.temporal.WeekFields
 import java.util.Locale
 
-internal enum class CalendarDisplay { DAY, FOUR_DAYS, WEEK }
+internal enum class CalendarDisplay { DAY, FOUR_DAYS, WEEK, MONTH }
 
 internal fun tripAgendaWeek(start: LocalDate, end: LocalDate, day: LocalDate, locale: Locale): List<LocalDate> {
     require(start <= end)

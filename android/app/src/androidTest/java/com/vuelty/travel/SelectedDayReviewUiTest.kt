@@ -36,6 +36,7 @@ import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pinch
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.swipeUp
@@ -469,6 +470,9 @@ class SelectedDayReviewUiTest {
                             .format(n / 100.0),
                     )
                     checkPercent(100).assertIsNotEnabled()
+                    compose.onNodeWithTag("calendar-hour-jump").performClick()
+                    compose.onNodeWithTag("calendar-hour-options").performScrollToNode(hasTestTag("calendar-hour-option-8"))
+                    compose.onNodeWithTag("calendar-hour-option-8").performClick()
                     val instrumentation = InstrumentationRegistry.getInstrumentation()
                     // A physical Tab exits Android touch mode before requesting keyboard focus.
                     instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_TAB)
@@ -478,6 +482,8 @@ class SelectedDayReviewUiTest {
                     observeCalendarInputFailure("calendar-zoom-enter") {
                         checkPercent(120).assertIsEnabled()
                     }
+                    compose.onNodeWithTag("calendar-hour-jump").performClick()
+                    compose.onNodeWithTag("calendar-hour-option-8").assertIsSelected().performClick()
                     awaitText("4 days").performClick()
                     reset.assertDoesNotExist()
                     awaitText("Day").performClick()
@@ -495,6 +501,26 @@ class SelectedDayReviewUiTest {
                     decrease.assertIsNotEnabled()
                     reset.performClick()
                     checkPercent(100).assertIsNotEnabled()
+                    compose.onNodeWithTag("calendar-hour-jump").performClick()
+                    compose.onNodeWithTag("calendar-hour-options")
+                        .performScrollToNode(hasTestTag("calendar-hour-option-8"))
+                    compose.onNodeWithTag("calendar-hour-option-8").performClick()
+                    val grid = compose.onNodeWithTag("calendar-grid-body")
+                    val time = compose.onNode(hasText("10:00") and hasAnyAncestor(hasTestTag("calendar-grid-body")))
+                    fun clockOffset(): Float = time.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top -
+                        grid.fetchSemanticsNode().boundsInRoot.top
+                    val focalY = clockOffset()
+                    grid.performTouchInput {
+                        val step = width * 0.08f
+                        pinch(
+                            Offset(center.x - step, focalY), Offset(center.x + step, focalY),
+                            Offset(center.x - step * 3.5f, focalY), Offset(center.x + step * 3.5f, focalY),
+                        )
+                    }
+                    checkPercent(200).assertIsEnabled()
+                    val after = clockOffset()
+                    val tolerance = 6 * context.resources.displayMetrics.density
+                    assertTrue("10:00 moved from $focalY to $after px", kotlin.math.abs(after - focalY) <= tolerance)
                     compose.onNodeWithTag("calendar-grid-date-$day").assertIsSelected()
                     assertUnchanged(dao)
                 }
@@ -510,6 +536,7 @@ class SelectedDayReviewUiTest {
         val name = "calendar-week-${UUID.randomUUID()}.db"
         val last = day.plusDays(5)
         val selectedTrip = trip.copy(end = last)
+        val stay = StayRow(trip.id, "week-stay", "Saved week hotel", day.toString(), last.toString(), "", "")
         val requests = AtomicInteger(0)
         try {
             withDatabase(context, name) { database ->
@@ -517,7 +544,7 @@ class SelectedDayReviewUiTest {
                 dao.create(
                     TripRow(selectedTrip.id, selectedTrip.title, selectedTrip.destinations, day.toString(), last.toString(),
                         selectedTrip.travelers, selectedTrip.budget, selectedTrip.currency, selectedTrip.interests,
-                        selectedTrip.pace, false), listOf(booking), emptyList(),
+                        selectedTrip.pace, false), listOf(booking), listOf(stay),
                 )
                 withCalendar(database, ParisGardenReviewRuntime(clock::instant) {
                     requests.incrementAndGet()
@@ -527,19 +554,86 @@ class SelectedDayReviewUiTest {
                     toggle.performClick().assertIsSelected()
                     val week = compose.onNodeWithTag("calendar-week-agenda").assertIsDisplayed()
                     compose.onNodeWithTag("calendar-week-day-$day").assertIsSelected()
+                    val firstStay = "calendar-week-stay-$day-${stay.id}"
+                    week.performScrollToNode(hasTestTag(firstStay))
+                    compose.onNodeWithTag(firstStay).assertTextContains("Overnight stay: ${stay.name}")
                     compose.onNodeWithContentDescription("Previous dates").assertIsNotEnabled()
-                    compose.onNodeWithContentDescription("Next dates").assertIsEnabled().performClick()
+                    compose.onNodeWithContentDescription("Next dates").assertIsEnabled()
+                    week.performTouchInput { swipeLeft() }
                     compose.onNodeWithContentDescription("Next dates").assertIsNotEnabled()
                     compose.onNodeWithTag("calendar-week-day-$day").assertDoesNotExist()
+                    val lastNight = "calendar-week-stay-${last.minusDays(1)}-${stay.id}"
+                    week.performScrollToNode(hasTestTag(lastNight))
+                    compose.onNodeWithTag(lastNight).assertIsDisplayed()
                     val target = "calendar-week-day-$last"
                     week.performScrollToNode(hasTestTag(target))
                     compose.onNodeWithTag(target).assertIsSelected().performClick()
                     compose.onNodeWithTag("calendar-week-agenda").assertDoesNotExist()
+                    compose.onNodeWithTag("calendar-day-stay-${stay.id}").assertDoesNotExist()
                     awaitText("Wed, Dec 16").assertIsDisplayed()
                     awaitText("Day").performClick()
                     compose.onNodeWithTag("calendar-grid-date-$last").assertIsSelected()
                     toggle.performClick().assertIsSelected()
                     assertEquals(0, requests.get())
+                    assertUnchanged(dao)
+                }
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
+    @Test
+    fun monthViewPagesAtTripBoundsAndOpensDayWithoutSaving() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "calendar-month-${UUID.randomUUID()}.db"
+        val last = day.plusMonths(1).withDayOfMonth(4)
+        val selectedTrip = trip.copy(end = last)
+        val checkIn = last.minusDays(5)
+        val stay = StayRow(trip.id, "month-stay", "Overnight fixture", checkIn.toString(), last.toString(), "", "")
+        val overnight = hasContentDescription("overnight stay", substring = true)
+        try {
+            withDatabase(context, name) { database ->
+                val dao = database.travelDao()
+                dao.create(
+                    TripRow(selectedTrip.id, selectedTrip.title, selectedTrip.destinations, day.toString(), last.toString(),
+                        selectedTrip.travelers, selectedTrip.budget, selectedTrip.currency, selectedTrip.interests,
+                        selectedTrip.pace, false), listOf(booking), listOf(stay),
+                )
+                withCalendar(database, ParisGardenReviewRuntime(clock::instant) {
+                    error("Viewing Month must not call providers")
+                }, selectedTrip) { recreate ->
+                    compose.onNodeWithTag("calendar-month-toggle").performClick()
+                    val month = compose.onNodeWithTag("calendar-month-overview").assertIsDisplayed()
+                    month.performScrollToNode(hasTestTag("calendar-month-day-$day"))
+                    compose.onNodeWithTag("calendar-month-day-$day").assertIsSelected()
+                    compose.onNodeWithContentDescription("Previous dates").assertIsNotEnabled()
+                    val checkInTag = "calendar-month-day-$checkIn"
+                    month.performScrollToNode(hasTestTag(checkInTag))
+                    compose.onNode(hasTestTag(checkInTag) and overnight).assertIsDisplayed()
+                    compose.onNodeWithContentDescription("Next dates").assertIsEnabled()
+                    month.performTouchInput { swipeLeft() }
+                    compose.onNodeWithContentDescription("Next dates").assertIsNotEnabled()
+                    month.performTouchInput { swipeLeft() }
+                    compose.onNodeWithContentDescription("Next dates").assertIsNotEnabled()
+                    recreate()
+                    compose.onNodeWithTag("calendar-month-overview").assertIsDisplayed()
+                    val lastNight = "calendar-month-day-${last.minusDays(1)}"
+                    month.performScrollToNode(hasTestTag(lastNight))
+                    compose.onNode(hasTestTag(lastNight) and overnight).assertIsDisplayed()
+                    compose.onNodeWithTag(lastNight).performClick()
+                    compose.onNodeWithTag("calendar-day-stay-${stay.id}").assertIsDisplayed()
+                    awaitText(stay.name).assertIsDisplayed()
+                    compose.onNodeWithTag("calendar-month-toggle").performClick()
+                    val target = "calendar-month-day-$last"
+                    month.performScrollToNode(hasTestTag(target))
+                    compose.onNodeWithContentDescription("Next dates").assertIsNotEnabled()
+                    compose.onNodeWithTag("calendar-month-day-${last.plusDays(1)}").assertDoesNotExist()
+                    compose.onNode(hasTestTag(target) and overnight).assertDoesNotExist()
+                    compose.onNodeWithTag(target).performClick()
+                    compose.onNodeWithTag("calendar-day-stay-${stay.id}").assertDoesNotExist()
+                    compose.onNodeWithTag("calendar-month-overview").assertDoesNotExist()
+                    awaitText("Mon, Jan 4").assertIsDisplayed()
                     assertUnchanged(dao)
                 }
             }
@@ -2231,6 +2325,58 @@ class SelectedDayReviewUiTest {
         return compose.onNodeWithText(text)
     }
 
+    @Test
+    fun calendarKeepsDayZoomAndVisibleHourWhenActivityIsRecreated() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "calendar-recreate-${UUID.randomUUID()}.db"
+        try {
+            withDatabase(context, name) { database ->
+                val dao = database.travelDao()
+                dao.create(TripRow(trip.id, trip.title, trip.destinations, day.toString(),
+                    bookingDate.toString(), trip.travelers, trip.budget, trip.currency, trip.interests,
+                    trip.pace, false), listOf(booking), emptyList())
+                withCalendar(database, ParisGardenReviewRuntime(clock::instant) {
+                    error("Restoring the calendar must not call a provider")
+                }) { recreate ->
+                    awaitText("Dec 11 – Dec 12").assertIsDisplayed()
+                    compose.onNodeWithTag("calendar-grid-date-$bookingDate").performClick()
+                    awaitText("Sat, Dec 12").assertIsDisplayed()
+                    awaitText("Day").performClick()
+                    awaitText("Dec 11 – Dec 12").assertIsDisplayed()
+                    compose.onNodeWithTag("calendar-grid-date-$bookingDate").assertIsSelected()
+                    val reset = compose.onNodeWithTag("calendar-zoom-reset")
+                    val percent = java.text.NumberFormat.getPercentInstance(context.resources.configuration.locales[0])
+                        .format(1.2)
+                    compose.onNodeWithTag("calendar-zoom-in").performClick()
+                    reset.assertTextContains(percent)
+                    val jump = compose.onNodeWithTag("calendar-hour-jump")
+                    jump.performClick()
+                    compose.onNodeWithTag("calendar-hour-options")
+                        .performScrollToNode(hasTestTag("calendar-hour-option-16"))
+                    compose.onNodeWithTag("calendar-hour-option-16").performClick()
+                    val afternoon = compose.onNodeWithContentDescription("Add event at $bookingDate 16:30")
+                    val body = compose.onNodeWithTag("calendar-grid-body")
+                    fun afternoonOffset(): Float = afternoon.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top -
+                        body.fetchSemanticsNode().boundsInRoot.top
+                    val originalOffset = afternoonOffset()
+
+                    recreate()
+
+                    awaitText("Dec 11 – Dec 12").assertIsDisplayed()
+                    compose.onNodeWithTag("calendar-grid-date-$bookingDate").assertIsSelected()
+                    reset.assertTextContains(percent)
+                    val restoredOffset = afternoonOffset()
+                    val tolerance = 2 * context.resources.displayMetrics.density
+                    assertTrue("16:30 moved from $originalOffset to $restoredOffset px",
+                        kotlin.math.abs(restoredOffset - originalOffset) <= tolerance)
+                    assertUnchanged(dao)
+                }
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
     private fun withCalendar(
         database: TravelDatabase,
         runtime: ParisGardenReviewRuntime,
@@ -2241,11 +2387,11 @@ class SelectedDayReviewUiTest {
         nantesRuntime: NantesPreviewRuntime = NantesPreviewRuntime(),
         hotelReader: (LocalDate) -> List<NantesHotelListing>? = { error("Unexpected hotel registry read") },
         parisWeek: ParisEventFeed = ParisEventFeed(get = { error("Unexpected Paris week call") }),
-        block: () -> Unit,
+        block: (() -> Unit) -> Unit,
     ) {
         val repository = TripRepository(database.travelDao())
         val scenario = ActivityScenario.launch(ComponentActivity::class.java)
-        try {
+        fun mountCalendar() {
             scenario.onActivity { activity ->
                 activity.setContent {
                     MaterialTheme(colorScheme = darkColorScheme()) {
@@ -2263,7 +2409,13 @@ class SelectedDayReviewUiTest {
                     }
                 }
             }
-            block()
+        }
+        try {
+            mountCalendar()
+            block {
+                scenario.recreate()
+                mountCalendar()
+            }
         } finally {
             scenario.close()
         }

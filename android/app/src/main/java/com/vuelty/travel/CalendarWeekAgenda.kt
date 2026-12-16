@@ -33,6 +33,8 @@ internal fun CalendarWeekAgenda(
     onOpenDay: (LocalDate) -> Unit,
     onEvent: (Event) -> Unit,
     onArrival: (Event, LocalDate) -> Unit,
+    stays: List<Stay>,
+    onPage: (Long) -> Unit,
     overnight: PlannedOvernightOccupancy? = null,
     revision: Long = -1L,
 ) {
@@ -41,7 +43,8 @@ internal fun CalendarWeekAgenda(
             .mapValues { (_, dayEvents) -> dayEvents.sortedWith(compareBy(Event::start, Event::id)) }
     }
     val format = remember(locale) { DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL).withLocale(locale) }
-    LazyColumn(modifier.fillMaxWidth().testTag("calendar-week-agenda").padding(horizontal = 10.dp)) {
+    LazyColumn(modifier.fillMaxWidth().testTag("calendar-week-agenda")
+        .calendarBodyPaging(onPage).padding(horizontal = 10.dp)) {
         if (arrivals == null) {
             item(key = "arrivals-loading") {
                 LinearProgressIndicator(Modifier.fillMaxWidth().testTag("calendar-week-arrivals-loading"))
@@ -66,7 +69,20 @@ internal fun CalendarWeekAgenda(
             val continuations = events.mapNotNull { event ->
                 overnight?.continuationOn(event.id, date, revision)?.let { event to it }
             }
-            if (entries.isEmpty() && incoming.isEmpty() && continuations.isEmpty() && arrivals != null) {
+            val nightlyStays = stays.filter { date >= it.checkIn && date < it.checkOut }
+            for (stay in nightlyStays) {
+                item(key = "stay:$date:${stay.id}") {
+                    Text(
+                        stringResource(R.string.calendar_week_stay, stay.name),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                            .testTag("calendar-week-stay-$date-${stay.id}"),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            }
+            if (entries.isEmpty() && incoming.isEmpty() && continuations.isEmpty() &&
+                nightlyStays.isEmpty() && arrivals != null
+            ) {
                 item(key = "empty:$date") {
                     Text(
                         stringResource(R.string.calendar_week_no_events),
