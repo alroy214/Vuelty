@@ -521,6 +521,7 @@ class MainActivity:ComponentActivity(){
                             tripMonthRows(trip.start, trip.end, day, calendarLocale),
                             day,
                             events,
+                            stays,
                             labels,
                             Modifier.weight(1f),
                         ) { selectedDate ->

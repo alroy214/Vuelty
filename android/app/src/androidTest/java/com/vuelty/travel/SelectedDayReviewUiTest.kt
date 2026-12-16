@@ -580,27 +580,39 @@ class SelectedDayReviewUiTest {
         val name = "calendar-month-${UUID.randomUUID()}.db"
         val last = day.plusMonths(1).withDayOfMonth(4)
         val selectedTrip = trip.copy(end = last)
+        val checkIn = last.minusDays(5)
+        val stay = StayRow(trip.id, "month-stay", "Overnight fixture", checkIn.toString(), last.toString(), "", "")
+        val overnight = hasContentDescription("overnight stay", substring = true)
         try {
             withDatabase(context, name) { database ->
                 val dao = database.travelDao()
                 dao.create(
                     TripRow(selectedTrip.id, selectedTrip.title, selectedTrip.destinations, day.toString(), last.toString(),
                         selectedTrip.travelers, selectedTrip.budget, selectedTrip.currency, selectedTrip.interests,
-                        selectedTrip.pace, false), listOf(booking), emptyList(),
+                        selectedTrip.pace, false), listOf(booking), listOf(stay),
                 )
                 withCalendar(database, ParisGardenReviewRuntime(clock::instant) {
                     error("Viewing Month must not call providers")
-                }, selectedTrip) {
+                }, selectedTrip) { recreate ->
                     compose.onNodeWithTag("calendar-month-toggle").performClick()
                     val month = compose.onNodeWithTag("calendar-month-overview").assertIsDisplayed()
                     month.performScrollToNode(hasTestTag("calendar-month-day-$day"))
                     compose.onNodeWithTag("calendar-month-day-$day").assertIsSelected()
                     compose.onNodeWithContentDescription("Previous dates").assertIsNotEnabled()
+                    val checkInTag = "calendar-month-day-$checkIn"
+                    month.performScrollToNode(hasTestTag(checkInTag))
+                    compose.onNode(hasTestTag(checkInTag) and overnight).assertIsDisplayed()
                     compose.onNodeWithContentDescription("Next dates").performClick()
+                    recreate()
+                    compose.onNodeWithTag("calendar-month-overview").assertIsDisplayed()
+                    val lastNight = "calendar-month-day-${last.minusDays(1)}"
+                    month.performScrollToNode(hasTestTag(lastNight))
+                    compose.onNode(hasTestTag(lastNight) and overnight).assertIsDisplayed()
                     val target = "calendar-month-day-$last"
                     month.performScrollToNode(hasTestTag(target))
                     compose.onNodeWithContentDescription("Next dates").assertIsNotEnabled()
                     compose.onNodeWithTag("calendar-month-day-${last.plusDays(1)}").assertDoesNotExist()
+                    compose.onNode(hasTestTag(target) and overnight).assertDoesNotExist()
                     compose.onNodeWithTag(target).assertIsSelected().performClick()
                     compose.onNodeWithTag("calendar-month-overview").assertDoesNotExist()
                     awaitText("Mon, Jan 4").assertIsDisplayed()
