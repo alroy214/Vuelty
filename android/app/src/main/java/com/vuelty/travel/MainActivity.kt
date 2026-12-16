@@ -538,6 +538,23 @@ class MainActivity:ComponentActivity(){
                                     detail = event
                                 }
                             }
+                            workspace.plannedOvernight?.let { occupancy ->
+                                events.forEach { event ->
+                                    occupancy.continuationOn(event.id, day, snapshot.revision)?.let { segment ->
+                                        val last = if (segment.endExclusive.toLocalDate() == day) {
+                                            segment.endExclusive.toLocalTime().toString()
+                                        } else {
+                                            "24:00"
+                                        }
+                                        Text(
+                                            "Continues from previous day: ${event.title} · ${segment.start.toLocalTime()}–$last",
+                                            modifier = Modifier.padding(vertical = 4.dp)
+                                                .testTag("overnight-continuation-${event.id}"),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                        )
+                                    }
+                                }
+                            }
                             var arrivals by remember(repository, trip.id, day, snapshot.revision) {
                                 mutableStateOf<List<Pair<Event, TravelEndpoint>>?>(null)
                             }
