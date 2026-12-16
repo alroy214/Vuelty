@@ -2271,9 +2271,11 @@ class SelectedDayReviewUiTest {
                     error("Restoring the calendar must not call a provider")
                 }) { recreate ->
                     awaitText("Dec 11 – Dec 12").assertIsDisplayed()
-                    compose.onNodeWithTag("calendar-grid-date-$bookingDate").performClick().assertIsSelected()
+                    compose.onNodeWithTag("calendar-grid-date-$bookingDate").performClick()
+                    awaitText("Sat, Dec 12").assertIsDisplayed()
                     awaitText("Day").performClick()
                     awaitText("Dec 11 – Dec 12").assertIsDisplayed()
+                    compose.onNodeWithTag("calendar-grid-date-$bookingDate").assertIsSelected()
                     val reset = compose.onNodeWithTag("calendar-zoom-reset")
                     val percent = java.text.NumberFormat.getPercentInstance(context.resources.configuration.locales[0])
                         .format(1.2)
@@ -2285,18 +2287,20 @@ class SelectedDayReviewUiTest {
                         .performScrollToNode(hasTestTag("calendar-hour-option-16"))
                     compose.onNodeWithTag("calendar-hour-option-16").performClick()
                     val afternoon = compose.onNodeWithContentDescription("Add event at $bookingDate 16:30")
-                    afternoon.assertIsDisplayed()
+                    val body = compose.onNodeWithTag("calendar-grid-body")
+                    fun afternoonOffset(): Float = afternoon.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top -
+                        body.fetchSemanticsNode().boundsInRoot.top
+                    val originalOffset = afternoonOffset()
 
                     recreate()
 
                     awaitText("Dec 11 – Dec 12").assertIsDisplayed()
                     compose.onNodeWithTag("calendar-grid-date-$bookingDate").assertIsSelected()
                     reset.assertTextContains(percent)
-                    afternoon.assertIsDisplayed()
-                    jump.performClick()
-                    compose.onNodeWithTag("calendar-hour-options")
-                        .performScrollToNode(hasTestTag("calendar-hour-option-16"))
-                    compose.onNodeWithTag("calendar-hour-option-16").assertIsSelected().performClick()
+                    val restoredOffset = afternoonOffset()
+                    val tolerance = 2 * context.resources.displayMetrics.density
+                    assertTrue("16:30 moved from $originalOffset to $restoredOffset px",
+                        kotlin.math.abs(restoredOffset - originalOffset) <= tolerance)
                     assertUnchanged(dao)
                 }
             }
