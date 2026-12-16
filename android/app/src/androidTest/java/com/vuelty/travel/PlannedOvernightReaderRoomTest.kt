@@ -14,7 +14,8 @@ import org.junit.runner.RunWith
 class PlannedOvernightReaderRoomTest {
     @Test fun explicitMarkerIsReadAtExactRevisionAndNeverInferredForLegacyOrProtectedRows() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        Room.inMemoryDatabaseBuilder(context, TravelDatabase::class.java).build().use { db ->
+        val db = Room.inMemoryDatabaseBuilder(context, TravelDatabase::class.java).build()
+        try {
             val dao = db.travelDao()
             val date = LocalDate.parse("2026-12-15")
             val next = date.plusDays(1)
@@ -38,6 +39,8 @@ class PlannedOvernightReaderRoomTest {
             assertEquals(row, dao.event(trip.id, row.id))
             assertEquals(protected, dao.event(trip.id, protected.id))
             assertEquals(0L, dao.trip(trip.id)?.revision)
+        } finally {
+            db.close()
         }
     }
 }
