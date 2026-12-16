@@ -70,7 +70,8 @@ class TripBackupUiTest {
                         check(request.hasCategory(Intent.CATEGORY_OPENABLE))
                         check(request.getBooleanExtra(Intent.EXTRA_LOCAL_ONLY, false))
                         actions += checkNotNull(request.action)
-                        dispatchResult(requestCode, Activity.RESULT_OK, Intent().setData(picked))
+                        val result = if (actions.size == 2) Intent() else Intent().setData(picked)
+                        dispatchResult(requestCode, Activity.RESULT_OK, result)
                     }
                 }
             }
@@ -102,10 +103,14 @@ class TripBackupUiTest {
                 assertFalse(bytes.toString(Charsets.ISO_8859_1).contains("provider-event-ID"))
 
                 compose.onNodeWithText("Preview trip backup").performClick()
+                awaitText("No readable backup was selected. Choose a local backup file again.")
+                assertEquals(listOf(id), dao.trips().map { it.id })
+                assertEquals(0L, dao.trip(id)?.revision)
+                compose.onNodeWithText("Preview trip backup").performClick()
                 awaitText("Trip backup preview")
                 awaitText("$day 17:00 · Plan de prueba")
                 compose.onNodeWithText("Close preview").performClick()
-                assertEquals(listOf(Intent.ACTION_CREATE_DOCUMENT, Intent.ACTION_OPEN_DOCUMENT), actions)
+                assertEquals(listOf(Intent.ACTION_CREATE_DOCUMENT, Intent.ACTION_OPEN_DOCUMENT, Intent.ACTION_OPEN_DOCUMENT), actions)
                 assertEquals(listOf(id), dao.trips().map { it.id })
                 assertEquals(listOf(row), dao.events(id))
                 assertEquals(0L, dao.trip(id)?.revision)

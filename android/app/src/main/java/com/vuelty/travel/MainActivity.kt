@@ -518,7 +518,8 @@ class MainActivity:ComponentActivity(){
                                 }
                             }
                             CalendarWeekAgenda(week, day, events, calendarLocale, Modifier.weight(1f),
-                                arrivals = arrivals, onOpenDay = {
+                                arrivals = arrivals, overnight = workspace.plannedOvernight,
+                                revision = revision, onOpenDay = {
                                     day = it
                                     view = CalendarDisplay.DAY
                                 }, onEvent = { detail = it }, onArrival = { event, displayedDay ->
@@ -536,6 +537,23 @@ class MainActivity:ComponentActivity(){
                             dayEvents.forEach { event ->
                                 EventCard(event, Modifier.fillMaxWidth().padding(vertical = 4.dp).heightIn(min = 64.dp)) {
                                     detail = event
+                                }
+                            }
+                            workspace.plannedOvernight?.let { occupancy ->
+                                events.forEach { event ->
+                                    occupancy.continuationOn(event.id, day, snapshot.revision)?.let { segment ->
+                                        val last = if (segment.endExclusive.toLocalDate() == day) {
+                                            segment.endExclusive.toLocalTime().toString()
+                                        } else {
+                                            "24:00"
+                                        }
+                                        Text(
+                                            androidx.compose.ui.res.stringResource(overnightContinuationLabel(calendarLocale), event.title, segment.start.toLocalTime().toString(), last),
+                                            modifier = Modifier.padding(vertical = 4.dp)
+                                                .testTag("overnight-continuation-${event.id}"),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                        )
+                                    }
                                 }
                             }
                             var arrivals by remember(repository, trip.id, day, snapshot.revision) {
@@ -646,7 +664,7 @@ class MainActivity:ComponentActivity(){
                                 }
                             }, readOutboundVisit = repository::readGoogleCalendarOutbound)
                         if (!trip.demo) {
-                            OfflineTripWalletEntry(trip.id)
+                            OfflineTripWalletEntry(trip.id, calendarLocale)
                             TripIcsExportEntry(trip.id, repository)
                             TripBackupEntry(trip.id, repository, onBackupRestored)
                         }

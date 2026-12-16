@@ -52,7 +52,8 @@ internal fun TripBackupEntry(tripId: String?, repository: TripRepository, onRest
         val bytes = pending
         pending = null
         val uri = response.data?.data
-        if (response.resultCode == Activity.RESULT_OK && uri?.scheme == "content" && bytes != null) {
+        if (response.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
+        if (uri?.scheme == "content" && bytes != null) {
             work("Could not save this backup. The chosen location may contain a partial file.") {
                 withContext(Dispatchers.IO) {
                     val output = context.contentResolver.openOutputStream(uri, "wt") ?: throw IOException()
@@ -60,17 +61,22 @@ internal fun TripBackupEntry(tripId: String?, repository: TripRepository, onRest
                 }
                 status = "Trip backup saved."
             }
+        } else {
+            status = "No backup was written. Choose a save location again."
         }
     }
     val reader = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { response ->
         val uri = response.data?.data
-        if (response.resultCode == Activity.RESULT_OK && uri?.scheme == "content") {
+        if (response.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
+        if (uri?.scheme == "content") {
             work("Could not read this backup. It may be damaged, too large, or use an unsupported version.") {
                 preview = withContext(Dispatchers.IO) {
                     val input = context.contentResolver.openInputStream(uri) ?: throw IOException()
                     input.use(TripBackupCodec::decode)
                 }
             }
+        } else {
+            status = "No readable backup was selected. Choose a local backup file again."
         }
     }
     if (tripId != null) {

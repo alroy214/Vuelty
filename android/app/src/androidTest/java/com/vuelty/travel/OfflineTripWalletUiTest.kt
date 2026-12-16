@@ -14,7 +14,9 @@ import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -28,7 +30,9 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
+import java.io.ByteArrayOutputStream
 import java.time.LocalDate
+import java.util.Locale
 import java.util.UUID
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -116,8 +120,15 @@ class OfflineTripWalletUiTest {
                 assertEquals(1, resolver.delete(picked, null, null))
                 compose.onNodeWithText("View").performClick()
                 awaitPage(1)
+                compose.onNodeWithText("Page 1 of 2").assertIsDisplayed()
+                compose.onNodeWithText("Previous").assertIsNotEnabled()
                 compose.onNodeWithText("Next").performClick()
                 awaitPage(2)
+                compose.onNodeWithText("Page 2 of 2").assertIsDisplayed()
+                compose.onNodeWithText("Next").assertIsNotEnabled()
+                compose.onNodeWithText("Previous").performClick()
+                awaitPage(1)
+                compose.onNodeWithText("Page 1 of 2").assertIsDisplayed()
                 compose.onNodeWithText("Close").performClick()
                 compose.onNodeWithText("Remove").performClick()
                 awaitText("Remove offline copy?")
@@ -131,6 +142,50 @@ class OfflineTripWalletUiTest {
             resolver.delete(picked, null, null)
             stores.removeTrip(id)
             db.close()
+        }
+    }
+
+    @Test fun openPdfKeepsItsPageWhenWalletLanguageChanges() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val id = UUID.randomUUID().toString()
+        val stores = TripTicketStores(context.noBackupFilesDir)
+        val locale = mutableStateOf(Locale.forLanguageTag("he"))
+        val bytes = ByteArrayOutputStream()
+        val pdf = PdfDocument()
+        try {
+            for (number in 1..2) {
+                val page = pdf.startPage(PdfDocument.PageInfo.Builder(200, 240, number).create())
+                page.canvas.drawColor(if (number == 1) Color.RED else Color.BLUE)
+                pdf.finishPage(page)
+            }
+            pdf.writeTo(bytes)
+        } finally {
+            pdf.close()
+        }
+        try {
+            stores.forTrip(id).importSelected(bytes.toByteArray().inputStream())
+            ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.setContent { MaterialTheme { OfflineTripWalletEntry(id, locale.value) } }
+                }
+                fun awaitText(label: String) {
+                    compose.waitUntil(12_000) { compose.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
+                    compose.onNodeWithText(label).assertIsDisplayed()
+                }
+                awaitText("כרטיסים ללא אינטרנט")
+                compose.onNodeWithText("כרטיסים ללא אינטרנט").performClick()
+                awaitText("הצגה")
+                compose.onNodeWithText("הצגה").performClick()
+                awaitText("עמוד 1 מתוך 2")
+                compose.onNodeWithText("הבא").performClick()
+                awaitText("עמוד 2 מתוך 2")
+                compose.runOnIdle { locale.value = Locale.forLanguageTag("es") }
+                awaitText("Página 2 de 2")
+                compose.onNodeWithContentDescription("Página 2 del billete").assertIsDisplayed()
+                compose.onNodeWithText("Siguiente").assertIsNotEnabled()
+            }
+        } finally {
+            stores.removeTrip(id)
         }
     }
 }
