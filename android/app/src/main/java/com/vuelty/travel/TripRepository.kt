@@ -97,6 +97,17 @@ abstract class TravelDao {
         val zone = meta(ConfirmedDayZone.key(tripId, date))?.let(ConfirmedDayZone::parse)
         return TripTimelineRows(current, events(tripId)) to zone
     }
+    @Transaction open fun readIcsExportRows(tripId: String): Pair<TripTimelineRows, Map<LocalDate, ZoneId>>? {
+        val current = trip(tripId)?.takeUnless { it.demo } ?: return null
+        val rows = events(tripId)
+        val dates = rows.map { LocalDate.parse(it.date) }.distinct()
+        val zones = dates.mapNotNull { date ->
+            if (!current.supportsConfirmedZone(date)) return@mapNotNull null
+            meta(ConfirmedDayZone.key(tripId, date))?.let(ConfirmedDayZone::parse)?.let { date to it }
+        }.toMap()
+        return TripTimelineRows(current, rows) to zones
+    }
+
     @Transaction open fun readConfirmedDayZone(
         tripId: String, date: LocalDate, expectedRevision: Long
     ): ZoneId? {
@@ -528,11 +539,48 @@ abstract class TravelDatabase:RoomDatabase(){
 }
 
 /** Blocking DAO methods; callers must execute these on Dispatchers.IO. */
-class TripRepository internal constructor(private val dao:TravelDao):CalendarWorkspaceRepository {
-    constructor(context:Context):this(TravelDatabase.get(context).travelDao())
-    fun trips()=dao.trips().map{it.model()}
+class TripRepository internal constructor(
+    private val dao: TravelDao,
+    private val ticketStores: TripTicketStores? = null,
+): CalendarWorkspaceRepository {
+    constructor(context: Context): this(TravelDatabase.get(context).travelDao(), TripTicketStores(context.noBackupFilesDir))
+    fun trips() = dao.trips().map { it.model() }.also { trips ->
+        runCatching { ticketStores?.removeOrphans(trips.map { it.id }) }
+    }
     fun calendar(id:String)=dao.readCalendar(id)
     // Null means the event itself does not exist, distinct from a legacy event without timing.
+    internal fun tripBackup(id: String): TripBackupV1? {
+        val (timeline, zones) = dao.readIcsExportRows(id) ?: return null
+        val trip = timeline.trip.model()
+        return TripBackupV1(trip.title, trip.destinations, trip.start, trip.end, timeline.events.mapIndexed { index, row ->
+            val event = row.model()
+            BackupEventV1(index, event.title, event.date, event.start, event.end, event.category,
+                resolveIcsExportTiming(event, row.decodedTiming(), zones[event.date]))
+        })
+    }
+
+    internal fun restoreTripBackup(backup: TripBackupV1): Trip {
+        TripBackupCodec.validate(backup)
+        val trip = Trip(title = backup.title, destinations = backup.destinations, start = backup.start, end = backup.end)
+        check(validateTrip(trip) == null)
+        val rows = backup.events.map { plan ->
+            val localEnd = plan.end?.takeIf { plan.timing != null || it > plan.start }
+            Event(title = plan.title, date = plan.date, start = plan.start, end = localEnd, category = plan.category)
+                .row(trip.id)
+                .copy(travelTiming = plan.timing?.let(TravelIntervalStorage::encode))
+        }
+        dao.create(trip.row(), rows, emptyList())
+        return trip
+    }
+
+    internal fun tripIcsExport(id: String, now: java.time.Instant): TripIcsDraft? {
+        val (timeline, zones) = dao.readIcsExportRows(id) ?: return null
+        return TripIcsExport.render(id, timeline.events.map { row ->
+            val event = row.model()
+            IcsExportEvent(event.id, event.title, resolveIcsExportTiming(event, row.decodedTiming(), zones[event.date]))
+        }, now)
+    }
+
     internal fun appendImportedBooking(approval: ApprovedBookingImport): ReviewedVisitWrite {
         val draft = approval.draft
         val record = Event(
@@ -635,7 +683,11 @@ class TripRepository internal constructor(private val dao:TravelDao):CalendarWor
         dao.create(trip.row(),emptyList(),emptyList());return true
     }
     fun edit(trip:Trip)=dao.changeTrip(trip)
-    fun delete(id:String)=dao.deleteTrip(id)==1
+    fun delete(id: String): Boolean {
+        val deleted = dao.deleteTrip(id) == 1
+        if (deleted) runCatching { ticketStores?.removeTrip(id) }
+        return deleted
+    }
     override fun saveStay(id:String,stay:Stay)=dao.saveStay(id,stay)
     override fun deleteStay(id:String,stayId:String)=dao.deleteStay(id,stayId)==1
     fun migrateLegacyIfNeeded(read:()->List<Event>?){

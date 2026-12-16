@@ -475,7 +475,9 @@ class SelectedDayReviewUiTest {
                     increase.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
                     instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_ENTER)
                     compose.waitForIdle()
-                    checkPercent(120).assertIsEnabled()
+                    observeCalendarInputFailure("calendar-zoom-enter") {
+                        checkPercent(120).assertIsEnabled()
+                    }
                     awaitText("4 days").performClick()
                     reset.assertDoesNotExist()
                     awaitText("Day").performClick()

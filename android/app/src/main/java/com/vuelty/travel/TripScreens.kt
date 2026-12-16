@@ -59,7 +59,7 @@ internal fun TripHome(
     val current=active
     if(current!=null){
         BackHandler{model.select(null)}
-        key(current.id){TripCalendar(context,repository,current,onTrips={model.select(null)})}
+        key(current.id){TripCalendar(context, repository, current, onBackupRestored = model::refresh, onTrips = { model.select(null) })}
         return
     }
     Scaffold(topBar={},containerColor=MaterialTheme.colorScheme.background){padding->
@@ -81,6 +81,7 @@ internal fun TripHome(
                 if(busy||trips==null){if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())}
                 else {
                     Button(onClick={model.newTrip()},modifier=Modifier.fillMaxWidth()){Text("Create a trip")}
+                    TripBackupEntry(null, repository, onRestored = model::refresh)
                     if(trips.orEmpty().isEmpty())Text("Start with a destination and dates. Your itinerary is saved on this device.",Modifier.padding(vertical=18.dp))
                     LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(vertical=12.dp)){
                         items(trips.orEmpty(),key={it.id}){trip->
