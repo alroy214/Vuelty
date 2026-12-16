@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 35189)
-Total output lines: 2315
-
 package com.vuelty.travel
 
 import android.content.Context
@@ -1154,7 +1151,15 @@ class SelectedDayReviewUiTest {
                             awaitText(context.getString(R.string.itinerary_walk_budget_minutes, 60))
                                 .performScrollTo().performClick()
                             await(R.string.itinerary_walk_review_add).performScrollTo().performClick()
-                            await(R.…189 tokens truncated…ip(trip.id)?.revision)
+                            await(R.string.itinerary_walk_add_title).assertIsDisplayed()
+                            awaitText(context.getString(R.string.itinerary_walk_budget_summary,
+                                context.getString(R.string.itinerary_walk_budget_minutes, 60))).assertExists()
+                            val details = context.getString(R.string.itinerary_walk_add_details, trip.title,
+                                day.toString(), "10:05", "10:35", "10:35", "11:30", "11:30", "12:00")
+                            awaitText(details).assertIsDisplayed()
+                            await(R.string.itinerary_approve_cancel).performClick()
+                            assertEquals(listOf(existing), dao.events(trip.id))
+                            assertEquals(0L, dao.trip(trip.id)?.revision)
                             awaitText(context.getString(R.string.itinerary_walk_budget_minutes, 30))
                                 .performScrollTo().performClick()
                             awaitText(context.getString(R.string.itinerary_walk_budget_exceeded, 55, 30)).assertExists()
