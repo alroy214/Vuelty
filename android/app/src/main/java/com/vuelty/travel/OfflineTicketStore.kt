@@ -19,6 +19,10 @@ internal class OfflineTicketStore(
 
     data class Ticket(val id: UUID, val kind: Kind)
 
+    enum class Rejection { Unsupported, TooLarge }
+
+    class Rejected(val reason: Rejection) : IllegalArgumentException()
+
     enum class Kind(val suffix: String, val signature: ByteArray) {
         PDF("pdf", "%PDF-".toByteArray(Charsets.US_ASCII)),
         PNG("png", byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)),
@@ -40,8 +44,8 @@ internal class OfflineTicketStore(
                 val kind = Kind.entries.firstOrNull { candidate ->
                     length > candidate.signature.size &&
                         candidate.signature.indices.all { header[it] == candidate.signature[it] }
-                } ?: throw IllegalArgumentException("Unsupported or empty ticket")
-                require(length <= maxBytes) { "Ticket exceeds local size limit" }
+                } ?: throw Rejected(Rejection.Unsupported)
+                if (length > maxBytes) throw Rejected(Rejection.TooLarge)
                 Files.createDirectories(directory.toPath())
                 val temp = Files.createTempFile(directory.toPath(), "ticket-", ".partial")
                 staged = temp
@@ -54,7 +58,7 @@ internal class OfflineTicketStore(
                         if (count == -1) break
                         if (count == 0) throw IOException("Ticket provider returned no bytes")
                         total += count
-                        require(total <= maxBytes) { "Ticket exceeds local size limit" }
+                        if (total > maxBytes) throw Rejected(Rejection.TooLarge)
                         destination.write(buffer, 0, count)
                     }
                 }

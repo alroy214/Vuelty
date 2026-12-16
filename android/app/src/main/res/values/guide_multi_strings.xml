@@ -1,0 +1,40 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="guide_multi_title">Choose activities and days</string>
+    <string name="guide_multi_help">Choose at most one listed activity per day and enter its duration and earliest start. Leaving a day empty is fine. Guide hours, admission, prices and travel times are not checked.</string>
+    <string name="guide_multi_choose_activity">Choose activity</string>
+    <string name="guide_multi_earliest">Earliest start (HH:MM)</string>
+    <string name="guide_multi_duration">Duration in minutes</string>
+    <string name="guide_multi_leave_empty">Leave this day empty</string>
+    <string name="guide_multi_review">Review selected days</string>
+    <string name="guide_multi_incomplete">Complete the time and duration for %1$s</string>
+    <plurals name="guide_multi_ready">
+        <item quantity="one">%1$d day ready for review</item>
+        <item quantity="other">%1$d days ready for review</item>
+    </plurals>
+    <string name="guide_multi_title_he">בחירת פעילויות וימים</string>
+    <string name="guide_multi_help_he">אפשר לבחור פעילות אחת מהמדריך לכל יום, ולציין משך ושעת התחלה מוקדמת. אפשר להשאיר יום ריק. שעות פתיחה, כניסה, מחירים וזמני נסיעה לא נבדקו.</string>
+    <string name="guide_multi_choose_activity_he">בחירת פעילות</string>
+    <string name="guide_multi_earliest_he">שעת התחלה מוקדמת (HH:MM)</string>
+    <string name="guide_multi_duration_he">משך בדקות</string>
+    <string name="guide_multi_leave_empty_he">השארת היום ריק</string>
+    <string name="guide_multi_review_he">סקירת הימים שנבחרו</string>
+    <string name="guide_multi_incomplete_he">יש להשלים שעה ומשך עבור %1$s</string>
+    <plurals name="guide_multi_ready_he">
+        <item quantity="one">יום אחד מוכן לסקירה</item>
+        <item quantity="other">%1$d ימים מוכנים לסקירה</item>
+        <item quantity="two">יומיים מוכנים לסקירה</item>
+    </plurals>
+    <string name="guide_multi_title_es">Elegir actividades y días</string>
+    <string name="guide_multi_help_es">Elige como máximo una actividad de la guía por día e indica su duración y hora de inicio más temprana. Puedes dejar un día vacío. No se verifican horarios, entrada, precios ni tiempos de viaje.</string>
+    <string name="guide_multi_choose_activity_es">Elegir actividad</string>
+    <string name="guide_multi_earliest_es">Hora de inicio más temprana (HH:MM)</string>
+    <string name="guide_multi_duration_es">Duración en minutos</string>
+    <string name="guide_multi_leave_empty_es">Dejar este día vacío</string>
+    <string name="guide_multi_review_es">Revisar días seleccionados</string>
+    <string name="guide_multi_incomplete_es">Completa la hora y la duración para %1$s</string>
+    <plurals name="guide_multi_ready_es">
+        <item quantity="one">%1$d día listo para revisar</item>
+        <item quantity="other">%1$d días listos para revisar</item>
+    </plurals>
+</resources>
