@@ -2257,6 +2257,54 @@ class SelectedDayReviewUiTest {
         return compose.onNodeWithText(text)
     }
 
+    @Test
+    fun calendarKeepsDayZoomAndVisibleHourWhenActivityIsRecreated() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "calendar-recreate-${UUID.randomUUID()}.db"
+        try {
+            withDatabase(context, name) { database ->
+                val dao = database.travelDao()
+                dao.create(TripRow(trip.id, trip.title, trip.destinations, day.toString(),
+                    bookingDate.toString(), trip.travelers, trip.budget, trip.currency, trip.interests,
+                    trip.pace, false), listOf(booking), emptyList())
+                withCalendar(database, ParisGardenReviewRuntime(clock::instant) {
+                    error("Restoring the calendar must not call a provider")
+                }) { recreate ->
+                    awaitText("Dec 11 – Dec 12").assertIsDisplayed()
+                    compose.onNodeWithTag("calendar-grid-date-$bookingDate").performClick().assertIsSelected()
+                    awaitText("Day").performClick()
+                    awaitText("Dec 11 – Dec 12").assertIsDisplayed()
+                    val reset = compose.onNodeWithTag("calendar-zoom-reset")
+                    val percent = java.text.NumberFormat.getPercentInstance(context.resources.configuration.locales[0])
+                        .format(1.2)
+                    compose.onNodeWithTag("calendar-zoom-in").performClick()
+                    reset.assertTextContains(percent)
+                    val jump = compose.onNodeWithTag("calendar-hour-jump")
+                    jump.performClick()
+                    compose.onNodeWithTag("calendar-hour-options")
+                        .performScrollToNode(hasTestTag("calendar-hour-option-16"))
+                    compose.onNodeWithTag("calendar-hour-option-16").performClick()
+                    val afternoon = compose.onNodeWithContentDescription("Add event at $bookingDate 16:30")
+                    afternoon.assertIsDisplayed()
+
+                    recreate()
+
+                    awaitText("Dec 11 – Dec 12").assertIsDisplayed()
+                    compose.onNodeWithTag("calendar-grid-date-$bookingDate").assertIsSelected()
+                    reset.assertTextContains(percent)
+                    afternoon.assertIsDisplayed()
+                    jump.performClick()
+                    compose.onNodeWithTag("calendar-hour-options")
+                        .performScrollToNode(hasTestTag("calendar-hour-option-16"))
+                    compose.onNodeWithTag("calendar-hour-option-16").assertIsSelected().performClick()
+                    assertUnchanged(dao)
+                }
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
     private fun withCalendar(
         database: TravelDatabase,
         runtime: ParisGardenReviewRuntime,
@@ -2267,11 +2315,11 @@ class SelectedDayReviewUiTest {
         nantesRuntime: NantesPreviewRuntime = NantesPreviewRuntime(),
         hotelReader: (LocalDate) -> List<NantesHotelListing>? = { error("Unexpected hotel registry read") },
         parisWeek: ParisEventFeed = ParisEventFeed(get = { error("Unexpected Paris week call") }),
-        block: () -> Unit,
+        block: (() -> Unit) -> Unit,
     ) {
         val repository = TripRepository(database.travelDao())
         val scenario = ActivityScenario.launch(ComponentActivity::class.java)
-        try {
+        fun mountCalendar() {
             scenario.onActivity { activity ->
                 activity.setContent {
                     MaterialTheme(colorScheme = darkColorScheme()) {
@@ -2289,7 +2337,13 @@ class SelectedDayReviewUiTest {
                     }
                 }
             }
-            block()
+        }
+        try {
+            mountCalendar()
+            block {
+                scenario.recreate()
+                mountCalendar()
+            }
         } finally {
             scenario.close()
         }
