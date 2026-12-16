@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="offline_ticket_title">Offline tickets</string>
+    <string name="offline_ticket_hint">Choose a PDF or image to keep a private copy on this device.</string>
+    <string name="offline_ticket_empty">No tickets saved for this trip.</string>
+    <string name="offline_ticket_view">View</string>
+    <string name="offline_ticket_remove">Remove</string>
+    <string name="offline_ticket_choose">Choose file</string>
+    <string name="offline_ticket_close">Close</string>
+    <string name="offline_ticket_remove_title">Remove offline copy?</string>
+    <string name="offline_ticket_remove_detail">The original file and your booking won’t change.</string>
+    <string name="offline_ticket_cancel">Cancel</string>
+    <string name="offline_ticket_viewer">Offline ticket</string>
+    <string name="offline_ticket_previous">Previous</string>
+    <string name="offline_ticket_next">Next</string>
+    <string name="offline_ticket_cannot_open">This ticket could not be opened.</string>
+    <string name="offline_ticket_unsupported">Choose a PDF, PNG, or JPEG that opens on this device.</string>
+    <string name="offline_ticket_too_large">This file is over 8 MiB. Choose a smaller copy.</string>
+    <string name="offline_ticket_access_error">Could not access offline tickets. Your original files have not changed.</string>
+    <string name="offline_ticket_row">Ticket %1$d · %2$s</string>
+    <string name="offline_ticket_page_desc">Ticket page %1$d</string>
+    <string name="offline_ticket_page">Page %1$d of %2$d</string>
+</resources>

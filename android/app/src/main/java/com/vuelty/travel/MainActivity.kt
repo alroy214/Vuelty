@@ -664,7 +664,7 @@ class MainActivity:ComponentActivity(){
                                 }
                             }, readOutboundVisit = repository::readGoogleCalendarOutbound)
                         if (!trip.demo) {
-                            OfflineTripWalletEntry(trip.id)
+                            OfflineTripWalletEntry(trip.id, calendarLocale)
                             TripIcsExportEntry(trip.id, repository)
                             TripBackupEntry(trip.id, repository, onBackupRestored)
                         }

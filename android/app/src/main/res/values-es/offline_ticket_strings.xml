@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="offline_ticket_title">Billetes sin conexión</string>
+    <string name="offline_ticket_hint">Elige un PDF o una imagen para guardar una copia privada en este dispositivo.</string>
+    <string name="offline_ticket_empty">No hay billetes guardados para este viaje.</string>
+    <string name="offline_ticket_view">Ver</string>
+    <string name="offline_ticket_remove">Eliminar</string>
+    <string name="offline_ticket_choose">Elegir archivo</string>
+    <string name="offline_ticket_close">Cerrar</string>
+    <string name="offline_ticket_remove_title">¿Eliminar la copia sin conexión?</string>
+    <string name="offline_ticket_remove_detail">El archivo original y tu reserva no se modificarán.</string>
+    <string name="offline_ticket_cancel">Cancelar</string>
+    <string name="offline_ticket_viewer">Billete sin conexión</string>
+    <string name="offline_ticket_previous">Anterior</string>
+    <string name="offline_ticket_next">Siguiente</string>
+    <string name="offline_ticket_cannot_open">No se pudo abrir este billete.</string>
+    <string name="offline_ticket_unsupported">Elige un archivo PDF, PNG o JPEG que se pueda abrir en este dispositivo.</string>
+    <string name="offline_ticket_too_large">El archivo supera los 8 MiB. Elige una copia más pequeña.</string>
+    <string name="offline_ticket_access_error">No se pudo acceder a los billetes guardados. Tus archivos originales no han cambiado.</string>
+    <string name="offline_ticket_row">Billete %1$d · %2$s</string>
+    <string name="offline_ticket_page_desc">Página %1$d del billete</string>
+    <string name="offline_ticket_page">Página %1$d de %2$d</string>
+</resources>
