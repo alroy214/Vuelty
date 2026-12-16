@@ -518,7 +518,8 @@ class MainActivity:ComponentActivity(){
                                 }
                             }
                             CalendarWeekAgenda(week, day, events, calendarLocale, Modifier.weight(1f),
-                                arrivals = arrivals, onOpenDay = {
+                                arrivals = arrivals, overnight = workspace.plannedOvernight,
+                                revision = revision, onOpenDay = {
                                     day = it
                                     view = CalendarDisplay.DAY
                                 }, onEvent = { detail = it }, onArrival = { event, displayedDay ->

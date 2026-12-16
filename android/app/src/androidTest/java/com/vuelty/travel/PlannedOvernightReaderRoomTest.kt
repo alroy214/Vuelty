@@ -5,6 +5,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -12,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.room.Room
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -88,6 +90,14 @@ class PlannedOvernightReaderRoomTest {
                 compose.onNodeWithText("Continues from previous day: Fictional plan · 00:00–01:00")
                     .assertIsDisplayed()
                 compose.onNodeWithTag("overnight-continuation-${protected.id}").assertDoesNotExist()
+
+                compose.onNodeWithTag("calendar-week-toggle").performClick()
+                val weekTag = "week-overnight-$next-${row.id}"
+                compose.onNodeWithTag("calendar-week-agenda").performScrollToNode(hasTestTag(weekTag))
+                compose.onNodeWithTag(weekTag).assertIsDisplayed().assertHasNoClickAction()
+                compose.onNodeWithText("Continues from previous day: Fictional plan · 00:00–01:00")
+                    .assertIsDisplayed()
+                compose.onNodeWithTag("week-overnight-$next-${protected.id}").assertDoesNotExist()
             }
             assertEquals(row, dao.event(trip.id, row.id))
             assertEquals(protected, dao.event(trip.id, protected.id))

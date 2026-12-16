@@ -33,6 +33,8 @@ internal fun CalendarWeekAgenda(
     onOpenDay: (LocalDate) -> Unit,
     onEvent: (Event) -> Unit,
     onArrival: (Event, LocalDate) -> Unit,
+    overnight: PlannedOvernightOccupancy? = null,
+    revision: Long = -1L,
 ) {
     val byDate = remember(dates, events) {
         events.filter { it.date in dates }.groupBy { it.date }
@@ -61,12 +63,30 @@ internal fun CalendarWeekAgenda(
             }
             val entries = byDate[date].orEmpty()
             val incoming = arrivals?.get(date).orEmpty()
-            if (entries.isEmpty() && incoming.isEmpty() && arrivals != null) {
+            val continuations = events.mapNotNull { event ->
+                overnight?.continuationOn(event.id, date, revision)?.let { event to it }
+            }
+            if (entries.isEmpty() && incoming.isEmpty() && continuations.isEmpty() && arrivals != null) {
                 item(key = "empty:$date") {
                     Text(
                         stringResource(R.string.calendar_week_no_events),
                         Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            for ((event, continuation) in continuations) {
+                item(key = "overnight:$date:${event.id}") {
+                    val end = if (continuation.endExclusive.toLocalDate() == date) {
+                        continuation.endExclusive.toLocalTime().toString()
+                    } else {
+                        "24:00"
+                    }
+                    Text(
+                        "Continues from previous day: ${event.title} · ${continuation.start.toLocalTime()}–$end",
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                            .testTag("week-overnight-$date-${event.id}"),
+                        style = MaterialTheme.typography.bodyMedium,
                     )
                 }
             }
