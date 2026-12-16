@@ -469,6 +469,9 @@ class SelectedDayReviewUiTest {
                             .format(n / 100.0),
                     )
                     checkPercent(100).assertIsNotEnabled()
+                    compose.onNodeWithTag("calendar-hour-jump").performClick()
+                    compose.onNodeWithTag("calendar-hour-options").performScrollToNode(hasTestTag("calendar-hour-option-8"))
+                    compose.onNodeWithTag("calendar-hour-option-8").performClick()
                     val instrumentation = InstrumentationRegistry.getInstrumentation()
                     // A physical Tab exits Android touch mode before requesting keyboard focus.
                     instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_TAB)
@@ -478,6 +481,8 @@ class SelectedDayReviewUiTest {
                     observeCalendarInputFailure("calendar-zoom-enter") {
                         checkPercent(120).assertIsEnabled()
                     }
+                    compose.onNodeWithTag("calendar-hour-jump").performClick()
+                    compose.onNodeWithTag("calendar-hour-option-8").assertIsSelected().performClick()
                     awaitText("4 days").performClick()
                     reset.assertDoesNotExist()
                     awaitText("Day").performClick()

@@ -939,18 +939,33 @@ private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: 
         // Initial focus is separate from the full scroll range; user scroll is retained.
         val scroll=rememberScrollState(initial=(hourPx*initialHour).roundToInt())
         val scope = rememberCoroutineScope()
+        var pendingZoomAnchor by remember { mutableStateOf<Float?>(null) }
+        val updateZoom: (Float) -> Unit = { next ->
+            if (next != zoom) {
+                pendingZoomAnchor = pendingZoomAnchor ?: (scroll.value / hourPx)
+                zoom = next
+            }
+        }
+        val applyZoom by rememberUpdatedState(updateZoom)
+        LaunchedEffect(zoom, hourPx) {
+            val anchor = pendingZoomAnchor ?: return@LaunchedEffect
+            // Let the resized content establish its new scroll range before restoring the hour.
+            withFrameNanos { }
+            scroll.scrollTo(calendarZoomAnchorOffset(anchor, hourPx))
+            pendingZoomAnchor = null
+        }
         var hourJumpOpen by remember { mutableStateOf(false) }
         if (hourJumpOpen) {
             val currentHour = (scroll.value / hourPx).toInt().coerceIn(firstHour, lastHour - 1)
             CalendarHourJump(currentHour, { hourJumpOpen = false }) { hour ->
                 hourJumpOpen = false
-                scope.launch { scroll.scrollTo((hourPx * hour).roundToInt()) }
+                scope.launch { scroll.scrollTo(calendarZoomAnchorOffset(hour.toFloat(), hourPx)) }
             }
         }
         val colPx=with(density){colWidth.toPx()}
         var dragPreview by remember(trip.id, days, hourPx, colPx) { mutableStateOf<Event?>(null) }
         Column(Modifier.fillMaxSize()){
-            CalendarZoomControls(zoom, onZoom = { zoom = it })
+            CalendarZoomControls(zoom, onZoom = updateZoom)
             Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).height(44.dp).testTag("calendar-grid-dates").pointerInput(Unit){
                 var dx=0f
                 detectHorizontalDragGestures(onDragStart={dx=0f},onDragEnd={if(abs(dx)>60f)currentPage(if(dx<0)1L else -1L)}){change,amount->change.consume();dx+=amount}
@@ -1018,7 +1033,7 @@ private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: 
                     do{
                         val event=awaitPointerEvent()
                         if(event.changes.count{it.pressed}>=2){
-                            zoom = scaleCalendarZoom(zoom, event.calculateZoom())
+                            applyZoom(scaleCalendarZoom(zoom, event.calculateZoom()))
                             event.changes.forEach{if(it.pressed)it.consume()}
                         }
                     }while(event.changes.any{it.pressed})
