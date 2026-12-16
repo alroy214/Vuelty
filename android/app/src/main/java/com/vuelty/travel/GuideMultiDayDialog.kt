@@ -1,6 +1,5 @@
 package com.vuelty.travel
 
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -17,6 +16,7 @@ private data class MultiDayInput(val title: String = "", val earliest: String = 
             (guideActivityTiming(earliest, length, true) as? GuideActivityTiming.FreeSlot)?.let { GuideWeekVisit(title, date, it) }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun GuideMultiDayDialog(
     page: TravelGuidePage, candidates: List<String>, days: List<LocalDate>,
@@ -38,7 +38,10 @@ internal fun GuideMultiDayDialog(
             Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Choose at most one listed activity per day and enter its duration and earliest start. Leaving a day empty is fine. Guide hours, admission, prices and travel times are not checked.")
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     dates.forEach { date ->
                         FilterChip(selected = date == selectedDay, onClick = { selectedDay = date; showCandidates = false },
                             label = { Text(date.toString()) }, modifier = Modifier.testTag("guide-multi-date-$date"))
