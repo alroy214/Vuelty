@@ -10,8 +10,9 @@ sealed interface PlannedOvernightRead {
     data class Explicit(val start: LocalDateTime, val endExclusive: LocalDateTime) : PlannedOvernightRead
 }
 
-internal fun plannedOvernightKey(tripId: String, eventId: String): String =
-    "planned-end-date:1:${tripId.length}:$tripId:$eventId"
+internal fun plannedOvernightPrefix(tripId: String): String = "planned-end-date:1:${tripId.length}:$tripId:"
+
+internal fun plannedOvernightKey(tripId: String, eventId: String): String = plannedOvernightPrefix(tripId) + eventId
 
 internal fun decodePlannedOvernight(row: EventRow, value: String): PlannedOvernightRead {
     if (value.length != 12 || !value.startsWith("1|")) return PlannedOvernightRead.Unsupported
@@ -26,4 +27,19 @@ internal fun decodePlannedOvernight(row: EventRow, value: String): PlannedOverni
             startDate.atTime(LocalTime.parse(row.start)), endDate.atTime(LocalTime.parse(endClock)),
         )
     }.getOrElse { PlannedOvernightRead.Unsupported }
+}
+
+/** Existing event identity only; continuation slices are not calendar rows or edit targets. */
+data class PlannedOvernightOccupancy internal constructor(
+    val revision: Long,
+    val markedEvents: Map<String, PlannedOvernightRead>,
+) {
+    fun continuationOn(eventId: String, date: LocalDate, expectedRevision: Long): PlannedOvernightRead.Explicit? {
+        if (expectedRevision != revision) return null
+        val interval = markedEvents[eventId] as? PlannedOvernightRead.Explicit ?: return null
+        if (date <= interval.start.toLocalDate() || date > interval.endExclusive.toLocalDate()) return null
+        val first = date.atStartOfDay()
+        val last = if (date == interval.endExclusive.toLocalDate()) interval.endExclusive else date.plusDays(1).atStartOfDay()
+        return if (first < last) PlannedOvernightRead.Explicit(first, last) else null
+    }
 }

@@ -66,6 +66,8 @@ abstract class TravelDao {
     @Query("DELETE FROM stays WHERE tripId=:tripId AND id=:id") abstract fun deleteStay(tripId:String,id:String):Int
     @Query("UPDATE trips SET revision=:next WHERE id=:id AND revision=:expected") abstract fun advance(id:String,expected:Long,next:Long):Int
     @Query("SELECT value FROM metadata WHERE `key`=:key") abstract fun meta(key:String):String?
+    @Query("SELECT * FROM metadata WHERE SUBSTR(`key`,1,LENGTH(:prefix))=:prefix")
+    protected abstract fun metadataWithPrefix(prefix: String): List<MetaRow>
     @Upsert abstract fun putMeta(row:MetaRow)
     @Query("DELETE FROM metadata WHERE `key`=:key") protected abstract fun deleteMeta(key:String):Int
     @Query("DELETE FROM metadata WHERE SUBSTR(`key`,1,LENGTH(:prefix))=:prefix")
@@ -216,8 +218,21 @@ abstract class TravelDao {
     @Transaction open fun readWorkspace(tripId:String):CalendarWorkspace {
         val current=checkNotNull(trip(tripId))
         val rows = events(tripId)
-        return CalendarWorkspace(current.model(), CalendarSnapshot(current.revision, rows.map { it.model() }),
-            stays(tripId).map { it.model() }, rows.filter { it.travelTiming != null }.mapTo(mutableSetOf()) { it.id })
+        val trip = current.model()
+        val prefix = plannedOvernightPrefix(tripId)
+        val markers = if (current.demo) emptyMap() else metadataWithPrefix(prefix).associate { it.key to it.value }
+        val marked = rows.mapNotNull { row ->
+            val stored = markers[prefix + row.id] ?: return@mapNotNull null
+            val read = if (row.travelTiming != null || !canRecordEventCompletion(row.model())) {
+                PlannedOvernightRead.Unsupported
+            } else decodePlannedOvernight(row, stored)
+            row.id to if (read is PlannedOvernightRead.Explicit &&
+                (read.start.toLocalDate() !in trip.start..trip.end || read.endExclusive.toLocalDate() !in trip.start..trip.end)
+            ) PlannedOvernightRead.Unsupported else read
+        }.toMap()
+        return CalendarWorkspace(trip, CalendarSnapshot(current.revision, rows.map { it.model() }),
+            stays(tripId).map { it.model() }, rows.filter { it.travelTiming != null }.mapTo(mutableSetOf()) { it.id },
+            PlannedOvernightOccupancy(current.revision, marked))
 
     }
     @Transaction open fun writeCalendar(tripId:String,next:CalendarSnapshot,authorizedProtectedIds:Set<String>):Boolean{

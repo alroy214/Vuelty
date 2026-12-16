@@ -36,6 +36,17 @@ class PlannedOvernightReaderRoomTest {
             assertEquals(PlannedOvernightRead.Explicit(date.atTime(LocalTime.of(23, 0)), next.atTime(LocalTime.of(1, 0))),
                 dao.readPlannedOvernight(trip.id, row.id, 0))
             assertEquals(PlannedOvernightRead.Unsupported, dao.readPlannedOvernight(trip.id, protected.id, 0))
+            val workspace = dao.readWorkspace(trip.id)
+            val occupancy = checkNotNull(workspace.plannedOvernight)
+            assertEquals(0L, occupancy.revision)
+            assertEquals(setOf(row.id, protected.id), workspace.calendar.events.map { it.id }.toSet())
+            assertEquals(2, workspace.calendar.events.size)
+            assertEquals(PlannedOvernightRead.Explicit(next.atStartOfDay(), next.atTime(1, 0)),
+                occupancy.continuationOn(row.id, next, expectedRevision = 0))
+            assertNull(occupancy.continuationOn(row.id, date, expectedRevision = 0))
+            assertNull(occupancy.continuationOn(row.id, next, expectedRevision = 1))
+            assertNull(occupancy.continuationOn(protected.id, next, expectedRevision = 0))
+            assertEquals(PlannedOvernightRead.Unsupported, occupancy.markedEvents[protected.id])
             assertEquals(row, dao.event(trip.id, row.id))
             assertEquals(protected, dao.event(trip.id, protected.id))
             assertEquals(0L, dao.trip(trip.id)?.revision)
