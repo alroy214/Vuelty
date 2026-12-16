@@ -575,6 +575,44 @@ class SelectedDayReviewUiTest {
     }
 
     @Test
+    fun monthViewPagesAtTripBoundsAndOpensDayWithoutSaving() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "calendar-month-${UUID.randomUUID()}.db"
+        val last = day.plusMonths(1).withDayOfMonth(4)
+        val selectedTrip = trip.copy(end = last)
+        try {
+            withDatabase(context, name) { database ->
+                val dao = database.travelDao()
+                dao.create(
+                    TripRow(selectedTrip.id, selectedTrip.title, selectedTrip.destinations, day.toString(), last.toString(),
+                        selectedTrip.travelers, selectedTrip.budget, selectedTrip.currency, selectedTrip.interests,
+                        selectedTrip.pace, false), listOf(booking), emptyList(),
+                )
+                withCalendar(database, ParisGardenReviewRuntime(clock::instant) {
+                    error("Viewing Month must not call providers")
+                }, selectedTrip) {
+                    compose.onNodeWithTag("calendar-month-toggle").performClick()
+                    val month = compose.onNodeWithTag("calendar-month-overview").assertIsDisplayed()
+                    month.performScrollToNode(hasTestTag("calendar-month-day-$day"))
+                    compose.onNodeWithTag("calendar-month-day-$day").assertIsSelected()
+                    compose.onNodeWithContentDescription("Previous dates").assertIsNotEnabled()
+                    compose.onNodeWithContentDescription("Next dates").performClick()
+                    val target = "calendar-month-day-$last"
+                    month.performScrollToNode(hasTestTag(target))
+                    compose.onNodeWithContentDescription("Next dates").assertIsNotEnabled()
+                    compose.onNodeWithTag("calendar-month-day-${last.plusDays(1)}").assertDoesNotExist()
+                    compose.onNodeWithTag(target).assertIsSelected().performClick()
+                    compose.onNodeWithTag("calendar-month-overview").assertDoesNotExist()
+                    awaitText("Mon, Jan 4").assertIsDisplayed()
+                    assertUnchanged(dao)
+                }
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
+    @Test
     fun partialLastPageKeepsSelectedDayAndSwipesBackToOriginalBlock() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val name = "calendar-grid-pages-${UUID.randomUUID()}.db"

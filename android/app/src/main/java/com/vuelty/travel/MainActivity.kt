@@ -56,6 +56,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.format.DateTimeFormatter
 
 private fun LocalTime.minutes()=hour*60+minute
 internal fun loadLegacy(ctx:Context):List<Event>? {
@@ -163,6 +164,7 @@ class MainActivity:ComponentActivity(){
         CalendarDisplay.DAY -> day.plusDays(delta).coerceIn(trip.start, trip.end)
         CalendarDisplay.FOUR_DAYS -> stepCalendarGridDate(trip.start, trip.end, day, delta)
         CalendarDisplay.WEEK -> stepCalendarWeek(trip.start, trip.end, day, calendarLocale, delta)
+        CalendarDisplay.MONTH -> stepCalendarMonth(trip.start, trip.end, day, delta)
     }
     fun page(delta: Long) {
         day = pageTarget(delta)
@@ -439,6 +441,11 @@ class MainActivity:ComponentActivity(){
                                     })
                             }
                         }
+                        IconToggleButton(
+                            checked = view == CalendarDisplay.MONTH,
+                            onCheckedChange = { view = if (it) CalendarDisplay.MONTH else CalendarDisplay.DAY },
+                            modifier = Modifier.size(44.dp).testTag("calendar-month-toggle"),
+                        ) { Icon(Icons.Default.CalendarMonth, stringResource(R.string.calendar_month)) }
                         IconButton(onClick={tab=1},modifier=Modifier.size(44.dp)){Icon(Icons.Default.Hotel,"Accommodation",Modifier.size(21.dp))}
                         FilledTonalIconButton(onClick={newEvent()},modifier=Modifier.size(40.dp)){Icon(Icons.Default.Add,"Add event")}
                     }
@@ -457,6 +464,7 @@ class MainActivity:ComponentActivity(){
                                     CalendarDisplay.DAY -> labels.shortDate(day)
                                     CalendarDisplay.FOUR_DAYS -> labels.range(visibleDays.first(), visibleDays.last())
                                     CalendarDisplay.WEEK -> labels.range(week.first(), week.last(), showYear = true)
+                                    CalendarDisplay.MONTH -> day.format(DateTimeFormatter.ofPattern("LLLL uuuu", calendarLocale))
                                 },
                                 fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
                                 overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
@@ -508,7 +516,18 @@ class MainActivity:ComponentActivity(){
                             )
                         }
                     }
-                    if (view == CalendarDisplay.WEEK) {
+                    if (view == CalendarDisplay.MONTH) {
+                        CalendarMonthOverview(
+                            tripMonthRows(trip.start, trip.end, day, calendarLocale),
+                            day,
+                            events,
+                            labels,
+                            Modifier.weight(1f),
+                        ) { selectedDate ->
+                            day = selectedDate
+                            view = CalendarDisplay.DAY
+                        }
+                    } else if (view == CalendarDisplay.WEEK) {
                         key(week.first()) {
                             val revision = snapshot.revision
                             var arrivals by remember(repository, trip.id, week, revision) {
