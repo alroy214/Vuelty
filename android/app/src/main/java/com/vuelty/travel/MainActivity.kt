@@ -13,6 +13,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -43,6 +44,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -939,19 +941,22 @@ private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: 
         // Initial focus is separate from the full scroll range; user scroll is retained.
         val scroll=rememberScrollState(initial=(hourPx*initialHour).roundToInt())
         val scope = rememberCoroutineScope()
-        var pendingZoomAnchor by remember { mutableStateOf<Float?>(null) }
-        val updateZoom: (Float) -> Unit = { next ->
+        var pendingZoomAnchor by remember { mutableStateOf<CalendarZoomAnchor?>(null) }
+        val updateZoom: (Float, Float) -> Unit = { next, focalY ->
             if (next != zoom) {
-                pendingZoomAnchor = pendingZoomAnchor ?: (scroll.value / hourPx)
+                pendingZoomAnchor = pendingZoomAnchor
+                    ?: CalendarZoomAnchor.capture(scroll.value, focalY, hourPx)
                 zoom = next
             }
         }
-        val applyZoom by rememberUpdatedState(updateZoom)
+        val applyPinchZoom by rememberUpdatedState<(Float, Float) -> Unit> { factor, focalY ->
+            updateZoom(scaleCalendarZoom(zoom, factor), focalY)
+        }
         LaunchedEffect(zoom, hourPx) {
             val anchor = pendingZoomAnchor ?: return@LaunchedEffect
             // Let the resized content establish its new scroll range before restoring the hour.
             withFrameNanos { }
-            scroll.scrollTo(calendarZoomAnchorOffset(anchor, hourPx))
+            scroll.scrollTo(anchor.offsetAt(hourPx))
             pendingZoomAnchor = null
         }
         var hourJumpOpen by remember { mutableStateOf(false) }
@@ -965,7 +970,7 @@ private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: 
         val colPx=with(density){colWidth.toPx()}
         var dragPreview by remember(trip.id, days, hourPx, colPx) { mutableStateOf<Event?>(null) }
         Column(Modifier.fillMaxSize()){
-            CalendarZoomControls(zoom, onZoom = updateZoom)
+            CalendarZoomControls(zoom, onZoom = { updateZoom(it, 0f) })
             Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).height(44.dp).testTag("calendar-grid-dates").pointerInput(Unit){
                 var dx=0f
                 detectHorizontalDragGestures(onDragStart={dx=0f},onDragEnd={if(abs(dx)>60f)currentPage(if(dx<0)1L else -1L)}){change,amount->change.consume();dx+=amount}
@@ -1030,11 +1035,19 @@ private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: 
             Row(Modifier.weight(1f).fillMaxWidth().testTag("calendar-grid-body").pointerInput(Unit){
                 awaitEachGesture{
                     awaitFirstDown(requireUnconsumed=false)
+                    var focalY: Float? = null
                     do{
                         val event=awaitPointerEvent()
                         if(event.changes.count{it.pressed}>=2){
-                            applyZoom(scaleCalendarZoom(zoom, event.calculateZoom()))
+                            val centroid = event.calculateCentroid()
+                            if (centroid != Offset.Unspecified) {
+                                val anchor = focalY ?: centroid.y.coerceIn(0f, size.height.toFloat())
+                                focalY = anchor
+                                applyPinchZoom(event.calculateZoom(), anchor)
+                            }
                             event.changes.forEach{if(it.pressed)it.consume()}
+                        } else {
+                            focalY = null
                         }
                     }while(event.changes.any{it.pressed})
                 }

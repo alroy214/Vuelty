@@ -18,6 +18,14 @@ class CalendarZoomScaleTest {
         assertEquals(381, calendarZoomAnchorOffset(halfPastNine, 40.05f))
     }
 
+    @Test fun pinchKeepsTheClockTimeUnderItsFocusInsteadOfAtTheTop() {
+        val anchor = CalendarZoomAnchor.capture(480, 120f, 60f)
+        assertEquals(10f, anchor.hour, 0f)
+        assertEquals(780, anchor.offsetAt(90f))
+        assertEquals(280, anchor.offsetAt(40f))
+        assertEquals(0, CalendarZoomAnchor.capture(0, 500f, 60f).offsetAt(45f))
+    }
+
     @Test fun malformedPinchDoesNotChangeAValidZoom() {
         for (value in listOf(Float.NaN, Float.POSITIVE_INFINITY, 0f, -1f)) {
             assertEquals(1.2f, scaleCalendarZoom(1.2f, value), 0f)

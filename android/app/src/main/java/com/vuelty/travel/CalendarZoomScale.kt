@@ -20,3 +20,15 @@ internal fun scaleCalendarZoom(current: Float, factor: Float): Float {
 /** A top-of-grid clock position, kept within one pixel across zoom changes. */
 internal fun calendarZoomAnchorOffset(anchorHours: Float, hourPixels: Float): Int =
     ceil(anchorHours * hourPixels).toInt()
+
+
+/** Clock position anchored either at the top (buttons) or at the pinch focus. */
+internal data class CalendarZoomAnchor private constructor(val hour: Float, val focalY: Float) {
+    fun offsetAt(hourPixels: Float): Int =
+        ceil(hour * hourPixels - focalY).toInt().coerceAtLeast(0)
+
+    companion object {
+        fun capture(scrollPixels: Int, focalY: Float, hourPixels: Float): CalendarZoomAnchor =
+            CalendarZoomAnchor((scrollPixels + focalY) / hourPixels, focalY)
+    }
+}
