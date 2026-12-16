@@ -558,7 +558,8 @@ class SelectedDayReviewUiTest {
                     week.performScrollToNode(hasTestTag(firstStay))
                     compose.onNodeWithTag(firstStay).assertTextContains("Overnight stay: ${stay.name}")
                     compose.onNodeWithContentDescription("Previous dates").assertIsNotEnabled()
-                    compose.onNodeWithContentDescription("Next dates").assertIsEnabled().performClick()
+                    compose.onNodeWithContentDescription("Next dates").assertIsEnabled()
+                    week.performTouchInput { swipeLeft() }
                     compose.onNodeWithContentDescription("Next dates").assertIsNotEnabled()
                     compose.onNodeWithTag("calendar-week-day-$day").assertDoesNotExist()
                     val lastNight = "calendar-week-stay-${last.minusDays(1)}-${stay.id}"

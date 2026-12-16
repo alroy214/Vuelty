@@ -23,6 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -51,8 +52,6 @@ internal fun CalendarMonthOverview(
     onPage: (Long) -> Unit,
     onSelect: (LocalDate) -> Unit,
 ) {
-    val currentPage = rememberUpdatedState(onPage)
-    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val eventsPerDay = remember(events) { events.groupingBy(Event::date).eachCount() }
     val dayHeaders = remember(labels.locale) {
         val first = WeekFields.of(labels.locale).firstDayOfWeek
@@ -60,21 +59,7 @@ internal fun CalendarMonthOverview(
     }
     Column(
         modifier.fillMaxWidth().testTag("calendar-month-overview")
-            .pointerInput(rtl) {
-                var distance = 0f
-                val threshold = 56.dp.toPx()
-                detectHorizontalDragGestures(
-                    onDragStart = { distance = 0f },
-                    onDragEnd = {
-                        if (abs(distance) >= threshold) {
-                            currentPage.value(if ((distance < 0f) != rtl) 1L else -1L)
-                        }
-                    },
-                ) { change, amount ->
-                    change.consume()
-                    distance += amount
-                }
-            }
+            .calendarBodyPaging(onPage)
             .verticalScroll(rememberScrollState()).padding(horizontal = 8.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -148,6 +133,27 @@ private fun CalendarMonthDay(
                     }
                 }
             }
+        }
+    }
+}
+
+/** Horizontal paging shares the same date bounds as the header arrows. */
+internal fun Modifier.calendarBodyPaging(onPage: (Long) -> Unit): Modifier = composed {
+    val currentPage = rememberUpdatedState(onPage)
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    this.pointerInput(rtl) {
+        var distance = 0f
+        val threshold = 56.dp.toPx()
+        detectHorizontalDragGestures(
+            onDragStart = { distance = 0f },
+            onDragEnd = {
+                if (abs(distance) >= threshold) {
+                    currentPage.value(if ((distance < 0f) != rtl) 1L else -1L)
+                }
+            },
+        ) { change, amount ->
+            change.consume()
+            distance += amount
         }
     }
 }

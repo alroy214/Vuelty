@@ -34,6 +34,7 @@ internal fun CalendarWeekAgenda(
     onEvent: (Event) -> Unit,
     onArrival: (Event, LocalDate) -> Unit,
     stays: List<Stay>,
+    onPage: (Long) -> Unit,
     overnight: PlannedOvernightOccupancy? = null,
     revision: Long = -1L,
 ) {
@@ -42,7 +43,8 @@ internal fun CalendarWeekAgenda(
             .mapValues { (_, dayEvents) -> dayEvents.sortedWith(compareBy(Event::start, Event::id)) }
     }
     val format = remember(locale) { DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL).withLocale(locale) }
-    LazyColumn(modifier.fillMaxWidth().testTag("calendar-week-agenda").padding(horizontal = 10.dp)) {
+    LazyColumn(modifier.fillMaxWidth().testTag("calendar-week-agenda")
+        .calendarBodyPaging(onPage).padding(horizontal = 10.dp)) {
         if (arrivals == null) {
             item(key = "arrivals-loading") {
                 LinearProgressIndicator(Modifier.fillMaxWidth().testTag("calendar-week-arrivals-loading"))
