@@ -33,11 +33,16 @@ class OfflineTicketStoreTest {
     @Test fun rejectsUnsupportedTruncatedAndOversizeInputsWithoutLeavingFiles() {
         val directory = temporary.newFolder()
         val store = OfflineTicketStore(directory, maxBytes = 16)
-        listOf("<html>bad".toByteArray(), "%PDF-".toByteArray(), "%PDF-1.7".toByteArray() + ByteArray(9)).forEach {
-            assertThrows(IllegalArgumentException::class.java) {
+        listOf("<html>bad".toByteArray(), "%PDF-".toByteArray()).forEach {
+            val failure = assertThrows(OfflineTicketStore.Rejected::class.java) {
                 store.importSelected(ByteArrayInputStream(it))
             }
+            assertEquals(OfflineTicketStore.Rejection.Unsupported, failure.reason)
         }
+        val tooLarge = assertThrows(OfflineTicketStore.Rejected::class.java) {
+            store.importSelected(ByteArrayInputStream("%PDF-1.7".toByteArray() + ByteArray(9)))
+        }
+        assertEquals(OfflineTicketStore.Rejection.TooLarge, tooLarge.reason)
         assertTrue(directory.listFiles()!!.isEmpty())
     }
 
