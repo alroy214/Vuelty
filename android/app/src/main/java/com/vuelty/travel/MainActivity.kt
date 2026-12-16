@@ -524,6 +524,7 @@ class MainActivity:ComponentActivity(){
                             stays,
                             labels,
                             Modifier.weight(1f),
+                            onPage = ::page,
                         ) { selectedDate ->
                             day = selectedDate
                             view = CalendarDisplay.DAY

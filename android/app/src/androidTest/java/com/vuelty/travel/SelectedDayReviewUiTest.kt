@@ -610,7 +610,11 @@ class SelectedDayReviewUiTest {
                     val checkInTag = "calendar-month-day-$checkIn"
                     month.performScrollToNode(hasTestTag(checkInTag))
                     compose.onNode(hasTestTag(checkInTag) and overnight).assertIsDisplayed()
-                    compose.onNodeWithContentDescription("Next dates").performClick()
+                    compose.onNodeWithContentDescription("Next dates").assertIsEnabled()
+                    month.performTouchInput { swipeLeft() }
+                    compose.onNodeWithContentDescription("Next dates").assertIsNotEnabled()
+                    month.performTouchInput { swipeLeft() }
+                    compose.onNodeWithContentDescription("Next dates").assertIsNotEnabled()
                     recreate()
                     compose.onNodeWithTag("calendar-month-overview").assertIsDisplayed()
                     val lastNight = "calendar-month-day-${last.minusDays(1)}"
