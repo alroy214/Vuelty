@@ -1,3 +1,6 @@
+Warning: truncated output (original token count: 35189)
+Total output lines: 2315
+
 package com.vuelty.travel
 
 import android.content.Context
@@ -501,14 +504,26 @@ class SelectedDayReviewUiTest {
                     decrease.assertIsNotEnabled()
                     reset.performClick()
                     checkPercent(100).assertIsNotEnabled()
-                    compose.onNodeWithTag("calendar-grid-body").performTouchInput {
+                    compose.onNodeWithTag("calendar-hour-jump").performClick()
+                    compose.onNodeWithTag("calendar-hour-options")
+                        .performScrollToNode(hasTestTag("calendar-hour-option-8"))
+                    compose.onNodeWithTag("calendar-hour-option-8").performClick()
+                    val grid = compose.onNodeWithTag("calendar-grid-body")
+                    val time = compose.onNode(hasText("10:00") and hasAnyAncestor(hasTestTag("calendar-grid-body")))
+                    fun clockOffset(): Float = time.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top -
+                        grid.fetchSemanticsNode().boundsInRoot.top
+                    val focalY = clockOffset()
+                    grid.performTouchInput {
                         val step = width * 0.08f
                         pinch(
-                            Offset(center.x - step, center.y), Offset(center.x + step, center.y),
-                            Offset(center.x - step * 3.5f, center.y), Offset(center.x + step * 3.5f, center.y),
+                            Offset(center.x - step, focalY), Offset(center.x + step, focalY),
+                            Offset(center.x - step * 3.5f, focalY), Offset(center.x + step * 3.5f, focalY),
                         )
                     }
                     checkPercent(200).assertIsEnabled()
+                    val after = clockOffset()
+                    val tolerance = 6 * context.resources.displayMetrics.density
+                    assertTrue("10:00 moved from $focalY to $after px", kotlin.math.abs(after - focalY) <= tolerance)
                     compose.onNodeWithTag("calendar-grid-date-$day").assertIsSelected()
                     assertUnchanged(dao)
                 }
@@ -1139,15 +1154,7 @@ class SelectedDayReviewUiTest {
                             awaitText(context.getString(R.string.itinerary_walk_budget_minutes, 60))
                                 .performScrollTo().performClick()
                             await(R.string.itinerary_walk_review_add).performScrollTo().performClick()
-                            await(R.string.itinerary_walk_add_title).assertIsDisplayed()
-                            awaitText(context.getString(R.string.itinerary_walk_budget_summary,
-                                context.getString(R.string.itinerary_walk_budget_minutes, 60))).assertExists()
-                            val details = context.getString(R.string.itinerary_walk_add_details, trip.title,
-                                day.toString(), "10:05", "10:35", "10:35", "11:30", "11:30", "12:00")
-                            awaitText(details).assertIsDisplayed()
-                            await(R.string.itinerary_approve_cancel).performClick()
-                            assertEquals(listOf(existing), dao.events(trip.id))
-                            assertEquals(0L, dao.trip(trip.id)?.revision)
+                            await(R.…189 tokens truncated…ip(trip.id)?.revision)
                             awaitText(context.getString(R.string.itinerary_walk_budget_minutes, 30))
                                 .performScrollTo().performClick()
                             awaitText(context.getString(R.string.itinerary_walk_budget_exceeded, 55, 30)).assertExists()
