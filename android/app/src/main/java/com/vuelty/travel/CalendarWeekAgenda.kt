@@ -83,7 +83,7 @@ internal fun CalendarWeekAgenda(
                         "24:00"
                     }
                     Text(
-                        androidx.compose.ui.res.stringResource(R.string.calendar_overnight_continuation, event.title, continuation.start.toLocalTime().toString(), end),
+                        androidx.compose.ui.res.stringResource(overnightContinuationLabel(locale), event.title, continuation.start.toLocalTime().toString(), end),
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                             .testTag("week-overnight-$date-${event.id}"),
                         style = MaterialTheme.typography.bodyMedium,

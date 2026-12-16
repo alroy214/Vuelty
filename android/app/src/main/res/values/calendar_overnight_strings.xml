@@ -1,3 +1,5 @@
 <resources>
     <string name="calendar_overnight_continuation">Continues from previous day: %1$s · %2$s–%3$s</string>
+    <string name="calendar_overnight_continuation_hebrew">המשך מהיום הקודם: %1$s · %2$s–%3$s</string>
+    <string name="calendar_overnight_continuation_spanish">Continúa del día anterior: %1$s · %2$s–%3$s</string>
 </resources>
