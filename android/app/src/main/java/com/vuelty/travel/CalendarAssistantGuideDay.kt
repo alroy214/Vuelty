@@ -16,6 +16,7 @@ internal data class GuideDayActivity(val title: String, val minutes: Long)
 internal data class GuideDayOrder(
     val page: TravelGuidePage, val date: LocalDate, val notBefore: LocalTime,
     val first: GuideDayActivity, val second: GuideDayActivity, val travelBufferMinutes: Long = 0,
+    val restMinutes: Long = 0,
 ) {
     fun reversed() = copy(first = second, second = first)
 }
@@ -44,7 +45,7 @@ internal fun fitGuideDayOrder(
     else LocalTime.MIDNIGHT
     val changes = assistantGuidePair(order.page, order.first.title, order.second.title,
         maxOf(order.notBefore, earliest), order.first.minutes, order.second.minutes, workspace, order.date,
-        order.travelBufferMinutes)
+        order.travelBufferMinutes, order.restMinutes)
     val visits = listOf(order.first, order.second)
     if (changes.size != visits.size ||
         changes.zip(visits).any { (change, visit) ->
@@ -52,9 +53,10 @@ internal fun fitGuideDayOrder(
         }
     ) return empty
     val second = changes.last().after
-    if (order.travelBufferMinutes > 0 && !assistantBreakFitsClock(
-            second.copy(start = second.start.minusMinutes(order.travelBufferMinutes)), snapshot, zone, now,
-            order.second.minutes + order.travelBufferMinutes,
+    val reserved = order.travelBufferMinutes + order.restMinutes
+    if (reserved > 0 && !assistantBreakFitsClock(
+            second.copy(start = second.start.minusMinutes(reserved)), snapshot, zone, now,
+            order.second.minutes + reserved,
         )
     ) return empty
     val starts = changes.associate { change ->

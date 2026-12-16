@@ -96,6 +96,7 @@ class MainActivity:ComponentActivity(){
     val workspace=ui.workspace
     var showDayReview by rememberSaveable(trip.id) { mutableStateOf(false) }
     var showAssistant by remember(trip.id) { mutableStateOf(false) }
+    var startItinerary by remember(trip.id) { mutableStateOf(false) }
     val gridState = key(trip.id) { rememberSaveableStateHolder() }
     if(workspace==null||ui.loadError){
         Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).systemBarsPadding().padding(24.dp)){
@@ -283,6 +284,7 @@ class MainActivity:ComponentActivity(){
     }
     if (showAssistant) {
         CalendarAssistantSheet(repository, workspace, day, LocalNantesPreviewRuntime.current, parisDaySourceEnabled,
+            startItinerary = startItinerary,
             onClose = { showAssistant = false },
             onOpenDay = { date ->
                 if (!busy && date in workspace.trip.start..workspace.trip.end) {
@@ -464,8 +466,12 @@ class MainActivity:ComponentActivity(){
                         IconButton(onClick={sheet="History:redo"},enabled=ui.canRedo&&!busy,modifier=Modifier.size(36.dp)){Icon(Icons.Default.Redo,"Redo",Modifier.size(18.dp))}
                     }
                     if (!workspace.trip.demo && day in workspace.trip.start..workspace.trip.end) {
+                        if (events.isEmpty()) Button(
+                            onClick = { startItinerary = true; showAssistant = true }, enabled = !busy,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp).testTag("start-trip-itinerary"),
+                        ) { Text("Start your itinerary") }
                         OutlinedButton(
-                            onClick = { showAssistant = true }, enabled = !busy,
+                            onClick = { startItinerary = false; showAssistant = true }, enabled = !busy,
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp)
                                 .testTag("calendar-assistant-open"),
                         ) {

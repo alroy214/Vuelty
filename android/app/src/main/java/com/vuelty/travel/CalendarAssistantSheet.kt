@@ -51,6 +51,8 @@ private sealed interface AssistantAnswer {
     data object None : AssistantAnswer
     data object Unsupported : AssistantAnswer
     data object Planning : AssistantAnswer
+    data object StartItinerary : AssistantAnswer
+    data class ItineraryNeedsDayZone(val date: LocalDate) : AssistantAnswer
     data object ClarifyDate : AssistantAnswer
     data object OutsideTrip : AssistantAnswer
     data class InvalidRouteDate(val askedInHebrew: Boolean) : AssistantAnswer
@@ -96,6 +98,7 @@ internal fun CalendarAssistantSheet(
     day: LocalDate,
     nantes: NantesPreviewRuntime,
     sourceEnabled: Boolean,
+    startItinerary: Boolean = false,
     onClose: () -> Unit,
     onOpenDay: (LocalDate) -> Unit,
     showing: Boolean,
@@ -104,8 +107,8 @@ internal fun CalendarAssistantSheet(
     onApplyWeek: (List<AssistantChange>) -> Unit,
 ) {
     var input by remember(workspace.trip.id, day) { mutableStateOf("") }
-    var answer by remember(workspace.trip.id, workspace.calendar.revision, day) {
-        mutableStateOf<AssistantAnswer>(AssistantAnswer.None)
+    var answer by remember(workspace.trip.id, workspace.calendar.revision, day, startItinerary) {
+        mutableStateOf<AssistantAnswer>(if (startItinerary) AssistantAnswer.StartItinerary else AssistantAnswer.None)
     }
     val scope = rememberCoroutineScope()
     val openGuideSource = LocalUriHandler.current::openUri
@@ -233,12 +236,39 @@ internal fun CalendarAssistantSheet(
             }
         }
     }
-    fun planGuideWeek(selection: GuideWeekSelection, days: Set<LocalDate>, floor: LocalTime? = null) {
+    fun planGuideWeek(selection: GuideWeekSelection, days: Set<LocalDate>, floor: LocalTime? = null,
+        confirmLocalDays: Boolean = false,
+    ) {
+        answer = AssistantAnswer.Planning
+        scope.launch {
+            answer = try {
+                withContext(Dispatchers.IO) {
+                    fun snapshot(date: LocalDate) =
+                        repository.savedDayQuestionSnapshot(workspace.trip.id, date, workspace.calendar.revision)
+                    if (!confirmLocalDays) {
+                        AssistantAnswer.GuideWeek(assistantGuideWeek(selection, days, workspace, day,
+                            nantes.now(), ZoneId.systemDefault(), floor, ::snapshot))
+                    } else {
+                        val snapshots = (selection.visits.map { it.date } + day).distinct().associateWith(::snapshot)
+                        val missing = selection.visits.firstOrNull { snapshots[it.date]?.confirmedZone == null }
+                        if (missing != null) AssistantAnswer.ItineraryNeedsDayZone(missing.date)
+                        else AssistantAnswer.GuideWeek(assistantGuideWeek(selection, days, workspace, day,
+                            nantes.now(), null, floor) { snapshots[it] })
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                AssistantAnswer.Draft(CalendarAssistantDraft.Rejected.UnclearTiming)
+            }
+        }
+    }
+    fun planGuideMultiDay(selection: GuideWeekSelection, days: List<LocalDate>) {
         answer = AssistantAnswer.Planning
         scope.launch {
             answer = try {
                 AssistantAnswer.GuideWeek(withContext(Dispatchers.IO) {
-                    assistantGuideWeek(selection, days, workspace, day, nantes.now(), ZoneId.systemDefault(), floor) {
+                    assistantGuideMultiDay(selection, days, workspace, nantes.now()) {
                         repository.savedDayQuestionSnapshot(workspace.trip.id, it, workspace.calendar.revision)
                     }
                 })
@@ -463,6 +493,47 @@ internal fun CalendarAssistantSheet(
                         }
                     }
                 }
+                AssistantAnswer.StartItinerary -> {
+                    val trip = workspace.trip
+                    val planningDays = (0L..6L).map { day.plusDays(it) }.filter { it in trip.start..trip.end }
+                    Text("Start an itinerary for ${trip.destinations}", style = MaterialTheme.typography.titleMedium)
+                    Text("Choose activities and dates, then review the proposed times before saving. The guide is not searched until you tap Find activities.")
+                    if (!sourceEnabled || !canSearchOnlineTravelGuide(trip.destinations)) {
+                        Text("The guide is unavailable for this destination. You can add times you already know in the calendar.")
+                    } else {
+                        Text("Offline? Open a saved guide if available, or add plans manually. Guide listings do not confirm opening hours, admission or travel time.")
+                        OnlineTravelGuideCard(trip.destinations, TravelGuideKind.Activities, day,
+                            weekDays = planningDays,
+                            onPlanWeek = { selection -> planGuideWeek(selection, planningDays.toSet(), confirmLocalDays = true) },
+                            onPlanMultiDay = { selection -> planGuideMultiDay(selection, planningDays) },
+                        ) { page, title, timing ->
+                            run {
+                                answer = AssistantAnswer.Planning
+                                scope.launch {
+                                    try {
+                                        val saved = withContext(Dispatchers.IO) {
+                                            repository.savedDayQuestionSnapshot(trip.id, day, workspace.calendar.revision)
+                                        }
+                                        val zone = saved?.confirmedZone
+                                        if (zone == null) answer = AssistantAnswer.ItineraryNeedsDayZone(day)
+                                        else planGuideActivity(day, page, title, timing, AssistantAnswer.Plan(
+                                            day, emptyList(), false, datedClock = zone, confirmedDatedClock = true,
+                                        ))
+                                    } catch (cancelled: CancellationException) {
+                                        throw cancelled
+                                    } catch (_: Exception) {
+                                        answer = AssistantAnswer.Draft(CalendarAssistantDraft.Rejected.UnclearTiming)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                is AssistantAnswer.ItineraryNeedsDayZone -> {
+                    Text("Confirm the destination time zone for ${result.date} before fitting activities.")
+                    TextButton(onClick = { onOpenDay(result.date) }) { Text("Open this day") }
+                    TextButton(onClick = { answer = AssistantAnswer.StartItinerary }) { Text("Back to itinerary setup") }
+                }
                 AssistantAnswer.Planning -> Text(stringResource(R.string.itinerary_preview_loading))
                 AssistantAnswer.ClarifyDate -> Text(stringResource(R.string.calendar_assistant_one_date))
                 AssistantAnswer.ClarifyDayBreak -> Text(stringResource(R.string.travel_guide_day_break_ask_clarify))
@@ -563,6 +634,7 @@ internal fun CalendarAssistantSheet(
                         OnlineTravelGuideCard(workspace.trip.destinations, TravelGuideKind.Activities, day,
                             weekDays = guideDates,
                             onPlanWeek = { planGuideWeek(it, guideDates.toSet()) },
+                            onPlanMultiDay = { planGuideMultiDay(it, guideDates) },
                             onPlanPair = { page, first, second, timing, minutes, buffer ->
                                 planGuidePair(day, page, first, second, timing, minutes, buffer)
                             }) { page, title, timing ->
@@ -866,6 +938,9 @@ private fun AssistantGuideDayOrderReview(
     if (draft.changes.isNotEmpty() && draft.order.travelBufferMinutes > 0) {
         Text(stringResource(R.string.travel_guide_travel_buffer_review, draft.order.travelBufferMinutes))
     }
+    if (draft.order.restMinutes > 0) {
+        Text("Minimum rest before the second activity: ${draft.order.restMinutes} min")
+    }
     if (draft.changes.isEmpty()) Text(stringResource(R.string.travel_guide_plan_pair_no_room))
     else {
         if (previousVisits.isNotEmpty()) {
@@ -1020,6 +1095,15 @@ private fun AssistantGuideDayOrderReview(
                 }) { Text(stringResource(R.string.travel_guide_day_delay_refit)) }
             }
         }
+        GuidePaceCompare(
+            draft, repository, workspace, now,
+            enabled = selected.size == 2 && !busy && !expired && breakSlot == null && !breakOpen && !refitOpen,
+            originalFresh = original::isFresh,
+        ) { replacement ->
+            previousVisits = emptyList()
+            previousBreak = null
+            draft = replacement
+        }
         TextButton(enabled = !busy && !expired && breakSlot == null && !refitOpen, onClick = {
             val instant = now()
             if (!original.isFresh(instant)) {
@@ -1121,11 +1205,24 @@ private fun AssistantGuideWeekReview(
     val format = DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL)
     Text(stringResource(R.string.travel_guide_week_review), style = MaterialTheme.typography.titleMedium)
     draft.requestedFloor?.let { Text(stringResource(R.string.travel_guide_week_window_floor, it.toString())) }
+    if (draft.stale) {
+        Text(stringResource(R.string.calendar_assistant_week_expired))
+        TextButton(onClick = onDiscard) { Text(stringResource(R.string.calendar_assistant_discard)) }
+        return
+    }
+    if (draft.multiDay) draft.unplanned.forEach { skipped ->
+        val why = when (skipped.reason) {
+            GuideUnplannedReason.NotSelected -> "No activity selected"
+            GuideUnplannedReason.ConfirmZone -> "Confirm this day’s time zone first"
+            GuideUnplannedReason.NoFit -> "No fitting slot for the selected activity and duration"
+        }
+        Text("${skipped.date.format(format)} · $why", modifier = Modifier.testTag("guide-multi-skipped-${skipped.date}"))
+    }
     if (options.isEmpty()) {
         Text(stringResource(R.string.travel_guide_week_no_room))
     } else {
         Text(stringResource(R.string.travel_guide_plan_unverified))
-        if (options.size == 2 && !expired) {
+        if (!draft.multiDay && options.size == 2 && !expired) {
             TextButton(enabled = !busy && editing == null, onClick = {
                 val proposed = options
                 busy = true
@@ -1455,6 +1552,16 @@ private fun SavedRouteText(route: AssistantSavedRoute, locale: java.util.Locale,
             }
             if (compared != null) {
                 Text(stringResource(savedRouteLabel(label, hebrew), compared.title, event.title), style = MaterialTheme.typography.bodySmall)
+            }
+            stop.historicalWalk?.let { history ->
+                val paris = history.checkedAt.atZone(parisReviewZone)
+                Text(stringResource(if (hebrew) R.string.saved_walk_historical_he else R.string.saved_walk_historical),
+                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("saved-walk-historical"))
+                Text(stringResource(if (hebrew) R.string.saved_walk_checked_he else R.string.saved_walk_checked,
+                    paris.toLocalDate().toString(), paris.toLocalTime().withSecond(0).withNano(0).toString()),
+                    style = MaterialTheme.typography.bodySmall)
+                Text(stringResource(if (hebrew) R.string.saved_walk_graph_he else R.string.saved_walk_graph,
+                    history.graphDate.toString()), style = MaterialTheme.typography.bodySmall)
             }
             stop.scheduledGapMinutes?.let { minutes ->
                 val label = when {
