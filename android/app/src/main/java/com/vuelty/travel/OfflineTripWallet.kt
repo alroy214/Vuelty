@@ -134,6 +134,7 @@ private fun OfflineTicketViewer(store: OfflineTicketStore, ticket: OfflineTicket
                     image != null -> {
                         Image(image.bitmap.asImageBitmap(), "Ticket page ${page + 1}", Modifier.fillMaxWidth())
                         if (image.pages > 1) {
+                            Text("Page ${page + 1} of ${image.pages}", style = MaterialTheme.typography.bodyMedium)
                             Row {
                                 TextButton(enabled = page > 0, onClick = { page-- }) { Text("Previous") }
                                 TextButton(enabled = page + 1 < image.pages, onClick = { page++ }) { Text("Next") }
