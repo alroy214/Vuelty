@@ -536,6 +536,7 @@ class SelectedDayReviewUiTest {
         val name = "calendar-week-${UUID.randomUUID()}.db"
         val last = day.plusDays(5)
         val selectedTrip = trip.copy(end = last)
+        val stay = StayRow(trip.id, "week-stay", "Saved week hotel", day.toString(), last.toString(), "", "")
         val requests = AtomicInteger(0)
         try {
             withDatabase(context, name) { database ->
@@ -543,7 +544,7 @@ class SelectedDayReviewUiTest {
                 dao.create(
                     TripRow(selectedTrip.id, selectedTrip.title, selectedTrip.destinations, day.toString(), last.toString(),
                         selectedTrip.travelers, selectedTrip.budget, selectedTrip.currency, selectedTrip.interests,
-                        selectedTrip.pace, false), listOf(booking), emptyList(),
+                        selectedTrip.pace, false), listOf(booking), listOf(stay),
                 )
                 withCalendar(database, ParisGardenReviewRuntime(clock::instant) {
                     requests.incrementAndGet()
@@ -553,14 +554,21 @@ class SelectedDayReviewUiTest {
                     toggle.performClick().assertIsSelected()
                     val week = compose.onNodeWithTag("calendar-week-agenda").assertIsDisplayed()
                     compose.onNodeWithTag("calendar-week-day-$day").assertIsSelected()
+                    val firstStay = "calendar-week-stay-$day-${stay.id}"
+                    week.performScrollToNode(hasTestTag(firstStay))
+                    compose.onNodeWithTag(firstStay).assertTextContains("Overnight stay: ${stay.name}")
                     compose.onNodeWithContentDescription("Previous dates").assertIsNotEnabled()
                     compose.onNodeWithContentDescription("Next dates").assertIsEnabled().performClick()
                     compose.onNodeWithContentDescription("Next dates").assertIsNotEnabled()
                     compose.onNodeWithTag("calendar-week-day-$day").assertDoesNotExist()
+                    val lastNight = "calendar-week-stay-${last.minusDays(1)}-${stay.id}"
+                    week.performScrollToNode(hasTestTag(lastNight))
+                    compose.onNodeWithTag(lastNight).assertIsDisplayed()
                     val target = "calendar-week-day-$last"
                     week.performScrollToNode(hasTestTag(target))
                     compose.onNodeWithTag(target).assertIsSelected().performClick()
                     compose.onNodeWithTag("calendar-week-agenda").assertDoesNotExist()
+                    compose.onNodeWithTag("calendar-day-stay-${stay.id}").assertDoesNotExist()
                     awaitText("Wed, Dec 16").assertIsDisplayed()
                     awaitText("Day").performClick()
                     compose.onNodeWithTag("calendar-grid-date-$last").assertIsSelected()

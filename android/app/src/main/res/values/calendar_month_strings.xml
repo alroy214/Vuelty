@@ -3,6 +3,7 @@
     <string name="calendar_month">Month</string>
     <string name="calendar_month_day_with_stay">%1$s, %2$s, overnight stay</string>
     <string name="calendar_day_stay_dates">Check-in %1$s · Check-out %2$s</string>
+    <string name="calendar_week_stay">Overnight stay: %1$s</string>
     <plurals name="calendar_month_events">
         <item quantity="one">%d event</item>
         <item quantity="other">%d events</item>
