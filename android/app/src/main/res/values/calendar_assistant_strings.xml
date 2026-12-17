@@ -189,4 +189,10 @@
     <string name="calendar_travel_timing_checking">Checking saved travel timing…</string>
     <string name="calendar_travel_timing_unverified">Saved travel timing couldn’t be verified. Check the original booking for dates and times.</string>
     <string name="calendar_assistant_route_invalid_date">Use a valid date in YYYY-MM-DD format to review a saved route.</string>
+    <string name="travel_guide_skipped_no_activity">No activity selected</string>
+    <string name="travel_guide_skipped_no_activity_hebrew">לא נבחרה פעילות</string>
+    <string name="travel_guide_skipped_zone">Confirm this day’s time zone first</string>
+    <string name="travel_guide_skipped_zone_hebrew">יש לאשר תחילה את אזור הזמן של היום הזה</string>
+    <string name="travel_guide_skipped_no_fit">No fitting slot for the selected activity and duration</string>
+    <string name="travel_guide_skipped_no_fit_hebrew">לא נמצאה שעה פנויה באורך שמתאים לפעילות שנבחרה</string>
 </resources>

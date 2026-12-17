@@ -1231,7 +1231,9 @@ private fun AssistantGuideWeekReview(
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
-    val format = DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL)
+    val uiLocale = LocalConfiguration.current.locales[0] ?: java.util.Locale.getDefault()
+    val hebrew = uiLocale.language in setOf("he", "iw")
+    val format = DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL).withLocale(uiLocale)
     Text(stringResource(R.string.travel_guide_week_review), style = MaterialTheme.typography.titleMedium)
     draft.requestedFloor?.let { Text(stringResource(R.string.travel_guide_week_window_floor, it.toString())) }
     if (draft.stale) {
@@ -1241,11 +1243,15 @@ private fun AssistantGuideWeekReview(
     }
     if (draft.multiDay) draft.unplanned.forEach { skipped ->
         val why = when (skipped.reason) {
-            GuideUnplannedReason.NotSelected -> "No activity selected"
-            GuideUnplannedReason.ConfirmZone -> "Confirm this day’s time zone first"
-            GuideUnplannedReason.NoFit -> "No fitting slot for the selected activity and duration"
+            GuideUnplannedReason.NotSelected -> if (hebrew) R.string.travel_guide_skipped_no_activity_hebrew
+                else R.string.travel_guide_skipped_no_activity
+            GuideUnplannedReason.ConfirmZone -> if (hebrew) R.string.travel_guide_skipped_zone_hebrew
+                else R.string.travel_guide_skipped_zone
+            GuideUnplannedReason.NoFit -> if (hebrew) R.string.travel_guide_skipped_no_fit_hebrew
+                else R.string.travel_guide_skipped_no_fit
         }
-        Text("${skipped.date.format(format)} · $why", modifier = Modifier.testTag("guide-multi-skipped-${skipped.date}"))
+        Text("${skipped.date.format(format)} · ${stringResource(why)}",
+            modifier = Modifier.testTag("guide-multi-skipped-${skipped.date}"))
     }
     if (options.isEmpty()) {
         Text(stringResource(R.string.travel_guide_week_no_room))
