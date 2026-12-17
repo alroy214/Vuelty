@@ -60,6 +60,18 @@ private fun GuideSourceCredit(page: TravelGuidePage, revision: Long?) {
 }
 
 @Composable
+private fun OfficialVenueHoursLink(page: TravelGuidePage, kind: TravelGuideKind, place: String) {
+    val uri = officialGuideVenueHours(page, kind, place) ?: return
+    val links = LocalUriHandler.current
+    val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0].language
+    val label = if (locale == "he" || locale == "iw") R.string.travel_guide_official_venue_hours_hebrew
+        else R.string.travel_guide_official_venue_hours
+    TextButton(onClick = { links.openUri(uri.toString()) }, modifier = Modifier.testTag("guide-official-venue-hours")) {
+        Text(stringResource(label, place))
+    }
+}
+
+@Composable
 internal fun OnlineTravelGuideCard(
     destination: String,
     kind: TravelGuideKind,
@@ -160,7 +172,10 @@ internal fun OnlineTravelGuideCard(
                     cached.fetchedAt.atZone(java.time.ZoneOffset.UTC).toLocalDate().toString()),
                     style = MaterialTheme.typography.titleSmall)
                 Text(stringResource(R.string.travel_guide_saved_read_only), style = MaterialTheme.typography.bodySmall)
-                cached.places.forEach { Text(it) }
+                cached.places.forEach { place ->
+                    Text(place)
+                    OfficialVenueHoursLink(cached.page, kind, place)
+                }
                 if (kind == TravelGuideKind.Activities && onPlanMultiDay != null &&
                     weekDays.distinct().size in 1..7 && matchesSavedActivityGuide(cached.page, lookup)
                 ) {
@@ -311,6 +326,7 @@ internal fun OnlineTravelGuideCard(
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(stringResource(R.string.travel_guide_listing_source, page.title))
                         Text(stringResource(detailNotice))
+                        OfficialVenueHoursLink(page, kind, place)
                         if (inWeek && !valid) Text(stringResource(when {
                             firstDate == null -> R.string.travel_guide_week_need_first
                             timing == null -> R.string.travel_guide_week_need_timing

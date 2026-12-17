@@ -199,4 +199,6 @@
     <string name="travel_guide_skipped_zone_hebrew">יש לאשר תחילה את אזור הזמן של היום הזה</string>
     <string name="travel_guide_skipped_no_fit">No fitting slot for the selected activity and duration</string>
     <string name="travel_guide_skipped_no_fit_hebrew">לא נמצאה שעה פנויה באורך שמתאים לפעילות שנבחרה</string>
+    <string name="travel_guide_official_venue_hours">Official hours for %1$s</string>
+    <string name="travel_guide_official_venue_hours_hebrew">שעות פתיחה באתר הרשמי של %1$s</string>
 </resources>

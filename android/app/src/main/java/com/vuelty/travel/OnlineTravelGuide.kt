@@ -22,6 +22,19 @@ internal data class TravelGuidePage(val title: String, val description: String?,
     val source: URI get() = URI.create("https://en.wikivoyage.org/wiki/${key.split('/').joinToString("/", transform = ::guideEncode)}")
 }
 
+/** Explicit, reviewed operator links for exact listings; never infer hours or ticket availability. */
+internal fun officialGuideVenueHours(page: TravelGuidePage, kind: TravelGuideKind, place: String): URI? {
+    if (kind != TravelGuideKind.Activities) return null
+    val key = page.key.replace('_', ' ')
+    return when {
+        key == "Kyoto/Higashiyama" && place == "Kiyomizu Temple" ->
+            URI.create("https://www.kiyomizudera.or.jp/en/location/")
+        key == "Barcelona/Ciutat Vella" && place == "Picasso Museum" ->
+            URI.create("https://museupicassobcn.cat/en/plan-your-visit/buy-tickets-and-opening-hours")
+        else -> null
+    }
+}
+
 internal const val GUIDE_LISTING_LIMIT = 8
 internal const val THIN_GUIDE_LISTING_LIMIT = 2
 private val airportWord = Regex("""\bairports?\b""", RegexOption.IGNORE_CASE)
