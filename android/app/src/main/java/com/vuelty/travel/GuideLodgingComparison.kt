@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
@@ -26,6 +27,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import java.math.BigDecimal
 import java.time.Instant
 import java.time.ZoneOffset
@@ -81,7 +84,9 @@ internal fun GuideLodgingComparison(
                     }
                     OutlinedTextField(firstPrice, { if (it.length <= 13) firstPrice = it },
                         label = { Text(lodgingString(R.string.guide_lodging_price, 1)) },
-                        modifier = Modifier.testTag("guide-stay-first-price"), singleLine = true)
+                        modifier = Modifier.testTag("guide-stay-first-price"),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true)
                     QuoteCancellationPicker(1, firstCancellation) { firstCancellation = it }
                     Text(lodgingString(R.string.guide_lodging_choice, 2, second))
                     choices.filter { it != first }.forEach { place ->
@@ -89,11 +94,18 @@ internal fun GuideLodgingComparison(
                     }
                     OutlinedTextField(secondPrice, { if (it.length <= 13) secondPrice = it },
                         label = { Text(lodgingString(R.string.guide_lodging_price, 2)) },
-                        modifier = Modifier.testTag("guide-stay-second-price"), singleLine = true)
+                        modifier = Modifier.testTag("guide-stay-second-price"),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true)
                     QuoteCancellationPicker(2, secondCancellation) { secondCancellation = it }
                     OutlinedTextField(currency, { if (it.length <= 3) currency = it },
                         label = { Text(lodgingString(R.string.guide_lodging_currency)) },
-                        modifier = Modifier.testTag("guide-stay-currency"), singleLine = true)
+                        modifier = Modifier.testTag("guide-stay-currency"),
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Characters,
+                            keyboardType = KeyboardType.Ascii,
+                        ),
+                        singleLine = true)
                     Row(
                         Modifier.testTag("guide-stay-confirm-comparable")
                             .toggleable(value = comparable, role = Role.Checkbox, onValueChange = { comparable = it }),
