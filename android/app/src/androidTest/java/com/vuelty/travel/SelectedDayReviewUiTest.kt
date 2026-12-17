@@ -2236,6 +2236,9 @@ class SelectedDayReviewUiTest {
                     input.performImeAction()
                     awaitText(context.getString(R.string.calendar_assistant_route_minutes, first.title, second.title, 18))
                         .assertExists()
+                    awaitText(context.getString(R.string.calendar_assistant_route_graph_date, day.minusDays(1).toString()))
+                        .assertExists()
+                    await(R.string.calendar_assistant_route_source).assertExists()
                     if (conflictingVisit) {
                         await(R.string.calendar_assistant_route_conflict).assertExists()
                         compose.onNodeWithText(context.getString(R.string.calendar_assistant_apply)).assertDoesNotExist()
