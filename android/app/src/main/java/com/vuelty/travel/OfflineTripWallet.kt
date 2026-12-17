@@ -38,7 +38,14 @@ internal fun OfflineTripWalletEntry(tripId: String, locale: Locale) {
     val busy = workCount != 0
     var error by remember(tripId) { mutableStateOf<WalletText?>(null) }
     var tickets by remember(tripId) { mutableStateOf(emptyList<OfflineTicketStore.Ticket>()) }
-    var viewing by remember(tripId) { mutableStateOf<OfflineTicketStore.Ticket?>(null) }
+    var viewingId by rememberSaveable(tripId) { mutableStateOf<String?>(null) }
+    var viewingPage by rememberSaveable(tripId) { mutableIntStateOf(0) }
+    val viewing = tickets.firstOrNull { it.id.toString() == viewingId }
+
+    fun closeViewer() {
+        viewingId = null
+        viewingPage = 0
+    }
     var removing by remember(tripId) { mutableStateOf<OfflineTicketStore.Ticket?>(null) }
 
     fun refresh(change: () -> Unit = {}) {
@@ -48,9 +55,11 @@ internal fun OfflineTripWalletEntry(tripId: String, locale: Locale) {
                 mutationLock.withLock {
                     error = null
                     tickets = withContext(Dispatchers.IO) { change(); store.list() }
+                    if (viewingId != null && tickets.none { it.id.toString() == viewingId }) closeViewer()
                 }
             } catch (failure: Exception) {
                 if (failure is CancellationException) throw failure
+                if (viewingId != null && viewing == null) closeViewer()
                 error = when ((failure as? OfflineTicketStore.Rejected)?.reason) {
                     OfflineTicketStore.Rejection.Unsupported -> WalletText.UNSUPPORTED
                     OfflineTicketStore.Rejection.TooLarge -> WalletText.TOO_LARGE
@@ -72,7 +81,7 @@ internal fun OfflineTripWalletEntry(tripId: String, locale: Locale) {
         TextButton(onClick = { wallet = true }) { Text(context.getString(WalletText.TITLE.resource(locale))) }
         OfflineTripNotesEntry(tripId)
     }
-    if (wallet && viewing == null && removing == null) {
+    if (wallet && viewingId == null && removing == null) {
         AlertDialog(
             onDismissRequest = { if (!busy) wallet = false },
             title = { Text(context.getString(WalletText.TITLE.resource(locale))) },
@@ -87,7 +96,7 @@ internal fun OfflineTripWalletEntry(tripId: String, locale: Locale) {
                             headlineContent = { Text(context.getString(WalletText.ROW.resource(locale), index + 1, ticket.kind.name)) },
                             trailingContent = {
                                 Row {
-                                    TextButton(enabled = !busy, onClick = { viewing = ticket }) { Text(context.getString(WalletText.VIEW.resource(locale))) }
+                                    TextButton(enabled = !busy, onClick = { viewingPage = 0; viewingId = ticket.id.toString() }) { Text(context.getString(WalletText.VIEW.resource(locale))) }
                                     TextButton(enabled = !busy, onClick = { removing = ticket }) { Text(context.getString(WalletText.REMOVE.resource(locale))) }
                                 }
                             },
@@ -115,7 +124,9 @@ internal fun OfflineTripWalletEntry(tripId: String, locale: Locale) {
         )
     }
     viewing?.let { ticket ->
-        key(ticket) { OfflineTicketViewer(store, ticket, locale, onClose = { viewing = null }) }
+        key(ticket) {
+            OfflineTicketViewer(store, ticket, locale, viewingPage, { viewingPage = it }, ::closeViewer)
+        }
     }
 }
 
@@ -152,9 +163,8 @@ private enum class WalletText(private val english: Int, private val hebrew: Int,
 private data class TicketPage(val bitmap: Bitmap, val pages: Int)
 
 @Composable
-private fun OfflineTicketViewer(store: OfflineTicketStore, ticket: OfflineTicketStore.Ticket, locale: Locale, onClose: () -> Unit) {
+private fun OfflineTicketViewer(store: OfflineTicketStore, ticket: OfflineTicketStore.Ticket, locale: Locale, page: Int, onPage: (Int) -> Unit, onClose: () -> Unit) {
     val context = LocalContext.current
-    var page by remember { mutableIntStateOf(0) }
     var result by remember(store, ticket, page) { mutableStateOf<Result<TicketPage>?>(null) }
     LaunchedEffect(store, ticket, page) {
         result = try {
@@ -177,8 +187,8 @@ private fun OfflineTicketViewer(store: OfflineTicketStore, ticket: OfflineTicket
                         if (image.pages > 1) {
                             Text(context.getString(WalletText.PAGE.resource(locale), page + 1, image.pages), style = MaterialTheme.typography.bodyMedium)
                             Row {
-                                TextButton(enabled = page > 0, onClick = { page-- }) { Text(context.getString(WalletText.PREVIOUS.resource(locale))) }
-                                TextButton(enabled = page + 1 < image.pages, onClick = { page++ }) { Text(context.getString(WalletText.NEXT.resource(locale))) }
+                                TextButton(enabled = page > 0, onClick = { onPage(page - 1) }) { Text(context.getString(WalletText.PREVIOUS.resource(locale))) }
+                                TextButton(enabled = page + 1 < image.pages, onClick = { onPage(page + 1) }) { Text(context.getString(WalletText.NEXT.resource(locale))) }
                             }
                         }
                     }
