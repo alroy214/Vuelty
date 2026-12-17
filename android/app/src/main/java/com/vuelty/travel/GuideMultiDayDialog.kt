@@ -27,7 +27,7 @@ internal fun GuideMultiDayDialog(
     val displayDates = rememberCalendarDisplayDates()
     val copy = guideMultiCopy(displayDates.locale.language)
     val dates = days.distinct().sorted()
-    if (dates.size !in 2..7) return
+    if (dates.size !in 1..7) return
     var selectedDay by remember(dates) { mutableStateOf(dates.first()) }
     var inputs by remember(dates) { mutableStateOf(emptyMap<LocalDate, MultiDayInput>()) }
     var showCandidates by remember { mutableStateOf(false) }

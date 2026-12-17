@@ -397,15 +397,18 @@ class CalendarAssistantGuideUiTest {
     @Test fun twoDayTripPlansWithSavedGuideWithoutAProviderRead() =
         exerciseEditableGuideWeek(stale = false, multi = true, cachedGuide = true, shortCached = true)
 
+    @Test fun oneDayTripPlansWithSavedGuideAroundProtectedBooking() =
+        exerciseEditableGuideWeek(stale = false, multi = true, cachedGuide = true, shortCached = true, singleDay = true)
+
     private fun exerciseEditableGuideWeek(stale: Boolean, suggest: Boolean = false, swap: Boolean = false,
         timed: Boolean = false, starter: Boolean = false, multi: Boolean = false, cachedGuide: Boolean = false,
-        shortCached: Boolean = false,
+        shortCached: Boolean = false, singleDay: Boolean = false,
     ) {
         val target = InstrumentationRegistry.getInstrumentation().targetContext
         val date = LocalDate.of(2026, 12, 15)
         val later = date.plusDays(1)
         val third = later.plusDays(1)
-        val trip = Trip(title = "Private trip", destinations = "Kyoto, Japan", start = date, end = if (multi && !shortCached) third else later)
+        val trip = Trip(title = "Private trip", destinations = "Kyoto, Japan", start = date, end = when { singleDay -> date; multi && !shortCached -> third; else -> later })
         val calls = AtomicInteger()
         val guide = OnlineTravelGuide { uri ->
             when (calls.getAndIncrement()) {
@@ -434,6 +437,7 @@ class CalendarAssistantGuideUiTest {
             start = "11:45", end = "13:00", category = Category.FOOD.name)
         val original = when {
             starter -> emptySet()
+            singleDay -> setOf(firstBooking)
             multi && !shortCached -> setOf(firstBooking, secondBooking, firstBooking.copy(id = "protected-full-day", title = "Protected day",
                 date = third.toString(), start = "00:00", end = "23:59"))
             else -> setOf(firstBooking, secondBooking)
@@ -514,7 +518,7 @@ class CalendarAssistantGuideUiTest {
                         compose.onNodeWithTag("guide-multi-date-$day").performScrollTo().performClick()
                         compose.onNodeWithTag("guide-multi-select").performScrollTo().performClick()
                         compose.onNodeWithTag("guide-multi-candidate-$candidate").performClick()
-                        if (day == date) {
+                        if (day == date && !singleDay) {
                             compose.onNodeWithText(target.getString(R.string.guide_multi_review)).assertIsNotEnabled()
                             compose.onNodeWithTag("guide-multi-date-$later").performScrollTo().performClick()
                             compose.onNodeWithTag("guide-multi-fix-incomplete").performScrollTo().performClick()
@@ -524,6 +528,20 @@ class CalendarAssistantGuideUiTest {
                     }
                     compose.onNodeWithText(target.getString(R.string.guide_multi_review)).performClick()
                     await(target.getString(R.string.nantes_auto_day_option, "Kiyomizu Temple", "12:00", "12:45"))
+                    if (singleDay) {
+                        assertEquals(original, dao.events(trip.id).toSet())
+                        assertEquals(0L, dao.trip(trip.id)?.revision)
+                        click(target.getString(R.string.travel_guide_week_apply))
+                        compose.waitUntil(10_000) { dao.trip(trip.id)?.revision == 1L }
+                        val rows = dao.events(trip.id).toSet()
+                        val addition = (rows - original).single()
+                        assertEquals("Kiyomizu Temple", addition.title)
+                        assertEquals("12:00", addition.start)
+                        assertEquals(original, rows - addition)
+                        assertTrue(addition.notes.contains("Saved guide listing from 2026-12-13T00:00:00Z"))
+                        assertEquals(0, calls.get())
+                        return
+                    }
                     await(target.getString(R.string.nantes_auto_day_option, "Kyoto National Museum", "13:00", "13:45"))
                     if (shortCached) compose.onNodeWithTag("guide-multi-skipped-$third").assertDoesNotExist()
                     else compose.onNodeWithTag("guide-multi-skipped-$third").performScrollTo().assertTextContains(
