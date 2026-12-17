@@ -39,7 +39,7 @@ class GuideLodgingComparisonUiTest {
         val offline = OnlineTravelGuide { reads.incrementAndGet(); throw IOException("Offline fixture") }
         val compare = target.getString(R.string.guide_lodging_compare)
         val saved = target.getString(R.string.travel_guide_saved_open)
-        val changed = target.getString(R.string.guide_lodging_difference, "30", "EUR")
+        val changed = target.getString(R.string.guide_lodging_difference, names[1], "30", "EUR")
         fun waitFor(text: String) {
             compose.waitUntil(10_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
         }
@@ -78,8 +78,14 @@ class GuideLodgingComparisonUiTest {
             comparability.performScrollTo().performClick()
             waitFor(changed)
             compose.onNodeWithTag("guide-stay-second-price").performScrollTo().performTextReplacement("80")
-            compose.onNodeWithText(target.getString(R.string.guide_lodging_difference, "40", "EUR"))
+            compose.onNodeWithText(target.getString(R.string.guide_lodging_difference, names[1], "40", "EUR"))
                 .assertDoesNotExist()
+            compose.onNodeWithTag("guide-stay-second-price").performScrollTo().performTextReplacement("120")
+            comparability.performScrollTo().performClick()
+            waitFor(target.getString(R.string.guide_lodging_same_price, "EUR"))
+            compose.onNodeWithTag("guide-stay-second-price").performScrollTo().performTextReplacement("140")
+            comparability.performScrollTo().performClick()
+            waitFor(target.getString(R.string.guide_lodging_difference, names[0], "20", "EUR"))
             compose.onNodeWithText(target.getString(R.string.travel_guide_close_listing)).performClick()
             compose.onNodeWithText(compare).performClick()
             compose.onNodeWithText(changed).assertDoesNotExist()

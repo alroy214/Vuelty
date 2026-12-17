@@ -29,7 +29,7 @@ import java.time.ZoneOffset
 import java.util.Currency
 import java.util.Locale
 
-internal fun manualLodgingDifference(first: String, second: String, currency: String): BigDecimal? {
+internal fun manualLodgingDelta(first: String, second: String, currency: String): BigDecimal? {
     val code = currency.trim().uppercase(Locale.ROOT)
     if (!Regex("[A-Z]{3}").matches(code)) return null
     val minorDigits = runCatching { Currency.getInstance(code).defaultFractionDigits }.getOrDefault(-1)
@@ -39,7 +39,7 @@ internal fun manualLodgingDifference(first: String, second: String, currency: St
             ?.replace(',', '.')?.toBigDecimalOrNull()?.takeIf { it.scale() <= minorDigits }
     val a = amount(first) ?: return null
     val b = amount(second) ?: return null
-    return a.subtract(b).abs()
+    return a.subtract(b)
 }
 
 @Composable
@@ -58,7 +58,7 @@ internal fun GuideLodgingComparison(
     var secondCancellation by remember(page, second) { mutableStateOf(QuoteCancellation.Unknown) }
     var currency by remember(page) { mutableStateOf("") }
     var comparable by remember(page, first, second, firstPrice, secondPrice, currency) { mutableStateOf(false) }
-    val difference = if (comparable) manualLodgingDifference(firstPrice, secondPrice, currency) else null
+    val difference = if (comparable) manualLodgingDelta(firstPrice, secondPrice, currency) else null
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.guide_lodging_compare)) },
@@ -97,8 +97,18 @@ internal fun GuideLodgingComparison(
                     Text(stringResource(R.string.guide_lodging_confirm_comparable))
                 }
                 if (difference != null) {
-                    Text(stringResource(R.string.guide_lodging_difference, difference.stripTrailingZeros().toPlainString(),
-                        currency.trim().uppercase(Locale.ROOT)))
+                    val currencyCode = currency.trim().uppercase(Locale.ROOT)
+                    if (difference.signum() == 0) {
+                        Text(stringResource(R.string.guide_lodging_same_price, currencyCode))
+                    } else {
+                        val lowerQuote = if (difference.signum() < 0) first else second
+                        Text(stringResource(
+                            R.string.guide_lodging_difference,
+                            lowerQuote,
+                            difference.abs().stripTrailingZeros().toPlainString(),
+                            currencyCode,
+                        ))
+                    }
                 }
             }
         },
