@@ -44,6 +44,17 @@ internal fun canSearchOnlineTravelGuide(destination: String): Boolean {
 }
 
 @Composable
+private fun GuideSourceCredit(page: TravelGuidePage) {
+    val links = LocalUriHandler.current
+    TextButton(onClick = { links.openUri(page.source.toString()) }) {
+        Text(stringResource(R.string.travel_guide_open, page.title))
+    }
+    TextButton(onClick = { links.openUri("https://en.wikivoyage.org/wiki/Wikivoyage:Copyleft") }) {
+        Text(stringResource(R.string.travel_guide_attribution))
+    }
+}
+
+@Composable
 internal fun OnlineTravelGuideCard(
     destination: String,
     kind: TravelGuideKind,
@@ -148,9 +159,7 @@ internal fun OnlineTravelGuideCard(
                     Text("Saved listing names can be used offline. Opening hours, admission, prices and travel times are not verified.")
                     TextButton(onClick = { cachedMultiDay = cached }) { Text("Plan with saved activities") }
                 }
-                TextButton(onClick = { links.openUri(cached.page.source.toString()) }) {
-                    Text(stringResource(R.string.travel_guide_open, cached.page.title))
-                }
+                GuideSourceCredit(cached.page)
             }
         }
         if (busy) Text(stringResource(R.string.itinerary_preview_loading))
@@ -222,9 +231,7 @@ internal fun OnlineTravelGuideCard(
                     }) { Text(stringResource(R.string.travel_guide_choose_another)) }
                 }
             }
-            TextButton(onClick = { links.openUri(page.source.toString()) }) {
-                Text(stringResource(R.string.travel_guide_open, page.title))
-            }
+            GuideSourceCredit(page)
         }
     }
     cachedMultiDay?.let { cached ->

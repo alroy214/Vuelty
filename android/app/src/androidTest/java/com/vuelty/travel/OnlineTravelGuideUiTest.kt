@@ -50,6 +50,7 @@ class OnlineTravelGuideUiTest {
         compose.onNodeWithText("Tel Aviv/Jaffa").performClick()
         await("Jaffa Clock Tower")
         await(target.getString(R.string.travel_guide_verify))
+        await(target.getString(R.string.travel_guide_attribution))
         assertEquals(1, loaded.get())
         compose.onNodeWithText("Jaffa Clock Tower").performClick()
         val detail = target.getString(R.string.travel_guide_listing_source, "Tel Aviv/Jaffa")
@@ -118,6 +119,11 @@ class OnlineTravelGuideUiTest {
             compose.onNodeWithText(target.getString(R.string.travel_guide_open, "Kyoto/Higashiyama")).performClick()
             compose.waitUntil(5_000) { opened.size == 1 }
             assertEquals("https://en.wikivoyage.org/wiki/Kyoto/Higashiyama", opened.single())
+            val attribution = target.getString(R.string.travel_guide_attribution)
+            await(attribution)
+            compose.onNodeWithText(attribution).performClick()
+            compose.waitUntil(5_000) { opened.size == 2 }
+            assertEquals("https://en.wikivoyage.org/wiki/Wikivoyage:Copyleft", opened.last())
             assertEquals(0, reopenedReads.get())
             compose.runOnIdle { phase.intValue = 2 }
             compose.onNodeWithText(reopen).assertDoesNotExist()
