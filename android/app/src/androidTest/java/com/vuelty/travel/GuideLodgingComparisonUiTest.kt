@@ -1,5 +1,6 @@
 package com.vuelty.travel
 
+import android.content.res.Configuration
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -14,6 +15,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.io.IOException
 import java.time.Instant
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
@@ -24,6 +26,19 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class GuideLodgingComparisonUiTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun lodgingComparisonResolvesHebrewResources() {
+        val target = InstrumentationRegistry.getInstrumentation().targetContext
+        val config = Configuration(target.resources.configuration)
+        config.setLocale(Locale.forLanguageTag("he-IL"))
+        val localized = target.createConfigurationContext(config)
+        assertEquals("השוואת מקומות לינה", localized.getString(R.string.guide_lodging_compare))
+        assertEquals("ללא החזר", localized.getString(R.string.guide_lodging_cancellation_nonrefundable))
+        assertEquals(
+            "המחיר לאדם זהה בשתי ההצעות במטבע EUR.",
+            localized.getString(R.string.guide_lodging_same_price, "EUR"),
+        )
+    }
 
     @Test fun savedStaysCompareManualQuotesWithoutLookingUpOrSavingThem() {
         val target = InstrumentationRegistry.getInstrumentation().targetContext
