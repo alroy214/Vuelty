@@ -12,6 +12,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -56,11 +57,14 @@ class TripDestinationEditorUiTest {
         val interests = "Interests (optional)"
         fun togglePreferences(expectExpanded: Boolean) {
             compose.runOnIdle { clearEditorFocus() }
-            compose.onNodeWithText("Trip preferences (optional)")
-                .performScrollTo().assertIsDisplayed()
-                // The text field can resize the window through the IME after scrolling.
-                // Invoke the same visible control's action without a screen-coordinate race.
-                .performSemanticsAction(SemanticsActions.OnClick)
+            val toggle = compose.onNodeWithText("Trip preferences (optional)")
+            // Focus clearing can resize or re-scroll the viewport after the first scroll.
+            // Wait for the actual control to be visible; do not click an off-screen node.
+            compose.waitUntil(5_000) {
+                toggle.performScrollTo()
+                toggle.isDisplayed()
+            }
+            toggle.assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
             compose.waitUntil(5_000) {
                 compose.onAllNodesWithText(interests).fetchSemanticsNodes().isNotEmpty() == expectExpanded
             }
