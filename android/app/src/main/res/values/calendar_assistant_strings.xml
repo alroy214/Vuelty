@@ -215,4 +215,7 @@
     <string name="guide_lodging_confirm_comparable">Both quotes are for the exact rooms I intend to book, with the same dates, traveler count, and bed requirements.</string>
     <string name="guide_lodging_same_price">Your quotes have the same price per traveler in %1$s.</string>
     <string name="guide_lodging_difference">In your quotes, %1$s costs %2$s %3$s less per traveler.</string>
+    <string name="guide_lodging_prefer_free_cancellation">Prefer free cancellation</string>
+    <string name="guide_lodging_cancellation_missing">Enter cancellation terms for both quotes to compare this preference.</string>
+    <string name="guide_lodging_cancellation_match">%1$s matches your preference for free cancellation, based on the terms you entered.</string>
 </resources>

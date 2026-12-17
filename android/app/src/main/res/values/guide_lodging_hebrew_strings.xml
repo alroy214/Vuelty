@@ -15,4 +15,7 @@
     <string name="guide_lodging_same_price_he">המחיר לאדם זהה בשתי ההצעות במטבע %1$s.</string>
     <string name="guide_lodging_difference_he">לפי ההצעות שהזנת, %1$s זול ב־%2$s‏ %3$s לאדם.</string>
     <string name="guide_lodging_close_he">חזרה לתוצאות</string>
+    <string name="guide_lodging_prefer_free_cancellation_he">להעדיף ביטול חינם</string>
+    <string name="guide_lodging_cancellation_missing_he">כדי להשוות לפי ההעדפה הזו, הזינו את תנאי הביטול של שתי ההצעות.</string>
+    <string name="guide_lodging_cancellation_match_he">לפי התנאים שהזנת, %1$s מתאימה להעדפה שלך לביטול חינם.</string>
 </resources>

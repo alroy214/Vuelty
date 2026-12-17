@@ -108,12 +108,20 @@ class GuideLodgingComparisonUiTest {
             val unknown = R.string.guide_lodging_cancellation_unknown
             val refundable = R.string.guide_lodging_cancellation_refundable
             val nonrefundable = R.string.guide_lodging_cancellation_nonrefundable
+            val preferCancellation = compose.onNodeWithTag("guide-stay-prefer-free-cancellation")
+            val preferredStay = target.getString(R.string.guide_lodging_cancellation_match, names[0])
+            compose.onNodeWithText(preferredStay).assertDoesNotExist()
+            preferCancellation.performScrollTo().performClick()
+            waitFor(target.getString(R.string.guide_lodging_cancellation_missing))
             for ((quote, terms) in listOf(1 to refundable, 2 to nonrefundable)) {
                 compose.onNodeWithText(cancellation(quote, unknown)).assertExists()
                 compose.onNodeWithTag("guide-stay-cancellation-$quote").performScrollTo().performClick()
                 compose.onNodeWithText(target.getString(terms)).performClick()
                 compose.onNodeWithText(cancellation(quote, terms)).assertExists()
             }
+            waitFor(preferredStay)
+            preferCancellation.performScrollTo().performClick()
+            compose.onNodeWithText(preferredStay).assertDoesNotExist()
             for ((tag, value) in listOf("guide-stay-first-price" to "120", "guide-stay-second-price" to "90",
                 "guide-stay-currency" to "EUR")) {
                 compose.onNodeWithTag(tag).performScrollTo().performTextReplacement(value)

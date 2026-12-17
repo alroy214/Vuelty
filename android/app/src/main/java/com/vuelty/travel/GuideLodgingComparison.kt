@@ -63,6 +63,7 @@ internal fun GuideLodgingComparison(
     var firstCancellation by remember(page, first) { mutableStateOf(QuoteCancellation.Unknown) }
     var secondCancellation by remember(page, second) { mutableStateOf(QuoteCancellation.Unknown) }
     var currency by remember(page) { mutableStateOf("") }
+    var preferFreeCancellation by remember(page) { mutableStateOf(false) }
     var comparable by remember(page, first, second, firstPrice, secondPrice, currency) { mutableStateOf(false) }
     val difference = if (comparable) manualLodgingDelta(firstPrice, secondPrice, currency) else null
     // Dialog windows can supply their own Android configuration.
@@ -113,6 +114,26 @@ internal fun GuideLodgingComparison(
                     ) {
                         Checkbox(checked = comparable, onCheckedChange = null)
                         Text(lodgingString(R.string.guide_lodging_confirm_comparable))
+                    }
+                    Row(
+                        Modifier.testTag("guide-stay-prefer-free-cancellation")
+                            .toggleable(value = preferFreeCancellation, role = Role.Checkbox,
+                                onValueChange = { preferFreeCancellation = it }),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(checked = preferFreeCancellation, onCheckedChange = null)
+                        Text(lodgingString(R.string.guide_lodging_prefer_free_cancellation))
+                    }
+                    if (preferFreeCancellation) {
+                        when {
+                            firstCancellation == QuoteCancellation.Unknown ||
+                                secondCancellation == QuoteCancellation.Unknown ->
+                                Text(lodgingString(R.string.guide_lodging_cancellation_missing))
+                            firstCancellation != secondCancellation -> Text(lodgingString(
+                                R.string.guide_lodging_cancellation_match,
+                                if (firstCancellation == QuoteCancellation.Refundable) first else second,
+                            ))
+                        }
                     }
                     if (difference != null) {
                         val currencyCode = currency.trim().uppercase(Locale.ROOT)
@@ -186,6 +207,9 @@ internal fun lodgingResource(id: Int, language: String?): Int {
         R.string.guide_lodging_price -> R.string.guide_lodging_price_he
         R.string.guide_lodging_currency -> R.string.guide_lodging_currency_he
         R.string.guide_lodging_cancellation -> R.string.guide_lodging_cancellation_he
+        R.string.guide_lodging_prefer_free_cancellation -> R.string.guide_lodging_prefer_free_cancellation_he
+        R.string.guide_lodging_cancellation_missing -> R.string.guide_lodging_cancellation_missing_he
+        R.string.guide_lodging_cancellation_match -> R.string.guide_lodging_cancellation_match_he
         R.string.guide_lodging_cancellation_unknown -> R.string.guide_lodging_cancellation_unknown_he
         R.string.guide_lodging_cancellation_refundable -> R.string.guide_lodging_cancellation_refundable_he
         R.string.guide_lodging_cancellation_nonrefundable -> R.string.guide_lodging_cancellation_nonrefundable_he
