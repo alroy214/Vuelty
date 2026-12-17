@@ -104,6 +104,7 @@ internal fun OnlineTravelGuideCard(
     var places by remember(lookup, kind) { mutableStateOf<List<String>?>(null) }
     var revision by remember(lookup, kind) { mutableStateOf<Long?>(null) }
     var reviewedPlace by remember(lookup, kind) { mutableStateOf<String?>(null) }
+    var compareLodging by remember(lookup, kind) { mutableStateOf<Pair<TravelGuidePage, List<String>>?>(null) }
     var suggestBuffer by remember(lookup, planDay, requestedWindow) { mutableStateOf("") }
     var suggestWeek by remember(lookup, kind) { mutableStateOf(false) }
     var multiDay by remember(lookup, kind) { mutableStateOf(false) }
@@ -182,6 +183,11 @@ internal fun OnlineTravelGuideCard(
                     Text("Saved listing names can be used offline. Opening hours, admission, prices and travel times are not verified.")
                     TextButton(onClick = { cachedMultiDay = cached }) { Text("Plan with saved activities") }
                 }
+                if (kind == TravelGuideKind.Lodging && cached.places.distinct().size >= 2) {
+                    TextButton(onClick = { compareLodging = cached.page to cached.places.distinct() }) {
+                        Text(stringResource(R.string.guide_lodging_compare))
+                    }
+                }
                 GuideSourceCredit(cached.page, cached.revision)
             }
         }
@@ -237,6 +243,9 @@ internal fun OnlineTravelGuideCard(
                     ) {
                         TextButton(onClick = { multiDay = true }) { Text("Plan across several days") }
                     }
+                    if (kind == TravelGuideKind.Lodging && found.distinct().size >= 2) {
+                        TextButton(onClick = { compareLodging = page to found.distinct() }) { Text(stringResource(R.string.guide_lodging_compare)) }
+                    }
                     found.forEach { place ->
                         TextButton(onClick = { reviewedPlace = place }) { Text(place) }
                     }
@@ -256,6 +265,9 @@ internal fun OnlineTravelGuideCard(
             }
             GuideSourceCredit(page, revision)
         }
+    }
+    compareLodging?.let { (page, choices) ->
+        GuideLodgingComparison(page, choices, onDismiss = { compareLodging = null })
     }
     cachedMultiDay?.let { cached ->
         if (onPlanMultiDay != null) {

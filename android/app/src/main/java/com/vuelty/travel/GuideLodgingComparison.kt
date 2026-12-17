@@ -1,0 +1,72 @@
+package com.vuelty.travel
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import java.math.BigDecimal
+import java.util.Currency
+import java.util.Locale
+
+internal fun manualLodgingDifference(first: String, second: String, currency: String): BigDecimal? {
+    fun amount(input: String): BigDecimal? =
+        input.trim().takeIf { Regex("[0-9]{1,8}([.,][0-9]{1,2})?").matches(it) }
+            ?.replace(',', '.')?.toBigDecimalOrNull()
+    val code = currency.trim().uppercase(Locale.ROOT)
+    if (!Regex("[A-Z]{3}").matches(code) ||
+        runCatching { Currency.getInstance(code).defaultFractionDigits }.getOrDefault(-1) < 0
+    ) return null
+    val a = amount(first) ?: return null
+    val b = amount(second) ?: return null
+    return a.subtract(b).abs()
+}
+
+@Composable
+internal fun GuideLodgingComparison(page: TravelGuidePage, choices: List<String>, onDismiss: () -> Unit) {
+    if (choices.size < 2) return
+    var first by remember(page) { mutableStateOf(choices[0]) }
+    var second by remember(page) { mutableStateOf(choices[1]) }
+    var firstPrice by remember(first) { mutableStateOf("") }
+    var secondPrice by remember(second) { mutableStateOf("") }
+    var currency by remember(page) { mutableStateOf("") }
+    val difference = manualLodgingDifference(firstPrice, secondPrice, currency)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.guide_lodging_compare)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(stringResource(R.string.guide_lodging_compare_input))
+                Text(stringResource(R.string.guide_lodging_compare_limits))
+                Text(stringResource(R.string.guide_lodging_choice, 1, first))
+                choices.filter { it != second }.forEach { place ->
+                    TextButton(onClick = { first = place }) { Text(place) }
+                }
+                OutlinedTextField(firstPrice, { if (it.length < 12) firstPrice = it },
+                    label = { Text(stringResource(R.string.guide_lodging_price, 1)) }, singleLine = true)
+                Text(stringResource(R.string.guide_lodging_choice, 2, second))
+                choices.filter { it != first }.forEach { place ->
+                    TextButton(onClick = { second = place }) { Text(place) }
+                }
+                OutlinedTextField(secondPrice, { if (it.length < 12) secondPrice = it },
+                    label = { Text(stringResource(R.string.guide_lodging_price, 2)) }, singleLine = true)
+                OutlinedTextField(currency, { if (it.length <= 3) currency = it },
+                    label = { Text(stringResource(R.string.guide_lodging_currency)) }, singleLine = true)
+                if (difference != null) {
+                    Text(stringResource(R.string.guide_lodging_difference, difference.stripTrailingZeros().toPlainString(),
+                        currency.trim().uppercase(Locale.ROOT)))
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.travel_guide_close_listing)) } },
+    )
+}

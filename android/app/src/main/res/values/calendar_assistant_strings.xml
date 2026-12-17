@@ -201,4 +201,11 @@
     <string name="travel_guide_skipped_no_fit_hebrew">לא נמצאה שעה פנויה באורך שמתאים לפעילות שנבחרה</string>
     <string name="travel_guide_official_venue_hours">Official hours for %1$s</string>
     <string name="travel_guide_official_venue_hours_hebrew">שעות פתיחה באתר הרשמי של %1$s</string>
+    <string name="guide_lodging_compare">Compare stays</string>
+    <string name="guide_lodging_compare_input">Optional: enter quoted totals per traveler for the same dates and currency.</string>
+    <string name="guide_lodging_compare_limits">Prices, fees, cancellation and availability are not verified. Nothing is booked.</string>
+    <string name="guide_lodging_choice">Option %1$d: %2$s</string>
+    <string name="guide_lodging_price">Option %1$d total per traveler</string>
+    <string name="guide_lodging_currency">Common currency code (e.g. EUR)</string>
+    <string name="guide_lodging_difference">Difference in your quotes: %1$s %2$s</string>
 </resources>
