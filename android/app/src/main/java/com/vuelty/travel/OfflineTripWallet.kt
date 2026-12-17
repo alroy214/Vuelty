@@ -13,6 +13,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
@@ -22,6 +23,8 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 @Composable
@@ -29,20 +32,23 @@ internal fun OfflineTripWalletEntry(tripId: String, locale: Locale) {
     val context = LocalContext.current
     val store = remember(context, tripId) { TripTicketStores(context.noBackupFilesDir).forTrip(tripId) }
     val scope = rememberCoroutineScope()
-    var wallet by remember(tripId) { mutableStateOf(false) }
-    var busy by remember(tripId) { mutableStateOf(false) }
+    var wallet by rememberSaveable(tripId) { mutableStateOf(false) }
+    val mutationLock = remember(tripId) { Mutex() }
+    var workCount by remember(tripId) { mutableIntStateOf(0) }
+    val busy = workCount != 0
     var error by remember(tripId) { mutableStateOf<WalletText?>(null) }
     var tickets by remember(tripId) { mutableStateOf(emptyList<OfflineTicketStore.Ticket>()) }
     var viewing by remember(tripId) { mutableStateOf<OfflineTicketStore.Ticket?>(null) }
     var removing by remember(tripId) { mutableStateOf<OfflineTicketStore.Ticket?>(null) }
 
     fun refresh(change: () -> Unit = {}) {
-        if (busy) return
-        busy = true
-        error = null
+        workCount++
         scope.launch {
             try {
-                tickets = withContext(Dispatchers.IO) { change(); store.list() }
+                mutationLock.withLock {
+                    error = null
+                    tickets = withContext(Dispatchers.IO) { change(); store.list() }
+                }
             } catch (failure: Exception) {
                 if (failure is CancellationException) throw failure
                 error = when ((failure as? OfflineTicketStore.Rejected)?.reason) {
@@ -51,7 +57,7 @@ internal fun OfflineTripWalletEntry(tripId: String, locale: Locale) {
                     null -> WalletText.ACCESS_ERROR
                 }
             } finally {
-                busy = false
+                workCount--
             }
         }
     }
@@ -59,8 +65,11 @@ internal fun OfflineTripWalletEntry(tripId: String, locale: Locale) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) refresh { importChosenTripTicket(context, tripId, uri) }
     }
+    LaunchedEffect(wallet) {
+        if (wallet) refresh()
+    }
     Row {
-        TextButton(onClick = { wallet = true; refresh() }) { Text(context.getString(WalletText.TITLE.resource(locale))) }
+        TextButton(onClick = { wallet = true }) { Text(context.getString(WalletText.TITLE.resource(locale))) }
         OfflineTripNotesEntry(tripId)
     }
     if (wallet && viewing == null && removing == null) {

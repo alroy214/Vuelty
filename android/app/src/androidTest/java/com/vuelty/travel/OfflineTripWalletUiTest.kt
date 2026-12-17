@@ -88,15 +88,18 @@ class OfflineTripWalletUiTest {
                 }
             }
             ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
-                scenario.onActivity { activity ->
-                    activity.setContent {
-                        MaterialTheme {
-                            CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
-                                TripCalendar(activity, repo, trip, onTrips = {})
+                fun mount() {
+                    scenario.onActivity { activity ->
+                        activity.setContent {
+                            MaterialTheme {
+                                CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
+                                    TripCalendar(activity, repo, trip, onTrips = {})
+                                }
                             }
                         }
                     }
                 }
+                mount()
                 fun awaitText(label: String) {
                     compose.waitUntil(12_000) { compose.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
                 }
@@ -118,6 +121,10 @@ class OfflineTripWalletUiTest {
                 awaitText("Ticket 1 · PDF")
                 assertEquals(1, stores.forTrip(id).list().size)
                 assertEquals(1, resolver.delete(picked, null, null))
+                scenario.recreate()
+                mount()
+                awaitText("Ticket 1 · PDF")
+                assertEquals(1, stores.forTrip(id).list().size)
                 compose.onNodeWithText("View").performClick()
                 awaitPage(1)
                 compose.onNodeWithText("Page 1 of 2").assertIsDisplayed()
