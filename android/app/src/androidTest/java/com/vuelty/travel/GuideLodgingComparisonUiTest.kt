@@ -1,7 +1,10 @@
 package com.vuelty.travel
 
+import android.content.res.Configuration
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -9,11 +12,13 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.io.IOException
 import java.time.Instant
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
@@ -34,6 +39,35 @@ class GuideLodgingComparisonUiTest {
             "המחיר לאדם זהה בשתי ההצעות במטבע EUR.",
             target.getString(lodgingResource(R.string.guide_lodging_same_price, "he"), "EUR"),
         )
+    }
+
+    @Test fun hebrewComparisonRendersInRtlAndCanBeDismissed() {
+        val target = InstrumentationRegistry.getInstrumentation().targetContext
+        val config = Configuration(target.resources.configuration).apply {
+            setLocale(Locale.forLanguageTag("he-IL"))
+        }
+        val dismissed = AtomicInteger()
+        compose.setContent {
+            MaterialTheme {
+                CompositionLocalProvider(
+                    LocalConfiguration provides config,
+                    LocalLayoutDirection provides LayoutDirection.Rtl,
+                ) {
+                    GuideLodgingComparison(
+                        TravelGuidePage("Fixture City", null, "Fixture_City"),
+                        listOf("Fixture Lodge", "Fixture Inn"),
+                        null,
+                    ) {
+                        dismissed.incrementAndGet()
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText("השוואת מקומות לינה").assertExists()
+        compose.onNodeWithText("אפשרות 1: Fixture Lodge").assertExists()
+        compose.onNodeWithText("תנאי ביטול בהצעה 1 (בהזנה ידנית): לא נבדק").assertExists()
+        compose.onNodeWithText("חזרה לתוצאות").performClick()
+        assertEquals(1, dismissed.get())
     }
 
     @Test fun savedStaysCompareManualQuotesWithoutLookingUpOrSavingThem() {
