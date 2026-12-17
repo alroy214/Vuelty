@@ -16,6 +16,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.testTag
 import java.math.BigDecimal
+import java.time.Instant
+import java.time.ZoneOffset
 import java.util.Currency
 import java.util.Locale
 
@@ -33,7 +35,12 @@ internal fun manualLodgingDifference(first: String, second: String, currency: St
 }
 
 @Composable
-internal fun GuideLodgingComparison(page: TravelGuidePage, choices: List<String>, onDismiss: () -> Unit) {
+internal fun GuideLodgingComparison(
+    page: TravelGuidePage,
+    choices: List<String>,
+    fetchedAt: Instant?,
+    onDismiss: () -> Unit,
+) {
     if (choices.size < 2) return
     var first by remember(page) { mutableStateOf(choices[0]) }
     var second by remember(page) { mutableStateOf(choices[1]) }
@@ -48,6 +55,9 @@ internal fun GuideLodgingComparison(page: TravelGuidePage, choices: List<String>
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(stringResource(R.string.guide_lodging_compare_input))
                 Text(stringResource(R.string.guide_lodging_compare_limits))
+                fetchedAt?.let {
+                    Text(stringResource(R.string.guide_lodging_listing_date, it.atZone(ZoneOffset.UTC).toLocalDate().toString()))
+                }
                 Text(stringResource(R.string.guide_lodging_choice, 1, first))
                 choices.filter { it != second }.forEach { place ->
                     TextButton(onClick = { first = place }) { Text(place) }

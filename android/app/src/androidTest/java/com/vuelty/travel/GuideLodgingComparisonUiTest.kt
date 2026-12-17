@@ -13,6 +13,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.io.IOException
+import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
@@ -27,7 +28,8 @@ class GuideLodgingComparisonUiTest {
     @Test fun savedStaysCompareManualQuotesWithoutLookingUpOrSavingThem() {
         val target = InstrumentationRegistry.getInstrumentation().targetContext
         val folder = File(target.noBackupFilesDir, UUID.randomUUID().toString())
-        val store = SavedTravelGuideStore(folder)
+        val fetchedAt = Instant.parse("2026-11-02T23:45:00Z")
+        val store = SavedTravelGuideStore(folder) { fetchedAt }
         val names = listOf("Fixture Lodge", "Fixture Inn")
         val page = TravelGuidePage("Fixture City", null, "Fixture_City")
         val destination = "Fixture City"
@@ -54,6 +56,7 @@ class GuideLodgingComparisonUiTest {
             waitFor(compare)
             compose.onNodeWithText(compare).performClick()
             compose.onNodeWithText(target.getString(R.string.guide_lodging_choice, 1, names[0])).assertExists()
+            compose.onNodeWithText(target.getString(R.string.guide_lodging_listing_date, "2026-11-02")).assertExists()
             for ((tag, value) in listOf("guide-stay-first-price" to "120", "guide-stay-second-price" to "90",
                 "guide-stay-currency" to "EUR")) {
                 compose.onNodeWithTag(tag).performScrollTo().performTextReplacement(value)
