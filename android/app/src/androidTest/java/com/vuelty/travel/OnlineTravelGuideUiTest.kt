@@ -75,7 +75,7 @@ class OnlineTravelGuideUiTest {
             if (uri.path.endsWith("/search/title")) {
                 """{"pages":[{"title":"Kyoto/Higashiyama","key":"Kyoto/Higashiyama"}]}"""
             } else {
-                """{"parse":{"title":"Kyoto/Higashiyama","wikitext":"* {{see | name=Saved temple }}\n* {{see | name=Saved garden }}"}}"""
+                """{"parse":{"title":"Kyoto/Higashiyama","revid":123456,"wikitext":"* {{see | name=Saved temple }}\n* {{see | name=Saved garden }}"}}"""
             }
         }
         val offline = OnlineTravelGuide { reopenedReads.incrementAndGet(); throw java.io.IOException("Offline test") }
@@ -124,6 +124,11 @@ class OnlineTravelGuideUiTest {
             compose.onNodeWithText(attribution).performClick()
             compose.waitUntil(5_000) { opened.size == 2 }
             assertEquals("https://en.wikivoyage.org/wiki/Wikivoyage:Copyleft", opened.last())
+            val revision = target.getString(R.string.travel_guide_source_revision, 123456L)
+            await(revision)
+            compose.onNodeWithText(revision).performClick()
+            compose.waitUntil(5_000) { opened.size == 3 }
+            assertEquals("https://en.wikivoyage.org/wiki/Special:PermanentLink/123456", opened.last())
             assertEquals(0, reopenedReads.get())
             compose.runOnIdle { phase.intValue = 2 }
             compose.onNodeWithText(reopen).assertDoesNotExist()
@@ -150,11 +155,11 @@ class OnlineTravelGuideUiTest {
                     ]}"""
                 }
                 1 -> {
-                    assertEquals("action=parse&prop=wikitext&format=json&formatversion=2&page=Kyoto", uri.query)
+                    assertEquals("action=parse&prop=wikitext|revid&format=json&formatversion=2&page=Kyoto", uri.query)
                     """{"parse":{"title":"Kyoto","wikitext":"* {{see | name=Funaoka Onsen }}\n* {{do | name=Toei Kyoto Studio Park }}"}}"""
                 }
                 2, 3 -> {
-                    assertEquals("action=parse&prop=wikitext&format=json&formatversion=2&page=Kyoto/Higashiyama", uri.query)
+                    assertEquals("action=parse&prop=wikitext|revid&format=json&formatversion=2&page=Kyoto/Higashiyama", uri.query)
                     if (calls.get() == 3) throw java.io.IOException("Selected district unavailable")
                     org.json.JSONObject().put("parse", org.json.JSONObject()
                         .put("title", "Kyoto/Higashiyama")
@@ -212,11 +217,11 @@ class OnlineTravelGuideUiTest {
                     ]}"""
                 }
                 1 -> {
-                    assertEquals("action=parse&prop=wikitext&format=json&formatversion=2&page=Barcelona", uri.query)
+                    assertEquals("action=parse&prop=wikitext|revid&format=json&formatversion=2&page=Barcelona", uri.query)
                     """{"parse":{"title":"Barcelona","wikitext":"* {{see | name=City Museum }}"}}"""
                 }
                 2 -> {
-                    assertEquals("action=parse&prop=wikitext&format=json&formatversion=2&page=Barcelona/Ciutat_Vella",
+                    assertEquals("action=parse&prop=wikitext|revid&format=json&formatversion=2&page=Barcelona/Ciutat_Vella",
                         uri.query)
                     """{"parse":{"title":"Barcelona/Ciutat Vella","wikitext":"* {{sleep | name=District Hotel }}"}}"""
                 }

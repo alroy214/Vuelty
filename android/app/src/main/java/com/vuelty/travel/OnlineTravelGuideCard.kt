@@ -44,10 +44,15 @@ internal fun canSearchOnlineTravelGuide(destination: String): Boolean {
 }
 
 @Composable
-private fun GuideSourceCredit(page: TravelGuidePage) {
+private fun GuideSourceCredit(page: TravelGuidePage, revision: Long?) {
     val links = LocalUriHandler.current
     TextButton(onClick = { links.openUri(page.source.toString()) }) {
         Text(stringResource(R.string.travel_guide_open, page.title))
+    }
+    if (revision != null) {
+        TextButton(onClick = { links.openUri("https://en.wikivoyage.org/wiki/Special:PermanentLink/$revision") }) {
+            Text(stringResource(R.string.travel_guide_source_revision, revision))
+        }
     }
     TextButton(onClick = { links.openUri("https://en.wikivoyage.org/wiki/Wikivoyage:Copyleft") }) {
         Text(stringResource(R.string.travel_guide_attribution))
@@ -85,6 +90,7 @@ internal fun OnlineTravelGuideCard(
     var pages by remember(lookup, kind) { mutableStateOf<List<TravelGuidePage>?>(null) }
     var selected by remember(lookup, kind) { mutableStateOf<TravelGuidePage?>(null) }
     var places by remember(lookup, kind) { mutableStateOf<List<String>?>(null) }
+    var revision by remember(lookup, kind) { mutableStateOf<Long?>(null) }
     var reviewedPlace by remember(lookup, kind) { mutableStateOf<String?>(null) }
     var suggestBuffer by remember(lookup, planDay, requestedWindow) { mutableStateOf("") }
     var suggestWeek by remember(lookup, kind) { mutableStateOf(false) }
@@ -96,16 +102,18 @@ internal fun OnlineTravelGuideCard(
         busy = true
         failed = false
         selected = page
+        revision = null
         reviewedPlace = null
         suggestWeek = false
         places = null
         scope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    val listings = guide.places(page, kind)
-                    listings to store.save(lookup, kind, page, listings)
+                    val listings = guide.listings(page, kind)
+                    listings to store.save(lookup, kind, page, listings.names, listings.revision)
                 }
-                places = result.first
+                places = result.first.names
+                revision = result.first.revision
                 result.second?.let { savedGuide = it }
             } catch (_: IOException) {
                 failed = true
@@ -159,7 +167,7 @@ internal fun OnlineTravelGuideCard(
                     Text("Saved listing names can be used offline. Opening hours, admission, prices and travel times are not verified.")
                     TextButton(onClick = { cachedMultiDay = cached }) { Text("Plan with saved activities") }
                 }
-                GuideSourceCredit(cached.page)
+                GuideSourceCredit(cached.page, cached.revision)
             }
         }
         if (busy) Text(stringResource(R.string.itinerary_preview_loading))
@@ -231,7 +239,7 @@ internal fun OnlineTravelGuideCard(
                     }) { Text(stringResource(R.string.travel_guide_choose_another)) }
                 }
             }
-            GuideSourceCredit(page)
+            GuideSourceCredit(page, revision)
         }
     }
     cachedMultiDay?.let { cached ->
