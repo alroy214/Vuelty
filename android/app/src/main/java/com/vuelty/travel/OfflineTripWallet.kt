@@ -13,6 +13,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
@@ -22,6 +23,8 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 @Composable
@@ -29,29 +32,41 @@ internal fun OfflineTripWalletEntry(tripId: String, locale: Locale) {
     val context = LocalContext.current
     val store = remember(context, tripId) { TripTicketStores(context.noBackupFilesDir).forTrip(tripId) }
     val scope = rememberCoroutineScope()
-    var wallet by remember(tripId) { mutableStateOf(false) }
-    var busy by remember(tripId) { mutableStateOf(false) }
+    var wallet by rememberSaveable(tripId) { mutableStateOf(false) }
+    val mutationLock = remember(tripId) { Mutex() }
+    var workCount by remember(tripId) { mutableIntStateOf(0) }
+    val busy = workCount != 0
     var error by remember(tripId) { mutableStateOf<WalletText?>(null) }
     var tickets by remember(tripId) { mutableStateOf(emptyList<OfflineTicketStore.Ticket>()) }
-    var viewing by remember(tripId) { mutableStateOf<OfflineTicketStore.Ticket?>(null) }
+    var viewingId by rememberSaveable(tripId) { mutableStateOf<String?>(null) }
+    var viewingPage by rememberSaveable(tripId) { mutableIntStateOf(0) }
+    val viewing = tickets.firstOrNull { it.id.toString() == viewingId }
+
+    fun closeViewer() {
+        viewingId = null
+        viewingPage = 0
+    }
     var removing by remember(tripId) { mutableStateOf<OfflineTicketStore.Ticket?>(null) }
 
     fun refresh(change: () -> Unit = {}) {
-        if (busy) return
-        busy = true
-        error = null
+        workCount++
         scope.launch {
             try {
-                tickets = withContext(Dispatchers.IO) { change(); store.list() }
+                mutationLock.withLock {
+                    error = null
+                    tickets = withContext(Dispatchers.IO) { change(); store.list() }
+                    if (viewingId != null && tickets.none { it.id.toString() == viewingId }) closeViewer()
+                }
             } catch (failure: Exception) {
                 if (failure is CancellationException) throw failure
+                if (viewingId != null && viewing == null) closeViewer()
                 error = when ((failure as? OfflineTicketStore.Rejected)?.reason) {
                     OfflineTicketStore.Rejection.Unsupported -> WalletText.UNSUPPORTED
                     OfflineTicketStore.Rejection.TooLarge -> WalletText.TOO_LARGE
                     null -> WalletText.ACCESS_ERROR
                 }
             } finally {
-                busy = false
+                workCount--
             }
         }
     }
@@ -59,11 +74,14 @@ internal fun OfflineTripWalletEntry(tripId: String, locale: Locale) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) refresh { importChosenTripTicket(context, tripId, uri) }
     }
+    LaunchedEffect(wallet) {
+        if (wallet) refresh()
+    }
     Row {
-        TextButton(onClick = { wallet = true; refresh() }) { Text(context.getString(WalletText.TITLE.resource(locale))) }
+        TextButton(onClick = { wallet = true }) { Text(context.getString(WalletText.TITLE.resource(locale))) }
         OfflineTripNotesEntry(tripId)
     }
-    if (wallet && viewing == null && removing == null) {
+    if (wallet && viewingId == null && removing == null) {
         AlertDialog(
             onDismissRequest = { if (!busy) wallet = false },
             title = { Text(context.getString(WalletText.TITLE.resource(locale))) },
@@ -78,7 +96,7 @@ internal fun OfflineTripWalletEntry(tripId: String, locale: Locale) {
                             headlineContent = { Text(context.getString(WalletText.ROW.resource(locale), index + 1, ticket.kind.name)) },
                             trailingContent = {
                                 Row {
-                                    TextButton(enabled = !busy, onClick = { viewing = ticket }) { Text(context.getString(WalletText.VIEW.resource(locale))) }
+                                    TextButton(enabled = !busy, onClick = { viewingPage = 0; viewingId = ticket.id.toString() }) { Text(context.getString(WalletText.VIEW.resource(locale))) }
                                     TextButton(enabled = !busy, onClick = { removing = ticket }) { Text(context.getString(WalletText.REMOVE.resource(locale))) }
                                 }
                             },
@@ -106,7 +124,9 @@ internal fun OfflineTripWalletEntry(tripId: String, locale: Locale) {
         )
     }
     viewing?.let { ticket ->
-        key(ticket) { OfflineTicketViewer(store, ticket, locale, onClose = { viewing = null }) }
+        key(ticket) {
+            OfflineTicketViewer(store, ticket, locale, viewingPage, { viewingPage = it }, ::closeViewer)
+        }
     }
 }
 
@@ -143,9 +163,8 @@ private enum class WalletText(private val english: Int, private val hebrew: Int,
 private data class TicketPage(val bitmap: Bitmap, val pages: Int)
 
 @Composable
-private fun OfflineTicketViewer(store: OfflineTicketStore, ticket: OfflineTicketStore.Ticket, locale: Locale, onClose: () -> Unit) {
+private fun OfflineTicketViewer(store: OfflineTicketStore, ticket: OfflineTicketStore.Ticket, locale: Locale, page: Int, onPage: (Int) -> Unit, onClose: () -> Unit) {
     val context = LocalContext.current
-    var page by remember { mutableIntStateOf(0) }
     var result by remember(store, ticket, page) { mutableStateOf<Result<TicketPage>?>(null) }
     LaunchedEffect(store, ticket, page) {
         result = try {
@@ -168,8 +187,8 @@ private fun OfflineTicketViewer(store: OfflineTicketStore, ticket: OfflineTicket
                         if (image.pages > 1) {
                             Text(context.getString(WalletText.PAGE.resource(locale), page + 1, image.pages), style = MaterialTheme.typography.bodyMedium)
                             Row {
-                                TextButton(enabled = page > 0, onClick = { page-- }) { Text(context.getString(WalletText.PREVIOUS.resource(locale))) }
-                                TextButton(enabled = page + 1 < image.pages, onClick = { page++ }) { Text(context.getString(WalletText.NEXT.resource(locale))) }
+                                TextButton(enabled = page > 0, onClick = { onPage(page - 1) }) { Text(context.getString(WalletText.PREVIOUS.resource(locale))) }
+                                TextButton(enabled = page + 1 < image.pages, onClick = { onPage(page + 1) }) { Text(context.getString(WalletText.NEXT.resource(locale))) }
                             }
                         }
                     }
