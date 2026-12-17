@@ -1,6 +1,5 @@
 package com.vuelty.travel
 
-import android.content.res.Configuration
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -15,7 +14,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.io.IOException
 import java.time.Instant
-import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
@@ -29,14 +27,12 @@ class GuideLodgingComparisonUiTest {
 
     @Test fun lodgingComparisonResolvesHebrewResources() {
         val target = InstrumentationRegistry.getInstrumentation().targetContext
-        val config = Configuration(target.resources.configuration)
-        config.setLocale(Locale.forLanguageTag("he-IL"))
-        val localized = target.createConfigurationContext(config)
-        assertEquals("השוואת מקומות לינה", localized.getString(R.string.guide_lodging_compare))
-        assertEquals("ללא החזר", localized.getString(R.string.guide_lodging_cancellation_nonrefundable))
+        assertEquals(R.string.guide_lodging_compare, lodgingResource(R.string.guide_lodging_compare, "en"))
+        assertEquals("השוואת מקומות לינה", target.getString(lodgingResource(R.string.guide_lodging_compare, "he")))
+        assertEquals("ללא החזר", target.getString(lodgingResource(R.string.guide_lodging_cancellation_nonrefundable, "iw")))
         assertEquals(
             "המחיר לאדם זהה בשתי ההצעות במטבע EUR.",
-            localized.getString(R.string.guide_lodging_same_price, "EUR"),
+            target.getString(lodgingResource(R.string.guide_lodging_same_price, "he"), "EUR"),
         )
     }
 

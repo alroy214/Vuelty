@@ -200,7 +200,7 @@ internal fun OnlineTravelGuideCard(
                     TextButton(onClick = {
                         compareLodging = LodgingComparisonSource(cached.page, cached.places.distinct(), cached.fetchedAt)
                     }) {
-                        Text(stringResource(R.string.guide_lodging_compare))
+                        Text(lodgingString(R.string.guide_lodging_compare))
                     }
                 }
                 GuideSourceCredit(cached.page, cached.revision)
@@ -261,7 +261,7 @@ internal fun OnlineTravelGuideCard(
                     if (kind == TravelGuideKind.Lodging && found.distinct().size >= 2) {
                         TextButton(onClick = {
                             compareLodging = LodgingComparisonSource(page, found.distinct(), listingsFetchedAt)
-                        }) { Text(stringResource(R.string.guide_lodging_compare)) }
+                        }) { Text(lodgingString(R.string.guide_lodging_compare)) }
                     }
                     found.forEach { place ->
                         TextButton(onClick = { reviewedPlace = place }) { Text(place) }

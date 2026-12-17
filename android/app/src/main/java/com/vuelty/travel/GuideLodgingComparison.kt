@@ -22,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import java.math.BigDecimal
 import java.time.Instant
@@ -61,32 +62,32 @@ internal fun GuideLodgingComparison(
     val difference = if (comparable) manualLodgingDelta(firstPrice, secondPrice, currency) else null
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.guide_lodging_compare)) },
+        title = { Text(lodgingString(R.string.guide_lodging_compare)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text(stringResource(R.string.guide_lodging_compare_input))
-                Text(stringResource(R.string.guide_lodging_compare_limits))
+                Text(lodgingString(R.string.guide_lodging_compare_input))
+                Text(lodgingString(R.string.guide_lodging_compare_limits))
                 fetchedAt?.let {
-                    Text(stringResource(R.string.guide_lodging_listing_date, it.atZone(ZoneOffset.UTC).toLocalDate().toString()))
+                    Text(lodgingString(R.string.guide_lodging_listing_date, it.atZone(ZoneOffset.UTC).toLocalDate().toString()))
                 }
-                Text(stringResource(R.string.guide_lodging_choice, 1, first))
+                Text(lodgingString(R.string.guide_lodging_choice, 1, first))
                 choices.filter { it != second }.forEach { place ->
                     TextButton(onClick = { first = place }) { Text(place) }
                 }
                 OutlinedTextField(firstPrice, { if (it.length <= 13) firstPrice = it },
-                    label = { Text(stringResource(R.string.guide_lodging_price, 1)) },
+                    label = { Text(lodgingString(R.string.guide_lodging_price, 1)) },
                     modifier = Modifier.testTag("guide-stay-first-price"), singleLine = true)
                 QuoteCancellationPicker(1, firstCancellation) { firstCancellation = it }
-                Text(stringResource(R.string.guide_lodging_choice, 2, second))
+                Text(lodgingString(R.string.guide_lodging_choice, 2, second))
                 choices.filter { it != first }.forEach { place ->
                     TextButton(onClick = { second = place }) { Text(place) }
                 }
                 OutlinedTextField(secondPrice, { if (it.length <= 13) secondPrice = it },
-                    label = { Text(stringResource(R.string.guide_lodging_price, 2)) },
+                    label = { Text(lodgingString(R.string.guide_lodging_price, 2)) },
                     modifier = Modifier.testTag("guide-stay-second-price"), singleLine = true)
                 QuoteCancellationPicker(2, secondCancellation) { secondCancellation = it }
                 OutlinedTextField(currency, { if (it.length <= 3) currency = it },
-                    label = { Text(stringResource(R.string.guide_lodging_currency)) },
+                    label = { Text(lodgingString(R.string.guide_lodging_currency)) },
                     modifier = Modifier.testTag("guide-stay-currency"), singleLine = true)
                 Row(
                     Modifier.testTag("guide-stay-confirm-comparable")
@@ -94,15 +95,15 @@ internal fun GuideLodgingComparison(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Checkbox(checked = comparable, onCheckedChange = null)
-                    Text(stringResource(R.string.guide_lodging_confirm_comparable))
+                    Text(lodgingString(R.string.guide_lodging_confirm_comparable))
                 }
                 if (difference != null) {
                     val currencyCode = currency.trim().uppercase(Locale.ROOT)
                     if (difference.signum() == 0) {
-                        Text(stringResource(R.string.guide_lodging_same_price, currencyCode))
+                        Text(lodgingString(R.string.guide_lodging_same_price, currencyCode))
                     } else {
                         val lowerQuote = if (difference.signum() < 0) first else second
-                        Text(stringResource(
+                        Text(lodgingString(
                             R.string.guide_lodging_difference,
                             lowerQuote,
                             difference.abs().stripTrailingZeros().toPlainString(),
@@ -112,7 +113,7 @@ internal fun GuideLodgingComparison(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.travel_guide_close_listing)) } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(lodgingString(R.string.travel_guide_close_listing)) } },
     )
 }
 
@@ -134,12 +135,12 @@ private fun QuoteCancellationPicker(
             onClick = { expanded = true },
             modifier = Modifier.testTag("guide-stay-cancellation-$quote"),
         ) {
-            Text(stringResource(R.string.guide_lodging_cancellation, quote, stringResource(selected.label)))
+            Text(lodgingString(R.string.guide_lodging_cancellation, quote, lodgingString(selected.label)))
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             QuoteCancellation.entries.forEach { option ->
                 DropdownMenuItem(
-                    text = { Text(stringResource(option.label)) },
+                    text = { Text(lodgingString(option.label)) },
                     onClick = {
                         expanded = false
                         onSelect(option)
@@ -147,5 +148,31 @@ private fun QuoteCancellationPicker(
                 )
             }
         }
+    }
+}
+
+@Composable
+internal fun lodgingString(id: Int, vararg args: Any): String =
+    stringResource(lodgingResource(id, LocalConfiguration.current.locales[0]?.language), *args)
+
+internal fun lodgingResource(id: Int, language: String?): Int {
+    if (language != "he" && language != "iw") return id
+    return when (id) {
+        R.string.guide_lodging_compare -> R.string.guide_lodging_compare_he
+        R.string.guide_lodging_compare_input -> R.string.guide_lodging_compare_input_he
+        R.string.guide_lodging_listing_date -> R.string.guide_lodging_listing_date_he
+        R.string.guide_lodging_compare_limits -> R.string.guide_lodging_compare_limits_he
+        R.string.guide_lodging_choice -> R.string.guide_lodging_choice_he
+        R.string.guide_lodging_price -> R.string.guide_lodging_price_he
+        R.string.guide_lodging_currency -> R.string.guide_lodging_currency_he
+        R.string.guide_lodging_cancellation -> R.string.guide_lodging_cancellation_he
+        R.string.guide_lodging_cancellation_unknown -> R.string.guide_lodging_cancellation_unknown_he
+        R.string.guide_lodging_cancellation_refundable -> R.string.guide_lodging_cancellation_refundable_he
+        R.string.guide_lodging_cancellation_nonrefundable -> R.string.guide_lodging_cancellation_nonrefundable_he
+        R.string.guide_lodging_confirm_comparable -> R.string.guide_lodging_confirm_comparable_he
+        R.string.guide_lodging_same_price -> R.string.guide_lodging_same_price_he
+        R.string.guide_lodging_difference -> R.string.guide_lodging_difference_he
+        R.string.travel_guide_close_listing -> R.string.guide_lodging_close_he
+        else -> id
     }
 }

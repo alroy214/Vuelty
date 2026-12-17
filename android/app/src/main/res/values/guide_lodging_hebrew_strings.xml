@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="guide_lodging_compare_he">השוואת מקומות לינה</string>
+    <string name="guide_lodging_compare_input_he">אפשר להזין מחיר כולל לאדם לאותם תאריכים ובאותו מטבע, כולל מסים ותשלומי חובה.</string>
+    <string name="guide_lodging_listing_date_he">רשימת מקומות הלינה התקבלה ב־%1$s‏ (UTC). המחירים והזמינות לא נבדקו.</string>
+    <string name="guide_lodging_compare_limits_he">המחירים, העמלות, תנאי הביטול והזמינות לא אומתו. לא מתבצעת הזמנה.</string>
+    <string name="guide_lodging_choice_he">אפשרות %1$d: %2$s</string>
+    <string name="guide_lodging_price_he">אפשרות %1$d: מחיר כולל לאדם</string>
+    <string name="guide_lodging_currency_he">קוד מטבע משותף (למשל EUR)</string>
+    <string name="guide_lodging_cancellation_he">תנאי ביטול בהצעה %1$d (בהזנה ידנית): %2$s</string>
+    <string name="guide_lodging_cancellation_unknown_he">לא נבדק</string>
+    <string name="guide_lodging_cancellation_refundable_he">יש ביטול חינם</string>
+    <string name="guide_lodging_cancellation_nonrefundable_he">ללא החזר</string>
+    <string name="guide_lodging_confirm_comparable_he">שתי ההצעות הן לחדרים שאבחר להזמין, באותם תאריכים, לאותו מספר אנשים ועם אותן דרישות למיטות.</string>
+    <string name="guide_lodging_same_price_he">המחיר לאדם זהה בשתי ההצעות במטבע %1$s.</string>
+    <string name="guide_lodging_difference_he">לפי ההצעות שהזנת, %1$s זול ב־%2$s‏ %3$s לאדם.</string>
+    <string name="guide_lodging_close_he">חזרה לתוצאות</string>
+</resources>
