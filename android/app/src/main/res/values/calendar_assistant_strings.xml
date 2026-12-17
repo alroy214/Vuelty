@@ -34,6 +34,8 @@
     <string name="calendar_assistant_route_minutes">%1$s to %2$s · about %3$d min walking</string>
     <string name="calendar_assistant_route_caveat">This estimate covers the checked public approaches only. It does not confirm access or opening hours.</string>
     <string name="calendar_assistant_route_source">Open official route data</string>
+    <string name="calendar_assistant_route_graph_date">IGN map data date: %1$s</string>
+    <string name="calendar_assistant_route_graph_date_hebrew">תאריך נתוני המפה של IGN: %1$s</string>
     <string name="calendar_assistant_route_fits">The walking time fits before the next stop. Nothing was changed.</string>
     <string name="calendar_assistant_route_conflict">I could not safely fit the walk in this schedule. No event was moved.</string>
     <string name="calendar_assistant_stay_unsupported">I don’t have a lodging source for this trip.</string>

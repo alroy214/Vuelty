@@ -1643,6 +1643,15 @@ private fun AssistantRouteReview(
     Text(stringResource(R.string.calendar_assistant_route_minutes, result.pair.first.title,
         result.pair.second.title, result.minutes), style = MaterialTheme.typography.titleMedium)
     Text(stringResource(R.string.calendar_assistant_route_caveat))
+    val language = LocalConfiguration.current.locales[0]?.language
+    Text(
+        stringResource(
+            if (language == "he" || language == "iw") R.string.calendar_assistant_route_graph_date_hebrew
+            else R.string.calendar_assistant_route_graph_date,
+            result.evidence.graphDate.toString(),
+        ),
+        style = MaterialTheme.typography.bodySmall,
+    )
     TextButton(onClick = { runCatching { uri.openUri(result.evidence.request.toString()) } }) {
         Text(stringResource(R.string.calendar_assistant_route_source))
     }
