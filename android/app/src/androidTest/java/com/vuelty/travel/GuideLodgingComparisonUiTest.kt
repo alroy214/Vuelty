@@ -57,6 +57,17 @@ class GuideLodgingComparisonUiTest {
             compose.onNodeWithText(compare).performClick()
             compose.onNodeWithText(target.getString(R.string.guide_lodging_choice, 1, names[0])).assertExists()
             compose.onNodeWithText(target.getString(R.string.guide_lodging_listing_date, "2026-11-02")).assertExists()
+            fun cancellation(quote: Int, value: Int) =
+                target.getString(R.string.guide_lodging_cancellation, quote, target.getString(value))
+            val unknown = R.string.guide_lodging_cancellation_unknown
+            val refundable = R.string.guide_lodging_cancellation_refundable
+            val nonrefundable = R.string.guide_lodging_cancellation_nonrefundable
+            for ((quote, terms) in listOf(1 to refundable, 2 to nonrefundable)) {
+                compose.onNodeWithText(cancellation(quote, unknown)).assertExists()
+                compose.onNodeWithTag("guide-stay-cancellation-$quote").performScrollTo().performClick()
+                compose.onNodeWithText(target.getString(terms)).performClick()
+                compose.onNodeWithText(cancellation(quote, terms)).assertExists()
+            }
             for ((tag, value) in listOf("guide-stay-first-price" to "120", "guide-stay-second-price" to "90",
                 "guide-stay-currency" to "EUR")) {
                 compose.onNodeWithTag(tag).performScrollTo().performTextReplacement(value)
@@ -72,6 +83,8 @@ class GuideLodgingComparisonUiTest {
             compose.onNodeWithText(target.getString(R.string.travel_guide_close_listing)).performClick()
             compose.onNodeWithText(compare).performClick()
             compose.onNodeWithText(changed).assertDoesNotExist()
+            compose.onNodeWithText(cancellation(1, unknown)).assertExists()
+            compose.onNodeWithText(cancellation(2, unknown)).assertExists()
             assertEquals(0, reads.get())
             assertEquals(names, store.load(destination, kind)?.places)
         } finally {

@@ -1,5 +1,6 @@
 package com.vuelty.travel
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.selection.toggleable
@@ -7,6 +8,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -51,6 +54,8 @@ internal fun GuideLodgingComparison(
     var second by remember(page) { mutableStateOf(choices[1]) }
     var firstPrice by remember(first) { mutableStateOf("") }
     var secondPrice by remember(second) { mutableStateOf("") }
+    var firstCancellation by remember(page, first) { mutableStateOf(QuoteCancellation.Unknown) }
+    var secondCancellation by remember(page, second) { mutableStateOf(QuoteCancellation.Unknown) }
     var currency by remember(page) { mutableStateOf("") }
     var comparable by remember(page, first, second, firstPrice, secondPrice, currency) { mutableStateOf(false) }
     val difference = if (comparable) manualLodgingDifference(firstPrice, secondPrice, currency) else null
@@ -71,6 +76,7 @@ internal fun GuideLodgingComparison(
                 OutlinedTextField(firstPrice, { if (it.length <= 13) firstPrice = it },
                     label = { Text(stringResource(R.string.guide_lodging_price, 1)) },
                     modifier = Modifier.testTag("guide-stay-first-price"), singleLine = true)
+                QuoteCancellationPicker(1, firstCancellation) { firstCancellation = it }
                 Text(stringResource(R.string.guide_lodging_choice, 2, second))
                 choices.filter { it != first }.forEach { place ->
                     TextButton(onClick = { second = place }) { Text(place) }
@@ -78,6 +84,7 @@ internal fun GuideLodgingComparison(
                 OutlinedTextField(secondPrice, { if (it.length <= 13) secondPrice = it },
                     label = { Text(stringResource(R.string.guide_lodging_price, 2)) },
                     modifier = Modifier.testTag("guide-stay-second-price"), singleLine = true)
+                QuoteCancellationPicker(2, secondCancellation) { secondCancellation = it }
                 OutlinedTextField(currency, { if (it.length <= 3) currency = it },
                     label = { Text(stringResource(R.string.guide_lodging_currency)) },
                     modifier = Modifier.testTag("guide-stay-currency"), singleLine = true)
@@ -97,4 +104,38 @@ internal fun GuideLodgingComparison(
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.travel_guide_close_listing)) } },
     )
+}
+
+private enum class QuoteCancellation(val label: Int) {
+    Unknown(R.string.guide_lodging_cancellation_unknown),
+    Refundable(R.string.guide_lodging_cancellation_refundable),
+    NonRefundable(R.string.guide_lodging_cancellation_nonrefundable),
+}
+
+@Composable
+private fun QuoteCancellationPicker(
+    quote: Int,
+    selected: QuoteCancellation,
+    onSelect: (QuoteCancellation) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        TextButton(
+            onClick = { expanded = true },
+            modifier = Modifier.testTag("guide-stay-cancellation-$quote"),
+        ) {
+            Text(stringResource(R.string.guide_lodging_cancellation, quote, stringResource(selected.label)))
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            QuoteCancellation.entries.forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(stringResource(option.label)) },
+                    onClick = {
+                        expanded = false
+                        onSelect(option)
+                    },
+                )
+            }
+        }
+    }
 }
