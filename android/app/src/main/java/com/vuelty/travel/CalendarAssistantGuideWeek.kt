@@ -152,7 +152,7 @@ internal fun assistantGuideMultiDay(
     read: (LocalDate) -> SavedDayQuestionSnapshot?,
 ): GuideWeekDraft {
     val empty = GuideWeekDraft(emptyList(), now, multiDay = true, stale = true)
-    if (days.size !in 3..7 || days != days.distinct().sorted() || days.any { it !in workspace.trip.start..workspace.trip.end } ||
+    if (days.size !in 2..7 || days != days.distinct().sorted() || days.any { it !in workspace.trip.start..workspace.trip.end } ||
         selection.visits.isEmpty() || selection.visits.size > days.size ||
         selection.visits.map { it.date }.distinct().size != selection.visits.size ||
         selection.visits.map { it.title.trim().lowercase(java.util.Locale.ROOT) }.distinct().size != selection.visits.size ||
