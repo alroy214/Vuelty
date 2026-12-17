@@ -202,7 +202,7 @@
     <string name="travel_guide_official_venue_hours">Official hours for %1$s</string>
     <string name="travel_guide_official_venue_hours_hebrew">שעות פתיחה באתר הרשמי של %1$s</string>
     <string name="guide_lodging_compare">Compare stays</string>
-    <string name="guide_lodging_compare_input">Optional: enter quoted totals per traveler for the same dates and currency, including taxes and mandatory fees.</string>
+    <string name="guide_lodging_compare_input">Optional: enter quoted totals per traveler for the same dates and currency, including taxes and mandatory fees. Enter prices without thousands separators; a dot or comma marks decimals.</string>
     <string name="guide_lodging_listing_date">Guide listings retrieved: %1$s (UTC). This is not a price or availability check.</string>
     <string name="guide_lodging_compare_limits">Prices, fees, cancellation and availability are not verified. Nothing is booked.</string>
     <string name="guide_lodging_choice">Option %1$d: %2$s</string>

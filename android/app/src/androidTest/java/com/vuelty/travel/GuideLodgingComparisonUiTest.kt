@@ -64,6 +64,7 @@ class GuideLodgingComparisonUiTest {
             }
         }
         compose.onNodeWithText("השוואת מקומות לינה").assertExists()
+        compose.onNodeWithText("הזינו מחיר בלי מפריד אלפים", substring = true).assertExists()
         compose.onNodeWithText("אפשרות 1: Fixture Lodge").assertExists()
         compose.onNodeWithText("תנאי ביטול בהצעה 1 (בהזנה ידנית): לא נבדק").assertExists()
         compose.onNodeWithText("חזרה לתוצאות").performClick()

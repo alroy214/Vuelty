@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="guide_lodging_compare_he">השוואת מקומות לינה</string>
-    <string name="guide_lodging_compare_input_he">אפשר להזין מחיר כולל לאדם לאותם תאריכים ובאותו מטבע, כולל מסים ותשלומי חובה.</string>
+    <string name="guide_lodging_compare_input_he">אפשר להזין מחיר כולל לאדם לאותם תאריכים ובאותו מטבע, כולל מסים ותשלומי חובה. הזינו מחיר בלי מפריד אלפים; נקודה או פסיק מפרידים את הספרות העשרוניות.</string>
     <string name="guide_lodging_listing_date_he">רשימת מקומות הלינה התקבלה ב־%1$s‏ (UTC). המחירים והזמינות לא נבדקו.</string>
     <string name="guide_lodging_compare_limits_he">המחירים, העמלות, תנאי הביטול והזמינות לא אומתו. לא מתבצעת הזמנה.</string>
     <string name="guide_lodging_choice_he">אפשרות %1$d: %2$s</string>
