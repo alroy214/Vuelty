@@ -1,9 +1,12 @@
 package com.vuelty.travel
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -12,7 +15,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.testTag
 import java.math.BigDecimal
@@ -47,7 +52,8 @@ internal fun GuideLodgingComparison(
     var firstPrice by remember(first) { mutableStateOf("") }
     var secondPrice by remember(second) { mutableStateOf("") }
     var currency by remember(page) { mutableStateOf("") }
-    val difference = manualLodgingDifference(firstPrice, secondPrice, currency)
+    var comparable by remember(page, first, second, firstPrice, secondPrice, currency) { mutableStateOf(false) }
+    val difference = if (comparable) manualLodgingDifference(firstPrice, secondPrice, currency) else null
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.guide_lodging_compare)) },
@@ -75,6 +81,14 @@ internal fun GuideLodgingComparison(
                 OutlinedTextField(currency, { if (it.length <= 3) currency = it },
                     label = { Text(stringResource(R.string.guide_lodging_currency)) },
                     modifier = Modifier.testTag("guide-stay-currency"), singleLine = true)
+                Row(
+                    Modifier.testTag("guide-stay-confirm-comparable")
+                        .toggleable(value = comparable, role = Role.Checkbox, onValueChange = { comparable = it }),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(checked = comparable, onCheckedChange = null)
+                    Text(stringResource(R.string.guide_lodging_confirm_comparable))
+                }
                 if (difference != null) {
                     Text(stringResource(R.string.guide_lodging_difference, difference.stripTrailingZeros().toPlainString(),
                         currency.trim().uppercase(Locale.ROOT)))

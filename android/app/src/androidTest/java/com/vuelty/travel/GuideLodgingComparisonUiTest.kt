@@ -30,7 +30,7 @@ class GuideLodgingComparisonUiTest {
         val folder = File(target.noBackupFilesDir, UUID.randomUUID().toString())
         val fetchedAt = Instant.parse("2026-11-02T23:45:00Z")
         val store = SavedTravelGuideStore(folder) { fetchedAt }
-        val names = listOf("Fixture Lodge", "Fixture Inn")
+        val names = listOf("Fixture Lodge · twin room", "Fixture Inn · two-bedroom unit")
         val page = TravelGuidePage("Fixture City", null, "Fixture_City")
         val destination = "Fixture City"
         val kind = TravelGuideKind.Lodging
@@ -61,7 +61,14 @@ class GuideLodgingComparisonUiTest {
                 "guide-stay-currency" to "EUR")) {
                 compose.onNodeWithTag(tag).performScrollTo().performTextReplacement(value)
             }
+            // The cheap quote could be for the wrong unit. A numeric entry alone is not approval.
+            compose.onNodeWithText(changed).assertDoesNotExist()
+            val comparability = compose.onNodeWithTag("guide-stay-confirm-comparable")
+            comparability.performScrollTo().performClick()
             waitFor(changed)
+            compose.onNodeWithTag("guide-stay-second-price").performScrollTo().performTextReplacement("80")
+            compose.onNodeWithText(target.getString(R.string.guide_lodging_difference, "40", "EUR"))
+                .assertDoesNotExist()
             compose.onNodeWithText(target.getString(R.string.travel_guide_close_listing)).performClick()
             compose.onNodeWithText(compare).performClick()
             compose.onNodeWithText(changed).assertDoesNotExist()
