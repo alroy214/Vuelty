@@ -4,6 +4,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -50,10 +51,12 @@ class OnlineTravelGuideUiTest {
         compose.onNodeWithText("Tel Aviv/Jaffa").performClick()
         await("Jaffa Clock Tower")
         await(target.getString(R.string.travel_guide_verify))
+        await(target.getString(R.string.travel_guide_attribution))
         assertEquals(1, loaded.get())
         compose.onNodeWithText("Jaffa Clock Tower").performClick()
         val detail = target.getString(R.string.travel_guide_listing_source, "Tel Aviv/Jaffa")
         await(detail)
+        compose.onNodeWithTag("guide-official-venue-hours").assertDoesNotExist()
         assertEquals(1, searched.get())
         assertEquals(1, loaded.get())
         compose.onNodeWithText(target.getString(R.string.travel_guide_close_listing)).performClick()
@@ -74,7 +77,7 @@ class OnlineTravelGuideUiTest {
             if (uri.path.endsWith("/search/title")) {
                 """{"pages":[{"title":"Kyoto/Higashiyama","key":"Kyoto/Higashiyama"}]}"""
             } else {
-                """{"parse":{"title":"Kyoto/Higashiyama","wikitext":"* {{see | name=Saved temple }}\n* {{see | name=Saved garden }}"}}"""
+                """{"parse":{"title":"Kyoto/Higashiyama","revid":123456,"wikitext":"* {{see | name=Kiyomizu Temple }}\n* {{see | name=Saved garden }}"}}"""
             }
         }
         val offline = OnlineTravelGuide { reopenedReads.incrementAndGet(); throw java.io.IOException("Offline test") }
@@ -101,16 +104,16 @@ class OnlineTravelGuideUiTest {
             compose.onNodeWithText(target.getString(R.string.travel_guide_find_activities)).performClick()
             await("Kyoto/Higashiyama")
             compose.onNodeWithText("Kyoto/Higashiyama").performClick()
-            await("Saved temple")
+            await("Kiyomizu Temple")
             assertEquals(2, reads.get())
             assertEquals(null, SavedTravelGuideStore(dir) { now.plus(java.time.Duration.ofDays(30)) }
                 .load("Kyoto, Japan", TravelGuideKind.Activities))
             compose.runOnIdle { phase.intValue = 1 }
             val reopen = target.getString(R.string.travel_guide_saved_open)
             await(reopen)
-            compose.onNodeWithText("Saved temple").assertDoesNotExist()
+            compose.onNodeWithText("Kiyomizu Temple").assertDoesNotExist()
             compose.onNodeWithText(reopen).performClick()
-            await("Saved temple")
+            await("Kiyomizu Temple")
             await(target.getString(R.string.travel_guide_saved_read_only))
             await(target.getString(R.string.travel_guide_saved_date, "2026-12-13"))
             compose.onNodeWithText(target.getString(R.string.travel_guide_day_suggest)).assertDoesNotExist()
@@ -118,6 +121,19 @@ class OnlineTravelGuideUiTest {
             compose.onNodeWithText(target.getString(R.string.travel_guide_open, "Kyoto/Higashiyama")).performClick()
             compose.waitUntil(5_000) { opened.size == 1 }
             assertEquals("https://en.wikivoyage.org/wiki/Kyoto/Higashiyama", opened.single())
+            val attribution = target.getString(R.string.travel_guide_attribution)
+            await(attribution)
+            compose.onNodeWithText(attribution).performClick()
+            compose.waitUntil(5_000) { opened.size == 2 }
+            assertEquals("https://en.wikivoyage.org/wiki/Wikivoyage:Copyleft", opened.last())
+            val revision = target.getString(R.string.travel_guide_source_revision, 123456L)
+            await(revision)
+            compose.onNodeWithText(revision).performClick()
+            compose.waitUntil(5_000) { opened.size == 3 }
+            assertEquals("https://en.wikivoyage.org/wiki/Special:PermanentLink/123456", opened.last())
+            compose.onNodeWithTag("guide-official-venue-hours").performClick()
+            compose.waitUntil(5_000) { opened.size == 4 }
+            assertEquals("https://www.kiyomizudera.or.jp/en/location/", opened.last())
             assertEquals(0, reopenedReads.get())
             compose.runOnIdle { phase.intValue = 2 }
             compose.onNodeWithText(reopen).assertDoesNotExist()
@@ -144,11 +160,11 @@ class OnlineTravelGuideUiTest {
                     ]}"""
                 }
                 1 -> {
-                    assertEquals("action=parse&prop=wikitext&format=json&formatversion=2&page=Kyoto", uri.query)
+                    assertEquals("action=parse&prop=wikitext|revid&format=json&formatversion=2&page=Kyoto", uri.query)
                     """{"parse":{"title":"Kyoto","wikitext":"* {{see | name=Funaoka Onsen }}\n* {{do | name=Toei Kyoto Studio Park }}"}}"""
                 }
                 2, 3 -> {
-                    assertEquals("action=parse&prop=wikitext&format=json&formatversion=2&page=Kyoto/Higashiyama", uri.query)
+                    assertEquals("action=parse&prop=wikitext|revid&format=json&formatversion=2&page=Kyoto/Higashiyama", uri.query)
                     if (calls.get() == 3) throw java.io.IOException("Selected district unavailable")
                     org.json.JSONObject().put("parse", org.json.JSONObject()
                         .put("title", "Kyoto/Higashiyama")
@@ -206,11 +222,11 @@ class OnlineTravelGuideUiTest {
                     ]}"""
                 }
                 1 -> {
-                    assertEquals("action=parse&prop=wikitext&format=json&formatversion=2&page=Barcelona", uri.query)
+                    assertEquals("action=parse&prop=wikitext|revid&format=json&formatversion=2&page=Barcelona", uri.query)
                     """{"parse":{"title":"Barcelona","wikitext":"* {{see | name=City Museum }}"}}"""
                 }
                 2 -> {
-                    assertEquals("action=parse&prop=wikitext&format=json&formatversion=2&page=Barcelona/Ciutat_Vella",
+                    assertEquals("action=parse&prop=wikitext|revid&format=json&formatversion=2&page=Barcelona/Ciutat_Vella",
                         uri.query)
                     """{"parse":{"title":"Barcelona/Ciutat Vella","wikitext":"* {{sleep | name=District Hotel }}"}}"""
                 }

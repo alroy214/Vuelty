@@ -295,11 +295,11 @@ class CalendarAssistantGuideUiTest {
                     """{"pages":[{"title":"Kyoto","key":"Kyoto"}]}"""
                 }
                 3 -> {
-                    assertEquals("action=parse&prop=wikitext&format=json&formatversion=2&page=Kyoto", uri.query)
+                    assertEquals("action=parse&prop=wikitext|revid&format=json&formatversion=2&page=Kyoto", uri.query)
                     throw java.io.IOException("guide unavailable")
                 }
                 4 -> {
-                    assertEquals("action=parse&prop=wikitext&format=json&formatversion=2&page=Kyoto", uri.query)
+                    assertEquals("action=parse&prop=wikitext|revid&format=json&formatversion=2&page=Kyoto", uri.query)
                     """{"parse":{"title":"Kyoto","wikitext":"* {{sleep | name=Kyoto guide inn }}"}}"""
                 }
                 else -> error("Unexpected guide request")
@@ -421,7 +421,7 @@ class CalendarAssistantGuideUiTest {
                     """{"pages":[{"title":"Kyoto/Higashiyama","key":"Kyoto/Higashiyama"}]}"""
                 }
                 1 -> {
-                    assertEquals("action=parse&prop=wikitext&format=json&formatversion=2&page=Kyoto/Higashiyama", uri.query)
+                    assertEquals("action=parse&prop=wikitext|revid&format=json&formatversion=2&page=Kyoto/Higashiyama", uri.query)
                     """{"parse":{"title":"Kyoto/Higashiyama","wikitext":"* {{see | name=Kiyomizu Temple }}\n* {{see | name=Kyoto National Museum }}\n* {{see | name=Third known listing }}"}}"""
                 }
                 else -> error("No hidden guide calls")
@@ -782,7 +782,7 @@ class CalendarAssistantGuideUiTest {
                     """{"pages":[{"title":"Tel Aviv/Jaffa","key":"Tel_Aviv/Jaffa"}]}"""
                 }
                 1 -> {
-                    assertEquals("action=parse&prop=wikitext&format=json&formatversion=2&page=Tel_Aviv/Jaffa",
+                    assertEquals("action=parse&prop=wikitext|revid&format=json&formatversion=2&page=Tel_Aviv/Jaffa",
                         uri.query)
                     """{"parse":{"title":"Tel Aviv/Jaffa","wikitext":"* {{see | name=Jaffa Clock Tower }}\n* {{see | name=Jaffa Port }}\n* {{see | name=Third place }}"}}"""
                 }

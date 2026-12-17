@@ -61,6 +61,8 @@
     <string name="travel_guide_try_district">No listings in the %1$s overview. Try a district guide below.</string>
     <string name="travel_guide_choose_another">Choose a different guide</string>
     <string name="travel_guide_verify">From Wikivoyage. Hours, prices and availability haven’t been verified.</string>
+    <string name="travel_guide_source_revision">Open exact Wikivoyage revision %1$d</string>
+    <string name="travel_guide_attribution">Listing names from Wikivoyage contributors · CC BY-SA 4.0</string>
     <string name="travel_guide_open">Open %1$s on Wikivoyage</string>
     <string name="travel_guide_listing_source">Listed in the %1$s guide.</string>
     <string name="travel_guide_close_listing">Back to results</string>
@@ -197,4 +199,6 @@
     <string name="travel_guide_skipped_zone_hebrew">יש לאשר תחילה את אזור הזמן של היום הזה</string>
     <string name="travel_guide_skipped_no_fit">No fitting slot for the selected activity and duration</string>
     <string name="travel_guide_skipped_no_fit_hebrew">לא נמצאה שעה פנויה באורך שמתאים לפעילות שנבחרה</string>
+    <string name="travel_guide_official_venue_hours">Official hours for %1$s</string>
+    <string name="travel_guide_official_venue_hours_hebrew">שעות פתיחה באתר הרשמי של %1$s</string>
 </resources>

@@ -44,6 +44,34 @@ internal fun canSearchOnlineTravelGuide(destination: String): Boolean {
 }
 
 @Composable
+private fun GuideSourceCredit(page: TravelGuidePage, revision: Long?) {
+    val links = LocalUriHandler.current
+    TextButton(onClick = { links.openUri(page.source.toString()) }) {
+        Text(stringResource(R.string.travel_guide_open, page.title))
+    }
+    if (revision != null) {
+        TextButton(onClick = { links.openUri("https://en.wikivoyage.org/wiki/Special:PermanentLink/$revision") }) {
+            Text(stringResource(R.string.travel_guide_source_revision, revision))
+        }
+    }
+    TextButton(onClick = { links.openUri("https://en.wikivoyage.org/wiki/Wikivoyage:Copyleft") }) {
+        Text(stringResource(R.string.travel_guide_attribution))
+    }
+}
+
+@Composable
+private fun OfficialVenueHoursLink(page: TravelGuidePage, kind: TravelGuideKind, place: String) {
+    val uri = officialGuideVenueHours(page, kind, place) ?: return
+    val links = LocalUriHandler.current
+    val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0].language
+    val label = if (locale == "he" || locale == "iw") R.string.travel_guide_official_venue_hours_hebrew
+        else R.string.travel_guide_official_venue_hours
+    TextButton(onClick = { links.openUri(uri.toString()) }, modifier = Modifier.testTag("guide-official-venue-hours")) {
+        Text(stringResource(label, place))
+    }
+}
+
+@Composable
 internal fun OnlineTravelGuideCard(
     destination: String,
     kind: TravelGuideKind,
@@ -74,6 +102,7 @@ internal fun OnlineTravelGuideCard(
     var pages by remember(lookup, kind) { mutableStateOf<List<TravelGuidePage>?>(null) }
     var selected by remember(lookup, kind) { mutableStateOf<TravelGuidePage?>(null) }
     var places by remember(lookup, kind) { mutableStateOf<List<String>?>(null) }
+    var revision by remember(lookup, kind) { mutableStateOf<Long?>(null) }
     var reviewedPlace by remember(lookup, kind) { mutableStateOf<String?>(null) }
     var suggestBuffer by remember(lookup, planDay, requestedWindow) { mutableStateOf("") }
     var suggestWeek by remember(lookup, kind) { mutableStateOf(false) }
@@ -85,16 +114,18 @@ internal fun OnlineTravelGuideCard(
         busy = true
         failed = false
         selected = page
+        revision = null
         reviewedPlace = null
         suggestWeek = false
         places = null
         scope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    val listings = guide.places(page, kind)
-                    listings to store.save(lookup, kind, page, listings)
+                    val listings = guide.listings(page, kind)
+                    listings to store.save(lookup, kind, page, listings.names, listings.revision)
                 }
-                places = result.first
+                places = result.first.names
+                revision = result.first.revision
                 result.second?.let { savedGuide = it }
             } catch (_: IOException) {
                 failed = true
@@ -141,16 +172,17 @@ internal fun OnlineTravelGuideCard(
                     cached.fetchedAt.atZone(java.time.ZoneOffset.UTC).toLocalDate().toString()),
                     style = MaterialTheme.typography.titleSmall)
                 Text(stringResource(R.string.travel_guide_saved_read_only), style = MaterialTheme.typography.bodySmall)
-                cached.places.forEach { Text(it) }
+                cached.places.forEach { place ->
+                    Text(place)
+                    OfficialVenueHoursLink(cached.page, kind, place)
+                }
                 if (kind == TravelGuideKind.Activities && onPlanMultiDay != null &&
                     weekDays.distinct().size in 1..7 && matchesSavedActivityGuide(cached.page, lookup)
                 ) {
                     Text("Saved listing names can be used offline. Opening hours, admission, prices and travel times are not verified.")
                     TextButton(onClick = { cachedMultiDay = cached }) { Text("Plan with saved activities") }
                 }
-                TextButton(onClick = { links.openUri(cached.page.source.toString()) }) {
-                    Text(stringResource(R.string.travel_guide_open, cached.page.title))
-                }
+                GuideSourceCredit(cached.page, cached.revision)
             }
         }
         if (busy) Text(stringResource(R.string.itinerary_preview_loading))
@@ -222,9 +254,7 @@ internal fun OnlineTravelGuideCard(
                     }) { Text(stringResource(R.string.travel_guide_choose_another)) }
                 }
             }
-            TextButton(onClick = { links.openUri(page.source.toString()) }) {
-                Text(stringResource(R.string.travel_guide_open, page.title))
-            }
+            GuideSourceCredit(page, revision)
         }
     }
     cachedMultiDay?.let { cached ->
@@ -296,6 +326,7 @@ internal fun OnlineTravelGuideCard(
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(stringResource(R.string.travel_guide_listing_source, page.title))
                         Text(stringResource(detailNotice))
+                        OfficialVenueHoursLink(page, kind, place)
                         if (inWeek && !valid) Text(stringResource(when {
                             firstDate == null -> R.string.travel_guide_week_need_first
                             timing == null -> R.string.travel_guide_week_need_timing

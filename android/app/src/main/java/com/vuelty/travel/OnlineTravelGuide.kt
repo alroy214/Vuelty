@@ -22,6 +22,19 @@ internal data class TravelGuidePage(val title: String, val description: String?,
     val source: URI get() = URI.create("https://en.wikivoyage.org/wiki/${key.split('/').joinToString("/", transform = ::guideEncode)}")
 }
 
+/** Explicit, reviewed operator links for exact listings; never infer hours or ticket availability. */
+internal fun officialGuideVenueHours(page: TravelGuidePage, kind: TravelGuideKind, place: String): URI? {
+    if (kind != TravelGuideKind.Activities) return null
+    val key = page.key.replace('_', ' ')
+    return when {
+        key == "Kyoto/Higashiyama" && place == "Kiyomizu Temple" ->
+            URI.create("https://www.kiyomizudera.or.jp/en/location/")
+        key == "Barcelona/Ciutat Vella" && place == "Picasso Museum" ->
+            URI.create("https://museupicassobcn.cat/en/plan-your-visit/buy-tickets-and-opening-hours")
+        else -> null
+    }
+}
+
 internal const val GUIDE_LISTING_LIMIT = 8
 internal const val THIN_GUIDE_LISTING_LIMIT = 2
 private val airportWord = Regex("""\bairports?\b""", RegexOption.IGNORE_CASE)
@@ -53,6 +66,8 @@ internal fun districtGuideAlternatives(
     }.distinctBy(TravelGuidePage::key)
 }
 
+internal data class GuideListings(val names: List<String>, val revision: Long?)
+
 internal class OnlineTravelGuide(private val read: (URI) -> String = ::readGuide) {
     fun search(destination: String): List<TravelGuidePage> {
         val query = destination.trim()
@@ -63,14 +78,16 @@ internal class OnlineTravelGuide(private val read: (URI) -> String = ::readGuide
         return decodeGuide { parseGuidePages(read(uri)) }
     }
 
-    fun places(page: TravelGuidePage, kind: TravelGuideKind): List<String> {
-        val uri = URI.create("https://en.wikivoyage.org/w/api.php?action=parse&prop=wikitext&format=json&formatversion=2&page=${guideEncode(page.key)}")
+    fun places(page: TravelGuidePage, kind: TravelGuideKind): List<String> = listings(page, kind).names
+
+    fun listings(page: TravelGuidePage, kind: TravelGuideKind): GuideListings {
+        val uri = URI.create("https://en.wikivoyage.org/w/api.php?action=parse&prop=wikitext%7Crevid&format=json&formatversion=2&page=${guideEncode(page.key)}")
         return decodeGuide {
             val article = JSONObject(read(uri)).getJSONObject("parse")
             val expected = page.title.replace('_', ' ')
             if (article.getString("title").replace('_', ' ') != expected)
                 throw IOException("Selected travel guide did not match")
-            parseGuidePlaces(article.getString("wikitext"), kind)
+            GuideListings(parseGuidePlaces(article.getString("wikitext"), kind), positiveGuideRevision(article.opt("revid")))
         }
     }
 }
@@ -145,7 +162,15 @@ private fun readGuide(uri: URI): String {
 
 private val savedTravelGuideDiskLock = Any()
 
-internal data class SavedTravelGuide(val page: TravelGuidePage, val places: List<String>, val fetchedAt: Instant)
+private fun positiveGuideRevision(value: Any?): Long? = when (value) {
+    is Int -> value.toLong().takeIf { it > 0 }
+    is Long -> value.takeIf { it > 0 }
+    else -> null
+}
+
+internal data class SavedTravelGuide(
+    val page: TravelGuidePage, val places: List<String>, val fetchedAt: Instant, val revision: Long? = null,
+)
 
 /** An app-private, bounded, read-only souvenir of an explicitly opened public guide. */
 internal class SavedTravelGuideStore(
@@ -184,7 +209,7 @@ internal class SavedTravelGuideStore(
                     entries.getString(index).takeIf { name -> name.length in 2..100 && name.none(Char::isISOControl) }
                         ?: return@synchronized null
                 }
-                SavedTravelGuide(page, places, fetched)
+                SavedTravelGuide(page, places, fetched, positiveGuideRevision(it.opt("revision")))
             }
         } catch (_: IOException) {
             null
@@ -193,7 +218,7 @@ internal class SavedTravelGuideStore(
         }
     }
 
-    fun save(destination: String, kind: TravelGuideKind, page: TravelGuidePage, places: List<String>): SavedTravelGuide? = synchronized(savedTravelGuideDiskLock) {
+    fun save(destination: String, kind: TravelGuideKind, page: TravelGuidePage, places: List<String>, revision: Long? = null): SavedTravelGuide? = synchronized(savedTravelGuideDiskLock) {
         if (!matchesSavedActivityGuide(page, destination) || places.size !in 1..GUIDE_LISTING_LIMIT ||
             places.any { it.length !in 2..100 || it.any(Char::isISOControl) }
         ) return@synchronized null
@@ -201,6 +226,8 @@ internal class SavedTravelGuideStore(
         val data = JSONObject().put("destination", key(destination)).put("fetched", fetched.toEpochMilli())
             .put("page", JSONObject().put("key", page.key).put("title", page.title))
             .put("places", JSONArray(places))
+        val validRevision = revision?.takeIf { it > 0 }
+        if (validRevision != null) data.put("revision", validRevision)
         val disk = file(kind)
         try {
             directory.mkdirs()
@@ -208,7 +235,7 @@ internal class SavedTravelGuideStore(
             try {
                 stream.write(data.toString().toByteArray(StandardCharsets.UTF_8))
                 disk.finishWrite(stream)
-                SavedTravelGuide(page, places, fetched)
+                SavedTravelGuide(page, places, fetched, validRevision)
             } catch (_: IOException) {
                 disk.failWrite(stream)
                 null
