@@ -14,6 +14,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.testTag
 import java.math.BigDecimal
 import java.util.Currency
 import java.util.Locale
@@ -52,15 +53,18 @@ internal fun GuideLodgingComparison(page: TravelGuidePage, choices: List<String>
                     TextButton(onClick = { first = place }) { Text(place) }
                 }
                 OutlinedTextField(firstPrice, { if (it.length < 12) firstPrice = it },
-                    label = { Text(stringResource(R.string.guide_lodging_price, 1)) }, singleLine = true)
+                    label = { Text(stringResource(R.string.guide_lodging_price, 1)) },
+                    modifier = Modifier.testTag("guide-stay-first-price"), singleLine = true)
                 Text(stringResource(R.string.guide_lodging_choice, 2, second))
                 choices.filter { it != first }.forEach { place ->
                     TextButton(onClick = { second = place }) { Text(place) }
                 }
                 OutlinedTextField(secondPrice, { if (it.length < 12) secondPrice = it },
-                    label = { Text(stringResource(R.string.guide_lodging_price, 2)) }, singleLine = true)
+                    label = { Text(stringResource(R.string.guide_lodging_price, 2)) },
+                    modifier = Modifier.testTag("guide-stay-second-price"), singleLine = true)
                 OutlinedTextField(currency, { if (it.length <= 3) currency = it },
-                    label = { Text(stringResource(R.string.guide_lodging_currency)) }, singleLine = true)
+                    label = { Text(stringResource(R.string.guide_lodging_currency)) },
+                    modifier = Modifier.testTag("guide-stay-currency"), singleLine = true)
                 if (difference != null) {
                     Text(stringResource(R.string.guide_lodging_difference, difference.stripTrailingZeros().toPlainString(),
                         currency.trim().uppercase(Locale.ROOT)))

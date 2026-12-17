@@ -1,0 +1,71 @@
+package com.vuelty.travel
+
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
+import java.io.IOException
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class GuideLodgingComparisonUiTest {
+    @get:Rule val compose = createComposeRule()
+
+    @Test fun savedStaysCompareManualQuotesWithoutLookingUpOrSavingThem() {
+        val target = InstrumentationRegistry.getInstrumentation().targetContext
+        val folder = File(target.noBackupFilesDir, UUID.randomUUID().toString())
+        val store = SavedTravelGuideStore(folder)
+        val names = listOf("Fixture Lodge", "Fixture Inn")
+        val page = TravelGuidePage("Fixture City", null, "Fixture_City")
+        val destination = "Fixture City"
+        val kind = TravelGuideKind.Lodging
+        requireNotNull(store.save(destination, kind, page, names, 123L))
+        val reads = AtomicInteger()
+        val offline = OnlineTravelGuide { reads.incrementAndGet(); throw IOException("Offline fixture") }
+        val compare = target.getString(R.string.guide_lodging_compare)
+        val saved = target.getString(R.string.travel_guide_saved_open)
+        val changed = target.getString(R.string.guide_lodging_difference, "30", "EUR")
+        fun waitFor(text: String) {
+            compose.waitUntil(10_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+        }
+        try {
+            compose.setContent {
+                MaterialTheme {
+                    CompositionLocalProvider(LocalOnlineTravelGuide provides offline, LocalSavedTravelGuideStore provides store) {
+                        OnlineTravelGuideCard(destination, kind)
+                    }
+                }
+            }
+            waitFor(saved)
+            compose.onNodeWithText(saved).performClick()
+            waitFor(compare)
+            compose.onNodeWithText(compare).performClick()
+            compose.onNodeWithText(target.getString(R.string.guide_lodging_choice, 1, names[0])).assertExists()
+            for ((tag, value) in listOf("guide-stay-first-price" to "120", "guide-stay-second-price" to "90",
+                "guide-stay-currency" to "EUR")) {
+                compose.onNodeWithTag(tag).performScrollTo().performTextReplacement(value)
+            }
+            waitFor(changed)
+            compose.onNodeWithText(target.getString(R.string.travel_guide_close_listing)).performClick()
+            compose.onNodeWithText(compare).performClick()
+            compose.onNodeWithText(changed).assertDoesNotExist()
+            assertEquals(0, reads.get())
+            assertEquals(names, store.load(destination, kind)?.places)
+        } finally {
+            folder.deleteRecursively()
+        }
+    }
+}
