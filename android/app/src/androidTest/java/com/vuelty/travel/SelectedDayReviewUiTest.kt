@@ -278,7 +278,9 @@ class SelectedDayReviewUiTest {
                     awaitText("Cancel").performScrollTo().assertIsDisplayed().performClick()
                     assertUnchanged(dao)
                     openLateSlot()
-                    compose.onNodeWithTag("event-edit-title").performScrollTo().performTextReplacement("Late local plan")
+                    val titleField = compose.onNodeWithTag("event-edit-title").performScrollTo()
+                    titleField.performTextReplacement("Late local plan")
+                    titleField.assertTextContains("Late local plan").performImeAction()
                     awaitText("Save event").performScrollTo().assertIsDisplayed().performClick()
                     compose.waitUntil(12_000) { compose.onAllNodesWithText("Event editor").fetchSemanticsNodes().isEmpty() }
                     val event = dao.events(trip.id).single { it.title == "Late local plan" }

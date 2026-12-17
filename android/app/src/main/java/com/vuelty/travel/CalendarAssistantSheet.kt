@@ -26,6 +26,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.Alignment
@@ -1227,6 +1228,8 @@ private fun AssistantGuideWeekReview(
     var noRoom by remember(draft) { mutableStateOf(false) }
     var swapNoRoom by remember(draft) { mutableStateOf(false) }
     var start by remember(draft) { mutableStateOf("") }
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
     val format = DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL)
     Text(stringResource(R.string.travel_guide_week_review), style = MaterialTheme.typography.titleMedium)
@@ -1298,6 +1301,8 @@ private fun AssistantGuideWeekReview(
                             }
                         }, singleLine = true, enabled = !busy,
                             label = { Text(stringResource(R.string.travel_guide_plan_not_before)) },
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { focus.clearFocus(); keyboard?.hide() }),
                             modifier = Modifier.testTag("guide-week-edit-time"))
                         if (noRoom) Text(stringResource(R.string.travel_guide_week_edit_no_room))
                         val earliest = guideActivityTiming(start, option.visit.timing.minutes.toString(), true)
