@@ -143,7 +143,7 @@ internal fun OnlineTravelGuideCard(
                 Text(stringResource(R.string.travel_guide_saved_read_only), style = MaterialTheme.typography.bodySmall)
                 cached.places.forEach { Text(it) }
                 if (kind == TravelGuideKind.Activities && onPlanMultiDay != null &&
-                    weekDays.distinct().size in 3..7 && matchesSavedActivityGuide(cached.page, lookup)
+                    weekDays.distinct().size in 1..7 && matchesSavedActivityGuide(cached.page, lookup)
                 ) {
                     Text("Saved listing names can be used offline. Opening hours, admission, prices and travel times are not verified.")
                     TextButton(onClick = { cachedMultiDay = cached }) { Text("Plan with saved activities") }

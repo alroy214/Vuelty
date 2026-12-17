@@ -1,5 +1,10 @@
 package com.vuelty.travel
 
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.KeyboardActions
 import android.os.Bundle
 import android.content.Context
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -1210,6 +1215,8 @@ private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: 
     e: Event, events: List<Event>, allowedDates: ClosedRange<LocalDate>,
     onClose: () -> Unit, onSave: (Event) -> Unit,
 ) {
+    val editorFocus = LocalFocusManager.current
+    val editorKeyboard = LocalSoftwareKeyboardController.current
     var title by remember(e.id){mutableStateOf(e.title)}
     var date by remember(e.id){mutableStateOf(e.date.toString())}
     var start by remember(e.id){mutableStateOf(e.start.toString())}
@@ -1235,7 +1242,12 @@ private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: 
                 Text("Event editor", fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 TextButton(onClick = onClose) { Text(stringResource(android.R.string.cancel)) }
             }
-            OutlinedTextField(title,{title=it},label={Text("Title")},modifier=Modifier.fillMaxWidth().testTag("event-edit-title"))
+            OutlinedTextField(
+                title, { title = it }, label = { Text("Title") }, singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { editorFocus.clearFocus(); editorKeyboard?.hide() }),
+                modifier = Modifier.fillMaxWidth().testTag("event-edit-title"),
+            )
             OutlinedTextField(
                 date, { date = it }, label = { Text("Date (YYYY-MM-DD)") },
                 modifier = Modifier.fillMaxWidth().testTag("event-edit-date"),

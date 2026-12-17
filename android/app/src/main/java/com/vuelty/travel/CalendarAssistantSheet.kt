@@ -26,6 +26,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.Alignment
@@ -495,14 +496,40 @@ internal fun CalendarAssistantSheet(
                 }
                 AssistantAnswer.StartItinerary -> {
                     val trip = workspace.trip
-                    val planningDays = (0L..6L).map { day.plusDays(it) }.filter { it in trip.start..trip.end }
+                    val selected = day.coerceIn(trip.start, trip.end)
+                    val initialOffset = java.time.temporal.ChronoUnit.DAYS.between(trip.start, selected) / 7 * 7
+                    var windowStart by remember(trip.id, trip.start, trip.end, day) {
+                        mutableStateOf(trip.start.plusDays(initialOffset))
+                    }
+                    val windowEnd = windowStart.plusDays(6).coerceAtMost(trip.end)
+                    val planningDays = generateSequence(windowStart) {
+                        if (it < windowEnd) it.plusDays(1) else null
+                    }.toList()
+                    val planDay = selected.coerceIn(windowStart, windowEnd)
+                    val planningLabels = rememberCalendarDisplayDates()
                     Text("Start an itinerary for ${trip.destinations}", style = MaterialTheme.typography.titleMedium)
                     Text("Choose activities and dates, then review the proposed times before saving. The guide is not searched until you tap Find activities.")
                     if (!sourceEnabled || !canSearchOnlineTravelGuide(trip.destinations)) {
                         Text("The guide is unavailable for this destination. You can add times you already know in the calendar.")
                     } else {
                         Text("Offline? Open a saved guide if available, or add plans manually. Guide listings do not confirm opening hours, admission or travel time.")
-                        OnlineTravelGuideCard(trip.destinations, TravelGuideKind.Activities, day,
+                        if (trip.start.plusDays(6) < trip.end) {
+                            Text(planningLabels.range(windowStart, windowEnd, showYear = true),
+                                modifier = Modifier.testTag("itinerary-date-window"))
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                TextButton(enabled = windowStart > trip.start,
+                                    onClick = { windowStart = windowStart.minusDays(7) },
+                                    modifier = Modifier.testTag("itinerary-window-previous")) {
+                                    Text(stringResource(R.string.itinerary_window_previous))
+                                }
+                                TextButton(enabled = windowEnd < trip.end,
+                                    onClick = { windowStart = windowEnd.plusDays(1) },
+                                    modifier = Modifier.testTag("itinerary-window-next")) {
+                                    Text(stringResource(R.string.itinerary_window_next))
+                                }
+                            }
+                        }
+                        OnlineTravelGuideCard(trip.destinations, TravelGuideKind.Activities, planDay,
                             weekDays = planningDays,
                             onPlanWeek = { selection -> planGuideWeek(selection, planningDays.toSet(), confirmLocalDays = true) },
                             onPlanMultiDay = { selection -> planGuideMultiDay(selection, planningDays) },
@@ -512,12 +539,12 @@ internal fun CalendarAssistantSheet(
                                 scope.launch {
                                     try {
                                         val saved = withContext(Dispatchers.IO) {
-                                            repository.savedDayQuestionSnapshot(trip.id, day, workspace.calendar.revision)
+                                            repository.savedDayQuestionSnapshot(trip.id, planDay, workspace.calendar.revision)
                                         }
                                         val zone = saved?.confirmedZone
-                                        if (zone == null) answer = AssistantAnswer.ItineraryNeedsDayZone(day)
-                                        else planGuideActivity(day, page, title, timing, AssistantAnswer.Plan(
-                                            day, emptyList(), false, datedClock = zone, confirmedDatedClock = true,
+                                        if (zone == null) answer = AssistantAnswer.ItineraryNeedsDayZone(planDay)
+                                        else planGuideActivity(planDay, page, title, timing, AssistantAnswer.Plan(
+                                            planDay, emptyList(), false, datedClock = zone, confirmedDatedClock = true,
                                         ))
                                     } catch (cancelled: CancellationException) {
                                         throw cancelled
@@ -1201,8 +1228,12 @@ private fun AssistantGuideWeekReview(
     var noRoom by remember(draft) { mutableStateOf(false) }
     var swapNoRoom by remember(draft) { mutableStateOf(false) }
     var start by remember(draft) { mutableStateOf("") }
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
-    val format = DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL)
+    val uiLocale = LocalConfiguration.current.locales[0] ?: java.util.Locale.getDefault()
+    val hebrew = uiLocale.language in setOf("he", "iw")
+    val format = DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL).withLocale(uiLocale)
     Text(stringResource(R.string.travel_guide_week_review), style = MaterialTheme.typography.titleMedium)
     draft.requestedFloor?.let { Text(stringResource(R.string.travel_guide_week_window_floor, it.toString())) }
     if (draft.stale) {
@@ -1212,11 +1243,15 @@ private fun AssistantGuideWeekReview(
     }
     if (draft.multiDay) draft.unplanned.forEach { skipped ->
         val why = when (skipped.reason) {
-            GuideUnplannedReason.NotSelected -> "No activity selected"
-            GuideUnplannedReason.ConfirmZone -> "Confirm this day’s time zone first"
-            GuideUnplannedReason.NoFit -> "No fitting slot for the selected activity and duration"
+            GuideUnplannedReason.NotSelected -> if (hebrew) R.string.travel_guide_skipped_no_activity_hebrew
+                else R.string.travel_guide_skipped_no_activity
+            GuideUnplannedReason.ConfirmZone -> if (hebrew) R.string.travel_guide_skipped_zone_hebrew
+                else R.string.travel_guide_skipped_zone
+            GuideUnplannedReason.NoFit -> if (hebrew) R.string.travel_guide_skipped_no_fit_hebrew
+                else R.string.travel_guide_skipped_no_fit
         }
-        Text("${skipped.date.format(format)} · $why", modifier = Modifier.testTag("guide-multi-skipped-${skipped.date}"))
+        Text("${skipped.date.format(format)} · ${stringResource(why)}",
+            modifier = Modifier.testTag("guide-multi-skipped-${skipped.date}"))
     }
     if (options.isEmpty()) {
         Text(stringResource(R.string.travel_guide_week_no_room))
@@ -1272,6 +1307,8 @@ private fun AssistantGuideWeekReview(
                             }
                         }, singleLine = true, enabled = !busy,
                             label = { Text(stringResource(R.string.travel_guide_plan_not_before)) },
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { focus.clearFocus(); keyboard?.hide() }),
                             modifier = Modifier.testTag("guide-week-edit-time"))
                         if (noRoom) Text(stringResource(R.string.travel_guide_week_edit_no_room))
                         val earliest = guideActivityTiming(start, option.visit.timing.minutes.toString(), true)

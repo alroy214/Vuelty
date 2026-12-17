@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="itinerary_window_previous">Earlier dates</string>
+    <string name="itinerary_window_next">Later dates</string>
+</resources>
