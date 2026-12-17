@@ -20,13 +20,13 @@ import java.util.Currency
 import java.util.Locale
 
 internal fun manualLodgingDifference(first: String, second: String, currency: String): BigDecimal? {
-    fun amount(input: String): BigDecimal? =
-        input.trim().takeIf { Regex("[0-9]{1,8}([.,][0-9]{1,2})?").matches(it) }
-            ?.replace(',', '.')?.toBigDecimalOrNull()
     val code = currency.trim().uppercase(Locale.ROOT)
-    if (!Regex("[A-Z]{3}").matches(code) ||
-        runCatching { Currency.getInstance(code).defaultFractionDigits }.getOrDefault(-1) < 0
-    ) return null
+    if (!Regex("[A-Z]{3}").matches(code)) return null
+    val minorDigits = runCatching { Currency.getInstance(code).defaultFractionDigits }.getOrDefault(-1)
+    if (minorDigits !in 0..4) return null
+    fun amount(input: String): BigDecimal? =
+        input.trim().takeIf { Regex("[0-9]{1,8}([.,][0-9]{1,4})?").matches(it) }
+            ?.replace(',', '.')?.toBigDecimalOrNull()?.takeIf { it.scale() <= minorDigits }
     val a = amount(first) ?: return null
     val b = amount(second) ?: return null
     return a.subtract(b).abs()
@@ -52,14 +52,14 @@ internal fun GuideLodgingComparison(page: TravelGuidePage, choices: List<String>
                 choices.filter { it != second }.forEach { place ->
                     TextButton(onClick = { first = place }) { Text(place) }
                 }
-                OutlinedTextField(firstPrice, { if (it.length < 12) firstPrice = it },
+                OutlinedTextField(firstPrice, { if (it.length <= 13) firstPrice = it },
                     label = { Text(stringResource(R.string.guide_lodging_price, 1)) },
                     modifier = Modifier.testTag("guide-stay-first-price"), singleLine = true)
                 Text(stringResource(R.string.guide_lodging_choice, 2, second))
                 choices.filter { it != first }.forEach { place ->
                     TextButton(onClick = { second = place }) { Text(place) }
                 }
-                OutlinedTextField(secondPrice, { if (it.length < 12) secondPrice = it },
+                OutlinedTextField(secondPrice, { if (it.length <= 13) secondPrice = it },
                     label = { Text(stringResource(R.string.guide_lodging_price, 2)) },
                     modifier = Modifier.testTag("guide-stay-second-price"), singleLine = true)
                 OutlinedTextField(currency, { if (it.length <= 3) currency = it },
