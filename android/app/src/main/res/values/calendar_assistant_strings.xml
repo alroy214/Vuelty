@@ -218,4 +218,12 @@
     <string name="guide_lodging_prefer_free_cancellation">Prefer free cancellation</string>
     <string name="guide_lodging_cancellation_missing">Enter cancellation terms for both quotes to compare this preference.</string>
     <string name="guide_lodging_cancellation_match">%1$s matches your preference for free cancellation, based on the terms you entered.</string>
+    <string name="guide_lodging_prefer_step_free">Prefer step-free entrance</string>
+    <string name="guide_lodging_access_input">Entrance for option %1$d: %2$s</string>
+    <string name="guide_lodging_access_unknown">Not confirmed</string>
+    <string name="guide_lodging_access_yes">Step-free</string>
+    <string name="guide_lodging_access_no">Not step-free</string>
+    <string name="guide_lodging_access_missing">Confirm the entrance for both stays to compare.</string>
+    <string name="guide_lodging_access_match">Based on your entries, %1$s has a step-free entrance.</string>
+    <string name="guide_lodging_access_limit">Enter details you confirmed. A step-free entrance does not establish room or bathroom accessibility.</string>
 </resources>

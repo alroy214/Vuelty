@@ -64,6 +64,9 @@ internal fun GuideLodgingComparison(
     var secondCancellation by remember(page, second) { mutableStateOf(QuoteCancellation.Unknown) }
     var currency by remember(page) { mutableStateOf("") }
     var preferFreeCancellation by remember(page) { mutableStateOf(false) }
+    var preferStepFree by remember(page) { mutableStateOf(false) }
+    var firstAccess by remember(page, first) { mutableStateOf(EntranceAccess.Unknown) }
+    var secondAccess by remember(page, second) { mutableStateOf(EntranceAccess.Unknown) }
     var comparable by remember(page, first, second, firstPrice, secondPrice, currency) { mutableStateOf(false) }
     val difference = if (comparable) manualLodgingDelta(firstPrice, secondPrice, currency) else null
     // Dialog windows can supply their own Android configuration.
@@ -135,6 +138,26 @@ internal fun GuideLodgingComparison(
                             ))
                         }
                     }
+                    Row(
+                        Modifier.testTag("guide-stay-prefer-step-free")
+                            .toggleable(value = preferStepFree, role = Role.Checkbox,
+                                onValueChange = { preferStepFree = it }),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(checked = preferStepFree, onCheckedChange = null)
+                        Text(lodgingString(R.string.guide_lodging_prefer_step_free))
+                    }
+                    if (preferStepFree) {
+                        Text(lodgingString(R.string.guide_lodging_access_limit))
+                        EntranceAccessPicker(1, firstAccess) { firstAccess = it }
+                        EntranceAccessPicker(2, secondAccess) { secondAccess = it }
+                        when (compareEntranceAccess(firstAccess, secondAccess)) {
+                            EntranceMatch.Unconfirmed -> Text(lodgingString(R.string.guide_lodging_access_missing))
+                            EntranceMatch.First -> Text(lodgingString(R.string.guide_lodging_access_match, first))
+                            EntranceMatch.Second -> Text(lodgingString(R.string.guide_lodging_access_match, second))
+                            EntranceMatch.NoPreference -> Unit
+                        }
+                    }
                     if (difference != null) {
                         val currencyCode = currency.trim().uppercase(Locale.ROOT)
                         if (difference.signum() == 0) {
@@ -190,6 +213,41 @@ private fun QuoteCancellationPicker(
     }
 }
 
+internal enum class EntranceAccess { Unknown, StepFree, NotStepFree }
+
+internal enum class EntranceMatch { Unconfirmed, NoPreference, First, Second }
+
+internal fun compareEntranceAccess(first: EntranceAccess, second: EntranceAccess): EntranceMatch = when {
+    first == EntranceAccess.Unknown || second == EntranceAccess.Unknown -> EntranceMatch.Unconfirmed
+    first == second -> EntranceMatch.NoPreference
+    first == EntranceAccess.StepFree -> EntranceMatch.First
+    else -> EntranceMatch.Second
+}
+
+private fun EntranceAccess.label(): Int = when (this) {
+    EntranceAccess.Unknown -> R.string.guide_lodging_access_unknown
+    EntranceAccess.StepFree -> R.string.guide_lodging_access_yes
+    EntranceAccess.NotStepFree -> R.string.guide_lodging_access_no
+}
+
+@Composable
+private fun EntranceAccessPicker(quote: Int, selected: EntranceAccess, onSelect: (EntranceAccess) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        TextButton(onClick = { expanded = true }, modifier = Modifier.testTag("guide-stay-entrance-$quote")) {
+            Text(lodgingString(R.string.guide_lodging_access_input, quote, lodgingString(selected.label())))
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            EntranceAccess.entries.forEach { option ->
+                DropdownMenuItem(text = { Text(lodgingString(option.label())) }, onClick = {
+                    expanded = false
+                    onSelect(option)
+                })
+            }
+        }
+    }
+}
+
 private val LocalLodgingLanguage = staticCompositionLocalOf<String?> { null }
 
 @Composable
@@ -216,6 +274,14 @@ internal fun lodgingResource(id: Int, language: String?): Int {
         R.string.guide_lodging_confirm_comparable -> R.string.guide_lodging_confirm_comparable_he
         R.string.guide_lodging_same_price -> R.string.guide_lodging_same_price_he
         R.string.guide_lodging_difference -> R.string.guide_lodging_difference_he
+        R.string.guide_lodging_prefer_step_free -> R.string.guide_lodging_prefer_step_free_he
+        R.string.guide_lodging_access_input -> R.string.guide_lodging_access_input_he
+        R.string.guide_lodging_access_unknown -> R.string.guide_lodging_access_unknown_he
+        R.string.guide_lodging_access_yes -> R.string.guide_lodging_access_yes_he
+        R.string.guide_lodging_access_no -> R.string.guide_lodging_access_no_he
+        R.string.guide_lodging_access_missing -> R.string.guide_lodging_access_missing_he
+        R.string.guide_lodging_access_match -> R.string.guide_lodging_access_match_he
+        R.string.guide_lodging_access_limit -> R.string.guide_lodging_access_limit_he
         R.string.travel_guide_close_listing -> R.string.guide_lodging_close_he
         else -> id
     }

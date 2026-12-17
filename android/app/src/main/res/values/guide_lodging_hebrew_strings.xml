@@ -18,4 +18,12 @@
     <string name="guide_lodging_prefer_free_cancellation_he">להעדיף ביטול חינם</string>
     <string name="guide_lodging_cancellation_missing_he">כדי להשוות לפי ההעדפה הזו, הזינו את תנאי הביטול של שתי ההצעות.</string>
     <string name="guide_lodging_cancellation_match_he">לפי התנאים שהזנת, %1$s מתאימה להעדפה שלך לביטול חינם.</string>
+    <string name="guide_lodging_prefer_step_free_he">העדף כניסה ללא מדרגות</string>
+    <string name="guide_lodging_access_input_he">כניסה לאפשרות %1$d: %2$s</string>
+    <string name="guide_lodging_access_unknown_he">לא ידוע</string>
+    <string name="guide_lodging_access_yes_he">ללא מדרגות</string>
+    <string name="guide_lodging_access_no_he">עם מדרגות</string>
+    <string name="guide_lodging_access_missing_he">כדי להשוות, יש לאמת את הכניסה בשני מקומות הלינה.</string>
+    <string name="guide_lodging_access_match_he">לפי מה שהזנת, הכניסה אל %1$s היא ללא מדרגות.</string>
+    <string name="guide_lodging_access_limit_he">יש להזין רק מידע שאימתת. כניסה ללא מדרגות לא מעידה על נגישות החדר או הרחצה.</string>
 </resources>

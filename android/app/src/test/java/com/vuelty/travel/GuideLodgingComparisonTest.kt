@@ -5,6 +5,20 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class GuideLodgingComparisonTest {
+    @Test fun stepFreeEntrancePreferenceUsesOnlyTwoExplicitAnswers() {
+        val unknown = EntranceAccess.Unknown
+        val yes = EntranceAccess.StepFree
+        val no = EntranceAccess.NotStepFree
+        for (value in EntranceAccess.entries) {
+            assertEquals(EntranceMatch.Unconfirmed, compareEntranceAccess(unknown, value))
+            assertEquals(EntranceMatch.Unconfirmed, compareEntranceAccess(value, unknown))
+        }
+        assertEquals(EntranceMatch.First, compareEntranceAccess(yes, no))
+        assertEquals(EntranceMatch.Second, compareEntranceAccess(no, yes))
+        assertEquals(EntranceMatch.NoPreference, compareEntranceAccess(yes, yes))
+        assertEquals(EntranceMatch.NoPreference, compareEntranceAccess(no, no))
+    }
+
     @Test fun preciseDifferenceFromTwoUserQuotes() {
         assertEquals("12.15", manualLodgingDelta("103.20", "91,05", "eur")?.toPlainString())
         assertEquals("-12.15", manualLodgingDelta("91,05", "103.20", "eur")?.toPlainString())
