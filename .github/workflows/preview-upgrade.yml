@@ -50,20 +50,30 @@ jobs:
           NEW_APK=android/app/build/outputs/apk/debug/app-debug.apk
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
           test -x "$APKSIGNER"
-          "$APKSIGNER" verify --print-certs "$OLD_APK" > "$RUNNER_TEMP/vuelty-old-cert.txt"
-          "$APKSIGNER" verify --print-certs "$NEW_APK" > "$RUNNER_TEMP/vuelty-new-cert.txt"
-          OLD_CERT=$(awk '/^Signer #1 certificate SHA-256 digest:/ { print $NF }' "$RUNNER_TEMP/vuelty-old-cert.txt")
-          NEW_CERT=$(awk '/^Signer #1 certificate SHA-256 digest:/ { print $NF }' "$RUNNER_TEMP/vuelty-new-cert.txt")
-          EXPECTED_CERT=$(keytool -exportcert -keystore "$KEYSTORE" -storepass android -alias androiddebugkey | sha256sum | awk '{ print $1 }')
-          if [[ ! "$OLD_CERT" =~ ^[a-fA-F0-9]{64}$ || ! "$NEW_CERT" =~ ^[a-fA-F0-9]{64}$ ]]; then
-            echo "::error::Could not read a valid signer SHA-256 digest from both verified APKs."
-            exit 1
-          fi
-          if [[ "${OLD_CERT,,}" != "$EXPECTED_CERT" || "${NEW_CERT,,}" != "$EXPECTED_CERT" ]]; then
-            echo "::error::Both APKs must be signed by the same disposable upgrade-test key."
-            exit 1
-          fi
-          echo "Confirmed both APKs use the runner's disposable key."
+          # Compare certificate bytes, not the version-dependent signer caption.
+          "$APKSIGNER" verify --print-certs-pem "$OLD_APK" > "$RUNNER_TEMP/vuelty-old-cert.txt"
+          "$APKSIGNER" verify --print-certs-pem "$NEW_APK" > "$RUNNER_TEMP/vuelty-new-cert.txt"
+          keytool -exportcert -keystore "$KEYSTORE" -storepass android -alias androiddebugkey > "$RUNNER_TEMP/vuelty-expected-cert.der"
+          python3 - "$RUNNER_TEMP" <<'PY'
+          import pathlib
+          import re
+          import ssl
+          import sys
+
+          work = pathlib.Path(sys.argv[1])
+          expected = (work / "vuelty-expected-cert.der").read_bytes()
+          for build in ("old", "new"):
+              verifier_output = (work / f"vuelty-{build}-cert.txt").read_text()
+              blocks = re.findall(
+                  r"-----BEGIN CERTIFICATE-----\s+[A-Za-z0-9+/=\s]+?-----END CERTIFICATE-----",
+                  verifier_output,
+              )
+              if not blocks:
+                  raise SystemExit(f"{build} verified APK did not report any PEM certificates")
+              if not expected or {ssl.PEM_cert_to_DER_cert(block) for block in blocks} != {expected}:
+                  raise SystemExit(f"{build} verified APK is not signed exclusively by the disposable test key")
+          print("Confirmed both APKs use the runner's disposable key.")
+          PY
       - name: Enable emulator hardware acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
