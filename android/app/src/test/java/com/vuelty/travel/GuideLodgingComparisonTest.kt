@@ -5,6 +5,28 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class GuideLodgingComparisonTest {
+    @Test fun preferenceConflictCopyUsesComparisonLocale() {
+        val id = R.string.guide_lodging_preferences_conflict
+        assertEquals(id, lodgingResource(id, null))
+        assertEquals(id, lodgingResource(id, "en"))
+        assertEquals(R.string.guide_lodging_preferences_conflict_he, lodgingResource(id, "he"))
+        assertEquals(R.string.guide_lodging_preferences_conflict_he, lodgingResource(id, "iw"))
+        assertEquals(R.string.guide_lodging_preferences_conflict_es, lodgingResource(id, "es"))
+    }
+
+    @Test fun reportsOnlyExplicitOpposingStayPreferences() {
+        val yes = EntranceAccess.StepFree
+        val no = EntranceAccess.NotStepFree
+        val free = QuoteCancellation.Refundable
+        val fixed = QuoteCancellation.NonRefundable
+        assertEquals(true, conflictingStayPreferences(free, fixed, no, yes))
+        assertEquals(true, conflictingStayPreferences(fixed, free, yes, no))
+        assertEquals(false, conflictingStayPreferences(free, fixed, yes, no))
+        assertEquals(false, conflictingStayPreferences(free, free, no, yes))
+        assertEquals(false, conflictingStayPreferences(free, QuoteCancellation.Unknown, no, yes))
+        assertEquals(false, conflictingStayPreferences(free, fixed, EntranceAccess.Unknown, yes))
+    }
+
     @Test fun stepFreeEntrancePreferenceUsesOnlyTwoExplicitAnswers() {
         val unknown = EntranceAccess.Unknown
         val yes = EntranceAccess.StepFree
