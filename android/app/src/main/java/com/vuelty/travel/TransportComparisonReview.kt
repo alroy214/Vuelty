@@ -2,11 +2,24 @@ package com.vuelty.travel
 
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZoneOffset
 
 /** Local form data only. No provider calls, device-zone inference or booking writes. */
 internal data class TransportClockInput(val local: LocalDateTime?, val explicitOffset: ZoneOffset? = null)
+
+/** A picker seed is not a selection; changing a clock invalidates its prior offset. */
+internal data class ManualClockDraft(
+    val date: LocalDate? = null,
+    val time: LocalTime? = null,
+    val offset: ZoneOffset? = null,
+) {
+    fun withDate(value: LocalDate) = if (date == value) this else copy(date = value, offset = null)
+    fun withTime(value: LocalTime) = if (time == value) this else copy(time = value, offset = null)
+    fun resolvedInput(): TransportClockInput =
+        TransportClockInput(if (date == null || time == null) null else date.atTime(time), offset)
+}
 
 internal data class TransportOptionInput(val departure: TransportClockInput, val arrival: TransportClockInput)
 

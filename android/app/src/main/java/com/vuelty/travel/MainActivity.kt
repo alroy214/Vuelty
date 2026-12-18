@@ -182,6 +182,7 @@ class MainActivity:ComponentActivity(){
     var day by rememberSaveable(trip.id,stateSaver=dateSaver){mutableStateOf(trip.start)}
     var dateJumpOpen by rememberSaveable(trip.id) { mutableStateOf(false) }
     var tripOptionsOpen by remember(trip.id) { mutableStateOf(false) }
+    var transportCompareDate by remember(trip.id) { mutableStateOf<LocalDate?>(null) }
     var clockRequest by remember(trip.id) { mutableStateOf<TripDayClockRequest?>(null) }
     var moveProposal by remember{mutableStateOf<Event?>(null)}
     var resizeProposal by remember(trip.id) { mutableStateOf<Pair<Long, Event>?>(null) }
@@ -432,6 +433,9 @@ class MainActivity:ComponentActivity(){
             }
         }
     }
+    transportCompareDate?.let { date ->
+        TransportComparisonDialog(date, onDismiss = { transportCompareDate = null })
+    }
     if (dateJumpOpen) {
         CalendarDateJump(trip.start, trip.end, day, onDismiss = { dateJumpOpen = false }) {
             day = it
@@ -499,6 +503,13 @@ class MainActivity:ComponentActivity(){
                                     onClick = {
                                         tripOptionsOpen = false
                                         clockRequest = TripDayClockRequest(workspace.trip.id, day, snapshot.revision)
+                                    })
+                                DropdownMenuItem(text = { Text(stringResource(R.string.transport_compare_title)) },
+                                    modifier = Modifier.testTag("transport-compare-open"),
+                                    enabled = !busy && day in workspace.trip.start..workspace.trip.end,
+                                    onClick = {
+                                        tripOptionsOpen = false
+                                        transportCompareDate = day
                                     })
                             }
                         }

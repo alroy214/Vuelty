@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="transport_compare_title">השוואת זמני נסיעה</string>
+    <string name="transport_compare_description">הזן שתי אפשרויות לאותו מסלול. ההשוואה בודקת רק את משך הנסיעה, בלי לשמור או להזמין דבר.</string>
+    <string name="transport_compare_departure_day">תאריך היציאה לשתי האפשרויות: %1$s</string>
+    <string name="transport_compare_origin">מוצא</string>
+    <string name="transport_compare_destination">יעד</string>
+    <string name="transport_compare_origin_zone">אזור הזמן במוצא: %1$s</string>
+    <string name="transport_compare_destination_zone">אזור הזמן ביעד: %1$s</string>
+    <string name="transport_compare_origin_zone_title">בחירת אזור הזמן במוצא</string>
+    <string name="transport_compare_destination_zone_title">בחירת אזור הזמן ביעד</string>
+    <string name="transport_compare_choose">בחירה</string>
+    <string name="transport_compare_option">אפשרות %1$d</string>
+    <string name="transport_compare_departure">שעת יציאה במוצא</string>
+    <string name="transport_compare_arrival">תאריך ושעת הגעה ביעד</string>
+    <string name="transport_compare_choose_date">בחירת תאריך הגעה</string>
+    <string name="transport_compare_choose_time">בחירת שעה</string>
+    <string name="transport_compare_offset_required">השעה המקומית הזו מופיעה פעמיים. בחר את ההיסט מ־UTC.</string>
+    <string name="transport_compare_change_offset">שינוי היסט (%1$s)</string>
+    <string name="transport_compare_invalid">השעה המקומית אינה קיימת או שההיסט אינו תקין.</string>
+    <string name="transport_compare_not_comparable">בחר מוצא ויעד שונים והגעה אחרי היציאה, בתוך שבעה ימים.</string>
+    <string name="transport_compare_result">אפשרות 1: %1$s · אפשרות 2: %2$s</string>
+    <string name="transport_compare_duration">%1$d שע׳ ו־%2$d דק׳</string>
+    <string name="transport_compare_shorter">אפשרות %1$d קצרה יותר ב־%2$s.</string>
+    <string name="transport_compare_tie">משך הנסיעה זהה בשתי האפשרויות.</string>
+    <string name="transport_compare_close">סגירה</string>
+</resources>

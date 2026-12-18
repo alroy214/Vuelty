@@ -1,0 +1,190 @@
+package com.vuelty.travel
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import java.time.Duration
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+
+/** A temporary calculator. The only callback is dismiss; it has no repository dependency. */
+@Composable
+internal fun TransportComparisonDialog(date: LocalDate, onDismiss: () -> Unit) {
+    var origin by remember(date) { mutableStateOf("") }
+    var destination by remember(date) { mutableStateOf("") }
+    var originZone by remember(date) { mutableStateOf<ZoneId?>(null) }
+    var destinationZone by remember(date) { mutableStateOf<ZoneId?>(null) }
+    var zonePicker by remember(date) { mutableStateOf<Boolean?>(null) }
+    var picker by remember(date) { mutableStateOf<Pair<TransportClockField, EventPickerField>?>(null) }
+    val clocks = remember(date) {
+        mutableStateListOf(
+            ManualClockDraft(date = date), ManualClockDraft(),
+            ManualClockDraft(date = date), ManualClockDraft(),
+        )
+    }
+    val labels = rememberCalendarDisplayDates()
+    val dateLabel = labels.longDay(date)
+    val locale = LocalConfiguration.current.locales[0]
+    val timeFormat = remember(locale) { DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale) }
+    val review = reviewTransportInputs(origin, destination, originZone, destinationZone, date,
+        TransportOptionInput(clocks[0].resolvedInput(), clocks[1].resolvedInput()),
+        TransportOptionInput(clocks[2].resolvedInput(), clocks[3].resolvedInput()))
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.transport_compare_title)) },
+        text = {
+            Column(
+                Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()).testTag("transport-compare-form"),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(stringResource(R.string.transport_compare_description))
+                Text(stringResource(R.string.transport_compare_departure_day, dateLabel))
+                OutlinedTextField(origin, { if (it.length <= 100) origin = it }, Modifier.fillMaxWidth().testTag("transport-compare-origin"),
+                    label = { Text(stringResource(R.string.transport_compare_origin)) }, singleLine = true)
+                OutlinedButton(onClick = { zonePicker = true }, Modifier.fillMaxWidth().testTag("transport-compare-origin-zone")) {
+                    Text(stringResource(R.string.transport_compare_origin_zone, originZone?.id ?: stringResource(R.string.transport_compare_choose)))
+                }
+                OutlinedTextField(destination, { if (it.length <= 100) destination = it }, Modifier.fillMaxWidth().testTag("transport-compare-destination"),
+                    label = { Text(stringResource(R.string.transport_compare_destination)) }, singleLine = true)
+                OutlinedButton(onClick = { zonePicker = false }, Modifier.fillMaxWidth().testTag("transport-compare-destination-zone")) {
+                    Text(stringResource(R.string.transport_compare_destination_zone, destinationZone?.id ?: stringResource(R.string.transport_compare_choose)))
+                }
+                TransportClockField.entries.forEachIndexed { index, field ->
+                    if (index % 2 == 0) {
+                        Text(stringResource(R.string.transport_compare_option, index / 2 + 1), style = MaterialTheme.typography.titleSmall)
+                    }
+                    Text(transportClockLabel(field))
+                    val clock = clocks[index]
+                    if (index % 2 != 0) {
+                        OutlinedButton(onClick = { picker = field to EventPickerField.DATE },
+                            Modifier.fillMaxWidth().testTag("transport-compare-date-$index")) {
+                            Text(clock.date?.let { labels.longDay(it) } ?: stringResource(R.string.transport_compare_choose_date))
+                        }
+                    }
+                    OutlinedButton(onClick = { picker = field to EventPickerField.START },
+                        Modifier.fillMaxWidth().testTag("transport-compare-time-$index")) {
+                        Text(clock.time?.format(timeFormat) ?: stringResource(R.string.transport_compare_choose_time))
+                    }
+                    if (review is TransportComparisonReview.OffsetRequired && review.field == field) {
+                        Text(stringResource(R.string.transport_compare_offset_required))
+                        review.offsets.forEach { offset ->
+                            OutlinedButton(onClick = { clocks[index] = clock.copy(offset = offset) },
+                                Modifier.fillMaxWidth().testTag("transport-compare-offset-$index-${offset.id}")) {
+                                Text(displayTripDayOffset(offset))
+                            }
+                        }
+                    }
+                    val chosen = clock.offset
+                    if (chosen != null) {
+                        TextButton(onClick = { clocks[index] = clock.copy(offset = null) }) {
+                            Text(stringResource(R.string.transport_compare_change_offset, displayTripDayOffset(chosen)))
+                        }
+                    }
+                    if (review is TransportComparisonReview.InvalidClock && review.field == field) {
+                        Text(stringResource(R.string.transport_compare_invalid), color = MaterialTheme.colorScheme.error)
+                    }
+                }
+                when (review) {
+                    TransportComparisonReview.NotComparable -> Text(stringResource(R.string.transport_compare_not_comparable),
+                        color = MaterialTheme.colorScheme.error)
+                    is TransportComparisonReview.Ready -> {
+                        val result = review.comparison
+                        Text(stringResource(R.string.transport_compare_result, durationLabel(result.first), durationLabel(result.second)),
+                            Modifier.testTag("transport-compare-result"), style = MaterialTheme.typography.titleSmall)
+                        val shorter = result.shorterOption
+                        Text(if (shorter == null) stringResource(R.string.transport_compare_tie) else
+                            stringResource(R.string.transport_compare_shorter, shorter, durationLabel(result.difference)),
+                            Modifier.testTag("transport-compare-shorter"))
+                    }
+                    else -> Unit
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.testTag("transport-compare-close")) {
+                Text(stringResource(R.string.transport_compare_close))
+            }
+        },
+    )
+    zonePicker?.let { isOrigin ->
+        TransportZonePicker(isOrigin, onDismiss = { zonePicker = null }) { selected ->
+            if (isOrigin && selected != originZone) {
+                originZone = selected
+                clocks[0] = clocks[0].copy(offset = null)
+                clocks[2] = clocks[2].copy(offset = null)
+            }
+            if (!isOrigin && selected != destinationZone) {
+                destinationZone = selected
+                clocks[1] = clocks[1].copy(offset = null)
+                clocks[3] = clocks[3].copy(offset = null)
+            }
+            zonePicker = null
+        }
+    }
+    picker?.let { (field, mode) ->
+        val index = field.ordinal
+        val current = clocks[index]
+        EventEditorPicker(
+            field = mode, fieldLabel = transportClockLabel(field),
+            draftDate = current.date?.toString().orEmpty(), fallbackDate = date,
+            draftStart = current.time?.toString().orEmpty(), draftEnd = "", fallbackStart = LocalTime.NOON,
+            dates = date.minusDays(1)..date.plusDays(8),
+            onDismiss = { picker = null },
+            onDate = { clocks[index] = current.withDate(it); picker = null },
+            onTime = { clocks[index] = current.withTime(it); picker = null },
+        )
+    }
+}
+
+@Composable
+private fun TransportZonePicker(isOrigin: Boolean, onDismiss: () -> Unit, onSelect: (ZoneId) -> Unit) {
+    var search by remember(isOrigin) { mutableStateOf("") }
+    val matches = remember(search) { findTripDayZones(search) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(if (isOrigin) R.string.transport_compare_origin_zone_title else R.string.transport_compare_destination_zone_title)) },
+        text = {
+            Column(Modifier.heightIn(max = 350.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(search, { if (it.length <= 128) search = it }, Modifier.fillMaxWidth().testTag("transport-compare-zone-search"),
+                    label = { Text(stringResource(R.string.trip_day_clock_search)) }, singleLine = true)
+                if (search.trim().length >= 2 && matches.isEmpty()) Text(stringResource(R.string.trip_day_clock_no_matches))
+                matches.forEach { id ->
+                    OutlinedButton(onClick = { ConfirmedDayZone.parse(id)?.let(onSelect) },
+                        Modifier.fillMaxWidth().testTag("transport-compare-zone-$id")) { Text(id) }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(android.R.string.cancel)) } },
+    )
+}
+
+@Composable
+private fun transportClockLabel(field: TransportClockField) = stringResource(
+    when (field) {
+        TransportClockField.FirstDeparture, TransportClockField.SecondDeparture -> R.string.transport_compare_departure
+        TransportClockField.FirstArrival, TransportClockField.SecondArrival -> R.string.transport_compare_arrival
+    },
+)
+
+@Composable
+private fun durationLabel(value: Duration): String =
+    stringResource(R.string.transport_compare_duration, value.toHours(), value.toMinutes() % 60)
