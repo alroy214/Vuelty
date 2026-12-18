@@ -158,6 +158,11 @@ internal fun GuideLodgingComparison(
                             EntranceMatch.NoPreference -> Unit
                         }
                     }
+                    if (preferFreeCancellation && preferStepFree &&
+                        conflictingStayPreferences(firstCancellation, secondCancellation, firstAccess, secondAccess)
+                    ) {
+                        Text(lodgingString(R.string.guide_lodging_preferences_conflict))
+                    }
                     if (difference != null) {
                         val currencyCode = currency.trim().uppercase(Locale.ROOT)
                         if (difference.signum() == 0) {
@@ -179,7 +184,7 @@ internal fun GuideLodgingComparison(
     }
 }
 
-private enum class QuoteCancellation(val label: Int) {
+internal enum class QuoteCancellation(val label: Int) {
     Unknown(R.string.guide_lodging_cancellation_unknown),
     Refundable(R.string.guide_lodging_cancellation_refundable),
     NonRefundable(R.string.guide_lodging_cancellation_nonrefundable),
@@ -255,8 +260,12 @@ internal fun lodgingString(id: Int, vararg args: Any): String =
     stringResource(lodgingResource(id, LocalLodgingLanguage.current ?: LocalConfiguration.current.locales[0]?.language), *args)
 
 internal fun lodgingResource(id: Int, language: String?): Int {
+    if (id == R.string.guide_lodging_preferences_conflict && language == "es") {
+        return R.string.guide_lodging_preferences_conflict_es
+    }
     if (language != "he" && language != "iw") return id
     return when (id) {
+        R.string.guide_lodging_preferences_conflict -> R.string.guide_lodging_preferences_conflict_he
         R.string.guide_lodging_compare -> R.string.guide_lodging_compare_he
         R.string.guide_lodging_compare_input -> R.string.guide_lodging_compare_input_he
         R.string.guide_lodging_listing_date -> R.string.guide_lodging_listing_date_he
@@ -284,5 +293,24 @@ internal fun lodgingResource(id: Int, language: String?): Int {
         R.string.guide_lodging_access_limit -> R.string.guide_lodging_access_limit_he
         R.string.travel_guide_close_listing -> R.string.guide_lodging_close_he
         else -> id
+    }
+}
+
+internal fun conflictingStayPreferences(
+    firstCancellation: QuoteCancellation,
+    secondCancellation: QuoteCancellation,
+    firstAccess: EntranceAccess,
+    secondAccess: EntranceAccess,
+): Boolean {
+    val cancellation = when {
+        firstCancellation == QuoteCancellation.Unknown || secondCancellation == QuoteCancellation.Unknown -> return false
+        firstCancellation == secondCancellation -> return false
+        firstCancellation == QuoteCancellation.Refundable -> EntranceMatch.First
+        else -> EntranceMatch.Second
+    }
+    return when (compareEntranceAccess(firstAccess, secondAccess)) {
+        EntranceMatch.First -> cancellation == EntranceMatch.Second
+        EntranceMatch.Second -> cancellation == EntranceMatch.First
+        else -> false
     }
 }
