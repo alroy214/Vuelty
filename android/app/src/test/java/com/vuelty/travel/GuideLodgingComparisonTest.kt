@@ -5,6 +5,15 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class GuideLodgingComparisonTest {
+    @Test fun preferenceConflictCopyUsesComparisonLocale() {
+        val id = R.string.guide_lodging_preferences_conflict
+        assertEquals(id, lodgingResource(id, null))
+        assertEquals(id, lodgingResource(id, "en"))
+        assertEquals(R.string.guide_lodging_preferences_conflict_he, lodgingResource(id, "he"))
+        assertEquals(R.string.guide_lodging_preferences_conflict_he, lodgingResource(id, "iw"))
+        assertEquals(R.string.guide_lodging_preferences_conflict_es, lodgingResource(id, "es"))
+    }
+
     @Test fun reportsOnlyExplicitOpposingStayPreferences() {
         val yes = EntranceAccess.StepFree
         val no = EntranceAccess.NotStepFree

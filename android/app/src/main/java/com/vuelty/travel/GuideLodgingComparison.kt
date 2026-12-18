@@ -260,8 +260,12 @@ internal fun lodgingString(id: Int, vararg args: Any): String =
     stringResource(lodgingResource(id, LocalLodgingLanguage.current ?: LocalConfiguration.current.locales[0]?.language), *args)
 
 internal fun lodgingResource(id: Int, language: String?): Int {
+    if (id == R.string.guide_lodging_preferences_conflict && language == "es") {
+        return R.string.guide_lodging_preferences_conflict_es
+    }
     if (language != "he" && language != "iw") return id
     return when (id) {
+        R.string.guide_lodging_preferences_conflict -> R.string.guide_lodging_preferences_conflict_he
         R.string.guide_lodging_compare -> R.string.guide_lodging_compare_he
         R.string.guide_lodging_compare_input -> R.string.guide_lodging_compare_input_he
         R.string.guide_lodging_listing_date -> R.string.guide_lodging_listing_date_he
