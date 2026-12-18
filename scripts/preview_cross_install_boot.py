@@ -20,7 +20,7 @@ def main():
     parser.add_argument("--verify-only", action="store_true")
     args = parser.parse_args()
     build = os.environ["LAB_BUILD"]
-    apk = pathlib.Path(os.environ["RUNNER_TEMP"]) / "vuelty-exact-apk" / os.environ["LAB_APK_FILENAME"]
+    apk = pathlib.Path(os.environ["RUNNER_TEMP"]) / "vuelty-exact-apk" / "Vuelty-Preview" / os.environ["LAB_APK_FILENAME"]
     expected = dict(zip(("719", "768"), DIGESTS, strict=True))[build]
     if hashlib.sha256(apk.read_bytes()).hexdigest() != expected:
         raise ValueError("Exact APK digest mismatch")
