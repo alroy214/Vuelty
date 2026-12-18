@@ -32,14 +32,38 @@ jobs:
           gradle-version: '8.9'
       - name: Build both debug APKs with this runner's disposable signer
         run: |
-          gradle --no-daemon -p preview-308-source/android :app:assembleDebug
-          gradle --no-daemon -p android :app:assembleDebug
+          # Explicitly use one disposable key. The app sources and release keys are unchanged.
+          KEYSTORE="$RUNNER_TEMP/vuelty-upgrade-debug.jks"
+          keytool -genkeypair -noprompt -keystore "$KEYSTORE" -storetype JKS \
+            -storepass android -keypass android -alias androiddebugkey \
+            -dname "CN=Vuelty disposable upgrade test" -keyalg RSA -keysize 2048 -validity 2
+          signing=(
+            "-Pandroid.injected.signing.store.file=$KEYSTORE"
+            "-Pandroid.injected.signing.store.type=JKS"
+            "-Pandroid.injected.signing.store.password=android"
+            "-Pandroid.injected.signing.key.alias=androiddebugkey"
+            "-Pandroid.injected.signing.key.password=android"
+          )
+          gradle --no-daemon -p preview-308-source/android "${signing[@]}" :app:assembleDebug
+          gradle --no-daemon -p android "${signing[@]}" :app:assembleDebug
           OLD_APK=preview-308-source/android/app/build/outputs/apk/debug/app-debug.apk
           NEW_APK=android/app/build/outputs/apk/debug/app-debug.apk
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
-          OLD_CERT=$("$APKSIGNER" verify --print-certs "$OLD_APK" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
-          NEW_CERT=$("$APKSIGNER" verify --print-certs "$NEW_APK" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
-          test -n "$OLD_CERT" && test "$OLD_CERT" = "$NEW_CERT"
+          test -x "$APKSIGNER"
+          "$APKSIGNER" verify --print-certs "$OLD_APK" > "$RUNNER_TEMP/vuelty-old-cert.txt"
+          "$APKSIGNER" verify --print-certs "$NEW_APK" > "$RUNNER_TEMP/vuelty-new-cert.txt"
+          OLD_CERT=$(awk '/^Signer #1 certificate SHA-256 digest:/ { print $NF }' "$RUNNER_TEMP/vuelty-old-cert.txt")
+          NEW_CERT=$(awk '/^Signer #1 certificate SHA-256 digest:/ { print $NF }' "$RUNNER_TEMP/vuelty-new-cert.txt")
+          EXPECTED_CERT=$(keytool -exportcert -keystore "$KEYSTORE" -storepass android -alias androiddebugkey | sha256sum | awk '{ print $1 }')
+          if [[ ! "$OLD_CERT" =~ ^[a-fA-F0-9]{64}$ || ! "$NEW_CERT" =~ ^[a-fA-F0-9]{64}$ ]]; then
+            echo "::error::Could not read a valid signer SHA-256 digest from both verified APKs."
+            exit 1
+          fi
+          if [[ "${OLD_CERT,,}" != "$EXPECTED_CERT" || "${NEW_CERT,,}" != "$EXPECTED_CERT" ]]; then
+            echo "::error::Both APKs must be signed by the same disposable upgrade-test key."
+            exit 1
+          fi
+          echo "Confirmed both APKs use the runner's disposable key."
       - name: Enable emulator hardware acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
