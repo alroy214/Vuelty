@@ -4,6 +4,7 @@ import android.app.LocaleManager
 import android.os.Build
 import android.os.LocaleList
 import android.view.View
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -12,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.core.view.WindowCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -56,12 +58,14 @@ class AppearanceSettingsUiTest {
                 compose.onNodeWithText(darkLabel).performScrollTo().performClick().assertIsSelected()
                 compose.runOnIdle { assertEquals("dark", AppearancePreferences(context).settings.theme.wireValue()) }
                 if (Build.VERSION.SDK_INT >= 31) {
-                    compose.onNodeWithTag("theme-Wallpaper").performScrollTo().performClick().assertIsSelected()
+                    clickVisibleThemeTile("Wallpaper")
+                    compose.onNodeWithTag("theme-Wallpaper").assertIsSelected()
+                    compose.runOnIdle { assertTrue(AppearancePreferences(context).settings.dynamic) }
                 }
-                compose.onNodeWithTag("theme-Glacier").performScrollTo().performClick()
+                clickVisibleThemeTile("Glacier")
                 compose.onNodeWithText(cancelLabel).performClick()
                 compose.runOnIdle { assertNull(AppearancePreferences(context).settings.appearance.accent) }
-                compose.onNodeWithTag("theme-Glacier").performScrollTo().performClick()
+                clickVisibleThemeTile("Glacier")
                 compose.onNodeWithText(applyLabel).performClick()
                 compose.runOnIdle {
                     val saved = AppearancePreferences(context).settings
@@ -124,6 +128,13 @@ class AppearanceSettingsUiTest {
                 AppearancePreferences(context).languageTag = originalTag
             }
         }
+    }
+
+    private fun clickVisibleThemeTile(name: String) {
+        // Horizontal tiles sit inside a vertically scrolling Android dialog. Invoke the exact
+        // visible tile's public accessibility action, not a coordinate on a clipped surface.
+        compose.onNodeWithTag("theme-$name").performScrollTo().assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.OnClick)
     }
 
     private fun chooseLanguage(tag: String) {
