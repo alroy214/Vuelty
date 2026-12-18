@@ -8,6 +8,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -123,6 +124,94 @@ class AppearanceSettingsUiTest {
         } finally {
             if (Build.VERSION.SDK_INT >= 33) {
                 checkNotNull(context.getSystemService(LocaleManager::class.java)).applicationLocales = nativeLocales ?: LocaleList.getEmptyLocaleList()
+            } else {
+                AppearancePreferences(context).languageTag = originalTag
+            }
+        }
+    }
+
+    @Test fun hebrewManualColorsPersistSeparatelyAndResetAfterReopen() {
+        val originalTag = currentVueltyLanguage(context)
+        val nativeLocales = if (Build.VERSION.SDK_INT >= 33) {
+            checkNotNull(context.getSystemService(LocaleManager::class.java)).applicationLocales
+        } else null
+        val prefs = context.getSharedPreferences("vuelty_appearance", 0)
+        val keys = listOf("dark_mode", "color_mode", "theme_mode", "appearance_accent",
+            "appearance_surface", "appearance_foreground")
+        val original = prefs.all
+        prefs.edit().apply { keys.forEach { remove(it) } }.commit()
+        val colors = listOf(
+            R.string.shared_appearance_ui_accent to "3B82F6",
+            R.string.shared_appearance_ui_background to "0F172A",
+            R.string.shared_appearance_ui_text to "CBD5E1",
+        )
+        fun assertPalette(manual: Boolean) {
+            val saved = AppearancePreferences(context).settings
+            assertFalse(saved.dynamic)
+            val values = listOf(saved.appearance.accent, saved.appearance.surface, saved.appearance.foreground)
+            assertEquals(
+                colors.map { (_, hex) -> if (manual) (0xff000000L or hex.toLong(16)).toInt() else null },
+                values,
+            )
+        }
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                chooseLanguage("he")
+                waitForTitle("הטיולים שלך")
+                lateinit var labels: List<Pair<String, String>>
+                lateinit var apply: String
+                scenario.onActivity { activity ->
+                    assertEquals(View.LAYOUT_DIRECTION_RTL, activity.resources.configuration.layoutDirection)
+                    apply = activity.getString(R.string.shared_appearance_ui_apply_color)
+                    labels = colors.map { (id, hex) ->
+                        activity.getString(id) to activity.getString(R.string.shared_appearance_a11y_color_hex, hex)
+                    }
+                }
+                compose.onNodeWithTag("appearance-open").performClick()
+                if (Build.VERSION.SDK_INT >= 31) {
+                    clickVisibleThemeTile("Wallpaper")
+                    compose.runOnIdle { assertTrue(AppearancePreferences(context).settings.dynamic) }
+                }
+                labels.forEach { (label, preset) ->
+                    compose.onNodeWithText(label).performScrollTo().assertIsDisplayed().performClick()
+                    compose.onNodeWithContentDescription(preset).performScrollTo().assertIsDisplayed().performClick()
+                    compose.onNodeWithText(apply).assertIsDisplayed().performClick()
+                }
+                compose.runOnIdle { assertPalette(manual = true) }
+            }
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                waitForTitle("הטיולים שלך")
+                lateinit var reset: String
+                lateinit var confirm: String
+                scenario.onActivity { activity ->
+                    val section = activity.getString(R.string.shared_appearance_ui_theme)
+                    reset = activity.getString(R.string.shared_appearance_a11y_reset_section, section)
+                    confirm = activity.getString(R.string.shared_appearance_ui_restore_defaults_f21743c4)
+                }
+                compose.onNodeWithTag("appearance-open").performClick()
+                compose.runOnIdle { assertPalette(manual = true) }
+                compose.onNodeWithContentDescription(reset).performScrollTo().assertIsDisplayed().performClick()
+                compose.onNodeWithText(confirm).assertIsDisplayed().performClick()
+                compose.runOnIdle { assertPalette(manual = false) }
+            }
+            ActivityScenario.launch(MainActivity::class.java).use {
+                waitForTitle("הטיולים שלך")
+                compose.runOnIdle { assertPalette(manual = false) }
+            }
+        } finally {
+            prefs.edit().apply {
+                for (key in keys) {
+                    when (val value = original[key]) {
+                        is Boolean -> putBoolean(key, value)
+                        is String -> putString(key, value)
+                        is Int -> putInt(key, value)
+                        else -> remove(key)
+                    }
+                }
+            }.commit()
+            if (Build.VERSION.SDK_INT >= 33) {
+                checkNotNull(context.getSystemService(LocaleManager::class.java)).applicationLocales =
+                    nativeLocales ?: LocaleList.getEmptyLocaleList()
             } else {
                 AppearancePreferences(context).languageTag = originalTag
             }
