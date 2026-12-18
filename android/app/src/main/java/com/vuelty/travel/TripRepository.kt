@@ -640,7 +640,8 @@ class TripRepository internal constructor(
     private val ticketStores: TripTicketStores? = null,
 ): CalendarWorkspaceRepository {
     constructor(context: Context): this(TravelDatabase.get(context).travelDao(), TripTicketStores(context.noBackupFilesDir))
-    fun trips() = dao.trips().map { it.model() }.also { trips ->
+    internal fun storedTripsWithoutCleanup() = dao.trips().map { it.model() }
+    fun trips() = storedTripsWithoutCleanup().also { trips ->
         runCatching { ticketStores?.removeOrphans(trips.map { it.id }) }
     }
     fun calendar(id:String)=dao.readCalendar(id)
