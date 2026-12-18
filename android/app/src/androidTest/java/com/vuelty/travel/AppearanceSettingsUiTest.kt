@@ -4,7 +4,6 @@ import android.app.LocaleManager
 import android.os.Build
 import android.os.LocaleList
 import android.view.View
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -13,7 +12,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performSemanticsAction
 import androidx.core.view.WindowCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -80,7 +78,8 @@ class AppearanceSettingsUiTest {
                 }
                 compose.onNodeWithTag("appearance-open").performClick()
                 compose.onNodeWithText(darkLabel).performScrollTo().assertIsSelected()
-                compose.onNodeWithTag("theme-Glacier").performScrollTo().assertIsSelected()
+                compose.onNodeWithTag("suggested-themes-strip").performScrollTo().assertIsDisplayed()
+                compose.onNodeWithTag("theme-Glacier").performScrollTo().assertIsDisplayed().assertIsSelected()
                 compose.onNodeWithText(systemLabel).performScrollTo().performClick().assertIsSelected()
                 compose.runOnIdle { assertEquals("system", AppearancePreferences(context).settings.theme.wireValue()) }
             }
@@ -131,10 +130,10 @@ class AppearanceSettingsUiTest {
     }
 
     private fun clickVisibleThemeTile(name: String) {
-        // Horizontal tiles sit inside a vertically scrolling Android dialog. Invoke the exact
-        // visible tile's public accessibility action, not a coordinate on a clipped surface.
-        compose.onNodeWithTag("theme-$name").performScrollTo().assertIsDisplayed()
-            .performSemanticsAction(SemanticsActions.OnClick)
+        // First scroll the dialog vertically to the strip, then scroll the strip horizontally.
+        // Scrolling only to the child finds its nearest (horizontal) ancestor and leaves it clipped.
+        compose.onNodeWithTag("suggested-themes-strip").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("theme-$name").performScrollTo().assertIsDisplayed().performClick()
     }
 
     private fun chooseLanguage(tag: String) {
