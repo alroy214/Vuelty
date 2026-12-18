@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="guide_lodging_preferences_conflict">Each stay matches a different selected preference. Neither matches both.</string>
-    <string name="guide_lodging_preferences_conflict_he">כל מקום לינה עונה על העדפה אחרת. אף אחד לא עונה על שתיהן.</string>
-    <string name="guide_lodging_preferences_conflict_es">Cada alojamiento cumple una preferencia distinta. Ninguno cumple ambas.</string>
+    <string name="guide_lodging_preferences_conflict_he" translatable="false">כל מקום לינה עונה על העדפה אחרת. אף אחד לא עונה על שתיהן.</string>
+    <string name="guide_lodging_preferences_conflict_es" translatable="false">Cada alojamiento cumple una preferencia distinta. Ninguno cumple ambas.</string>
 </resources>
