@@ -7,54 +7,60 @@ on:
     paths:
       - '.github/workflows/preview-cross-install.yml'
       - 'scripts/preview_cross_install_lab.py'
-      - 'scripts/preview_cross_install_boot.py'
+      - 'scripts/preview_cross_install_picker.py'
 
 permissions:
   actions: read
   contents: read
 
 jobs:
-  exact-apk-launch:
+  real-picker-migration:
     if: github.repository == 'alroy214/Vuelty' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'qa/148-exact-cross-install-backup'
     runs-on: ubuntu-latest
-    timeout-minutes: 18
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - build: 719
-            run_id: '50188158342'
-            artifact_id: '17178711858'
-            apk: Vuelty-PR147-v0.3.0-build-719.apk
-          - build: 768
-            run_id: '50310265892'
-            artifact_id: '17230954928'
-            apk: Vuelty-PR153-v0.3.0-build-768.apk
-    env:
-      LAB_BUILD: ${{ matrix.build }}
-      LAB_APK_FILENAME: ${{ matrix.apk }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          artifact-ids: ${{ matrix.artifact_id }}
-          run-id: ${{ matrix.run_id }}
+          artifact-ids: '17178711858'
+          run-id: '50188158342'
           repository: alroy214/Vuelty
           github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/vuelty-exact-apk
-      - name: Verify exact original APK bytes
-        run: python3 scripts/preview_cross_install_boot.py --verify-only
+          path: ${{ runner.temp }}/source
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          artifact-ids: '17230954928'
+          run-id: '50310265892'
+          repository: alroy214/Vuelty
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/target
       - name: Enable emulator hardware acceleration on this disposable runner
         run: sudo setfacl -m "u:$(id -un):rw" /dev/kvm
-      - name: Install and open original APK in a clean isolated Android
+      - name: Export and decode through Android system picker
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        env:
+          LAB_BUILD: '719'
+          LAB_APK_FILENAME: Vuelty-PR147-v0.3.0-build-719.apk
         with:
           api-level: 35
           arch: x86_64
           target: google_apis
-          avd-name: vuelty-cross-install-${{ matrix.build }}
+          avd-name: vuelty-cross-install-719
           force-avd-creation: true
           disable-animations: true
-          script: python3 scripts/preview_cross_install_boot.py
+          script: python3 scripts/preview_cross_install_picker.py
+      - name: Restore through picker and check no write on cancel
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        env:
+          LAB_BUILD: '768'
+          LAB_APK_FILENAME: Vuelty-PR153-v0.3.0-build-768.apk
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          avd-name: vuelty-cross-install-768
+          force-avd-creation: true
+          disable-animations: true
+          script: python3 scripts/preview_cross_install_picker.py
