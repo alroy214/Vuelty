@@ -32,7 +32,7 @@ jobs:
             apk: Vuelty-PR153-v0.3.0-build-768.apk
     env:
       LAB_BUILD: ${{ matrix.build }}
-      LAB_APK: ${{ runner.temp }}/vuelty-exact-apk/${{ matrix.apk }}
+      LAB_APK_FILENAME: ${{ matrix.apk }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
