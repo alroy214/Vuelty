@@ -91,7 +91,11 @@ class Lab:
 
     def fill(self, node, value):
         self.tap_node(node)
-        self.run("shell", "input", "keycombination", "113", "29")
+        # Compose did not consistently handle Ctrl+A on the second trip form.
+        self.run("shell", "input", "keyevent", "KEYCODE_MOVE_END")
+        count = len(node.get("text", ""))
+        if count:
+            self.run("shell", "input", "keyevent", *(["67"] * count))
         self.run("shell", "input", "text", value.replace(" ", "%s"))
         self.back()
 
