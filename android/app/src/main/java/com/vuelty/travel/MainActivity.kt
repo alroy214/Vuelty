@@ -1,5 +1,14 @@
 package com.vuelty.travel
 
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.ui.platform.LocalConfiguration
+import com.alroy.foundation.preferences.PreferencePolicy
+import com.alroy.foundation.preferences.PreferencePolicy.ColorMode
+import com.alroy.foundation.appearance.PersonalPalette
+import com.alroy.foundation.appearance.customizedColors
+
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalFocusManager
@@ -69,19 +78,66 @@ internal fun loadLegacy(ctx:Context):List<Event>? {
     val arr=JSONArray(raw)
     return (0 until arr.length()).map { val o=arr.getJSONObject(it); Event(o.getString("id"),o.getString("title"),LocalDate.parse(o.getString("date")),LocalTime.parse(o.getString("start")),o.getString("end").takeIf{it.isNotBlank()}?.let{LocalTime.parse(it)},Category.valueOf(o.getString("category")),o.getString("location"),o.getString("notes"),o.getBoolean("locked")) }
 }
+private val vueltyLanguageOptions = listOf(
+    VueltyAppearanceOption("", R.string.appearance_language_system),
+    VueltyAppearanceOption("en", R.string.appearance_language_english),
+    VueltyAppearanceOption("he", R.string.appearance_language_hebrew),
+    VueltyAppearanceOption("es", R.string.appearance_language_spanish),
+)
+
 class MainActivity:ComponentActivity(){
-    override fun onCreate(savedInstanceState:Bundle?){
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(localizedVueltyContext(newBase))
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val appearance = AppearancePreferences(this)
-        setAppearanceBars(appearance.darkMode)
         setContent {
-            var darkMode by remember { mutableStateOf(appearance.darkMode) }
-            VueltyAppearance(darkMode) {
-                TripHome(this, darkMode) { enabled ->
-                    appearance.darkMode = enabled
-                    darkMode = enabled
-                    setAppearanceBars(enabled)
-                }
+            var settings by remember { mutableStateOf(appearance.settings) }
+            var swatches by remember { mutableStateOf(appearance.customColors) }
+            val systemDark = isSystemInDarkTheme()
+            val dark = PreferencePolicy.resolveDarkTheme(settings.theme, systemDark)
+            val configuration = LocalConfiguration.current
+            val activeLanguage = remember(configuration) { currentVueltyLanguage(this) }
+            val wallpaperActive = PreferencePolicy.useDynamicColors(
+                if (settings.dynamic) ColorMode.DYNAMIC else ColorMode.APP,
+                android.os.Build.VERSION.SDK_INT,
+            )
+            val base = when {
+                android.os.Build.VERSION.SDK_INT >= 31 && wallpaperActive && dark -> dynamicDarkColorScheme(this)
+                android.os.Build.VERSION.SDK_INT >= 31 && wallpaperActive -> dynamicLightColorScheme(this)
+                dark -> vueltyDarkScheme
+                else -> vueltyLightScheme
+            }
+            val palette = customizedColors(base, settings.appearance, wallpaperActive)
+            LaunchedEffect(dark) { setAppearanceBars(dark) }
+            VueltyAppearance(dark, palette) {
+                TripHome(
+                    this,
+                    VueltyAppearanceBindings(
+                        settings = settings,
+                        change = { update ->
+                            val next = update(settings)
+                            appearance.settings = next
+                            settings = next
+                        },
+                        personalPalette = PersonalPalette(
+                            colors = swatches,
+                            add = { color ->
+                                appearance.customColors = listOf(color) + swatches
+                                swatches = appearance.customColors
+                            },
+                            remove = { color ->
+                                appearance.customColors = swatches.filterNot { it == color }
+                                swatches = appearance.customColors
+                            },
+                        ),
+                        languageOptions = vueltyLanguageOptions,
+                        activeLanguage = activeLanguage,
+                        selectLanguage = { setVueltyLanguage(this, it) },
+                    ),
+                )
             }
         }
     }
