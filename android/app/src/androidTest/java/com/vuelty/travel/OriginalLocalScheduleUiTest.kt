@@ -6,6 +6,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -89,8 +91,13 @@ class OriginalLocalScheduleUiTest {
                 withCalendar(repository) {
                     compose.onNodeWithTag("calendar-event-edit").assertIsDisplayed()
                     click("Edit")
-                    compose.onNodeWithTag("event-edit-start").performScrollTo().performTextReplacement("11:30")
-                    compose.onNodeWithText("Save event").performScrollTo().performClick()
+                    compose.onNodeWithTag("event-edit-start").performScrollTo()
+                        .performTextReplacement("11:30")
+                        .assertTextContains("11:30")
+                    // Text replacement can start the system IME's inset animation. Exercise the
+                    // visible, enabled Save action without injecting a tap at moving coordinates.
+                    compose.onNodeWithText("Save event").performScrollTo().assertIsDisplayed().assertIsEnabled()
+                        .performSemanticsAction(SemanticsActions.OnClick)
                     compose.waitUntil(10_000) { dao.trip(trip.id)?.revision == 1L }
                     assertEquals(LocalTime.of(11, 30).toString(), dao.event(trip.id, event.id)?.start)
                     assertEquals(protected.row(), dao.event(trip.id, protected.id))
