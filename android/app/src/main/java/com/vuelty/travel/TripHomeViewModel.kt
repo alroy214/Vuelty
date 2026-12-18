@@ -12,9 +12,14 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
+import java.time.DateTimeException
+import org.json.JSONException
+
+internal class LegacyTripRecordUnreadable(cause: Exception) : Exception(cause)
 
 interface TripHomeRepository {
     fun load():List<Trip>
+    fun loadExistingWithoutCleanup():List<Trip> = emptyList()
     fun create(trip:Trip):Boolean
     fun edit(trip:Trip):Boolean
     fun delete(id:String):Boolean
@@ -48,8 +53,27 @@ class TripHomeViewModel(
         refresh()
     }
     fun refresh()=runOperation("Could not open saved trips. Your original data has not been deleted."){
-        val (list,id)=withContext(io){repository.load() to selection.read()}
-        mutableState.value=state.value.copy(trips=list,activeId=list.firstOrNull{it.id==id}?.id)
+        val (list, id, warning) = withContext(io) {
+            var startupWarning = ""
+            val trips = try {
+                repository.load()
+            } catch (error: LegacyTripRecordUnreadable) {
+                repository.loadExistingWithoutCleanup().also {
+                    if (it.isEmpty()) throw error
+                    startupWarning = "An older preview backup could not be read. It was not changed."
+                }
+            }
+            val selected = try {
+                selection.read()
+            } catch (_: ClassCastException) {
+                // A stale preference is not a failure to open the trip database.
+                null
+            }
+            Triple(trips, selected, startupWarning)
+        }
+        mutableState.value = state.value.copy(
+            trips = list, activeId = list.firstOrNull { it.id == id }?.id, error = warning,
+        )
     }
     fun select(trip:Trip?){
         if(state.value.busy)return
@@ -112,6 +136,11 @@ class TripHomeViewModel(
         viewModelScope.launch{
             try{block()}
             catch(e:CancellationException){throw e}
+            catch(e:LegacyTripRecordUnreadable){
+                mutableState.value=state.value.copy(
+                    error="Could not read an older preview backup. It has not been changed."
+                )
+            }
             catch(e:Exception){mutableState.value=state.value.copy(error=error)}
             finally{mutableState.value=state.value.copy(busy=false)}
         }
@@ -123,9 +152,22 @@ class TripHomeViewModel(
             val prefs=app.getSharedPreferences("trip_selection",Context.MODE_PRIVATE)
             val source=object:TripHomeRepository{
                 override fun load():List<Trip>{
-                    repository.migrateLegacyIfNeeded{loadLegacy(app)}
+                    repository.migrateLegacyIfNeeded {
+                        try {
+                            loadLegacy(app)
+                        } catch (error: JSONException) {
+                            throw LegacyTripRecordUnreadable(error)
+                        } catch (error: DateTimeException) {
+                            throw LegacyTripRecordUnreadable(error)
+                        } catch (error: IllegalArgumentException) {
+                            throw LegacyTripRecordUnreadable(error)
+                        } catch (error: ClassCastException) {
+                            throw LegacyTripRecordUnreadable(error)
+                        }
+                    }
                     return repository.trips()
                 }
+                override fun loadExistingWithoutCleanup() = repository.storedTripsWithoutCleanup()
                 override fun create(trip:Trip)=repository.create(trip)
                 override fun edit(trip:Trip)=repository.edit(trip)
                 override fun delete(id:String)=repository.delete(id)
