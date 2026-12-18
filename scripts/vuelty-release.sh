@@ -93,20 +93,21 @@ prepare() {
 }
 
 sign_apk() {
-  [[ -n "$SIGNING_KEY" && -n "$SIGNING_PASSWORD" && "$CERT_PIN" =~ ^[a-fA-F0-9]{64}$ ]] ||
+  [[ -n "${SIGNING_KEY:-}" && -n "${SIGNING_PASSWORD:-}" && "${SIGNING_ALIAS:-}" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$ && "${CERT_PIN:-}" =~ ^[a-fA-F0-9]{64}$ ]] ||
     die "Signing environment is not configured"
   local actual result
+  umask 077
   umask 077
   SIGN_WORK=$(mktemp -d)
   trap 'rm -rf -- "$SIGN_WORK"' EXIT
   printf '%s' "$SIGNING_KEY" | base64 --decode > "$SIGN_WORK/key.p12"
-  keytool -exportcert -alias vuelty -storetype PKCS12 -keystore "$SIGN_WORK/key.p12" \
+  keytool -exportcert -alias "$SIGNING_ALIAS" -storetype PKCS12 -keystore "$SIGN_WORK/key.p12" \
     -storepass:env SIGNING_PASSWORD -file "$SIGN_WORK/cert.der"
   actual=$(sha256sum "$SIGN_WORK/cert.der" | cut -d' ' -f1)
   [[ "$actual" == "${CERT_PIN,,}" ]] || die "Keystore certificate does not match the pin"
 
   mkdir dist
-  signer sign --ks "$SIGN_WORK/key.p12" --ks-key-alias vuelty --ks-pass env:SIGNING_PASSWORD \
+  signer sign --ks "$SIGN_WORK/key.p12" --ks-key-alias "$SIGNING_ALIAS" --ks-pass env:SIGNING_PASSWORD \
     --key-pass env:SIGNING_PASSWORD --v4-signing-enabled false \
     --out "dist/$RELEASE_FILE" "candidates/$CHANNEL.apk"
   result=$(signer verify --print-certs "dist/$RELEASE_FILE")

@@ -48,7 +48,8 @@ jobs:
           CHANNEL: ${{ github.event_name == 'workflow_dispatch' && 'stable' || 'preview' }}
           SIGNING_KEY: ${{ secrets.VUELTY_KEYSTORE_BASE64 }}
           SIGNING_PASSWORD: ${{ secrets.VUELTY_STORE_PASSWORD }}
-          CERT_PIN: ${{ vars.VUELTY_CERT_SHA256 }}
+          SIGNING_ALIAS: ${{ vars.VUELTY_OFFICIAL_KEY_ALIAS }}
+          CERT_PIN: ${{ vars.VUELTY_OFFICIAL_CERT_SHA256 }}
         run: bash scripts/vuelty-release.sh sign
       - name: Publish direct APK
         env:
