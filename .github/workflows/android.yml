@@ -13,6 +13,9 @@ jobs:
         working-directory: android
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -32,8 +35,49 @@ jobs:
           name: ${{ steps.package.outputs.artifact_name }}
           path: android/dist/${{ steps.package.outputs.apk_name }}
           if-no-files-found: error
+  release-candidate:
+    needs: build
+    if: >-
+      (github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository) ||
+      (github.event_name != 'pull_request' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build unsigned release candidates
+        env:
+          INCLUDE_STABLE: ${{ github.event_name != 'pull_request' }}
+        run: |
+          set -euo pipefail
+          mkdir -p candidates
+          version_code=$((GITHUB_RUN_NUMBER + 3))
+          gradle --no-daemon assembleRelease -PvueltyChannel=preview -PvueltyVersionCode="$version_code"
+          cp app/build/outputs/apk/release/app-release-unsigned.apk candidates/preview.apk
+          if [[ "$INCLUDE_STABLE" == true ]]; then
+            gradle --no-daemon assembleRelease -PvueltyChannel=stable -PvueltyVersionCode="$version_code"
+            cp app/build/outputs/apk/release/app-release-unsigned.apk candidates/stable.apk
+          fi
+          (cd candidates && sha256sum -- *.apk > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Vuelty-release-candidates-${{ github.run_attempt }}
+          path: android/candidates/
+          if-no-files-found: error
   publish:
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.VUELTY_SIGNED_PREVIEW_ENABLED != 'true'
     needs: build
     runs-on: ubuntu-latest
     permissions:

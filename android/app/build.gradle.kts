@@ -1,8 +1,21 @@
 plugins { id("com.android.application"); id("org.jetbrains.kotlin.android"); id("org.jetbrains.kotlin.plugin.compose"); id("com.google.devtools.ksp") }
+val appVersion = "0.3.0"
+val distributionChannel = providers.gradleProperty("vueltyChannel").orNull
+val distributionVersionCode = providers.gradleProperty("vueltyVersionCode").orNull?.toInt()
+require(distributionChannel == null || distributionChannel in setOf("preview", "stable"))
+require(distributionChannel == null || (distributionVersionCode ?: 0) > 3)
+
 android {
     namespace = "com.vuelty.travel"
     compileSdk = 35
-    defaultConfig { applicationId = "com.vuelty.travel"; minSdk = 26; targetSdk = 35; versionCode = 3; versionName = "0.3.0-preview"; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
+    defaultConfig {
+        applicationId = if (distributionChannel == "preview") "com.vuelty.travel.preview" else "com.vuelty.travel"
+        minSdk = 26
+        targetSdk = 35
+        versionCode = distributionVersionCode ?: 3
+        versionName = if (distributionChannel == "stable") appVersion else "$appVersion-preview"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
     buildFeatures { compose = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
