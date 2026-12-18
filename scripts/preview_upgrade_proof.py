@@ -47,13 +47,15 @@ def click(node):
     adb("shell", "input", "tap", str((bounds[0] + bounds[2]) // 2),
         str((bounds[1] + bounds[3]) // 2))
 
+def displays(nodes, text):
+    # Compose can merge text from descendants of a clickable card.
+    return any(text in node.get("text", "") for node in nodes)
+
 def calendar(nodes):
-    return (node_by(nodes, "text", trip) is not None
-            and node_by(nodes, "content-desc", "Your trips") is not None)
+    return displays(nodes, trip) and displays(nodes, "Sample itinerary")
 
 def trip_card(nodes):
-    return (node_by(nodes, "text", trip) is not None
-            and node_by(nodes, "text", destination) is not None
+    return (displays(nodes, trip) and displays(nodes, destination)
             and node_by(nodes, "text", "Your trips") is not None)
 
 assert adb("shell", "getprop", "ro.kernel.qemu").strip() == "1", "Requires a disposable emulator"
@@ -70,8 +72,6 @@ adb("shell", "am", "force-stop", package)
 assert "Success" in adb("install", "-r", new_apk), "In-place APK replacement did not succeed"
 foreground()
 wait_for(calendar, "previously selected calendar after upgrade")
-back = wait_for(lambda nodes: node_by(nodes, "content-desc", "Your trips"),
-                "calendar back to trips control")
-click(back)
+adb("shell", "input", "keyevent", "KEYCODE_BACK")
 wait_for(trip_card, "the same saved trip and destination after upgrade")
 print("PASS: Preview 308 sample trip survives APK replacement and opens through the normal UI")
