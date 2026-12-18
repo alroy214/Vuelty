@@ -51,6 +51,17 @@ jobs:
           force-avd-creation: true
           disable-animations: true
           script: python3 scripts/preview_cross_install_picker.py
+      - name: Reapply KVM access after source-emulator teardown
+        run: |
+          for i in {1..20}; do
+            if ! adb devices | grep -q '^emulator-5554[[:space:]]'; then break; fi
+            sleep 1
+          done
+          if adb devices | grep -q '^emulator-5554[[:space:]]'; then exit 1; fi
+          sudo udevadm settle --timeout=15
+          stat -c '%A %U %G %n' /dev/kvm
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
       - name: Restore through picker and check no write on cancel
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         env:
@@ -61,6 +72,9 @@ jobs:
           arch: x86_64
           target: google_apis
           avd-name: vuelty-cross-install-768
+          emulator-port: 5556
+          disable-linux-hw-accel: false
+          emulator-boot-timeout: 150
           force-avd-creation: true
           disable-animations: true
           script: python3 scripts/preview_cross_install_picker.py
