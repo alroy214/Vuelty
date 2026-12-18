@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="guide_lodging_compare_he">השוואת מקומות לינה</string>
+    <string name="guide_lodging_compare_input_he">אפשר להזין מחיר כולל לאדם לאותם תאריכים ובאותו מטבע, כולל מסים ותשלומי חובה. הזינו מחיר בלי מפריד אלפים; נקודה או פסיק מפרידים את הספרות העשרוניות.</string>
+    <string name="guide_lodging_listing_date_he">רשימת מקומות הלינה התקבלה ב־%1$s‏ (UTC). המחירים והזמינות לא נבדקו.</string>
+    <string name="guide_lodging_compare_limits_he">המחירים, העמלות, תנאי הביטול והזמינות לא אומתו. לא מתבצעת הזמנה.</string>
+    <string name="guide_lodging_choice_he">אפשרות %1$d: %2$s</string>
+    <string name="guide_lodging_price_he">אפשרות %1$d: מחיר כולל לאדם</string>
+    <string name="guide_lodging_currency_he">קוד מטבע משותף (למשל EUR)</string>
+    <string name="guide_lodging_cancellation_he">תנאי ביטול בהצעה %1$d (בהזנה ידנית): %2$s</string>
+    <string name="guide_lodging_cancellation_unknown_he">לא נבדק</string>
+    <string name="guide_lodging_cancellation_refundable_he">יש ביטול חינם</string>
+    <string name="guide_lodging_cancellation_nonrefundable_he">ללא החזר</string>
+    <string name="guide_lodging_confirm_comparable_he">שתי ההצעות הן לחדרים שאבחר להזמין, באותם תאריכים, לאותו מספר אנשים ועם אותן דרישות למיטות.</string>
+    <string name="guide_lodging_same_price_he">המחיר לאדם זהה בשתי ההצעות במטבע %1$s.</string>
+    <string name="guide_lodging_difference_he">לפי ההצעות שהזנת, %1$s זול ב־%2$s‏ %3$s לאדם.</string>
+    <string name="guide_lodging_close_he">חזרה לתוצאות</string>
+    <string name="guide_lodging_prefer_free_cancellation_he">להעדיף ביטול חינם</string>
+    <string name="guide_lodging_cancellation_missing_he">כדי להשוות לפי ההעדפה הזו, הזינו את תנאי הביטול של שתי ההצעות.</string>
+    <string name="guide_lodging_cancellation_match_he">לפי התנאים שהזנת, %1$s מתאימה להעדפה שלך לביטול חינם.</string>
+    <string name="guide_lodging_prefer_step_free_he">העדף כניסה ללא מדרגות</string>
+    <string name="guide_lodging_access_input_he">כניסה לאפשרות %1$d: %2$s</string>
+    <string name="guide_lodging_access_unknown_he">לא ידוע</string>
+    <string name="guide_lodging_access_yes_he">ללא מדרגות</string>
+    <string name="guide_lodging_access_no_he">עם מדרגות</string>
+    <string name="guide_lodging_access_missing_he">כדי להשוות, יש לאמת את הכניסה בשני מקומות הלינה.</string>
+    <string name="guide_lodging_access_match_he">לפי מה שהזנת, הכניסה אל %1$s היא ללא מדרגות.</string>
+    <string name="guide_lodging_access_limit_he">יש להזין רק מידע שאימתת. כניסה ללא מדרגות לא מעידה על נגישות החדר או הרחצה.</string>
+</resources>

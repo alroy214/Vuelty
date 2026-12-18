@@ -30,9 +30,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
+import java.time.Instant
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+
+private data class LodgingComparisonSource(
+    val page: TravelGuidePage,
+    val places: List<String>,
+    val fetchedAt: Instant?,
+)
 
 internal val LocalOnlineTravelGuide = staticCompositionLocalOf { OnlineTravelGuide() }
 internal val LocalSavedTravelGuideStore = staticCompositionLocalOf<SavedTravelGuideStore?> { null }
@@ -104,6 +111,8 @@ internal fun OnlineTravelGuideCard(
     var places by remember(lookup, kind) { mutableStateOf<List<String>?>(null) }
     var revision by remember(lookup, kind) { mutableStateOf<Long?>(null) }
     var reviewedPlace by remember(lookup, kind) { mutableStateOf<String?>(null) }
+    var listingsFetchedAt by remember(lookup, kind) { mutableStateOf<Instant?>(null) }
+    var compareLodging by remember(lookup, kind) { mutableStateOf<LodgingComparisonSource?>(null) }
     var suggestBuffer by remember(lookup, planDay, requestedWindow) { mutableStateOf("") }
     var suggestWeek by remember(lookup, kind) { mutableStateOf(false) }
     var multiDay by remember(lookup, kind) { mutableStateOf(false) }
@@ -115,6 +124,7 @@ internal fun OnlineTravelGuideCard(
         failed = false
         selected = page
         revision = null
+        listingsFetchedAt = null
         reviewedPlace = null
         suggestWeek = false
         places = null
@@ -122,10 +132,13 @@ internal fun OnlineTravelGuideCard(
             try {
                 val result = withContext(Dispatchers.IO) {
                     val listings = guide.listings(page, kind)
-                    listings to store.save(lookup, kind, page, listings.names, listings.revision)
+                    val fetchedAt = Instant.now()
+                    val cached = store.save(lookup, kind, page, listings.names, listings.revision)
+                    Triple(listings, cached, fetchedAt)
                 }
                 places = result.first.names
                 revision = result.first.revision
+                listingsFetchedAt = result.third
                 result.second?.let { savedGuide = it }
             } catch (_: IOException) {
                 failed = true
@@ -145,6 +158,7 @@ internal fun OnlineTravelGuideCard(
             failed = false
             savedGuideOpen = false
             selected = null
+            listingsFetchedAt = null
             reviewedPlace = null
             suggestWeek = false
             places = null
@@ -181,6 +195,13 @@ internal fun OnlineTravelGuideCard(
                 ) {
                     Text("Saved listing names can be used offline. Opening hours, admission, prices and travel times are not verified.")
                     TextButton(onClick = { cachedMultiDay = cached }) { Text("Plan with saved activities") }
+                }
+                if (kind == TravelGuideKind.Lodging && cached.places.distinct().size >= 2) {
+                    TextButton(onClick = {
+                        compareLodging = LodgingComparisonSource(cached.page, cached.places.distinct(), cached.fetchedAt)
+                    }) {
+                        Text(lodgingString(R.string.guide_lodging_compare))
+                    }
                 }
                 GuideSourceCredit(cached.page, cached.revision)
             }
@@ -237,6 +258,11 @@ internal fun OnlineTravelGuideCard(
                     ) {
                         TextButton(onClick = { multiDay = true }) { Text("Plan across several days") }
                     }
+                    if (kind == TravelGuideKind.Lodging && found.distinct().size >= 2) {
+                        TextButton(onClick = {
+                            compareLodging = LodgingComparisonSource(page, found.distinct(), listingsFetchedAt)
+                        }) { Text(lodgingString(R.string.guide_lodging_compare)) }
+                    }
                     found.forEach { place ->
                         TextButton(onClick = { reviewedPlace = place }) { Text(place) }
                     }
@@ -256,6 +282,9 @@ internal fun OnlineTravelGuideCard(
             }
             GuideSourceCredit(page, revision)
         }
+    }
+    compareLodging?.let { (page, choices, fetchedAt) ->
+        GuideLodgingComparison(page, choices, fetchedAt, onDismiss = { compareLodging = null })
     }
     cachedMultiDay?.let { cached ->
         if (onPlanMultiDay != null) {
