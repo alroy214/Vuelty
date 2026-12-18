@@ -97,7 +97,6 @@ sign_apk() {
     die "Signing environment is not configured"
   local actual result
   umask 077
-  umask 077
   SIGN_WORK=$(mktemp -d)
   trap 'rm -rf -- "$SIGN_WORK"' EXIT
   printf '%s' "$SIGNING_KEY" | base64 --decode > "$SIGN_WORK/key.p12"
