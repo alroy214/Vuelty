@@ -30,6 +30,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Provision pinned shared appearance for the candidate APK
+        run: bash scripts/bootstrap-shared-preferences.sh
       - name: Build both debug APKs with this runner's disposable signer
         run: |
           # Explicitly use one disposable key. The app sources and release keys are unchanged.
