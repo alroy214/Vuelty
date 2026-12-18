@@ -1,0 +1,60 @@
+name: Vuelty exact Preview migration lab
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [integration/148-150-preview]
+    paths:
+      - '.github/workflows/preview-cross-install.yml'
+      - 'scripts/preview_cross_install_lab.py'
+      - 'scripts/preview_cross_install_boot.py'
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  exact-apk-launch:
+    if: github.repository == 'alroy214/Vuelty' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'qa/148-exact-cross-install-backup'
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - build: 719
+            run_id: '50188158342'
+            artifact_id: '17178711858'
+            apk: Vuelty-PR147-v0.3.0-build-719.apk
+          - build: 768
+            run_id: '50310265892'
+            artifact_id: '17230954928'
+            apk: Vuelty-PR153-v0.3.0-build-768.apk
+    env:
+      LAB_BUILD: ${{ matrix.build }}
+      LAB_APK: ${{ runner.temp }}/vuelty-exact-apk/${{ matrix.apk }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          artifact-ids: ${{ matrix.artifact_id }}
+          run-id: ${{ matrix.run_id }}
+          repository: alroy214/Vuelty
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/vuelty-exact-apk
+      - name: Verify exact original APK bytes
+        run: python3 scripts/preview_cross_install_boot.py --verify-only
+      - name: Enable emulator hardware acceleration on this disposable runner
+        run: sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+      - name: Install and open original APK in a clean isolated Android
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          avd-name: vuelty-cross-install-${{ matrix.build }}
+          force-avd-creation: true
+          disable-animations: true
+          script: python3 scripts/preview_cross_install_boot.py
