@@ -231,7 +231,9 @@ def main():
             lab.wait("Restore as a new trip?")
             lab.tap(choice)
             if choice=="Cancel":
-                lab.tap("Close preview")
+                # Review replaces the preview; Cancel dismisses the confirmation to home.
+                lab.wait("Your trips")
+                assert lab.lookup(("Restore as a new trip?", "Trip backup preview"), (PKG,)) is None
                 lab.check_card(sentinel, city)
                 assert lab.lookup((SOURCE,), (PKG,), partial=True) is None
                 print("PASS: cancel did not restore a trip")
