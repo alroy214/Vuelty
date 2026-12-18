@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="guide_lodging_preferences_conflict">Each stay matches a different selected preference. Neither matches both.</string>
+</resources>
