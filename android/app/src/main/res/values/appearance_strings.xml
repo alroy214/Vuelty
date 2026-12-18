@@ -1,6 +1,5 @@
 <resources>
     <string name="appearance_open">Language and appearance settings</string>
     <string name="appearance_title">Language and appearance</string>
-    <string name="appearance_dark_mode">Dark mode</string>
     <string name="appearance_done">Done</string>
 </resources>
