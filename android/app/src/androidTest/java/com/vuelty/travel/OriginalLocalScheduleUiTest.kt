@@ -91,9 +91,9 @@ class OriginalLocalScheduleUiTest {
                 withCalendar(repository) {
                     compose.onNodeWithTag("calendar-event-edit").assertIsDisplayed()
                     click("Edit")
-                    compose.onNodeWithTag("event-edit-start").performScrollTo()
-                        .performTextReplacement("11:30")
-                        .assertTextContains("11:30")
+                    val startField = compose.onNodeWithTag("event-edit-start").performScrollTo()
+                    startField.performTextReplacement("11:30")
+                    startField.assertTextContains("11:30")
                     // Text replacement can start the system IME's inset animation. Exercise the
                     // visible, enabled Save action without injecting a tap at moving coordinates.
                     compose.onNodeWithText("Save event").performScrollTo().assertIsDisplayed().assertIsEnabled()
