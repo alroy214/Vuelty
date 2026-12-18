@@ -30,9 +30,12 @@ class Lab:
     def launch(self):
         assert "Status: ok" in self.run("shell", "am", "start", "-W", "-n", PKG + "/.MainActivity")
 
-    def nodes(self):
+    def tree(self):
         self.run("shell", "uiautomator", "dump", DUMP)
-        return list(ET.fromstring(self.run("exec-out", "cat", DUMP)).iter("node"))
+        return ET.fromstring(self.run("exec-out", "cat", DUMP))
+
+    def nodes(self):
+        return list(self.tree().iter("node"))
 
     def lookup(self, labels, packages, *, partial=False, edit=False):
         for n in self.nodes():
@@ -65,7 +68,7 @@ class Lab:
                 pass
             time.sleep(.35)
         visible = [(n.get("text"), n.get("content-desc"), n.get("resource-id"), n.get("class"))
-                   for n in self.nodes() if n.get("package") in packages and
+                   for n in self.nodes() if n.get("package") in set(packages) | PICKERS and
                    (n.get("text") or n.get("content-desc") or n.get("clickable") == "true")][:45]
         raise AssertionError(f"No visible control: {labels}; synthetic window: {visible}")
 
@@ -136,6 +139,28 @@ class Lab:
             self.tap("Show roots", "Open navigation drawer", packages=PICKERS)
         self.tap("Downloads", packages=PICKERS)
 
+    def choose_backup(self):
+        self.wait(NAME, packages=PICKERS, partial=True)
+        tree = self.tree()
+        parents = {child: parent for parent in tree.iter("node") for child in parent}
+        label = next((n for n in tree.iter("node") if n.get("package") in PICKERS
+                      and n.get("text") == NAME), None)
+        if label is None:
+            raise AssertionError("The exact synthetic backup filename is not visible")
+        row = label
+        while row in parents and row.get("clickable") != "true":
+            row = parents[row]
+        if row.get("clickable") != "true" or row.get("enabled") != "true":
+            raise AssertionError(f"Document row is not selectable: {row.attrib}")
+        self.tap_node(row)
+        # Some DocumentsUI configurations first select the document, then
+        # expose an explicit Open confirmation. A regular result goes straight
+        # back to Vuelty instead. Never pick a different document.
+        open_button = self.lookup(("Open", "OPEN"), PICKERS)
+        if open_button is not None and open_button.get("enabled") == "true":
+            self.tap_node(open_button)
+        self.wait("Trip backup preview")
+
 def assert_fixture(data):
     verify_backup(data)
     stream = io.BytesIO(data)
@@ -200,8 +225,7 @@ def main():
         for choice in ("Cancel", "Create new trip"):
             lab.tap("Preview trip backup")
             lab.open_picker_downloads()
-            lab.tap(NAME, packages=PICKERS, partial=True)
-            lab.wait("Trip backup preview")
+            lab.choose_backup()
             lab.wait(PLAN, partial=True, scroll=True)
             lab.tap("Review restore", scroll=True)
             lab.wait("Restore as a new trip?")
