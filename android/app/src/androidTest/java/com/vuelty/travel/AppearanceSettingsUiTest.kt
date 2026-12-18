@@ -5,7 +5,6 @@ import android.os.Build
 import android.os.LocaleList
 import android.view.View
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -19,6 +18,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -32,19 +32,41 @@ class AppearanceSettingsUiTest {
     @Test fun legacyAppearanceAndChangesSurviveActivityRelaunch() {
         val state = context.getSharedPreferences("vuelty_appearance", 0)
         val original = state.all
-        state.edit().putBoolean("dark_mode", false).remove("color_mode").remove("theme_mode").commit()
+        val keys = listOf("dark_mode", "color_mode", "theme_mode", "appearance_accent",
+            "appearance_surface", "appearance_foreground")
+        state.edit().apply { keys.forEach { remove(it) } }.putBoolean("dark_mode", false).commit()
+        lateinit var lightLabel: String
+        lateinit var darkLabel: String
+        lateinit var systemLabel: String
+        lateinit var cancelLabel: String
+        lateinit var applyLabel: String
         try {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 scenario.onActivity { activity ->
+                    lightLabel = activity.getString(R.string.shared_appearance_theme_light)
+                    darkLabel = activity.getString(R.string.shared_appearance_theme_dark)
+                    systemLabel = activity.getString(R.string.shared_appearance_theme_system)
+                    cancelLabel = activity.getString(R.string.shared_appearance_ui_cancel)
+                    applyLabel = activity.getString(R.string.shared_appearance_ui_apply_theme)
                     assertTrue(WindowCompat.getInsetsController(activity.window, activity.window.decorView)
                         .isAppearanceLightStatusBars)
                 }
                 compose.onNodeWithTag("appearance-open").performClick()
-                compose.onNodeWithTag("appearance-theme-light").assertIsSelected()
-                compose.onNodeWithTag("appearance-theme-dark").performClick().assertIsSelected()
-                compose.runOnIdle { assertEquals("dark", AppearancePreferences(context).themeMode.wireValue()) }
+                compose.onNodeWithText(lightLabel).performScrollTo().assertIsSelected()
+                compose.onNodeWithText(darkLabel).performScrollTo().performClick().assertIsSelected()
+                compose.runOnIdle { assertEquals("dark", AppearancePreferences(context).settings.theme.wireValue()) }
                 if (Build.VERSION.SDK_INT >= 31) {
-                    compose.onNodeWithTag("appearance-wallpaper").performScrollTo().performClick().assertIsOn()
+                    compose.onNodeWithTag("theme-Wallpaper").performScrollTo().performClick().assertIsSelected()
+                }
+                compose.onNodeWithTag("theme-Glacier").performScrollTo().performClick()
+                compose.onNodeWithText(cancelLabel).performClick()
+                compose.runOnIdle { assertNull(AppearancePreferences(context).settings.appearance.accent) }
+                compose.onNodeWithTag("theme-Glacier").performScrollTo().performClick()
+                compose.onNodeWithText(applyLabel).performClick()
+                compose.runOnIdle {
+                    val saved = AppearancePreferences(context).settings
+                    assertEquals(0xff245da4.toInt(), saved.appearance.accent)
+                    assertFalse(saved.dynamic)
                 }
             }
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
@@ -53,19 +75,18 @@ class AppearanceSettingsUiTest {
                         .isAppearanceLightStatusBars)
                 }
                 compose.onNodeWithTag("appearance-open").performClick()
-                compose.onNodeWithTag("appearance-theme-dark").assertIsSelected()
-                if (Build.VERSION.SDK_INT >= 31) {
-                    compose.onNodeWithTag("appearance-wallpaper").performScrollTo().assertIsOn()
-                }
-                compose.onNodeWithTag("appearance-theme-system").performScrollTo().performClick().assertIsSelected()
-                compose.runOnIdle { assertEquals("system", AppearancePreferences(context).themeMode.wireValue()) }
+                compose.onNodeWithText(darkLabel).performScrollTo().assertIsSelected()
+                compose.onNodeWithTag("theme-Glacier").performScrollTo().assertIsSelected()
+                compose.onNodeWithText(systemLabel).performScrollTo().performClick().assertIsSelected()
+                compose.runOnIdle { assertEquals("system", AppearancePreferences(context).settings.theme.wireValue()) }
             }
         } finally {
             val editor = state.edit()
-            for (key in listOf("dark_mode", "color_mode", "theme_mode")) {
+            for (key in keys) {
                 when (val value = original[key]) {
                     is Boolean -> editor.putBoolean(key, value)
                     is String -> editor.putString(key, value)
+                    is Int -> editor.putInt(key, value)
                     else -> editor.remove(key)
                 }
             }

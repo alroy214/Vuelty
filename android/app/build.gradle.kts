@@ -1,12 +1,17 @@
 plugins { id("com.android.application"); id("org.jetbrains.kotlin.android"); id("org.jetbrains.kotlin.plugin.compose"); id("com.google.devtools.ksp") }
 val preferencesRevision = rootProject.file("shared-preferences.rev").readText().trim()
 require(preferencesRevision.matches(Regex("[0-9a-f]{40}"))) { "Invalid shared preferences revision" }
-val preferencesSource = rootProject.file(
-    ".gradle/vuelty-preferences/$preferencesRevision/shared/android-preferences/src/main/java"
-)
-require(preferencesSource.resolve("com/alroy/foundation/preferences/PreferencePolicy.java").isFile) {
+val sharedSource = rootProject.file(".gradle/vuelty-preferences/$preferencesRevision/shared")
+val preferencesSource = sharedSource.resolve("android-preferences/src/main/java")
+val appearanceSource = sharedSource.resolve("android-appearance/src/main/kotlin")
+require(
+    preferencesSource.resolve("com/alroy/foundation/preferences/PreferencePolicy.java").isFile &&
+        appearanceSource.resolve("com/alroy/foundation/appearance/AppearancePanel.kt").isFile
+) {
     "Shared preferences are not provisioned. Run bash scripts/bootstrap-shared-preferences.sh from the repository root."
 }
+
+kotlin.sourceSets.getByName("main").kotlin.srcDir(appearanceSource)
 
 android {
     sourceSets.getByName("main").java.srcDir(preferencesSource)

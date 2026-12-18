@@ -2,11 +2,6 @@
     <string name="appearance_open">Ajustes de idioma y apariencia</string>
     <string name="appearance_title">Idioma y apariencia</string>
     <string name="appearance_done">Listo</string>
-    <string name="appearance_theme_title">Tema</string>
-    <string name="appearance_theme_system">Según el dispositivo</string>
-    <string name="appearance_theme_light">Claro</string>
-    <string name="appearance_theme_dark">Oscuro</string>
-    <string name="appearance_wallpaper_colors">Usar los colores del fondo</string>
     <string name="appearance_language_title">Idioma de la aplicación</string>
     <string name="appearance_language_system">Según el dispositivo</string>
     <string name="appearance_language_english">English</string>

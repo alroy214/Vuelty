@@ -1,9 +1,4 @@
 <resources>
-    <string name="appearance_theme_title">Theme</string>
-    <string name="appearance_theme_system">Follow device</string>
-    <string name="appearance_theme_light">Light</string>
-    <string name="appearance_theme_dark">Dark</string>
-    <string name="appearance_wallpaper_colors">Use wallpaper colors</string>
     <string name="appearance_language_title">App language</string>
     <string name="appearance_language_system">Follow device</string>
     <string name="appearance_language_english">English</string>
