@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="trip_backup_write_failed">לא ניתן לשמור את הגיבוי. ייתכן שנוצר קובץ חלקי במיקום שבחרת.</string>
+    <string name="trip_backup_saved">גיבוי הטיול נשמר.</string>
+    <string name="trip_backup_not_written">לא נכתב קובץ גיבוי. בחר שוב מיקום לשמירה.</string>
+    <string name="trip_backup_read_failed">לא ניתן לקרוא את הגיבוי. ייתכן שהוא פגום, גדול מדי או בפורמט מגרסה שאינה נתמכת.</string>
+    <string name="trip_backup_not_selected">לא נבחר גיבוי שניתן לקרוא. בחר שוב קובץ גיבוי מקומי.</string>
+    <string name="trip_backup_save">שמירת גיבוי טיול</string>
+    <string name="trip_backup_no_picker">אין בורר קבצים מקומי זמין.</string>
+    <string name="trip_backup_preview">תצוגה מקדימה של הגיבוי</string>
+    <string name="trip_backup_export_title">לשמור גיבוי לטיול הזה?</string>
+    <string name="trip_backup_export_disclosure">הגיבוי כולל את שם הטיול, היעדים, התאריכים והשמות, הקטגוריות והשעות של התוכניות ביומן. הוא לא כולל מקומות לינה, מיקומים, הערות פרטיות, כרטיסים או נתוני חשבון. הקובץ אינו מוצפן.</string>
+    <string name="trip_backup_prepare_failed">לא ניתן להכין את הגיבוי או לבחור מיקום לשמירתו.</string>
+    <string name="trip_backup_choose_location">בחירת מיקום לשמירה</string>
+    <string name="trip_backup_cancel">ביטול</string>
+    <string name="trip_backup_preview_title">תצוגה מקדימה של גיבוי הטיול</string>
+    <string name="trip_backup_plan_counts">תוכניות ביומן: %1$d. ללא אזור זמן מאומת: %2$d.</string>
+    <string name="trip_backup_preview_disclosure">לא בוצעו שינויים. הגיבוי אינו כולל הערות פרטיות, כרטיסים, מקומות לינה, מיקומים או נתוני חשבון.</string>
+    <string name="trip_backup_first_twenty">מוצגות 20 התוכניות הראשונות.</string>
+    <string name="trip_backup_review_restore">סקירה לפני שחזור</string>
+    <string name="trip_backup_close_preview">סגירת תצוגה מקדימה</string>
+    <string name="trip_backup_restore_title">לשחזר כטיול חדש?</string>
+    <string name="trip_backup_restore_disclosure">נוצר טיול נפרד עם %1$d תוכניות מקומיות. טיולים והזמנות קיימים לא משתנים. התוכניות האלה אינן אישורי הזמנה. שעות שלא אומתו נשארות לא מאומתות. הערות פרטיות וכרטיסים לא ישוחזרו.</string>
+    <string name="trip_backup_restore_failed">לא ניתן לשחזר את הגיבוי. הטיולים וההזמנות הקיימים לא שונו.</string>
+    <string name="trip_backup_restored">הגיבוי שוחזר כטיול חדש. הוא מופיע תחת הטיולים שלך.</string>
+    <string name="trip_backup_create">יצירת טיול חדש</string>
+</resources>
