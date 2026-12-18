@@ -1,5 +1,13 @@
 package com.vuelty.travel
 
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.ui.platform.LocalConfiguration
+import com.alroy.foundation.preferences.PreferencePolicy
+import com.alroy.foundation.preferences.PreferencePolicy.ColorMode
+import com.alroy.foundation.preferences.PreferencePolicy.ThemeMode
+
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalFocusManager
@@ -69,19 +77,67 @@ internal fun loadLegacy(ctx:Context):List<Event>? {
     val arr=JSONArray(raw)
     return (0 until arr.length()).map { val o=arr.getJSONObject(it); Event(o.getString("id"),o.getString("title"),LocalDate.parse(o.getString("date")),LocalTime.parse(o.getString("start")),o.getString("end").takeIf{it.isNotBlank()}?.let{LocalTime.parse(it)},Category.valueOf(o.getString("category")),o.getString("location"),o.getString("notes"),o.getBoolean("locked")) }
 }
+private val vueltyThemeOptions = listOf(
+    VueltyAppearanceOption(ThemeMode.SYSTEM.wireValue(), R.string.appearance_theme_system),
+    VueltyAppearanceOption(ThemeMode.LIGHT.wireValue(), R.string.appearance_theme_light),
+    VueltyAppearanceOption(ThemeMode.DARK.wireValue(), R.string.appearance_theme_dark),
+)
+
+private val vueltyLanguageOptions = listOf(
+    VueltyAppearanceOption("", R.string.appearance_language_system),
+    VueltyAppearanceOption("en", R.string.appearance_language_english),
+    VueltyAppearanceOption("he", R.string.appearance_language_hebrew),
+    VueltyAppearanceOption("es", R.string.appearance_language_spanish),
+)
+
 class MainActivity:ComponentActivity(){
-    override fun onCreate(savedInstanceState:Bundle?){
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(localizedVueltyContext(newBase))
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val appearance = AppearancePreferences(this)
-        setAppearanceBars(appearance.darkMode)
         setContent {
-            var darkMode by remember { mutableStateOf(appearance.darkMode) }
-            VueltyAppearance(darkMode) {
-                TripHome(this, darkMode) { enabled ->
-                    appearance.darkMode = enabled
-                    darkMode = enabled
-                    setAppearanceBars(enabled)
-                }
+            var themeMode by remember { mutableStateOf(appearance.themeMode) }
+            var colorMode by remember { mutableStateOf(appearance.colorMode) }
+            val systemDark = isSystemInDarkTheme()
+            val dark = PreferencePolicy.resolveDarkTheme(themeMode, systemDark)
+            val configuration = LocalConfiguration.current
+            val activeLanguage = remember(configuration) { currentVueltyLanguage(this) }
+            val sdk = android.os.Build.VERSION.SDK_INT
+            val wallpaperSupported = PreferencePolicy.useDynamicColors(ColorMode.DYNAMIC, sdk)
+            val wallpaperEnabled = PreferencePolicy.useDynamicColors(colorMode, sdk)
+            val palette = when {
+                android.os.Build.VERSION.SDK_INT >= 31 && wallpaperEnabled && dark -> dynamicDarkColorScheme(this)
+                android.os.Build.VERSION.SDK_INT >= 31 && wallpaperEnabled -> dynamicLightColorScheme(this)
+                dark -> vueltyDarkScheme
+                else -> vueltyLightScheme
+            }
+            LaunchedEffect(dark) { setAppearanceBars(dark) }
+            VueltyAppearance(dark, palette) {
+                TripHome(
+                    this,
+                    VueltyAppearanceBindings(
+                        themeOptions = vueltyThemeOptions,
+                        activeTheme = themeMode.wireValue(),
+                        selectTheme = { raw ->
+                            val mode = ThemeMode.fromWire(raw, themeMode)
+                            appearance.themeMode = mode
+                            themeMode = mode
+                        },
+                        wallpaperSupported = wallpaperSupported,
+                        wallpaperEnabled = wallpaperEnabled,
+                        setWallpaperEnabled = { enabled ->
+                            val mode = if (enabled) ColorMode.DYNAMIC else ColorMode.APP
+                            appearance.colorMode = mode
+                            colorMode = mode
+                        },
+                        languageOptions = vueltyLanguageOptions,
+                        activeLanguage = activeLanguage,
+                        selectLanguage = { setVueltyLanguage(this, it) },
+                    ),
+                )
             }
         }
     }

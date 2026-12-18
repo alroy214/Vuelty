@@ -1,0 +1,23 @@
+<resources>
+    <string name="appearance_open">הגדרות שפה ועיצוב</string>
+    <string name="appearance_title">שפה ועיצוב</string>
+    <string name="appearance_done">סיום</string>
+    <string name="appearance_theme_title">ערכת עיצוב</string>
+    <string name="appearance_theme_system">לפי המכשיר</string>
+    <string name="appearance_theme_light">בהיר</string>
+    <string name="appearance_theme_dark">כהה</string>
+    <string name="appearance_wallpaper_colors">שימוש בצבעי הטפט</string>
+    <string name="appearance_language_title">שפת האפליקציה</string>
+    <string name="appearance_language_system">לפי המכשיר</string>
+    <string name="appearance_language_english">English</string>
+    <string name="appearance_language_hebrew">עברית</string>
+    <string name="appearance_language_spanish">Español</string>
+    <string name="trip_home_heading">הטיולים שלך</string>
+    <string name="trip_home_create">יצירת טיול</string>
+    <string name="trip_home_retry">ניסיון חוזר</string>
+    <string name="trip_home_empty">אפשר להתחיל עם יעד ותאריכים. המסלול נשמר במכשיר הזה.</string>
+    <string name="trip_home_optional_sample">צפייה בטיול לדוגמה</string>
+    <string name="trip_home_options">אפשרויות עבור %1$s</string>
+    <string name="trip_home_edit">עריכת הטיול</string>
+    <string name="trip_home_delete">מחיקת הטיול</string>
+</resources>
