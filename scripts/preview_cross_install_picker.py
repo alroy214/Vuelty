@@ -64,8 +64,9 @@ class Lab:
             except (subprocess.SubprocessError, ET.ParseError):
                 pass
             time.sleep(.35)
-        visible = [(n.get("text"), n.get("content-desc"), n.get("class"))
-                   for n in self.nodes() if n.get("package") in packages][:36]
+        visible = [(n.get("text"), n.get("content-desc"), n.get("resource-id"), n.get("class"))
+                   for n in self.nodes() if n.get("package") in packages and
+                   (n.get("text") or n.get("content-desc") or n.get("clickable") == "true")][:45]
         raise AssertionError(f"No visible control: {labels}; synthetic window: {visible}")
 
     def tap_node(self, node):
@@ -97,7 +98,8 @@ class Lab:
         if count:
             self.run("shell", "input", "keyevent", *(["67"] * count))
         self.run("shell", "input", "text", value.replace(" ", "%s"))
-        self.back()
+        if node.get("package") not in PICKERS or "mInputShown=true" in self.run("shell", "dumpsys", "input_method"):
+            self.back()
 
     def create_trip(self, title, city):
         print("Creating local fixture through trip form", flush=True)
@@ -180,7 +182,7 @@ def main():
         lab.tap("Choose save location")
         lab.open_picker_downloads()
         lab.fill(lab.wait("Vuelty-trip.vueltybackup", packages=PICKERS, edit=True), NAME)
-        lab.tap("Save", packages=PICKERS)
+        lab.tap("Save", "SAVE", packages=PICKERS)
         lab.wait("Save trip backup")
         data = lab.run("exec-out","head","-c","524289",DOWNLOAD,binary=True)
         assert_fixture(data)
