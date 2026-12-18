@@ -88,8 +88,10 @@ jobs:
           disable-animations: true
           script: python3 scripts/preview_upgrade_proof.py
       - uses: actions/upload-artifact@v4
-        if: failure()
+        if: always()
         with:
-          name: preview-upgrade-synthetic-last-window
-          path: vuelty-upgrade-last-window.xml
+          name: preview-upgrade-synthetic-windows
+          path: |
+            vuelty-upgrade-last-window.xml
+            vuelty-upgrade-first-launcher-anr.xml
           if-no-files-found: ignore

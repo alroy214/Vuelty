@@ -11,6 +11,7 @@ destination = "Prague, Berlin"
 old_apk = "preview-308-source/android/app/build/outputs/apk/debug/app-debug.apk"
 new_apk = "android/app/build/outputs/apk/debug/app-debug.apk"
 dump = "/sdcard/vuelty-upgrade-proof.xml"
+launcher_recovered = False
 
 def adb(*args, check=True):
     return subprocess.run(["adb", *args], capture_output=True,
@@ -18,6 +19,28 @@ def adb(*args, check=True):
 
 def foreground():
     adb("shell", "am", "start", "-W", "-n", activity)
+
+def dismiss_verified_launcher_anr(tree, xml):
+    global launcher_recovered
+    if launcher_recovered:
+        return False
+    nodes = [node for node in tree.iter("node") if node.get("package") == "android"]
+    title = any(node.get("resource-id") == "android:id/alertTitle"
+                and node.get("text") == "Pixel Launcher isn't responding" for node in nodes)
+    close = next((node for node in nodes if node.get("resource-id") == "android:id/aerr_close"
+                  and node.get("text") == "Close app" and node.get("clickable") == "true"), None)
+    if not title or close is None:
+        return False
+    focus = adb("shell", "dumpsys", "window", "windows")
+    if not any("mCurrentFocus" in line and "com.google.android.apps.nexuslauncher" in line
+               for line in focus.splitlines()):
+        return False
+    launcher_recovered = True
+    pathlib.Path("vuelty-upgrade-first-launcher-anr.xml").write_text(xml, encoding="utf-8")
+    print("Recovered once from the verified system-owned Pixel Launcher ANR.", flush=True)
+    click(close)
+    foreground()
+    return True
 
 def wait_for(predicate, description):
     deadline = time.monotonic() + 75
@@ -28,8 +51,10 @@ def wait_for(predicate, description):
                 continue
             xml = adb("exec-out", "cat", dump)
             pathlib.Path("vuelty-upgrade-last-window.xml").write_text(xml, encoding="utf-8")
-            nodes = [node for node in ET.fromstring(xml).iter("node")
-                     if node.get("package") == package]
+            tree = ET.fromstring(xml)
+            if dismiss_verified_launcher_anr(tree, xml):
+                continue
+            nodes = [node for node in tree.iter("node") if node.get("package") == package]
             found = predicate(nodes)
             if found is not None and found is not False:
                 return found
