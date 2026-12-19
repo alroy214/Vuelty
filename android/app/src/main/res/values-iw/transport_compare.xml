@@ -24,4 +24,12 @@
     <string name="transport_compare_shorter">אפשרות %1$d קצרה יותר ב־%2$s.</string>
     <string name="transport_compare_tie">משך הנסיעה זהה בשתי האפשרויות.</string>
     <string name="transport_compare_close">סגירה</string>
+    <string name="transport_fares_add">הוספת מחירים (לא חובה)</string>
+    <string name="transport_fares_hide">הסתרת מחירים</string>
+    <string name="transport_fares_hint">יש להזין שני מחירים כוללים לאותה קבוצה ובאותו מטבע, ללא המרה או מחירים בזמן אמת.</string>
+    <string name="transport_fares_currency">קוד מטבע (למשל EUR)</string>
+    <string name="transport_fares_travelers">מספר נוסעים</string>
+    <string name="transport_fares_total">מחיר כולל לאפשרות %1$d</string>
+    <string name="transport_fares_result">לנוסע (%1$s): אפשרות 1 %2$s, אפשרות 2 %3$s</string>
+    <string name="transport_fares_invalid">בדוק את קוד המטבע, מספר הנוסעים והסכומים. אין להשתמש במפרידי אלפים.</string>
 </resources>

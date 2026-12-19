@@ -24,4 +24,12 @@
     <string name="transport_compare_shorter">Option %1$d is shorter by %2$s.</string>
     <string name="transport_compare_tie">Both options take the same time.</string>
     <string name="transport_compare_close">Close</string>
+    <string name="transport_fares_add">Add fares (optional)</string>
+    <string name="transport_fares_hide">Hide fares</string>
+    <string name="transport_fares_hint">Enter both totals for the same group, in one currency. No conversion or live prices.</string>
+    <string name="transport_fares_currency">Currency code (e.g. EUR)</string>
+    <string name="transport_fares_travelers">Number of travelers</string>
+    <string name="transport_fares_total">Option %1$d total fare</string>
+    <string name="transport_fares_result">Per traveler (%1$s): option 1 %2$s, option 2 %3$s</string>
+    <string name="transport_fares_invalid">Check the currency code, traveler count and amounts. Do not use thousands separators.</string>
 </resources>

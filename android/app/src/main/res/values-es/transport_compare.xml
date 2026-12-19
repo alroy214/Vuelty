@@ -24,4 +24,12 @@
     <string name="transport_compare_shorter">La opción %1$d es más corta por %2$s.</string>
     <string name="transport_compare_tie">Las dos opciones duran lo mismo.</string>
     <string name="transport_compare_close">Cerrar</string>
+    <string name="transport_fares_add">Añadir tarifas (opcional)</string>
+    <string name="transport_fares_hide">Ocultar tarifas</string>
+    <string name="transport_fares_hint">Introduce ambos totales para el mismo grupo y en una sola moneda. Sin conversión ni precios en directo.</string>
+    <string name="transport_fares_currency">Código de moneda (p. ej., EUR)</string>
+    <string name="transport_fares_travelers">Número de viajeros</string>
+    <string name="transport_fares_total">Tarifa total de la opción %1$d</string>
+    <string name="transport_fares_result">Por viajero (%1$s): opción 1 %2$s, opción 2 %3$s</string>
+    <string name="transport_fares_invalid">Comprueba la moneda, el número de viajeros y los importes. No uses separadores de miles.</string>
 </resources>

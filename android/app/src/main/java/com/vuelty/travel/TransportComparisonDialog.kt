@@ -18,6 +18,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import java.text.NumberFormat
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalTime
@@ -25,6 +26,8 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 
 /** A temporary calculator. The only callback is dismiss; it has no repository dependency. */
 @Composable
@@ -117,6 +120,7 @@ internal fun TransportComparisonDialog(date: LocalDate, onDismiss: () -> Unit) {
                     }
                     else -> Unit
                 }
+                TransportFares(date)
             }
         },
         confirmButton = {
@@ -152,6 +156,47 @@ internal fun TransportComparisonDialog(date: LocalDate, onDismiss: () -> Unit) {
             onDate = { clocks[index] = current.withDate(it); picker = null },
             onTime = { clocks[index] = current.withTime(it); picker = null },
         )
+    }
+}
+
+@Composable
+private fun TransportFares(date: LocalDate) {
+    var expanded by remember(date) { mutableStateOf(false) }
+    var currency by remember(date) { mutableStateOf("") }
+    var travelers by remember(date) { mutableStateOf("") }
+    var first by remember(date) { mutableStateOf("") }
+    var second by remember(date) { mutableStateOf("") }
+    TextButton(onClick = { expanded = !expanded }) {
+        Text(stringResource(if (expanded) R.string.transport_fares_hide else R.string.transport_fares_add))
+    }
+    if (!expanded) return
+    Text(stringResource(R.string.transport_fares_hint))
+    OutlinedTextField(currency, { if (it.length <= 3) currency = it }, Modifier.fillMaxWidth(),
+        label = { Text(stringResource(R.string.transport_fares_currency)) }, singleLine = true)
+    OutlinedTextField(travelers, { if (it.length <= 3) travelers = it }, Modifier.fillMaxWidth(),
+        label = { Text(stringResource(R.string.transport_fares_travelers)) }, singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+    listOf(first, second).forEachIndexed { index, total ->
+        OutlinedTextField(total, {
+            if (it.length <= 16) { if (index == 0) first = it else second = it }
+        }, Modifier.fillMaxWidth(),
+            label = { Text(stringResource(R.string.transport_fares_total, index + 1)) }, singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+    }
+    val locale = LocalConfiguration.current.locales[0]
+    val fares = remember(currency, travelers, first, second) { compareManualTransportFares(currency, travelers, first, second) }
+    if (fares != null) {
+        val formatter = remember(locale, fares.currency) {
+            NumberFormat.getNumberInstance(locale).apply {
+                minimumFractionDigits = fares.currency.defaultFractionDigits
+                maximumFractionDigits = fares.currency.defaultFractionDigits
+            }
+        }
+        val code = fares.currency.currencyCode
+        Text(stringResource(R.string.transport_fares_result, code, formatter.format(fares.first), formatter.format(fares.second)),
+            Modifier.testTag("transport-fares-result"))
+    } else if (listOf(currency, travelers, first, second).all { it.isNotBlank() }) {
+        Text(stringResource(R.string.transport_fares_invalid), color = MaterialTheme.colorScheme.error)
     }
 }
 
