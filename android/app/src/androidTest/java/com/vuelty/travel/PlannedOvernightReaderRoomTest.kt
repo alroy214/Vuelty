@@ -37,7 +37,8 @@ class PlannedOvernightReaderRoomTest {
 
     @Test fun exactOvernightDraftCarriesBothRowsAndMarkersWithoutWritingEither() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        Room.inMemoryDatabaseBuilder(context, TravelDatabase::class.java).build().use { db ->
+        val db = Room.inMemoryDatabaseBuilder(context, TravelDatabase::class.java).build()
+        try {
             val dao = db.travelDao()
             val trip = Trip(title = "Synthetic", destinations = "Spain and Portugal",
                 start = LocalDate.parse("2026-12-15"), end = LocalDate.parse("2026-12-17"))
@@ -70,6 +71,8 @@ class PlannedOvernightReaderRoomTest {
             assertEquals(row, dao.event(trip.id, row.id))
             assertEquals("1|2026-12-16", dao.meta(key))
             assertEquals(0L, dao.trip(trip.id)?.revision)
+        } finally {
+            db.close()
         }
     }
 
