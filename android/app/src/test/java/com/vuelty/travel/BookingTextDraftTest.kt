@@ -44,6 +44,16 @@ class BookingTextDraftTest {
         rejected(fields.copy(date = "2026-10-25", start = "01:30", end = "02:30"), BookingTextIssue.DST)
     }
 
+    @Test fun duplicateWarningRecognizesCopiedAccentsAndNonBreakingSpacesOnlyForComparison() {
+        val copied = "Tren\u00A0Me\u0301rida"
+        val draft = (validateBookingTextFields(fields.copy(title = copied), trip) as BookingTextValidation.Ready).draft
+        val existing = Event("id", "Tren Mérida", day, LocalTime.of(10, 0), null, Category.TRANSIT)
+        assertEquals(copied, draft.title)
+        assertTrue(draft.possibleDuplicate(listOf(existing)))
+        assertFalse(draft.possibleDuplicate(listOf(existing.copy(title = "Tren Merida"))))
+        assertFalse(draft.possibleDuplicate(listOf(existing.copy(start = LocalTime.of(10, 1)))))
+    }
+
     @Test fun duplicateWarningUsesTheSavedTitleDateAndStartConservatively() {
         val draft = (validateBookingTextFields(fields, trip) as BookingTextValidation.Ready).draft
         val matching = Event("id", "Train:  a to B", day, LocalTime.of(10, 0), null, Category.TRANSIT)

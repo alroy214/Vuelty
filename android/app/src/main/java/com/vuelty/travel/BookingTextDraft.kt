@@ -1,5 +1,6 @@
 package com.vuelty.travel
 
+import java.text.Normalizer
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
@@ -46,8 +47,11 @@ internal class ApprovedBookingImport private constructor(
     }
 }
 
+private val bookingTitleSpaces = Regex("""[\s\p{Zs}]+""")
+
 private fun comparableTitle(title: String): String =
-    title.trim().replace(Regex("""\s+"""), " ").lowercase(Locale.ROOT)
+    Normalizer.normalize(title, Normalizer.Form.NFC)
+        .replace(bookingTitleSpaces, " ").trim().lowercase(Locale.ROOT)
 
 private val fieldNames = setOf("title", "date", "start", "end", "zone")
 private val dateSyntax = Regex("""[0-9]{4}-[0-9]{2}-[0-9]{2}""")
