@@ -240,6 +240,7 @@ class MainActivity:ComponentActivity(){
             ui.completion?.let{completed->
                 when(completed.action){
                     CalendarAction.OVERNIGHT->closeDetail()
+                    CalendarAction.GUIDE_WEEK->{completed.date?.let{day=it;tab=0};showAssistant=false}
                     CalendarAction.MOVE->moveProposal=null
                     CalendarAction.RESIZE->resizeProposal=null
                     CalendarAction.EDIT->{completed.date?.let{day=it;tab=0};edit=null}
@@ -384,6 +385,7 @@ class MainActivity:ComponentActivity(){
                     }
                 }
             },
+            weekSaving = busy,
             onApplyWeek = { changes ->
                 val events = changes.map { it.after }
                 if (!busy && events.isNotEmpty() &&
@@ -391,8 +393,7 @@ class MainActivity:ComponentActivity(){
                     events.none { event -> snapshot.events.any { it.id == event.id } }
                 ) {
                     commit(CalendarChangeSet(snapshot.revision, upserts = events),
-                        CalendarAction.EDIT, events.minOf { it.date })
-                    showAssistant = false
+                        CalendarAction.GUIDE_WEEK, events.minOf { it.date })
                 }
             },
             onApply = { changes ->

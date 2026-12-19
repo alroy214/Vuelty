@@ -106,6 +106,7 @@ internal fun CalendarAssistantSheet(
     onOpenTravelEvent: (Event, Boolean, LocalDate) -> Unit,
     onApply: (List<AssistantChange>) -> Unit,
     onApplyWeek: (List<AssistantChange>) -> Unit,
+    weekSaving: Boolean = false,
 ) {
     var input by remember(workspace.trip.id, day) { mutableStateOf("") }
     var answer by remember(workspace.trip.id, workspace.calendar.revision, day, startItinerary) {
@@ -716,7 +717,7 @@ internal fun CalendarAssistantSheet(
                     }
                     AssistantDraftReview(result.value, { onApply(listOf(it)) }) { answer = AssistantAnswer.None }
                 }
-                is AssistantAnswer.GuideWeek -> AssistantGuideWeekReview(result.draft, repository, workspace, nantes.now, onApplyWeek) {
+                is AssistantAnswer.GuideWeek -> AssistantGuideWeekReview(result.draft, repository, workspace, nantes.now, onApplyWeek, weekSaving) {
                     answer = AssistantAnswer.None
                 }
                 is AssistantAnswer.Draft -> AssistantDraftReview(result.value, { onApply(listOf(it)) }) {
@@ -1218,7 +1219,7 @@ private fun GuideDayHandoff(
 @Composable
 private fun AssistantGuideWeekReview(
     draft: GuideWeekDraft, repository: TripRepository, workspace: CalendarWorkspace, now: () -> java.time.Instant,
-    onApply: (List<AssistantChange>) -> Unit, onDiscard: () -> Unit,
+    onApply: (List<AssistantChange>) -> Unit, saving: Boolean, onDiscard: () -> Unit,
 ) {
     var options by remember(draft) { mutableStateOf(draft.options) }
     var selected by remember(draft) { mutableStateOf(draft.options.map { it.change.after.id }.toSet()) }
@@ -1365,7 +1366,7 @@ private fun AssistantGuideWeekReview(
     if (expired) Text(stringResource(R.string.calendar_assistant_week_expired))
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         TextButton(onClick = onDiscard) { Text(stringResource(R.string.calendar_assistant_discard)) }
-        if (options.isNotEmpty()) Button(enabled = selected.isNotEmpty() && !expired && editing == null && !busy, onClick = {
+        if (options.isNotEmpty()) Button(enabled = selected.isNotEmpty() && !expired && editing == null && !busy && !saving, onClick = {
             val instant = now()
             val changes = options.filter { it.change.after.id in selected }
             if (!draft.isFresh(instant) || changes.any { it.startsAt <= instant }) expired = true
