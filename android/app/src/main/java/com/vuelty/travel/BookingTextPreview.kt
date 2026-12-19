@@ -187,8 +187,16 @@ internal fun BookingTextPreview(
                 is BookingTextValidation.Ready -> {
                     Text(stringResource(if (source == UnverifiedBookingSource.LOCAL_ICS)
                         R.string.booking_ics_review_copy else R.string.booking_text_valid_preview))
-                    if (preview.draft.possibleDuplicate(workspace.calendar.events)) {
-                        Text(stringResource(R.string.booking_text_duplicate), color = MaterialTheme.colorScheme.error)
+                    val conflict = when {
+                        preview.draft.possibleDuplicate(workspace.calendar.events) -> R.string.booking_text_duplicate
+                        else -> when (workspace.bookingSchedule?.conflict(preview.draft)) {
+                            BookingScheduleConflict.OVERLAP -> R.string.booking_text_schedule_overlap
+                            BookingScheduleConflict.UNKNOWN_TIMING -> R.string.booking_text_schedule_unknown
+                            null -> null
+                        }
+                    }
+                    if (conflict != null) {
+                        Text(stringResource(conflict), color = MaterialTheme.colorScheme.error)
                     } else {
                         TextButton(enabled = !saving, onClick = {
                             keyboard?.hide()

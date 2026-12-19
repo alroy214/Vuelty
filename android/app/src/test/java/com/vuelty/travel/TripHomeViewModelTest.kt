@@ -22,7 +22,16 @@ class TripHomeViewModelTest {
         val items=mutableListOf<Trip>()
         var fail=false
         var creates=0
-        override fun load()=items.toList()
+        var invalidLegacy = false
+        var recoveryReads = 0
+        override fun load(): List<Trip> {
+            if (invalidLegacy) throw LegacyTripRecordUnreadable(IllegalArgumentException())
+            return items.toList()
+        }
+        override fun loadExistingWithoutCleanup(): List<Trip> {
+            recoveryReads++
+            return items.toList()
+        }
         override fun create(trip:Trip):Boolean{
             creates++
             if(fail)return false
@@ -49,6 +58,37 @@ class TripHomeViewModelTest {
         model.load();advanceUntilIdle()
         assertEquals(trip,model.state.value.active)
         assertEquals(listOf(trip),model.state.value.trips)
+    }
+    @Test fun malformedLegacyBackupDoesNotHideTripsAlreadyInRoom()=runTest(dispatcher){
+        val repo=Repo().apply{items.add(trip);invalidLegacy=true}
+        val selection=Selection(trip.id)
+        val model=TripHomeViewModel(repo,selection,dispatcher)
+        model.load();advanceUntilIdle()
+        assertEquals(listOf(trip),model.state.value.trips)
+        assertEquals(trip,model.state.value.active)
+        assertEquals(1,repo.recoveryReads)
+        assertEquals(0,repo.creates)
+        assertTrue(model.state.value.error.contains("has not") || model.state.value.error.contains("not changed"))
+    }
+    @Test fun malformedLegacyBackupDoesNotPretendEmptyDatabaseIsRecovery()=runTest(dispatcher){
+        val repo=Repo().apply{invalidLegacy=true}
+        val model=TripHomeViewModel(repo,Selection(),dispatcher)
+        model.load();advanceUntilIdle()
+        assertNull(model.state.value.trips)
+        assertTrue(model.state.value.error.contains("older preview backup"))
+        assertEquals(0,repo.creates)
+    }
+    @Test fun malformedSelectionDoesNotHideSavedTripsOrRewritePreference()=runTest(dispatcher){
+        val repo=Repo().apply{items.add(trip)}
+        val selection=object:TripSelection {
+            override fun read():String?=throw ClassCastException()
+            override fun write(id:String?)=error("Recovery must not change the preference")
+        }
+        val model=TripHomeViewModel(repo,selection,dispatcher)
+        model.load();advanceUntilIdle()
+        assertEquals(listOf(trip),model.state.value.trips)
+        assertNull(model.state.value.active)
+        assertEquals(0,repo.creates)
     }
     @Test fun createsOneTripDespiteRapidSecondTap()=runTest(dispatcher){
         val repo=Repo();val selection=Selection();val model=TripHomeViewModel(repo,selection,dispatcher)

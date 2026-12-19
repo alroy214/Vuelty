@@ -23,6 +23,25 @@ class IcsBookingPreviewTest {
             parseSingleIcsPreview(paris.toByteArray()))
     }
 
+    @Test fun previewsExplicitMinuteDurationWithoutGuessingAnEndOrChangingTheZone() {
+        val utc = parseSingleIcsPreview(calendar(end = "DURATION:PT1H15M").toByteArray())
+        assertEquals("11:15", utc?.end)
+        assertEquals("UTC", utc?.zone)
+        val spring = parseSingleIcsPreview(calendar(
+            start = "DTSTART;TZID=Europe/Paris:20260329T013000", end = "DURATION:PT1H",
+        ).toByteArray())
+        assertEquals("03:30", spring?.end)
+        assertEquals("Europe/Paris", spring?.zone)
+        for (duration in listOf("PT", "PT0M", "-PT1H", "P1D", "PT30S", "PT99H", "PT1M1H")) {
+            assertNull(parseSingleIcsPreview(calendar(end = "DURATION:$duration").toByteArray()))
+        }
+        assertNull(parseSingleIcsPreview(calendar(eventFields = "DURATION:PT1H\r\n").toByteArray()))
+        assertNull(parseSingleIcsPreview(calendar(start = "DTSTART:20261211T233000Z",
+            end = "DURATION:PT1H").toByteArray()))
+        assertNull(parseSingleIcsPreview(calendar(start = "DTSTART;TZID=Europe/Paris:20261025T013000",
+            end = "DURATION:PT1H").toByteArray()))
+    }
+
     @Test fun emptyOptionalTextIsIgnoredButRequiredFieldsCannotBeEmpty() {
         val ordinary = parseSingleIcsPreview(calendar().toByteArray())
         assertEquals(ordinary, parseSingleIcsPreview(calendar("DESCRIPTION:\r\nLOCATION:\r\n").toByteArray()))

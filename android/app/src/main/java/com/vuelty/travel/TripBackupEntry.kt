@@ -2,6 +2,7 @@ package com.vuelty.travel
 
 import android.app.Activity
 import android.content.Intent
+import androidx.annotation.StringRes
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
@@ -14,6 +15,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
@@ -26,13 +28,13 @@ internal fun TripBackupEntry(tripId: String?, repository: TripRepository, onRest
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var busy by remember(tripId) { mutableStateOf(false) }
-    var status by remember(tripId) { mutableStateOf<String?>(null) }
+    var status by remember(tripId) { mutableStateOf<Int?>(null) }
     var reviewExport by remember(tripId) { mutableStateOf(false) }
     var pending by remember(tripId) { mutableStateOf<ByteArray?>(null) }
     var preview by remember(tripId) { mutableStateOf<TripBackupV1?>(null) }
     var reviewRestore by remember(tripId) { mutableStateOf<TripBackupV1?>(null) }
 
-    fun work(error: String, action: suspend () -> Unit) {
+    fun work(@StringRes error: Int, action: suspend () -> Unit) {
         status = null
         busy = true
         scope.launch {
@@ -54,33 +56,33 @@ internal fun TripBackupEntry(tripId: String?, repository: TripRepository, onRest
         val uri = response.data?.data
         if (response.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
         if (uri?.scheme == "content" && bytes != null) {
-            work("Could not save this backup. The chosen location may contain a partial file.") {
+            work(R.string.trip_backup_write_failed) {
                 withContext(Dispatchers.IO) {
                     val output = context.contentResolver.openOutputStream(uri, "wt") ?: throw IOException()
                     output.use { it.write(bytes) }
                 }
-                status = "Trip backup saved."
+                status = R.string.trip_backup_saved
             }
         } else {
-            status = "No backup was written. Choose a save location again."
+            status = R.string.trip_backup_not_written
         }
     }
     val reader = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { response ->
         val uri = response.data?.data
         if (response.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
         if (uri?.scheme == "content") {
-            work("Could not read this backup. It may be damaged, too large, or use an unsupported version.") {
+            work(R.string.trip_backup_read_failed) {
                 preview = withContext(Dispatchers.IO) {
                     val input = context.contentResolver.openInputStream(uri) ?: throw IOException()
                     input.use(TripBackupCodec::decode)
                 }
             }
         } else {
-            status = "No readable backup was selected. Choose a local backup file again."
+            status = R.string.trip_backup_not_selected
         }
     }
     if (tripId != null) {
-        TextButton(enabled = !busy && pending == null, onClick = { reviewExport = true }) { Text("Save trip backup") }
+        TextButton(enabled = !busy && pending == null, onClick = { reviewExport = true }) { Text(stringResource(R.string.trip_backup_save)) }
     }
     TextButton(enabled = !busy && pending == null, onClick = {
         status = null
@@ -91,19 +93,19 @@ internal fun TripBackupEntry(tripId: String?, repository: TripRepository, onRest
                 putExtra(Intent.EXTRA_LOCAL_ONLY, true)
             })
         } catch (failure: android.content.ActivityNotFoundException) {
-            status = "No local file picker is available."
+            status = R.string.trip_backup_no_picker
         }
-    }) { Text("Preview trip backup") }
-    status?.let { Text(it) }
+    }) { Text(stringResource(R.string.trip_backup_preview)) }
+    status?.let { Text(stringResource(it)) }
     if (reviewExport && tripId != null) {
         AlertDialog(
             onDismissRequest = { reviewExport = false },
-            title = { Text("Save this trip’s backup") },
-            text = { Text("Includes trip name, destinations, dates and calendar plan titles, categories and times. Does not include stays, locations, private notes, tickets or account data. The file is not encrypted.") },
+            title = { Text(stringResource(R.string.trip_backup_export_title)) },
+            text = { Text(stringResource(R.string.trip_backup_export_disclosure)) },
             confirmButton = {
                 TextButton(onClick = {
                     reviewExport = false
-                    work("Could not prepare or choose a location for this backup.") {
+                    work(R.string.trip_backup_prepare_failed) {
                         pending = withContext(Dispatchers.IO) {
                             TripBackupCodec.encode(repository.tripBackup(tripId) ?: throw IOException())
                         }
@@ -119,50 +121,50 @@ internal fun TripBackupEntry(tripId: String?, repository: TripRepository, onRest
                             throw failure
                         }
                     }
-                }) { Text("Choose save location") }
+                }) { Text(stringResource(R.string.trip_backup_choose_location)) }
             },
-            dismissButton = { TextButton(onClick = { reviewExport = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { reviewExport = false }) { Text(stringResource(R.string.trip_backup_cancel)) } },
         )
     }
     preview?.let { backup ->
         AlertDialog(
             onDismissRequest = { preview = null },
-            title = { Text("Trip backup preview") },
+            title = { Text(stringResource(R.string.trip_backup_preview_title)) },
             text = {
                 Column(Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState())) {
                     Text(backup.title)
                     Text(backup.destinations)
                     Text("${backup.start} – ${backup.end}")
-                    Text("Calendar plans: ${backup.events.size}. Without a verified time zone: ${backup.events.count { it.timing == null }}.")
-                    Text("No changes were made. Private notes, tickets, stays, locations and account data are not in this backup.")
+                    Text(stringResource(R.string.trip_backup_plan_counts, backup.events.size, backup.events.count { it.timing == null }))
+                    Text(stringResource(R.string.trip_backup_preview_disclosure))
                     backup.events.take(20).forEach { Text("${it.date} ${it.start} · ${it.title}") }
-                    if (backup.events.size > 20) Text("Showing the first 20 plans.")
+                    if (backup.events.size > 20) Text(stringResource(R.string.trip_backup_first_twenty))
                 }
             },
             confirmButton = {
-                TextButton(enabled = !busy, onClick = { preview = null; reviewRestore = backup }) { Text("Review restore") }
+                TextButton(enabled = !busy, onClick = { preview = null; reviewRestore = backup }) { Text(stringResource(R.string.trip_backup_review_restore)) }
             },
-            dismissButton = { TextButton(onClick = { preview = null }) { Text("Close preview") } },
+            dismissButton = { TextButton(onClick = { preview = null }) { Text(stringResource(R.string.trip_backup_close_preview)) } },
         )
     }
     reviewRestore?.let { backup ->
         AlertDialog(
             onDismissRequest = { if (!busy) reviewRestore = null },
-            title = { Text("Restore as a new trip?") },
+            title = { Text(stringResource(R.string.trip_backup_restore_title)) },
             text = {
-                Text("Creates a separate trip with ${backup.events.size} local plans. Existing trips and bookings stay unchanged. These plans are not booking confirmations. Unverified times stay unverified. Private notes and tickets are not restored.")
+                Text(stringResource(R.string.trip_backup_restore_disclosure, backup.events.size))
             },
             confirmButton = {
                 TextButton(enabled = !busy, onClick = {
                     reviewRestore = null
-                    work("Could not restore the backup. Existing trips and bookings were not changed.") {
+                    work(R.string.trip_backup_restore_failed) {
                         withContext(Dispatchers.IO) { repository.restoreTripBackup(backup) }
-                        status = "Restored as a new trip. Find it under Your trips."
+                        status = R.string.trip_backup_restored
                         onRestored()
                     }
-                }) { Text("Create new trip") }
+                }) { Text(stringResource(R.string.trip_backup_create)) }
             },
-            dismissButton = { TextButton(enabled = !busy, onClick = { reviewRestore = null }) { Text("Cancel") } },
+            dismissButton = { TextButton(enabled = !busy, onClick = { reviewRestore = null }) { Text(stringResource(R.string.trip_backup_cancel)) } },
         )
     }
 }

@@ -45,7 +45,7 @@ class BookingTextPreviewUiTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val day = LocalDate.of(2026, 12, 11)
         val trip = Trip("booking-preview", "Disposable itinerary", "Paris, France", day, day)
-        val protected = EventRow(trip.id, "protected", "Reserved train", day.toString(),
+        val protected = EventRow(trip.id, "protected", "Tren Mérida", day.toString(),
             "10:00", "11:00", Category.TRANSIT.name, "Fixture station", "Keep", true,
             "1|${day}T10:00|Europe/Paris|+01:00|${day}T11:00|Europe/Paris|+01:00")
         val database = Room.inMemoryDatabaseBuilder(context, TravelDatabase::class.java).build()
@@ -74,7 +74,7 @@ class BookingTextPreviewUiTest {
                 label(R.string.booking_text_preview).performScrollTo().performClick()
                 label(R.string.booking_text_bad_format).performScrollTo().assertIsDisplayed()
                 input.performScrollTo().performTextReplacement(
-                    "Title: Reserved train\nDate: $day\nStart: 10:00\nEnd: 11:00\nZone: Europe/Paris")
+                    "Title: Tren\u00A0Me\u0301rida\nDate: $day\nStart: 10:00\nEnd: 11:00\nZone: Europe/Paris")
                 label(R.string.booking_text_preview).performScrollTo().performClick()
                 label(R.string.booking_text_source).performScrollTo().assertIsDisplayed()
                 label(R.string.booking_text_duplicate).performScrollTo().assertIsDisplayed()
@@ -84,7 +84,12 @@ class BookingTextPreviewUiTest {
                 zone.performScrollTo().performTextReplacement("Europe/Paris")
                 compose.onNodeWithTag("booking-draft-title").performScrollTo().performTextReplacement("Different train")
                 label(R.string.booking_text_duplicate).assertDoesNotExist()
-                label(R.string.booking_text_valid_preview).performScrollTo().assertIsDisplayed()
+                label(R.string.booking_text_schedule_overlap).performScrollTo().assertIsDisplayed()
+                label(R.string.booking_text_review_add).assertDoesNotExist()
+                compose.onNodeWithTag("booking-draft-end").performScrollTo().performTextReplacement("12:00")
+                compose.onNodeWithTag("booking-draft-start").performScrollTo().performTextReplacement("11:00")
+                label(R.string.booking_text_schedule_overlap).assertDoesNotExist()
+                label(R.string.booking_text_review_add).performScrollTo().assertIsDisplayed()
                 label(R.string.booking_text_discard).performScrollTo().performClick()
                 label(R.string.booking_text_source).assertDoesNotExist()
                 assertEquals(listOf(protected), dao.events(trip.id))
@@ -193,7 +198,7 @@ class BookingTextPreviewUiTest {
             val content = listOf(
                 "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Disposable Vuelty test//EN",
                 "BEGIN:VEVENT", "UID:unused-private-test-uid", "DTSTAMP:20261201T120000Z",
-                "DTSTART:20261211T100000Z", "DTEND:20261211T110000Z", "SUMMARY:Calendar event",
+                "DTSTART:20261211T100000Z", "DURATION:PT1H", "SUMMARY:Calendar event",
                 "CONTACT:unused-private-contact", "DESCRIPTION:unused-private-details",
                 "END:VEVENT", "END:VCALENDAR",
             ).joinToString("\r\n", postfix = "\r\n")

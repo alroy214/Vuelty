@@ -3,7 +3,7 @@ package com.vuelty.travel
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -18,11 +18,13 @@ import androidx.room.Room
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -49,12 +51,29 @@ class PlannedOvernightReaderRoomTest {
             assertEquals(PlannedOvernightRead.Legacy, dao.readPlannedOvernight(trip.id, row.id, 0))
             assertNull(dao.readPlannedOvernight(trip.id, row.id, 1))
             assertNotNull(dao.readIcsExportRows(trip.id))
+            val repository = TripRepository(dao)
+            fun export() = checkNotNull(repository.tripIcsExport(trip.id, Instant.parse("2026-12-15T12:00:00Z")))
+            dao.putMeta(MetaRow(ConfirmedDayZone.key(trip.id, date), "Europe/Madrid"))
             mark(row.id, "2|2026-12-16")
-            assertNull(dao.readIcsExportRows(trip.id))
+            assertEquals(0, export().included)
             assertEquals(PlannedOvernightRead.Unsupported, dao.readPlannedOvernight(trip.id, row.id, 0))
             mark(row.id, "1|2026-12-16")
-            assertNull(dao.readIcsExportRows(trip.id))
+            assertEquals(0, export().included) // The end date has no confirmed zone yet.
+            val ordinary = checkNotNull(dao.readWorkspace(trip.id).calendar.events.find { it.id == row.id })
+            val partial = checkNotNull(repository.overnightReview(trip.id, ordinary, 0))
+            assertEquals(setOf(date), partial.zones.keys)
+            assertNull(partial.interval)
+            assertNull(repository.overnightReview(trip.id, ordinary, 1))
+            assertNull(repository.overnightReview(trip.id, ordinary.copy(title = "Changed"), 0))
             mark(protected.id, "1|2026-12-16")
+            dao.putMeta(MetaRow(ConfirmedDayZone.key(trip.id, next), "Europe/Lisbon"))
+            assertNull(repository.tripBackup(trip.id))
+            val draft = export()
+            assertEquals(1, draft.included)
+            assertEquals(1, draft.skipped)
+            assertTrue(draft.bytes.toString(Charsets.UTF_8).contains(
+                "DTSTART:20261215T220000Z\r\nDTEND:20261216T010000Z"
+            ))
             assertEquals(PlannedOvernightRead.Explicit(date.atTime(LocalTime.of(23, 0)), next.atTime(LocalTime.of(1, 0))),
                 dao.readPlannedOvernight(trip.id, row.id, 0))
             assertEquals(PlannedOvernightRead.Unsupported, dao.readPlannedOvernight(trip.id, protected.id, 0))
@@ -69,7 +88,6 @@ class PlannedOvernightReaderRoomTest {
             assertNull(occupancy.continuationOn(row.id, next, expectedRevision = 1))
             assertNull(occupancy.continuationOn(protected.id, next, expectedRevision = 0))
             assertEquals(PlannedOvernightRead.Unsupported, occupancy.markedEvents[protected.id])
-            val repository = TripRepository(dao)
             ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
                 scenario.onActivity { activity ->
                     activity.setContent {
@@ -86,18 +104,33 @@ class PlannedOvernightReaderRoomTest {
                 compose.waitUntil(10_000) {
                     compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
                 }
-                compose.onNodeWithTag(tag).assertIsDisplayed().assertHasNoClickAction()
+                compose.onNodeWithTag(tag).assertIsDisplayed()
                 compose.onNodeWithText("Continues from previous day: Fictional plan · 00:00–01:00")
                     .assertIsDisplayed()
                 compose.onNodeWithTag("overnight-continuation-${protected.id}").assertDoesNotExist()
+                compose.onNodeWithTag(tag).performClick()
+                compose.waitUntil(10_000) {
+                    compose.onAllNodesWithTag("planned-overnight-end").fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithTag("planned-overnight-start").assertTextContains("Europe/Madrid (UTC+01:00)", substring = true)
+                compose.onNodeWithTag("planned-overnight-end").assertTextContains("Europe/Lisbon (UTC+00:00)", substring = true)
+                compose.onNodeWithTag("calendar-event-edit").assertDoesNotExist()
+                compose.onNodeWithText("Delete").assertDoesNotExist()
+                compose.onNodeWithTag("planned-overnight-close").performClick()
 
                 compose.onNodeWithTag("calendar-week-toggle").performClick()
                 val weekTag = "week-overnight-$next-${row.id}"
                 compose.onNodeWithTag("calendar-week-agenda").performScrollToNode(hasTestTag(weekTag))
-                compose.onNodeWithTag(weekTag).assertIsDisplayed().assertHasNoClickAction()
+                compose.onNodeWithTag(weekTag).assertIsDisplayed()
                 compose.onNodeWithText("Continues from previous day: Fictional plan · 00:00–01:00")
                     .assertIsDisplayed()
                 compose.onNodeWithTag("week-overnight-$next-${protected.id}").assertDoesNotExist()
+                compose.onNodeWithTag(weekTag).performClick()
+                compose.waitUntil(10_000) {
+                    compose.onAllNodesWithTag("planned-overnight-end").fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithTag("planned-overnight-end").assertTextContains("Europe/Lisbon", substring = true)
+                compose.onNodeWithTag("planned-overnight-close").performClick()
             }
             assertEquals(row, dao.event(trip.id, row.id))
             assertEquals(protected, dao.event(trip.id, protected.id))

@@ -1,0 +1,4 @@
+<resources>
+    <string name="booking_text_schedule_overlap">Este horario coincide con un evento guardado en el calendario.</string>
+    <string name="booking_text_schedule_unknown">Faltan datos fiables de horario en un evento guardado; no se puede descartar un conflicto.</string>
+</resources>

@@ -1,0 +1,4 @@
+<resources>
+    <string name="booking_text_schedule_overlap">השעה הזו חופפת לאירוע שכבר שמור ביומן.</string>
+    <string name="booking_text_schedule_unknown">לאחד האירועים השמורים אין נתוני זמן מלאים, ולכן לא ניתן לשלול חפיפה.</string>
+</resources>
