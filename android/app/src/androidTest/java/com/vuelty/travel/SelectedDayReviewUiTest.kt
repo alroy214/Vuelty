@@ -1166,7 +1166,10 @@ class SelectedDayReviewUiTest {
                         }
                         assertEquals(0, cityRequests.get())
                         assertEquals(0, ignRequests.get())
-                        await(R.string.itinerary_monceau_walk_check).performScrollTo().performClick()
+                        compose.onNodeWithTag("selected-day-review-list").performScrollToNode(
+                            hasText(context.getString(R.string.itinerary_monceau_walk_check))
+                        )
+                        await(R.string.itinerary_monceau_walk_check).assertIsDisplayed().performClick()
                         val map = compose.onNodeWithContentDescription(
                             context.getString(R.string.itinerary_monceau_walk_schematic_description))
                         if (times?.second == "19:00") {
