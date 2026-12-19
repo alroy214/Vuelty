@@ -49,6 +49,7 @@ enum class OvernightDraftConflict { NoKnownOverlap, Conflict, Unresolved }
 class PlannedOvernightTimingDraft internal constructor(
     internal val timing: TravelInterval,
     internal val conflict: OvernightDraftConflict,
+    internal val change: OvernightTimingChange?,
 )
 
 @Composable

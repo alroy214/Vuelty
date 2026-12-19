@@ -35,6 +35,47 @@ import org.junit.runner.RunWith
 class PlannedOvernightReaderRoomTest {
     @get:Rule val compose = createEmptyComposeRule()
 
+    @Test fun exactOvernightDraftCarriesBothRowsAndMarkersWithoutWritingEither() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(context, TravelDatabase::class.java).build()
+        try {
+            val dao = db.travelDao()
+            val trip = Trip(title = "Synthetic", destinations = "Spain and Portugal",
+                start = LocalDate.parse("2026-12-15"), end = LocalDate.parse("2026-12-17"))
+            val row = EventRow(trip.id, "fixture", "Ordinary", "2026-12-15", "23:00", "01:00",
+                Category.OTHER.name, "Original place", "Original notes", false)
+            val stored = TripRow(trip.id, trip.title, trip.destinations, trip.start.toString(), trip.end.toString(),
+                trip.travelers, trip.budget, trip.currency, trip.interests, trip.pace, false)
+            dao.create(stored, listOf(row), emptyList())
+            val key = plannedOvernightKey(trip.id, row.id)
+            dao.putMeta(MetaRow(key, "1|2026-12-16"))
+            dao.putMeta(MetaRow(ConfirmedDayZone.key(trip.id, trip.start), "Europe/Madrid"))
+            dao.putMeta(MetaRow(ConfirmedDayZone.key(trip.id, trip.start.plusDays(1)), "Europe/Lisbon"))
+            dao.putMeta(MetaRow(ConfirmedDayZone.key(trip.id, trip.end), "Europe/Lisbon"))
+            val repository = TripRepository(dao)
+            val event = dao.readWorkspace(trip.id).calendar.events.single()
+            val review = checkNotNull(repository.overnightReview(trip.id, event, 0))
+            val input = OvernightTimingFields("22:15", trip.end.toString(), "01:20")
+            val checked = checkNotNull(repository.overnightTimingDraft(trip.id, event, 0, review, input))
+            val change = checkNotNull(checked.change)
+            assertEquals(OvernightDraftConflict.NoKnownOverlap, checked.conflict)
+            assertEquals(stored, change.trip)
+            assertEquals(row, change.before.row)
+            assertEquals("1|2026-12-16", change.before.marker)
+            assertEquals(row.copy(start = "22:15", end = "01:20"), change.after.row)
+            assertEquals("1|2026-12-17", change.after.marker)
+            val undo = checkNotNull(change.inverse())
+            assertEquals(1L, undo.trip.revision)
+            assertEquals(change.after, undo.before)
+            assertEquals(change.before, undo.after)
+            assertEquals(row, dao.event(trip.id, row.id))
+            assertEquals("1|2026-12-16", dao.meta(key))
+            assertEquals(0L, dao.trip(trip.id)?.revision)
+        } finally {
+            db.close()
+        }
+    }
+
     @Test fun explicitMarkerIsReadAtExactRevisionAndNeverInferredForLegacyOrProtectedRows() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val db = Room.inMemoryDatabaseBuilder(context, TravelDatabase::class.java).build()
@@ -74,6 +115,7 @@ class PlannedOvernightReaderRoomTest {
             val checked = checkNotNull(repository.overnightTimingDraft(trip.id, ordinary, 0, review, fields))
             assertEquals(Instant.parse("2026-12-16T01:15:00Z"), checked.timing.end.instant)
             assertEquals(OvernightDraftConflict.Unresolved, checked.conflict)
+            assertNull(checked.change)
             assertNull(repository.overnightTimingDraft(trip.id, ordinary, 0, partial, fields))
             assertNull(repository.overnightTimingDraft(trip.id, ordinary, 0, review, fields.copy(endDate = date.toString())))
             assertNull(repository.overnightTimingDraft(trip.id, ordinary, 1, review, fields))
