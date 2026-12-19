@@ -43,4 +43,6 @@
     <string name="transport_cancellation_hint">Introduce las condiciones de tus cotizaciones. Un campo vacío significa que se desconocen. Vuelty no verifica ni guarda estas notas.</string>
     <string name="transport_cancellation_option">%1$s: condiciones de cancelación</string>
     <string name="transport_cancellation_unknown">Desconocidas</string>
+    <string name="transport_fares_group_tie">Las dos opciones cuestan lo mismo para el grupo.</string>
+    <string name="transport_fares_group_cheaper">%1$s cuesta %2$s %3$s menos para todo el grupo.</string>
 </resources>
