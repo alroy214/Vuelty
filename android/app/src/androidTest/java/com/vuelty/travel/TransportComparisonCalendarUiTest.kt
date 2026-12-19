@@ -3,6 +3,7 @@ package com.vuelty.travel
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
@@ -66,6 +67,16 @@ class TransportComparisonCalendarUiTest {
                     .assertTextEquals(context.getString(R.string.transport_fares_group_cheaper,
                         context.getString(R.string.transport_compare_option, 1), "0.01", "EUR"))
                 compose.onNodeWithTag("transport-fares-toggle").performScrollTo().performClick()
+                compose.onNodeWithTag("transport-quote-dates-toggle").performScrollTo().performClick()
+                compose.onNodeWithTag("transport-quote-date-status-1").performScrollTo()
+                    .assertTextEquals(context.getString(R.string.transport_quote_date_unknown))
+                compose.onNodeWithTag("transport-quote-date-0").performScrollTo().performTextReplacement("2026-02-30")
+                compose.onNodeWithTag("transport-quote-date-status-0").performScrollTo()
+                    .assertTextEquals(context.getString(R.string.transport_quote_date_invalid))
+                compose.onNodeWithTag("transport-quote-date-0").performScrollTo().performTextReplacement("2026-10-21")
+                compose.onNodeWithTag("transport-quote-date-status-0").performScrollTo().assertIsDisplayed()
+                    .assert(hasText(context.getString(R.string.transport_quote_date_entered, "").trim(), substring = true))
+                compose.onNodeWithTag("transport-quote-dates-toggle").performScrollTo().performClick()
                 compose.onNodeWithTag("transport-cancellation-0").assertDoesNotExist()
                 compose.onNodeWithTag("transport-cancellation-toggle").performScrollTo().performClick()
                 compose.onNodeWithTag("transport-cancellation-0").performScrollTo().performTextReplacement("Refund before departure")

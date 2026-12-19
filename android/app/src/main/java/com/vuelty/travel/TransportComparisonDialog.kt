@@ -136,6 +136,7 @@ internal fun TransportComparisonDialog(date: LocalDate, onDismiss: () -> Unit) {
                     else -> Unit
                 }
                 TransportFares(date, optionNames)
+                TransportQuoteDates(date, optionNames)
                 TransportCancellationNotes(date, optionNames)
             }
         },
@@ -172,6 +173,43 @@ internal fun TransportComparisonDialog(date: LocalDate, onDismiss: () -> Unit) {
             onDate = { clocks[index] = current.withDate(it); picker = null },
             onTime = { clocks[index] = current.withTime(it); picker = null },
         )
+    }
+}
+
+@Composable
+private fun TransportQuoteDates(date: LocalDate, optionNames: List<String>) {
+    var expanded by remember(date) { mutableStateOf(false) }
+    val enteredDates = remember(date) { mutableStateListOf("", "") }
+    val dates = rememberCalendarDisplayDates()
+    TextButton(onClick = { expanded = !expanded }, modifier = Modifier.testTag("transport-quote-dates-toggle")) {
+        val label = if (expanded) R.string.transport_quote_dates_hide else R.string.transport_quote_dates_add
+        Text(stringResource(label))
+    }
+    if (!expanded) return
+
+    Text(stringResource(R.string.transport_quote_dates_hint))
+    enteredDates.forEachIndexed { index, value ->
+        val parsed = remember(value) {
+            if (value.matches(Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}"))) {
+                runCatching { LocalDate.parse(value) }.getOrNull()?.takeIf { it.year > 0 }
+            } else null
+        }
+        val invalid = value.isNotEmpty() && parsed == null
+        OutlinedTextField(
+            value = value,
+            onValueChange = { if (it.length <= 10) enteredDates[index] = it },
+            modifier = Modifier.fillMaxWidth().testTag("transport-quote-date-$index"),
+            label = { Text(stringResource(R.string.transport_quote_date_option, optionNames[index])) },
+            placeholder = { Text("YYYY-MM-DD") },
+            singleLine = true,
+            isError = invalid,
+        )
+        val status = when {
+            invalid -> stringResource(R.string.transport_quote_date_invalid)
+            parsed == null -> stringResource(R.string.transport_quote_date_unknown)
+            else -> stringResource(R.string.transport_quote_date_entered, dates.longDay(parsed))
+        }
+        Text(status, Modifier.testTag("transport-quote-date-status-$index"))
     }
 }
 

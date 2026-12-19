@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="transport_compare_title">Compare transport times</string>
-    <string name="transport_compare_description">Enter two schedules for the same route. This compares elapsed time only and does not save or book anything.</string>
+    <string name="transport_compare_description">Enter two options for the same route to compare travel times, fares and cancellation terms. Nothing is saved or booked.</string>
     <string name="transport_compare_departure_day">Departure date for both options: %1$s</string>
     <string name="transport_compare_origin">Origin</string>
     <string name="transport_compare_destination">Destination</string>
@@ -45,4 +45,11 @@
     <string name="transport_cancellation_unknown">Unknown</string>
     <string name="transport_fares_group_tie">Both options have the same total for the group.</string>
     <string name="transport_fares_group_cheaper">%1$s costs %2$s %3$s less for the whole group.</string>
+    <string name="transport_quote_dates_add">Add quote dates (optional)</string>
+    <string name="transport_quote_dates_hide">Hide quote dates</string>
+    <string name="transport_quote_dates_hint">Enter the date shown on each quote. These dates are not verified.</string>
+    <string name="transport_quote_date_option">%1$s: quote date</string>
+    <string name="transport_quote_date_unknown">Quote date unknown</string>
+    <string name="transport_quote_date_invalid">Enter a real date as YYYY-MM-DD.</string>
+    <string name="transport_quote_date_entered">Entered quote date: %1$s</string>
 </resources>
