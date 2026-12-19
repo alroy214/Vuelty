@@ -14,7 +14,7 @@ import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.LocalTime
 
-enum class CalendarAction { MOVE, RESIZE, EDIT, DELETE, HISTORY, SAVE_STAY, DELETE_STAY, REVIEWED_VISIT, REVIEWED_VISIT_EDIT, REVIEWED_WALK_ADD, REVIEWED_WALK_REMOVE, BOOKING_TEXT_ADD }
+enum class CalendarAction { MOVE, RESIZE, EDIT, DELETE, HISTORY, SAVE_STAY, DELETE_STAY, REVIEWED_VISIT, REVIEWED_VISIT_EDIT, REVIEWED_WALK_ADD, REVIEWED_WALK_REMOVE, BOOKING_TEXT_ADD, OVERNIGHT }
 data class CalendarCompletion(val action:CalendarAction,val date:LocalDate?=null)
 data class CalendarUiState(
     val workspace:CalendarWorkspace?=null,
@@ -80,6 +80,13 @@ class CalendarViewModel(
         }
     }
 
+    internal fun applyOvernightTiming(change: OvernightTimingChange, realRepository: TripRepository) {
+        if (change.trip.id != tripId || realRepository !== repository) return
+        transact(CalendarAction.OVERNIGHT, null) { current ->
+            realRepository.applyOvernightTiming(current, change)
+        }
+    }
+
     fun history(revision:Long,undo:Boolean){
         transact(CalendarAction.HISTORY,null){current->if(undo)current.undo(revision,true)else current.redo(revision,true)}
     }
@@ -92,7 +99,16 @@ class CalendarViewModel(
             try{
                 when(val result=withContext(io){operation(current)}){
                     is CalendarResult.Applied->{
-                        mutableState.value=state.value.copy(workspace=workspace.copy(calendar=result.snapshot),canUndo=current.canUndo,canRedo=current.canRedo,notice="Saved on this device",completion=CalendarCompletion(action,date))
+                        val updated = if (action == CalendarAction.OVERNIGHT || action == CalendarAction.HISTORY) {
+                            val fresh = withContext(io) { repository.workspace(tripId) }
+                            val same = fresh.calendar.revision == current.snapshot.revision &&
+                                fresh.calendar.events.toSet() == current.snapshot.events.toSet()
+                            if (!same) store = newStore(fresh.calendar)
+                            if (same) fresh.copy(calendar = current.snapshot) else fresh
+                        } else workspace.copy(calendar = result.snapshot)
+                        mutableState.value=state.value.copy(workspace=updated,canUndo=store?.canUndo==true,
+                            canRedo=store?.canRedo==true,notice="Saved on this device",
+                            completion=CalendarCompletion(action,date))
                     }
                     is CalendarResult.Rejected->{
                         // An external writer may have advanced the revision. Never retry a stale proposal automatically.

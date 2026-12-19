@@ -34,7 +34,8 @@ data class PlannedOvernightReview(
 
 @Composable
 internal fun PlannedOvernightReviewDialog(
-    repository: TripRepository, tripId: String, event: Event, revision: Long, locale: Locale, close: () -> Unit,
+    repository: TripRepository, tripId: String, event: Event, revision: Long, locale: Locale,
+    saving: Boolean, save: (OvernightTimingChange) -> Unit, close: () -> Unit,
 ) {
     var draftOpen by remember(repository, tripId, event, revision) { mutableStateOf(false) }
     var view by remember(repository, tripId, event, revision) { mutableStateOf<PlannedOvernightReview?>(null) }
@@ -54,7 +55,7 @@ internal fun PlannedOvernightReviewDialog(
         listOf(interval.start.localTime, interval.end.localTime).all { it.second == 0 && it.nano == 0 }
     } == true
     if (draftOpen && original != null && minutePrecision) {
-        PlannedOvernightTimingDraftDialog(repository, tripId, event, revision, original, locale) {
+        PlannedOvernightTimingDraftDialog(repository, tripId, event, revision, original, locale, saving, save) {
             draftOpen = false
         }
         return
@@ -101,7 +102,6 @@ private fun PlannedOvernightReviewContent(plan: PlannedOvernightReview, locale: 
             Text(stringResource(R.string.overnight_review_unresolved),
                 modifier = Modifier.testTag("planned-overnight-unresolved"))
         }
-        Text(stringResource(R.string.overnight_review_read_only))
     }
 }
 

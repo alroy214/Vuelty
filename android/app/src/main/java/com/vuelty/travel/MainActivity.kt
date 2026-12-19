@@ -239,6 +239,7 @@ class MainActivity:ComponentActivity(){
         if(!ui.busy){
             ui.completion?.let{completed->
                 when(completed.action){
+                    CalendarAction.OVERNIGHT->closeDetail()
                     CalendarAction.MOVE->moveProposal=null
                     CalendarAction.RESIZE->resizeProposal=null
                     CalendarAction.EDIT->{completed.date?.let{day=it;tab=0};edit=null}
@@ -813,7 +814,8 @@ class MainActivity:ComponentActivity(){
     }
     detail?.let{e->
         if (routeDetailHebrew == null && workspace.plannedOvernight?.markedEvents?.containsKey(e.id) == true) {
-            PlannedOvernightReviewDialog(repository, trip.id, e, snapshot.revision, calendarLocale, ::closeDetail)
+            PlannedOvernightReviewDialog(repository, trip.id, e, snapshot.revision, calendarLocale,
+                busy, { model.applyOvernightTiming(it, repository) }, ::closeDetail)
         } else ModalBottomSheet(onDismissRequest=::closeDetail){
             Column(Modifier.fillMaxWidth().padding(20.dp).navigationBarsPadding()){
                 Text(e.category.name,color=e.category.tint());Text(e.title,fontSize=26.sp,fontWeight=FontWeight.Bold)

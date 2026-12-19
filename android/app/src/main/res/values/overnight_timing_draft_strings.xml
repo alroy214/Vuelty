@@ -8,7 +8,7 @@
     <string name="overnight_draft_end">End (HH:mm)</string>
     <string name="overnight_draft_check">Check timing</string>
     <string name="overnight_draft_invalid">These dates or times cannot use the same confirmed time zones with unambiguous offsets. Check the saved plan and the entered fields.</string>
-    <string name="overnight_draft_no_save">This only previews timing. Nothing will be saved.</string>
+    <string name="overnight_draft_save">Save timing</string>
     <string name="overnight_draft_overlap">The draft overlaps a saved calendar item.</string>
     <string name="overnight_draft_unknown_conflicts">Some other saved items have unverified timing; overlaps could not be ruled out.</string>
 </resources>
