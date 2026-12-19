@@ -575,7 +575,7 @@ class CalendarAssistantGuideUiTest {
                                 .fetchSemanticsNodes().isEmpty()
                         }
                         compose.onNodeWithContentDescription("Undo").performClick()
-                        click("Undo")
+                        compose.onNodeWithText("Undo").performClick()
                         compose.waitUntil(10_000) { dao.trip(trip.id)?.revision == 2L }
                         assertEquals(original, dao.events(trip.id).toSet())
                         assertEquals(0, calls.get())
