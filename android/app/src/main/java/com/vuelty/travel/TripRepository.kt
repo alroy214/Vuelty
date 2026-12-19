@@ -209,6 +209,39 @@ abstract class TravelDao {
         return PlannedOvernightReview(explicit, zones)
     }
 
+    /** Apply one already prepared transition, including its exact inverse, as one Room write. */
+    @Transaction
+    internal open fun applyOvernightTimingChange(change: OvernightTimingChange): Boolean {
+        val expected = change.trip
+        if (expected.demo || expected.revision < 0 || expected.revision == Long.MAX_VALUE) return false
+        val before = change.before
+        val after = change.after
+        val old = before.row
+        val proposed = after.row
+        if (old.tripId != expected.id || old.travelTiming != null || !canRecordEventCompletion(old.model()) ||
+            proposed != old.copy(start = proposed.start, end = proposed.end) || before == after
+        ) return false
+        val key = plannedOvernightKey(expected.id, old.id)
+        if (trip(expected.id) != expected || event(expected.id, old.id) != old || meta(key) != before.marker) {
+            return false
+        }
+        fun stillConfirmed(state: OvernightTimingState): Boolean {
+            val explicit = decodePlannedOvernight(state.row, state.marker)
+                as? PlannedOvernightRead.Explicit ?: return false
+            val dates = setOf(explicit.start.toLocalDate(), explicit.endExclusive.toLocalDate())
+            if (dates.any { !expected.supportsConfirmedZone(it) }) return false
+            val zones = dates.mapNotNull { date ->
+                meta(ConfirmedDayZone.key(expected.id, date))?.let(ConfirmedDayZone::parse)?.let { date to it }
+            }.toMap()
+            return resolveOvernightIcsExportTiming(explicit, zones) == state.timing
+        }
+        if (!stillConfirmed(before) || !stillConfirmed(after)) return false
+        if (advance(expected.id, expected.revision, expected.revision + 1) != 1) return false
+        upsertEvents(listOf(proposed))
+        putMeta(MetaRow(key, after.marker))
+        return true
+    }
+
     /** Exact read-only check. The normal calendar/undo store cannot yet save an overnight marker. */
     @Transaction open fun readOvernightTimingDraft(
         tripId: String, expected: Event, revision: Long, prior: PlannedOvernightReview,
@@ -746,6 +779,10 @@ class TripRepository internal constructor(
     internal fun overnightTimingDraft(tripId: String, event: Event, revision: Long,
         prior: PlannedOvernightReview, input: OvernightTimingFields): PlannedOvernightTimingDraft? =
         dao.readOvernightTimingDraft(tripId, event, revision, prior, input)
+
+    // Not called by UI yet: CalendarStore snapshots cannot own the marker inverse.
+    internal fun commitOvernightTiming(change: OvernightTimingChange): Boolean =
+        dao.applyOvernightTimingChange(change)
 
     internal fun originalLocalSchedule(tripId: String, eventId: String, revision: Long): EventCompletion? =
         dao.readOriginalLocalSchedule(tripId, eventId, revision)
