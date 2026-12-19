@@ -136,6 +136,7 @@ internal fun TransportComparisonDialog(date: LocalDate, onDismiss: () -> Unit) {
                     else -> Unit
                 }
                 TransportFares(date, optionNames)
+                TransportCancellationNotes(date, optionNames)
             }
         },
         confirmButton = {
@@ -170,6 +171,33 @@ internal fun TransportComparisonDialog(date: LocalDate, onDismiss: () -> Unit) {
             onDismiss = { picker = null },
             onDate = { clocks[index] = current.withDate(it); picker = null },
             onTime = { clocks[index] = current.withTime(it); picker = null },
+        )
+    }
+}
+
+@Composable
+private fun TransportCancellationNotes(date: LocalDate, optionNames: List<String>) {
+    var expanded by remember(date) { mutableStateOf(false) }
+    val notes = remember(date) { mutableStateListOf("", "") }
+    OutlinedButton(
+        onClick = { expanded = !expanded },
+        modifier = Modifier.fillMaxWidth().testTag("transport-cancellation-toggle"),
+    ) {
+        Text(stringResource(if (expanded) R.string.transport_cancellation_hide else R.string.transport_cancellation_add))
+    }
+    if (!expanded) return
+    Text(stringResource(R.string.transport_cancellation_hint))
+    notes.forEachIndexed { index, note ->
+        OutlinedTextField(
+            value = note,
+            onValueChange = { value ->
+                if (value.length <= 250 && value.none { it.isISOControl() ||
+                        it in '\u202a'..'\u202e' || it in '\u2066'..'\u2069' }) notes[index] = value
+            },
+            modifier = Modifier.fillMaxWidth().testTag("transport-cancellation-$index"),
+            label = { Text(stringResource(R.string.transport_cancellation_option, optionNames[index])) },
+            placeholder = { Text(stringResource(R.string.transport_cancellation_unknown)) },
+            maxLines = 3,
         )
     }
 }

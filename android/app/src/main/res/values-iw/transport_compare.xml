@@ -38,4 +38,9 @@
     <string name="transport_option_named_shorter">%1$s קצרה יותר ב־%2$s.</string>
     <string name="transport_option_named_fare">מחיר כולל: %1$s</string>
     <string name="transport_option_named_fares">לנוסע (%1$s): %2$s %3$s, %4$s %5$s</string>
+    <string name="transport_cancellation_add">הוספת תנאי ביטול</string>
+    <string name="transport_cancellation_hide">הסתרת תנאי ביטול</string>
+    <string name="transport_cancellation_hint">אפשר להזין תנאים מההצעות שקיבלת. שדה ריק פירושו שהתנאים לא ידועים. וולטי לא מאמתת ולא שומרת את ההערות.</string>
+    <string name="transport_cancellation_option">תנאי ביטול: %1$s</string>
+    <string name="transport_cancellation_unknown">לא ידוע</string>
 </resources>

@@ -4,6 +4,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
@@ -54,6 +55,12 @@ class TransportComparisonCalendarUiTest {
                 compose.onNodeWithTag("transport-compare-zone-search").performTextReplacement("Paris")
                 compose.onNodeWithTag("transport-compare-zone-Europe/Paris").performScrollTo().performClick()
                 compose.onNodeWithTag("transport-compare-result").assertDoesNotExist()
+                compose.onNodeWithTag("transport-cancellation-0").assertDoesNotExist()
+                compose.onNodeWithTag("transport-cancellation-toggle").performScrollTo().performClick()
+                compose.onNodeWithTag("transport-cancellation-0").performScrollTo().performTextReplacement("Refund before departure")
+                compose.onNodeWithTag("transport-cancellation-1").performScrollTo().performTextReplacement("No refunds")
+                compose.onNodeWithTag("transport-cancellation-0").performScrollTo().assertTextContains("Refund before departure")
+                compose.onNodeWithTag("transport-cancellation-1").performScrollTo().assertTextContains("No refunds")
                 compose.onNodeWithTag("transport-compare-close").performClick()
                 compose.onNodeWithTag("transport-compare-form").assertDoesNotExist()
                 assertEquals(0L, dao.trip(trip.id)?.revision)

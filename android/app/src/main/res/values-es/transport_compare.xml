@@ -38,4 +38,9 @@
     <string name="transport_option_named_shorter">%1$s es más corta por %2$s.</string>
     <string name="transport_option_named_fare">Tarifa total: %1$s</string>
     <string name="transport_option_named_fares">Por viajero (%1$s): %2$s %3$s, %4$s %5$s</string>
+    <string name="transport_cancellation_add">Añadir condiciones de cancelación</string>
+    <string name="transport_cancellation_hide">Ocultar condiciones de cancelación</string>
+    <string name="transport_cancellation_hint">Introduce las condiciones de tus cotizaciones. Un campo vacío significa que se desconocen. Vuelty no verifica ni guarda estas notas.</string>
+    <string name="transport_cancellation_option">%1$s: condiciones de cancelación</string>
+    <string name="transport_cancellation_unknown">Desconocidas</string>
 </resources>
