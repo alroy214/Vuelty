@@ -209,6 +209,43 @@ abstract class TravelDao {
         return PlannedOvernightReview(explicit, zones)
     }
 
+    /** Exact read-only check. The normal calendar/undo store cannot yet save an overnight marker. */
+    @Transaction open fun readOvernightTimingDraft(
+        tripId: String, expected: Event, revision: Long, prior: PlannedOvernightReview,
+        input: OvernightTimingFields,
+    ): PlannedOvernightTimingDraft? {
+        val reviewed = readOvernightReview(tripId, expected, revision) ?: return null
+        if (reviewed != prior) return null
+        val saved = reviewed.interval ?: return null
+        val current = trip(tripId) ?: return null
+        val proposal = parseOvernightTiming(input, reviewed.marker.start.toLocalDate()) ?: return null
+        val endDate = proposal.endExclusive.toLocalDate()
+        if (!current.supportsConfirmedZone(endDate)) return null
+        val endZone = meta(ConfirmedDayZone.key(tripId, endDate))?.let(ConfirmedDayZone::parse)
+        if (endZone != saved.end.zone) return null
+        val candidate = resolveOvernightIcsExportTiming(
+            proposal, mapOf(proposal.start.toLocalDate() to saved.start.zone, endDate to saved.end.zone),
+        ) ?: return null
+        val snapshot = readIcsExportRows(tripId) ?: return null
+        if (snapshot.trip.revision != revision) return null
+        val occupied = snapshot.events.filter { it.id != expected.id }.map { row ->
+            when (val marker = snapshot.overnight[row.id]) {
+                is PlannedOvernightRead.Explicit -> resolveOvernightIcsExportTiming(marker, snapshot.zones)
+                PlannedOvernightRead.Legacy, PlannedOvernightRead.Unsupported -> null
+                null -> {
+                    val event = row.model()
+                    resolveIcsExportTiming(event, row.decodedTiming(), snapshot.zones[event.date])
+                }
+            }
+        }
+        val conflict = when {
+            occupied.any { it?.overlaps(candidate) == true } -> OvernightDraftConflict.Conflict
+            occupied.any { it == null } -> OvernightDraftConflict.Unresolved
+            else -> OvernightDraftConflict.NoKnownOverlap
+        }
+        return PlannedOvernightTimingDraft(candidate, conflict)
+    }
+
     @Transaction open fun readOriginalLocalSchedule(tripId: String, eventId: String, revision: Long): String? {
         val current = trip(tripId) ?: return null
         val row = event(tripId, eventId) ?: return null
@@ -700,6 +737,10 @@ class TripRepository internal constructor(
 
     internal fun overnightReview(tripId: String, event: Event, revision: Long): PlannedOvernightReview? =
         dao.readOvernightReview(tripId, event, revision)
+
+    internal fun overnightTimingDraft(tripId: String, event: Event, revision: Long,
+        prior: PlannedOvernightReview, input: OvernightTimingFields): PlannedOvernightTimingDraft? =
+        dao.readOvernightTimingDraft(tripId, event, revision, prior, input)
 
     internal fun originalLocalSchedule(tripId: String, eventId: String, revision: Long): EventCompletion? =
         dao.readOriginalLocalSchedule(tripId, eventId, revision)

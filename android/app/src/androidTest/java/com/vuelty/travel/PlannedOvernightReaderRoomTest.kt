@@ -13,7 +13,9 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextReplacement
 import androidx.room.Room
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -67,6 +69,14 @@ class PlannedOvernightReaderRoomTest {
             assertNull(repository.overnightReview(trip.id, ordinary.copy(title = "Changed"), 0))
             mark(protected.id, "1|2026-12-16")
             dao.putMeta(MetaRow(ConfirmedDayZone.key(trip.id, next), "Europe/Lisbon"))
+            val review = checkNotNull(repository.overnightReview(trip.id, ordinary, 0))
+            val fields = OvernightTimingFields("23:00", next.toString(), "01:15")
+            val checked = checkNotNull(repository.overnightTimingDraft(trip.id, ordinary, 0, review, fields))
+            assertEquals(Instant.parse("2026-12-16T01:15:00Z"), checked.timing.end.instant)
+            assertEquals(OvernightDraftConflict.Unresolved, checked.conflict)
+            assertNull(repository.overnightTimingDraft(trip.id, ordinary, 0, partial, fields))
+            assertNull(repository.overnightTimingDraft(trip.id, ordinary, 0, review, fields.copy(endDate = date.toString())))
+            assertNull(repository.overnightTimingDraft(trip.id, ordinary, 1, review, fields))
             assertNull(repository.tripBackup(trip.id))
             val draft = export()
             assertEquals(1, draft.included)
@@ -116,6 +126,15 @@ class PlannedOvernightReaderRoomTest {
                 compose.onNodeWithTag("planned-overnight-end").assertTextContains("Europe/Lisbon (UTC+00:00)", substring = true)
                 compose.onNodeWithTag("calendar-event-edit").assertDoesNotExist()
                 compose.onNodeWithText("Delete").assertDoesNotExist()
+                compose.onNodeWithTag("planned-overnight-edit-draft").performClick()
+                compose.onNodeWithTag("overnight-draft-end").performScrollTo().performTextReplacement("01:15")
+                compose.onNodeWithTag("overnight-draft-check").performClick()
+                compose.waitUntil(10_000) {
+                    compose.onAllNodesWithTag("overnight-draft-result").fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithTag("overnight-draft-warning").assertIsDisplayed()
+                compose.onNodeWithText("Save event").assertDoesNotExist()
+                compose.onNodeWithTag("overnight-draft-close").performClick()
                 compose.onNodeWithTag("planned-overnight-close").performClick()
 
                 compose.onNodeWithTag("calendar-week-toggle").performClick()

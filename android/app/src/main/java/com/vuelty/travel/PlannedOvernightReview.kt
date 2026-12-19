@@ -36,6 +36,7 @@ data class PlannedOvernightReview(
 internal fun PlannedOvernightReviewDialog(
     repository: TripRepository, tripId: String, event: Event, revision: Long, locale: Locale, close: () -> Unit,
 ) {
+    var draftOpen by remember(repository, tripId, event, revision) { mutableStateOf(false) }
     var view by remember(repository, tripId, event, revision) { mutableStateOf<PlannedOvernightReview?>(null) }
     var loaded by remember(repository, tripId, event, revision) { mutableStateOf(false) }
     LaunchedEffect(repository, tripId, event, revision) {
@@ -48,6 +49,16 @@ internal fun PlannedOvernightReviewDialog(
         }
         loaded = true
     }
+    val original = view
+    val minutePrecision = original?.interval?.let { interval ->
+        listOf(interval.start.localTime, interval.end.localTime).all { it.second == 0 && it.nano == 0 }
+    } == true
+    if (draftOpen && original != null && minutePrecision) {
+        PlannedOvernightTimingDraftDialog(repository, tripId, event, revision, original, locale) {
+            draftOpen = false
+        }
+        return
+    }
     AlertDialog(
         modifier = Modifier.testTag("planned-overnight-review"),
         onDismissRequest = close,
@@ -58,6 +69,13 @@ internal fun PlannedOvernightReviewDialog(
                 !loaded -> Text(stringResource(R.string.overnight_review_loading))
                 plan == null -> Text(stringResource(R.string.overnight_review_unavailable))
                 else -> PlannedOvernightReviewContent(plan, locale)
+            }
+        },
+        dismissButton = {
+            if (minutePrecision) {
+                TextButton(onClick = { draftOpen = true }, modifier = Modifier.testTag("planned-overnight-edit-draft")) {
+                    Text(stringResource(R.string.overnight_draft_open))
+                }
             }
         },
         confirmButton = {
