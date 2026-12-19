@@ -123,6 +123,13 @@ class TransportComparisonCalendarUiTest {
                     .assertTextEquals(context.getString(R.string.transport_compare_result, duration(23), duration(47)))
                 compose.onNodeWithTag("transport-compare-shorter").performScrollTo().assertIsDisplayed()
                     .assertTextEquals(context.getString(R.string.transport_compare_shorter, 1, duration(24)))
+                compose.onNodeWithTag("transport-option-name-0").performScrollTo().performTextReplacement("Night train")
+                val named = context.getString(R.string.transport_option_named, 1, "Night train")
+                compose.onNodeWithTag("transport-compare-result").performScrollTo().assertIsDisplayed()
+                    .assertTextEquals(context.getString(R.string.transport_option_named_duration, named, duration(23),
+                        context.getString(R.string.transport_compare_option, 2), duration(47)))
+                compose.onNodeWithTag("transport-compare-shorter").performScrollTo().assertIsDisplayed()
+                    .assertTextEquals(context.getString(R.string.transport_option_named_shorter, named, duration(24)))
                 compose.onNodeWithTag("transport-compare-close").performClick()
                 compose.onNodeWithTag("transport-compare-form").assertDoesNotExist()
                 assertEquals(0L, dao.trip(trip.id)?.revision)

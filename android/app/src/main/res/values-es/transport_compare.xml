@@ -32,4 +32,10 @@
     <string name="transport_fares_total">Tarifa total de la opción %1$d</string>
     <string name="transport_fares_result">Por viajero (%1$s): opción 1 %2$s, opción 2 %3$s</string>
     <string name="transport_fares_invalid">Comprueba la moneda, el número de viajeros y los importes. No uses separadores de miles.</string>
+    <string name="transport_option_name">Nombre (opcional)</string>
+    <string name="transport_option_named">Opción %1$d (%2$s)</string>
+    <string name="transport_option_named_duration">%1$s: %2$s · %3$s: %4$s</string>
+    <string name="transport_option_named_shorter">%1$s es más corta por %2$s.</string>
+    <string name="transport_option_named_fare">Tarifa total: %1$s</string>
+    <string name="transport_option_named_fares">Por viajero (%1$s): %2$s %3$s, %4$s %5$s</string>
 </resources>

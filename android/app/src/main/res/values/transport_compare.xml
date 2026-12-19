@@ -32,4 +32,10 @@
     <string name="transport_fares_total">Option %1$d total fare</string>
     <string name="transport_fares_result">Per traveler (%1$s): option 1 %2$s, option 2 %3$s</string>
     <string name="transport_fares_invalid">Check the currency code, traveler count and amounts. Do not use thousands separators.</string>
+    <string name="transport_option_name">Name (optional)</string>
+    <string name="transport_option_named">Option %1$d (%2$s)</string>
+    <string name="transport_option_named_duration">%1$s: %2$s · %3$s: %4$s</string>
+    <string name="transport_option_named_shorter">%1$s is shorter by %2$s.</string>
+    <string name="transport_option_named_fare">Total fare: %1$s</string>
+    <string name="transport_option_named_fares">Per traveler (%1$s): %2$s %3$s, %4$s %5$s</string>
 </resources>

@@ -32,4 +32,10 @@
     <string name="transport_fares_total">מחיר כולל לאפשרות %1$d</string>
     <string name="transport_fares_result">לנוסע (%1$s): אפשרות 1 %2$s, אפשרות 2 %3$s</string>
     <string name="transport_fares_invalid">בדוק את קוד המטבע, מספר הנוסעים והסכומים. אין להשתמש במפרידי אלפים.</string>
+    <string name="transport_option_name">שם (לא חובה)</string>
+    <string name="transport_option_named">אפשרות %1$d (%2$s)</string>
+    <string name="transport_option_named_duration">%1$s: %2$s · %3$s: %4$s</string>
+    <string name="transport_option_named_shorter">%1$s קצרה יותר ב־%2$s.</string>
+    <string name="transport_option_named_fare">מחיר כולל: %1$s</string>
+    <string name="transport_option_named_fares">לנוסע (%1$s): %2$s %3$s, %4$s %5$s</string>
 </resources>

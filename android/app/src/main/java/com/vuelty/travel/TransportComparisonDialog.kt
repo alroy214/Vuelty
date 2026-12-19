@@ -38,6 +38,12 @@ internal fun TransportComparisonDialog(date: LocalDate, onDismiss: () -> Unit) {
     var destinationZone by remember(date) { mutableStateOf<ZoneId?>(null) }
     var zonePicker by remember(date) { mutableStateOf<Boolean?>(null) }
     var picker by remember(date) { mutableStateOf<Pair<TransportClockField, EventPickerField>?>(null) }
+    val optionLabels = remember(date) { mutableStateListOf("", "") }
+    val optionNames = optionLabels.mapIndexed { index, value ->
+        if (value.isBlank()) stringResource(R.string.transport_compare_option, index + 1)
+        else stringResource(R.string.transport_option_named, index + 1, android.text.BidiFormatter.getInstance().unicodeWrap(value.trim()))
+    }
+    val hasNames = optionLabels.any { it.isNotBlank() }
     val clocks = remember(date) {
         mutableStateListOf(
             ManualClockDraft(date = date), ManualClockDraft(),
@@ -73,7 +79,13 @@ internal fun TransportComparisonDialog(date: LocalDate, onDismiss: () -> Unit) {
                 }
                 TransportClockField.entries.forEachIndexed { index, field ->
                     if (index % 2 == 0) {
-                        Text(stringResource(R.string.transport_compare_option, index / 2 + 1), style = MaterialTheme.typography.titleSmall)
+                        val option = index / 2
+                        Text(optionNames[option], style = MaterialTheme.typography.titleSmall)
+                        OutlinedTextField(optionLabels[option], { value ->
+                            if (value.length <= 40 && value.none { it.isISOControl() ||
+                                it in '\u202a'..'\u202e' || it in '\u2066'..'\u2069' }) optionLabels[option] = value
+                        }, Modifier.fillMaxWidth().testTag("transport-option-name-$option"),
+                            label = { Text(stringResource(R.string.transport_option_name)) }, singleLine = true)
                     }
                     Text(transportClockLabel(field))
                     val clock = clocks[index]
@@ -111,16 +123,19 @@ internal fun TransportComparisonDialog(date: LocalDate, onDismiss: () -> Unit) {
                         color = MaterialTheme.colorScheme.error)
                     is TransportComparisonReview.Ready -> {
                         val result = review.comparison
-                        Text(stringResource(R.string.transport_compare_result, durationLabel(result.first), durationLabel(result.second)),
+                        Text(if (hasNames) stringResource(R.string.transport_option_named_duration,
+                            optionNames[0], durationLabel(result.first), optionNames[1], durationLabel(result.second))
+                        else stringResource(R.string.transport_compare_result, durationLabel(result.first), durationLabel(result.second)),
                             Modifier.testTag("transport-compare-result"), style = MaterialTheme.typography.titleSmall)
                         val shorter = result.shorterOption
                         Text(if (shorter == null) stringResource(R.string.transport_compare_tie) else
-                            stringResource(R.string.transport_compare_shorter, shorter, durationLabel(result.difference)),
+                            if (hasNames) stringResource(R.string.transport_option_named_shorter, optionNames[shorter - 1], durationLabel(result.difference))
+                            else stringResource(R.string.transport_compare_shorter, shorter, durationLabel(result.difference)),
                             Modifier.testTag("transport-compare-shorter"))
                     }
                     else -> Unit
                 }
-                TransportFares(date)
+                TransportFares(date, optionNames)
             }
         },
         confirmButton = {
@@ -160,7 +175,7 @@ internal fun TransportComparisonDialog(date: LocalDate, onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun TransportFares(date: LocalDate) {
+private fun TransportFares(date: LocalDate, optionNames: List<String>) {
     var expanded by remember(date) { mutableStateOf(false) }
     var currency by remember(date) { mutableStateOf("") }
     var travelers by remember(date) { mutableStateOf("") }
@@ -180,7 +195,7 @@ private fun TransportFares(date: LocalDate) {
         OutlinedTextField(total, {
             if (it.length <= 16) { if (index == 0) first = it else second = it }
         }, Modifier.fillMaxWidth(),
-            label = { Text(stringResource(R.string.transport_fares_total, index + 1)) }, singleLine = true,
+            label = { Text(stringResource(R.string.transport_option_named_fare, optionNames[index])) }, singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
     }
     val locale = LocalConfiguration.current.locales[0]
@@ -193,7 +208,7 @@ private fun TransportFares(date: LocalDate) {
             }
         }
         val code = fares.currency.currencyCode
-        Text(stringResource(R.string.transport_fares_result, code, formatter.format(fares.first), formatter.format(fares.second)),
+        Text(stringResource(R.string.transport_option_named_fares, code, optionNames[0], formatter.format(fares.first), optionNames[1], formatter.format(fares.second)),
             Modifier.testTag("transport-fares-result"))
     } else if (listOf(currency, travelers, first, second).all { it.isNotBlank() }) {
         Text(stringResource(R.string.transport_fares_invalid), color = MaterialTheme.colorScheme.error)
