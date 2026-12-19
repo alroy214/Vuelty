@@ -191,6 +191,24 @@ abstract class TravelDao {
         return decodePlannedOvernight(row, saved)
     }
 
+    /** Read one explicit event and both already-confirmed day zones at its exact calendar revision. */
+    @Transaction open fun readOvernightReview(
+        tripId: String, expected: Event, revision: Long,
+    ): PlannedOvernightReview? {
+        val current = trip(tripId) ?: return null
+        val row = event(tripId, expected.id) ?: return null
+        if (current.demo || current.revision != revision || row.model() != expected ||
+            row.travelTiming != null || !canRecordEventCompletion(expected)) return null
+        val marker = meta(plannedOvernightKey(tripId, expected.id)) ?: return null
+        val explicit = decodePlannedOvernight(row, marker) as? PlannedOvernightRead.Explicit ?: return null
+        val dates = setOf(explicit.start.toLocalDate(), explicit.endExclusive.toLocalDate())
+        if (dates.any { !current.supportsConfirmedZone(it) }) return null
+        val zones = dates.mapNotNull { date ->
+            meta(ConfirmedDayZone.key(tripId, date))?.let(ConfirmedDayZone::parse)?.let { date to it }
+        }.toMap()
+        return PlannedOvernightReview(explicit, zones)
+    }
+
     @Transaction open fun readOriginalLocalSchedule(tripId: String, eventId: String, revision: Long): String? {
         val current = trip(tripId) ?: return null
         val row = event(tripId, eventId) ?: return null
@@ -679,6 +697,9 @@ class TripRepository internal constructor(
         dao.create(trip.row(), rows, emptyList())
         return trip
     }
+
+    internal fun overnightReview(tripId: String, event: Event, revision: Long): PlannedOvernightReview? =
+        dao.readOvernightReview(tripId, event, revision)
 
     internal fun originalLocalSchedule(tripId: String, eventId: String, revision: Long): EventCompletion? =
         dao.readOriginalLocalSchedule(tripId, eventId, revision)

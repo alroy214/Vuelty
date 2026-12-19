@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="overnight_review_loading">Comprobando el plan nocturno guardado…</string>
+    <string name="overnight_review_unavailable">El horario nocturno guardado no está disponible.</string>
+    <string name="overnight_review_start">Inicio: %1$s · %2$s</string>
+    <string name="overnight_review_end">Fin: %1$s · %2$s</string>
+    <string name="overnight_review_zone_unknown">Zona horaria sin confirmar</string>
+    <string name="overnight_review_unresolved">No se puede determinar el intervalo exacto. Falta una zona confirmada o una hora local inequívoca.</string>
+    <string name="overnight_review_read_only">Esta vista no cambia tu calendario.</string>
+    <string name="overnight_review_close">Cerrar</string>
+</resources>

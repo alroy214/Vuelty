@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="overnight_review_loading">בודקת את התכנון השמור שחוצה חצות…</string>
+    <string name="overnight_review_unavailable">זמני התכנון השמור אינם זמינים.</string>
+    <string name="overnight_review_start">התחלה: %1$s · %2$s</string>
+    <string name="overnight_review_end">סיום: %1$s · %2$s</string>
+    <string name="overnight_review_zone_unknown">אזור הזמן לא אושר</string>
+    <string name="overnight_review_unresolved">אי אפשר לקבוע טווח מדויק. חסר אזור זמן מאושר או שהשעה המקומית אינה חד־משמעית.</string>
+    <string name="overnight_review_read_only">התצוגה הזו לא משנה את היומן שלך.</string>
+    <string name="overnight_review_close">סגירה</string>
+</resources>
