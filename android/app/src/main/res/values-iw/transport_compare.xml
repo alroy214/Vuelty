@@ -43,4 +43,6 @@
     <string name="transport_cancellation_hint">אפשר להזין תנאים מההצעות שקיבלת. שדה ריק פירושו שהתנאים לא ידועים. וולטי לא מאמתת ולא שומרת את ההערות.</string>
     <string name="transport_cancellation_option">תנאי ביטול: %1$s</string>
     <string name="transport_cancellation_unknown">לא ידוע</string>
+    <string name="transport_fares_group_tie">המחיר הכולל לקבוצה זהה בשתי ההצעות.</string>
+    <string name="transport_fares_group_cheaper">%1$s זולה ב־%2$s %3$s לכל הקבוצה.</string>
 </resources>

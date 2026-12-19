@@ -43,4 +43,6 @@
     <string name="transport_cancellation_hint">Enter the conditions from your quotes. Blank means unknown. Vuelty does not verify or save these notes.</string>
     <string name="transport_cancellation_option">%1$s: cancellation terms</string>
     <string name="transport_cancellation_unknown">Unknown</string>
+    <string name="transport_fares_group_tie">Both options have the same total for the group.</string>
+    <string name="transport_fares_group_cheaper">%1$s costs %2$s %3$s less for the whole group.</string>
 </resources>

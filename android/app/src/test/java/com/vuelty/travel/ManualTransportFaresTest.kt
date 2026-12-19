@@ -17,4 +17,16 @@ class ManualTransportFaresTest {
         assertNull(compareManualTransportFares("JPY", "3", "100.50", "90"))
         assertNull(compareManualTransportFares("EUR", "3", "1,000.00", "90"))
     }
+    @Test fun groupTotalDeterminesTheCheaperOptionEvenWhenPerTravelerValuesRoundEqual() {
+        val fares = checkNotNull(compareManualTransportFares("EUR", "3", "10.01", "10.02"))
+        assertEquals(fares.first, fares.second)
+        assertEquals(1, fares.cheaperOption)
+        assertEquals(BigDecimal("0.01"), fares.groupDifference)
+        val reversed = checkNotNull(compareManualTransportFares("EUR", "3", "10.02", "10.01"))
+        assertEquals(2, reversed.cheaperOption)
+        assertEquals(BigDecimal("0.01"), reversed.groupDifference)
+        val tie = checkNotNull(compareManualTransportFares("EUR", "3", "10.0", "10.00"))
+        assertNull(tie.cheaperOption)
+        assertEquals(0, tie.groupDifference.signum())
+    }
 }

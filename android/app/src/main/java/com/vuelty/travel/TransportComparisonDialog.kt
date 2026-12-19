@@ -209,20 +209,20 @@ private fun TransportFares(date: LocalDate, optionNames: List<String>) {
     var travelers by remember(date) { mutableStateOf("") }
     var first by remember(date) { mutableStateOf("") }
     var second by remember(date) { mutableStateOf("") }
-    TextButton(onClick = { expanded = !expanded }) {
+    TextButton(onClick = { expanded = !expanded }, modifier = Modifier.testTag("transport-fares-toggle")) {
         Text(stringResource(if (expanded) R.string.transport_fares_hide else R.string.transport_fares_add))
     }
     if (!expanded) return
     Text(stringResource(R.string.transport_fares_hint))
-    OutlinedTextField(currency, { if (it.length <= 3) currency = it }, Modifier.fillMaxWidth(),
+    OutlinedTextField(currency, { if (it.length <= 3) currency = it }, Modifier.fillMaxWidth().testTag("transport-fares-currency"),
         label = { Text(stringResource(R.string.transport_fares_currency)) }, singleLine = true)
-    OutlinedTextField(travelers, { if (it.length <= 3) travelers = it }, Modifier.fillMaxWidth(),
+    OutlinedTextField(travelers, { if (it.length <= 3) travelers = it }, Modifier.fillMaxWidth().testTag("transport-fares-travelers"),
         label = { Text(stringResource(R.string.transport_fares_travelers)) }, singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
     listOf(first, second).forEachIndexed { index, total ->
         OutlinedTextField(total, {
             if (it.length <= 16) { if (index == 0) first = it else second = it }
-        }, Modifier.fillMaxWidth(),
+        }, Modifier.fillMaxWidth().testTag("transport-fares-total-$index"),
             label = { Text(stringResource(R.string.transport_option_named_fare, optionNames[index])) }, singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
     }
@@ -238,6 +238,13 @@ private fun TransportFares(date: LocalDate, optionNames: List<String>) {
         val code = fares.currency.currencyCode
         Text(stringResource(R.string.transport_option_named_fares, code, optionNames[0], formatter.format(fares.first), optionNames[1], formatter.format(fares.second)),
             Modifier.testTag("transport-fares-result"))
+        val cheaper = fares.cheaperOption
+        Text(
+            if (cheaper == null) stringResource(R.string.transport_fares_group_tie)
+            else stringResource(R.string.transport_fares_group_cheaper, optionNames[cheaper - 1],
+                formatter.format(fares.groupDifference), code),
+            Modifier.testTag("transport-fares-group-result"),
+        )
     } else if (listOf(currency, travelers, first, second).all { it.isNotBlank() }) {
         Text(stringResource(R.string.transport_fares_invalid), color = MaterialTheme.colorScheme.error)
     }
