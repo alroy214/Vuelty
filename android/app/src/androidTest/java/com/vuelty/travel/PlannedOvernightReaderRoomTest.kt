@@ -107,7 +107,7 @@ class PlannedOvernightReaderRoomTest {
 
             ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
                 scenario.onActivity { activity ->
-                    activity.setContent { MaterialTheme { TripCalendar(activity, repository, trip) } }
+                    activity.setContent { MaterialTheme { TripCalendar(activity, repository, trip, onTrips = {}) } }
                 }
                 compose.waitUntil(10_000) {
                     compose.onAllNodesWithText("4 days").fetchSemanticsNodes().isNotEmpty()
