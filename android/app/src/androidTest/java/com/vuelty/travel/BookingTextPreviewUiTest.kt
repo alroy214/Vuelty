@@ -45,7 +45,7 @@ class BookingTextPreviewUiTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val day = LocalDate.of(2026, 12, 11)
         val trip = Trip("booking-preview", "Disposable itinerary", "Paris, France", day, day)
-        val protected = EventRow(trip.id, "protected", "Reserved train", day.toString(),
+        val protected = EventRow(trip.id, "protected", "Tren Mérida", day.toString(),
             "10:00", "11:00", Category.TRANSIT.name, "Fixture station", "Keep", true,
             "1|${day}T10:00|Europe/Paris|+01:00|${day}T11:00|Europe/Paris|+01:00")
         val database = Room.inMemoryDatabaseBuilder(context, TravelDatabase::class.java).build()
@@ -74,7 +74,7 @@ class BookingTextPreviewUiTest {
                 label(R.string.booking_text_preview).performScrollTo().performClick()
                 label(R.string.booking_text_bad_format).performScrollTo().assertIsDisplayed()
                 input.performScrollTo().performTextReplacement(
-                    "Title: Reserved train\nDate: $day\nStart: 10:00\nEnd: 11:00\nZone: Europe/Paris")
+                    "Title: Tren\u00A0Me\u0301rida\nDate: $day\nStart: 10:00\nEnd: 11:00\nZone: Europe/Paris")
                 label(R.string.booking_text_preview).performScrollTo().performClick()
                 label(R.string.booking_text_source).performScrollTo().assertIsDisplayed()
                 label(R.string.booking_text_duplicate).performScrollTo().assertIsDisplayed()
