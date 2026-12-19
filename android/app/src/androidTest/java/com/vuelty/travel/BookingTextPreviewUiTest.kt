@@ -198,7 +198,7 @@ class BookingTextPreviewUiTest {
             val content = listOf(
                 "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Disposable Vuelty test//EN",
                 "BEGIN:VEVENT", "UID:unused-private-test-uid", "DTSTAMP:20261201T120000Z",
-                "DTSTART:20261211T100000Z", "DTEND:20261211T110000Z", "SUMMARY:Calendar event",
+                "DTSTART:20261211T100000Z", "DURATION:PT1H", "SUMMARY:Calendar event",
                 "CONTACT:unused-private-contact", "DESCRIPTION:unused-private-details",
                 "END:VEVENT", "END:VCALENDAR",
             ).joinToString("\r\n", postfix = "\r\n")

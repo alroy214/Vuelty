@@ -23,6 +23,7 @@ private val dateTime = DateTimeFormatter.ofPattern("uuuuMMdd'T'HHmmss", Locale.R
 private val clock = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT)
 private val endpointSyntax = Regex("""(?:;VALUE=DATE-TIME)?(?:;TZID=([A-Za-z0-9_+./-]{1,100}))?""")
 private val allowedStartOrEnd = Regex("""[0-9]{8}T[0-9]{6}Z?""")
+private val minuteDuration = Regex("""\+?PT(?:([0-9]{1,3})H)?(?:([0-9]{1,4})M)?""", RegexOption.IGNORE_CASE)
 
 internal enum class IcsPreviewProblem { SIZE, CALENDAR_SHAPE, RECURRENCE_OR_MULTIPLE, EVENT_TIME, UNREADABLE, NO_PICKER }
 
@@ -89,7 +90,7 @@ internal fun parseSingleIcsPreviewResult(bytes: ByteArray): IcsPreviewRead {
         }
         if (insideEvent) {
             when (name) {
-                "SUMMARY", "UID", "DTSTAMP", "DTSTART", "DTEND", "STATUS" ->
+                "SUMMARY", "UID", "DTSTAMP", "DTSTART", "DTEND", "DURATION", "STATUS" ->
                     if (fields.put(name, parameters to value) != null) return invalid()
                 "RRULE", "RDATE", "EXRULE", "EXDATE", "RECURRENCE-ID" ->
                     return invalid(IcsPreviewProblem.RECURRENCE_OR_MULTIPLE)
@@ -115,12 +116,30 @@ internal fun parseSingleIcsPreviewResult(bytes: ByteArray): IcsPreviewRead {
     if (summary.first.isNotEmpty()) return invalid()
     val title = unescapeIcsTitle(summary.second) ?: return invalid()
     val start = fields["DTSTART"]?.let(::parseIcsEndpoint) ?: return invalid(IcsPreviewProblem.EVENT_TIME)
-    val end = fields["DTEND"]?.let(::parseIcsEndpoint) ?: return invalid(IcsPreviewProblem.EVENT_TIME)
+    val explicitEnd = fields["DTEND"]
+    val duration = fields["DURATION"]
+    if ((explicitEnd == null) == (duration == null)) return invalid(IcsPreviewProblem.EVENT_TIME)
+    val end = (if (explicitEnd != null) parseIcsEndpoint(explicitEnd) else parseIcsDurationEnd(start, checkNotNull(duration)))
+        ?: return invalid(IcsPreviewProblem.EVENT_TIME)
     if (start.zone != end.zone || start.localTime.toLocalDate() != end.localTime.toLocalDate() ||
         start.localTime >= end.localTime || start.instant >= end.instant ||
         start.localTime.second != 0 || end.localTime.second != 0) return invalid(IcsPreviewProblem.EVENT_TIME)
     return IcsPreviewRead.Ready(BookingTextFields(title, start.localTime.toLocalDate().toString(),
         start.localTime.format(clock), end.localTime.format(clock), start.zone.id))
+}
+
+/** RFC 5545 hour/minute durations use elapsed time. Days/weeks and seconds are outside this preview. */
+private fun parseIcsDurationEnd(start: TravelEndpoint, property: Pair<String, String>): TravelEndpoint? {
+    if (property.first.isNotEmpty()) return null
+    val match = minuteDuration.matchEntire(property.second) ?: return null
+    val hours = match.groupValues[1].toLongOrNull() ?: 0L
+    val minutes = match.groupValues[2].toLongOrNull() ?: 0L
+    val total = hours * 60 + minutes
+    if (total !in 1L..1439L) return null
+    val end = start.instant.plusSeconds(total * 60).atZone(start.zone)
+    val local = end.toLocalDateTime()
+    val offset = start.zone.rules.getValidOffsets(local).singleOrNull() ?: return null
+    return TravelEndpoint.resolve(local, start.zone, offset)
 }
 
 private fun parseIcsEndpoint(property: Pair<String, String>): TravelEndpoint? {
