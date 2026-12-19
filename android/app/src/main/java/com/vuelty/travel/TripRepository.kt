@@ -243,7 +243,12 @@ abstract class TravelDao {
             occupied.any { it == null } -> OvernightDraftConflict.Unresolved
             else -> OvernightDraftConflict.NoKnownOverlap
         }
-        return PlannedOvernightTimingDraft(candidate, conflict)
+        val ready = if (conflict == OvernightDraftConflict.NoKnownOverlap) {
+            val row = snapshot.events.singleOrNull { it.id == expected.id } ?: return null
+            val marker = meta(plannedOvernightKey(tripId, expected.id)) ?: return null
+            prepareOvernightTimingChange(current, row, marker, saved, candidate)
+        } else null
+        return PlannedOvernightTimingDraft(candidate, conflict, ready)
     }
 
     @Transaction open fun readOriginalLocalSchedule(tripId: String, eventId: String, revision: Long): String? {
