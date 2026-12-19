@@ -14,7 +14,7 @@ import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.LocalTime
 
-enum class CalendarAction { MOVE, RESIZE, EDIT, DELETE, HISTORY, SAVE_STAY, DELETE_STAY, REVIEWED_VISIT, REVIEWED_VISIT_EDIT, REVIEWED_WALK_ADD, REVIEWED_WALK_REMOVE, BOOKING_TEXT_ADD, OVERNIGHT }
+enum class CalendarAction { MOVE, RESIZE, EDIT, DELETE, HISTORY, SAVE_STAY, DELETE_STAY, REVIEWED_VISIT, REVIEWED_VISIT_EDIT, REVIEWED_WALK_ADD, REVIEWED_WALK_REMOVE, BOOKING_TEXT_ADD, OVERNIGHT, GUIDE_WEEK }
 data class CalendarCompletion(val action:CalendarAction,val date:LocalDate?=null)
 data class CalendarUiState(
     val workspace:CalendarWorkspace?=null,

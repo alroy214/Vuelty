@@ -10,6 +10,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.assertContentDescriptionContains
@@ -561,6 +562,25 @@ class CalendarAssistantGuideUiTest {
                         "No fitting slot for the selected activity and duration", substring = true)
                     assertEquals(original, dao.events(trip.id).toSet())
                     assertEquals(0L, dao.trip(trip.id)?.revision)
+                    if (laterWindow) {
+                        click(target.getString(R.string.travel_guide_week_apply))
+                        compose.waitUntil(10_000) { dao.trip(trip.id)?.revision == 1L }
+                        val additions = dao.events(trip.id).toSet() - original
+                        assertEquals(2, additions.size)
+                        assertEquals(setOf(date.toString(), later.toString()), additions.map { it.date }.toSet())
+                        assertTrue(additions.all { it.notes.contains("Saved guide listing from 2026-12-13T00:00:00Z") })
+                        assertTrue(dao.events(trip.id).toSet().containsAll(original))
+                        compose.waitUntil(10_000) {
+                            compose.onAllNodesWithText(target.getString(R.string.travel_guide_week_apply))
+                                .fetchSemanticsNodes().isEmpty()
+                        }
+                        compose.onNodeWithContentDescription("Undo").performClick()
+                        click("Undo")
+                        compose.waitUntil(10_000) { dao.trip(trip.id)?.revision == 2L }
+                        assertEquals(original, dao.events(trip.id).toSet())
+                        assertEquals(0, calls.get())
+                        return
+                    }
                     compose.onNodeWithTag("guide-week-visit-$date").performScrollTo().performClick().assertIsOff()
                     compose.onNodeWithTag("guide-week-edit-$later").performScrollTo().performClick()
                     val refitTime = compose.onNodeWithTag("guide-week-edit-time").performScrollTo()
