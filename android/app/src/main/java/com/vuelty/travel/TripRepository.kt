@@ -20,6 +20,13 @@ data class MetaRow(@PrimaryKey val key:String,val value:String)
 
 /** Detached Room data read under one transaction; the repository decodes it after the read. */
 data class TripTimelineRows(val trip:TripRow,val events:List<EventRow>)
+data class TripIcsExportRows(
+    val events: List<EventRow>,
+    val zones: Map<LocalDate, ZoneId>,
+    val overnight: Map<String, PlannedOvernightRead>,
+    val trip: TripRow,
+    val hasOvernightMarkers: Boolean,
+)
 
 enum class ReviewedVisitWrite { SAVED, ALREADY_SAVED, CONFLICT, STALE }
 
@@ -99,17 +106,25 @@ abstract class TravelDao {
         val zone = meta(ConfirmedDayZone.key(tripId, date))?.let(ConfirmedDayZone::parse)
         return TripTimelineRows(current, events(tripId)) to zone
     }
-    @Transaction open fun readIcsExportRows(tripId: String): Pair<TripTimelineRows, Map<LocalDate, ZoneId>>? {
+    @Transaction open fun readIcsExportRows(tripId: String): TripIcsExportRows? {
         val current = trip(tripId)?.takeUnless { it.demo } ?: return null
-        // Neither the current backup envelope nor calendar export can preserve this marker.
-        if (metadataWithPrefix(plannedOvernightPrefix(tripId)).isNotEmpty()) return null
         val rows = events(tripId)
-        val dates = rows.map { LocalDate.parse(it.date) }.distinct()
+        val prefix = plannedOvernightPrefix(tripId)
+        val markers = metadataWithPrefix(prefix).associate { it.key to it.value }
+        val overnight = rows.mapNotNull { row ->
+            val marker = markers[prefix + row.id] ?: return@mapNotNull null
+            val timing = if (row.travelTiming != null || !canRecordEventCompletion(row.model())) {
+                PlannedOvernightRead.Unsupported
+            } else decodePlannedOvernight(row, marker)
+            row.id to timing
+        }.toMap()
+        val dates = (rows.map { LocalDate.parse(it.date) } + overnight.values
+            .filterIsInstance<PlannedOvernightRead.Explicit>().map { it.endExclusive.toLocalDate() }).distinct()
         val zones = dates.mapNotNull { date ->
             if (!current.supportsConfirmedZone(date)) return@mapNotNull null
             meta(ConfirmedDayZone.key(tripId, date))?.let(ConfirmedDayZone::parse)?.let { date to it }
         }.toMap()
-        return TripTimelineRows(current, rows) to zones
+        return TripIcsExportRows(rows, zones, overnight, current, markers.isNotEmpty())
     }
 
     @Transaction open fun readConfirmedDayZone(
@@ -639,9 +654,12 @@ class TripRepository internal constructor(
     fun calendar(id:String)=dao.readCalendar(id)
     // Null means the event itself does not exist, distinct from a legacy event without timing.
     internal fun tripBackup(id: String): TripBackupV1? {
-        val (timeline, zones) = dao.readIcsExportRows(id) ?: return null
-        val trip = timeline.trip.model()
-        return TripBackupV1(trip.title, trip.destinations, trip.start, trip.end, timeline.events.mapIndexed { index, row ->
+        val snapshot = dao.readIcsExportRows(id) ?: return null
+        // The V1 backup still cannot reconstruct explicit overnight markers.
+        if (snapshot.hasOvernightMarkers) return null
+        val trip = snapshot.trip.model()
+        val zones = snapshot.zones
+        return TripBackupV1(trip.title, trip.destinations, trip.start, trip.end, snapshot.events.mapIndexed { index, row ->
             val event = row.model()
             BackupEventV1(index, event.title, event.date, event.start, event.end, event.category,
                 resolveIcsExportTiming(event, row.decodedTiming(), zones[event.date]))
@@ -678,10 +696,15 @@ class TripRepository internal constructor(
     ): Boolean = dao.writeEventCompletion(tripId, event.id, revision, previous?.encode(), next?.encode())
 
     internal fun tripIcsExport(id: String, now: java.time.Instant): TripIcsDraft? {
-        val (timeline, zones) = dao.readIcsExportRows(id) ?: return null
-        return TripIcsExport.render(id, timeline.events.map { row ->
+        val (rows, zones, overnight) = dao.readIcsExportRows(id) ?: return null
+        return TripIcsExport.render(id, rows.map { row ->
             val event = row.model()
-            IcsExportEvent(event.id, event.title, resolveIcsExportTiming(event, row.decodedTiming(), zones[event.date]))
+            val interval = when (val marker = overnight[row.id]) {
+                null -> resolveIcsExportTiming(event, row.decodedTiming(), zones[event.date])
+                is PlannedOvernightRead.Explicit -> resolveOvernightIcsExportTiming(marker, zones)
+                else -> null
+            }
+            IcsExportEvent(event.id, event.title, interval)
         }, now)
     }
 

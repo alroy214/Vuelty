@@ -24,6 +24,18 @@ internal fun resolveIcsExportTiming(event: Event, timing: TravelIntervalStorage.
         }
     }
 
+internal fun resolveOvernightIcsExportTiming(
+    marker: PlannedOvernightRead.Explicit,
+    zones: Map<java.time.LocalDate, ZoneId>,
+): TravelInterval? {
+    val startZone = zones[marker.start.toLocalDate()] ?: return null
+    val endZone = zones[marker.endExclusive.toLocalDate()] ?: return null
+    return runCatching {
+        TravelInterval(TravelEndpoint.resolve(marker.start, startZone),
+            TravelEndpoint.resolve(marker.endExclusive, endZone))
+    }.getOrNull()
+}
+
 internal data class IcsExportEvent(val id: String, val title: String, val interval: TravelInterval?)
 internal data class TripIcsDraft(val bytes: ByteArray, val included: Int, val skipped: Int)
 
