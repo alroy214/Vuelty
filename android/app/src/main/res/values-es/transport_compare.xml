@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="transport_compare_title">Comparar tiempos de viaje</string>
-    <string name="transport_compare_description">Introduce dos horarios para el mismo trayecto. Solo se compara la duración; no se guarda ni se reserva nada.</string>
+    <string name="transport_compare_description">Introduce dos opciones para el mismo trayecto y compara tiempos, tarifas y condiciones de cancelación. No se guarda ni se reserva nada.</string>
     <string name="transport_compare_departure_day">Fecha de salida para ambas opciones: %1$s</string>
     <string name="transport_compare_origin">Origen</string>
     <string name="transport_compare_destination">Destino</string>
@@ -45,4 +45,11 @@
     <string name="transport_cancellation_unknown">Desconocidas</string>
     <string name="transport_fares_group_tie">Las dos opciones cuestan lo mismo para el grupo.</string>
     <string name="transport_fares_group_cheaper">%1$s cuesta %2$s %3$s menos para todo el grupo.</string>
+    <string name="transport_quote_dates_add">Añadir fechas de las ofertas (opcional)</string>
+    <string name="transport_quote_dates_hide">Ocultar fechas de las ofertas</string>
+    <string name="transport_quote_dates_hint">Introduce la fecha que figura en cada oferta. Las fechas no están verificadas.</string>
+    <string name="transport_quote_date_option">%1$s: fecha de la oferta</string>
+    <string name="transport_quote_date_unknown">Fecha de la oferta desconocida</string>
+    <string name="transport_quote_date_invalid">Introduce una fecha válida con el formato YYYY-MM-DD.</string>
+    <string name="transport_quote_date_entered">Fecha de la oferta introducida: %1$s</string>
 </resources>

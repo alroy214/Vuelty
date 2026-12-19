@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="transport_compare_title">השוואת זמני נסיעה</string>
-    <string name="transport_compare_description">הזן שתי אפשרויות לאותו מסלול. ההשוואה בודקת רק את משך הנסיעה, בלי לשמור או להזמין דבר.</string>
+    <string name="transport_compare_description">הזן שתי אפשרויות לאותו מסלול כדי להשוות זמני נסיעה, מחירים ותנאי ביטול. שום דבר לא נשמר או מוזמן.</string>
     <string name="transport_compare_departure_day">תאריך היציאה לשתי האפשרויות: %1$s</string>
     <string name="transport_compare_origin">מוצא</string>
     <string name="transport_compare_destination">יעד</string>
@@ -45,4 +45,11 @@
     <string name="transport_cancellation_unknown">לא ידוע</string>
     <string name="transport_fares_group_tie">המחיר הכולל לקבוצה זהה בשתי ההצעות.</string>
     <string name="transport_fares_group_cheaper">%1$s זולה ב־%2$s %3$s לכל הקבוצה.</string>
+    <string name="transport_quote_dates_add">הוספת תאריכי הצעות (לא חובה)</string>
+    <string name="transport_quote_dates_hide">הסתרת תאריכי הצעות</string>
+    <string name="transport_quote_dates_hint">הזן את התאריך שמופיע בכל הצעה. התאריכים אינם מאומתים.</string>
+    <string name="transport_quote_date_option">%1$s: תאריך ההצעה</string>
+    <string name="transport_quote_date_unknown">תאריך ההצעה לא ידוע</string>
+    <string name="transport_quote_date_invalid">יש להזין תאריך תקין בפורמט YYYY-MM-DD.</string>
+    <string name="transport_quote_date_entered">תאריך ההצעה שהוזן: %1$s</string>
 </resources>
