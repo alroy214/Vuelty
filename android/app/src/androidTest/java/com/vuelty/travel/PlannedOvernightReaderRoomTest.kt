@@ -35,7 +35,7 @@ import org.junit.runner.RunWith
 class PlannedOvernightReaderRoomTest {
     @get:Rule val compose = createEmptyComposeRule()
 
-    @Test fun exactOvernightDraftCarriesBothRowsAndMarkersWithoutWritingEither() {
+    @Test fun exactOvernightDraftCanCommitUndoAndRedoWithoutKeepingStaleAuthority() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val db = Room.inMemoryDatabaseBuilder(context, TravelDatabase::class.java).build()
         try {
@@ -71,6 +71,26 @@ class PlannedOvernightReaderRoomTest {
             assertEquals(row, dao.event(trip.id, row.id))
             assertEquals("1|2026-12-16", dao.meta(key))
             assertEquals(0L, dao.trip(trip.id)?.revision)
+
+            dao.putMeta(MetaRow(key, "1|2026-12-17"))
+            assertTrue(!repository.commitOvernightTiming(change))
+            assertEquals(row, dao.event(trip.id, row.id))
+            assertEquals(0L, dao.trip(trip.id)?.revision)
+            dao.putMeta(MetaRow(key, change.before.marker))
+
+            assertTrue(repository.commitOvernightTiming(change))
+            assertEquals(change.after.row, dao.event(trip.id, row.id))
+            assertEquals(change.after.marker, dao.meta(key))
+            assertEquals(1L, dao.trip(trip.id)?.revision)
+            assertTrue(!repository.commitOvernightTiming(change))
+            assertTrue(repository.commitOvernightTiming(undo))
+            assertEquals(row, dao.event(trip.id, row.id))
+            assertEquals(change.before.marker, dao.meta(key))
+            assertEquals(2L, dao.trip(trip.id)?.revision)
+            assertTrue(repository.commitOvernightTiming(checkNotNull(undo.inverse())))
+            assertEquals(change.after.row, dao.event(trip.id, row.id))
+            assertEquals(change.after.marker, dao.meta(key))
+            assertEquals(3L, dao.trip(trip.id)?.revision)
         } finally {
             db.close()
         }
