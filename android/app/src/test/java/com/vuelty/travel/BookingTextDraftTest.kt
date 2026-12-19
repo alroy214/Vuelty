@@ -49,6 +49,10 @@ class BookingTextDraftTest {
             (validateBookingTextFields(fields.copy(start = start, end = end), trip) as BookingTextValidation.Ready).draft
         val saved = draft("10:00", "11:00")
         val known = BookingScheduleRead(listOf(day to saved.timing))
+        val sameSnapshot = BookingScheduleRead(listOf(day to draft("10:00", "11:00").timing))
+        assertEquals(known, sameSnapshot)
+        assertEquals(known.hashCode(), sameSnapshot.hashCode())
+        assertFalse(known == BookingScheduleRead(listOf(day to null)))
         assertEquals(BookingScheduleConflict.OVERLAP, known.conflict(draft("10:30", "11:30")))
         assertNull(known.conflict(draft("11:00", "12:00")))
         val unknown = BookingScheduleRead(listOf(day to null))

@@ -31,6 +31,11 @@ internal enum class BookingScheduleConflict { OVERLAP, UNKNOWN_TIMING }
 class BookingScheduleRead internal constructor(
     private val facts: List<Pair<LocalDate, TravelInterval?>>,
 ) {
+    override fun equals(other: Any?): Boolean =
+        this === other || (other is BookingScheduleRead && facts == other.facts)
+
+    override fun hashCode(): Int = facts.hashCode()
+
     internal fun conflict(draft: BookingTextDraft): BookingScheduleConflict? = when {
         facts.any { (_, timing) -> timing?.overlaps(draft.timing) == true } -> BookingScheduleConflict.OVERLAP
         // Preserve the writer's conservative bounds for legacy or malformed timing.
