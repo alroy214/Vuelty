@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="guide_review_cached_source">Guía guardada: %1$s · Guardada el %2$s (UTC), sin actualizar</string>
+</resources>
