@@ -98,12 +98,13 @@ internal fun CalendarWeekAgenda(
                     } else {
                         "24:00"
                     }
-                    Text(
-                        androidx.compose.ui.res.stringResource(overnightContinuationLabel(locale), event.title, continuation.start.toLocalTime().toString(), end),
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                            .testTag("week-overnight-$date-${event.id}"),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
+                    TextButton(
+                        onClick = { onEvent(event) },
+                        modifier = Modifier.testTag("week-overnight-$date-${event.id}"),
+                    ) {
+                        Text(stringResource(overnightContinuationLabel(locale), event.title,
+                            continuation.start.toLocalTime().toString(), end))
+                    }
                 }
             }
             for ((event, arrival) in incoming) {

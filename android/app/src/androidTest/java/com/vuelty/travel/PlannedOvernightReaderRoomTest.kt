@@ -3,7 +3,7 @@ package com.vuelty.travel
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -59,6 +59,12 @@ class PlannedOvernightReaderRoomTest {
             assertEquals(PlannedOvernightRead.Unsupported, dao.readPlannedOvernight(trip.id, row.id, 0))
             mark(row.id, "1|2026-12-16")
             assertEquals(0, export().included) // The end date has no confirmed zone yet.
+            val ordinary = checkNotNull(dao.readWorkspace(trip.id).calendar.events.find { it.id == row.id })
+            val partial = checkNotNull(repository.overnightReview(trip.id, ordinary, 0))
+            assertEquals(setOf(date), partial.zones.keys)
+            assertNull(partial.interval)
+            assertNull(repository.overnightReview(trip.id, ordinary, 1))
+            assertNull(repository.overnightReview(trip.id, ordinary.copy(title = "Changed"), 0))
             mark(protected.id, "1|2026-12-16")
             dao.putMeta(MetaRow(ConfirmedDayZone.key(trip.id, next), "Europe/Lisbon"))
             assertNull(repository.tripBackup(trip.id))
@@ -98,18 +104,33 @@ class PlannedOvernightReaderRoomTest {
                 compose.waitUntil(10_000) {
                     compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
                 }
-                compose.onNodeWithTag(tag).assertIsDisplayed().assertHasNoClickAction()
+                compose.onNodeWithTag(tag).assertIsDisplayed()
                 compose.onNodeWithText("Continues from previous day: Fictional plan · 00:00–01:00")
                     .assertIsDisplayed()
                 compose.onNodeWithTag("overnight-continuation-${protected.id}").assertDoesNotExist()
+                compose.onNodeWithTag(tag).performClick()
+                compose.waitUntil(10_000) {
+                    compose.onAllNodesWithTag("planned-overnight-end").fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithTag("planned-overnight-start").assertTextContains("Europe/Madrid (UTC+01:00)", substring = true)
+                compose.onNodeWithTag("planned-overnight-end").assertTextContains("Europe/Lisbon (UTC+00:00)", substring = true)
+                compose.onNodeWithTag("calendar-event-edit").assertDoesNotExist()
+                compose.onNodeWithText("Delete").assertDoesNotExist()
+                compose.onNodeWithTag("planned-overnight-close").performClick()
 
                 compose.onNodeWithTag("calendar-week-toggle").performClick()
                 val weekTag = "week-overnight-$next-${row.id}"
                 compose.onNodeWithTag("calendar-week-agenda").performScrollToNode(hasTestTag(weekTag))
-                compose.onNodeWithTag(weekTag).assertIsDisplayed().assertHasNoClickAction()
+                compose.onNodeWithTag(weekTag).assertIsDisplayed()
                 compose.onNodeWithText("Continues from previous day: Fictional plan · 00:00–01:00")
                     .assertIsDisplayed()
                 compose.onNodeWithTag("week-overnight-$next-${protected.id}").assertDoesNotExist()
+                compose.onNodeWithTag(weekTag).performClick()
+                compose.waitUntil(10_000) {
+                    compose.onAllNodesWithTag("planned-overnight-end").fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithTag("planned-overnight-end").assertTextContains("Europe/Lisbon", substring = true)
+                compose.onNodeWithTag("planned-overnight-close").performClick()
             }
             assertEquals(row, dao.event(trip.id, row.id))
             assertEquals(protected, dao.event(trip.id, protected.id))

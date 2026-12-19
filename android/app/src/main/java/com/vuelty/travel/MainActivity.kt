@@ -654,12 +654,13 @@ class MainActivity:ComponentActivity(){
                                         } else {
                                             "24:00"
                                         }
-                                        Text(
-                                            androidx.compose.ui.res.stringResource(overnightContinuationLabel(calendarLocale), event.title, segment.start.toLocalTime().toString(), last),
-                                            modifier = Modifier.padding(vertical = 4.dp)
-                                                .testTag("overnight-continuation-${event.id}"),
-                                            style = MaterialTheme.typography.bodyMedium,
-                                        )
+                                        TextButton(
+                                            enabled = !busy, onClick = { detail = event },
+                                            modifier = Modifier.testTag("overnight-continuation-${event.id}"),
+                                        ) {
+                                            Text(stringResource(overnightContinuationLabel(calendarLocale),
+                                                event.title, segment.start.toLocalTime().toString(), last))
+                                        }
                                     }
                                 }
                             }
@@ -811,7 +812,9 @@ class MainActivity:ComponentActivity(){
         AlertDialog(onDismissRequest={moveProposal=null},title={Text("Move event?")},text={Text(candidate.title+"\n"+candidate.date+" · "+candidate.start)},confirmButton={TextButton(onClick={commitManualEdit(revision, candidate, CalendarAction.MOVE)}){Text("Move")}},dismissButton={TextButton(onClick={moveProposal=null}){Text("Cancel")}})
     }
     detail?.let{e->
-        ModalBottomSheet(onDismissRequest=::closeDetail){
+        if (routeDetailHebrew == null && workspace.plannedOvernight?.markedEvents?.containsKey(e.id) == true) {
+            PlannedOvernightReviewDialog(repository, trip.id, e, snapshot.revision, calendarLocale, ::closeDetail)
+        } else ModalBottomSheet(onDismissRequest=::closeDetail){
             Column(Modifier.fillMaxWidth().padding(20.dp).navigationBarsPadding()){
                 Text(e.category.name,color=e.category.tint());Text(e.title,fontSize=26.sp,fontWeight=FontWeight.Bold)
                 val hasTimingRecord = e.id in workspace.eventsWithTimingRecord
