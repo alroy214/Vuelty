@@ -104,6 +104,54 @@ class PlannedOvernightReaderRoomTest {
             assertEquals(change.after.marker, dao.meta(key))
             assertEquals(store.snapshot.events.toSet(), repository.calendar(trip.id).events.toSet())
             assertEquals(6L, dao.trip(trip.id)?.revision)
+
+            ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.setContent { MaterialTheme { TripCalendar(activity, repository, trip, onTrips = {}) } }
+                }
+                compose.waitUntil(10_000) {
+                    compose.onAllNodesWithText("4 days").fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithText("4 days").performClick()
+                compose.onNodeWithContentDescription("Next dates").performClick()
+                val continuation = "overnight-continuation-${row.id}"
+                compose.waitUntil(10_000) { compose.onAllNodesWithTag(continuation).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithTag(continuation).performClick()
+                compose.waitUntil(10_000) {
+                    compose.onAllNodesWithTag("planned-overnight-edit-draft").fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithTag("planned-overnight-edit-draft").performClick()
+                compose.onNodeWithTag("overnight-draft-save").assertDoesNotExist()
+                compose.onNodeWithTag("overnight-draft-end-date").performScrollTo().performTextReplacement("2026-12-16")
+                compose.onNodeWithTag("overnight-draft-end").performScrollTo().performTextReplacement("01:40")
+                compose.onNodeWithTag("overnight-draft-check").performClick()
+                compose.waitUntil(10_000) {
+                    compose.onAllNodesWithTag("overnight-draft-save").fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithTag("overnight-draft-save").performClick()
+                compose.waitUntil(10_000) {
+                    compose.onAllNodesWithTag("planned-overnight-timing-draft").fetchSemanticsNodes().isEmpty()
+                        && dao.trip(trip.id)?.revision == 7L
+                }
+                assertEquals("1|2026-12-16", dao.meta(key))
+                assertEquals("01:40", dao.event(trip.id, row.id)?.end)
+                compose.onNodeWithContentDescription("Undo").performClick()
+                compose.onNodeWithText("Undo").performClick()
+                compose.waitUntil(10_000) {
+                    compose.onAllNodesWithText("Undo last change?").fetchSemanticsNodes().isEmpty()
+                        && dao.trip(trip.id)?.revision == 8L
+                }
+                assertEquals(change.after.marker, dao.meta(key))
+                assertEquals(change.after.row, dao.event(trip.id, row.id))
+                compose.onNodeWithContentDescription("Redo").performClick()
+                compose.onNodeWithText("Redo").performClick()
+                compose.waitUntil(10_000) {
+                    compose.onAllNodesWithText("Redo last change?").fetchSemanticsNodes().isEmpty()
+                        && dao.trip(trip.id)?.revision == 9L
+                }
+            }
+            assertEquals("01:40", repository.calendar(trip.id).events.first { it.id == row.id }.end.toString())
+            assertEquals("1|2026-12-16", dao.meta(key))
         } finally {
             db.close()
         }

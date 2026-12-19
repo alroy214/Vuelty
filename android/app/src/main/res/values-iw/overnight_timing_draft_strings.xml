@@ -8,7 +8,7 @@
     <string name="overnight_draft_end">סיום (HH:mm)</string>
     <string name="overnight_draft_check">בדיקת זמנים</string>
     <string name="overnight_draft_invalid">אי אפשר להשתמש באותם אזורי זמן מאושרים עם היסט חד־משמעי בזמנים האלה. בדוק את התכנון השמור ואת השדות שהזנת.</string>
-    <string name="overnight_draft_no_save">זו תצוגה מקדימה בלבד. שום דבר לא יישמר.</string>
+    <string name="overnight_draft_save">שמירת שעות</string>
     <string name="overnight_draft_overlap">הטיוטה חופפת לאירוע שמור ביומן.</string>
     <string name="overnight_draft_unknown_conflicts">חלק מהזמנים השמורים אינם מאומתים; אי אפשר לשלול חפיפה.</string>
 </resources>

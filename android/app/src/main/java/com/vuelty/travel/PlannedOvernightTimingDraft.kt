@@ -55,7 +55,8 @@ class PlannedOvernightTimingDraft internal constructor(
 @Composable
 internal fun PlannedOvernightTimingDraftDialog(
     repository: TripRepository, tripId: String, event: Event, revision: Long,
-    original: PlannedOvernightReview, locale: Locale, close: () -> Unit,
+    original: PlannedOvernightReview, locale: Locale, saving: Boolean,
+    save: (OvernightTimingChange) -> Unit, close: () -> Unit,
 ) {
     val marker = original.marker
     val clock = remember { DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT) }
@@ -67,6 +68,7 @@ internal fun PlannedOvernightTimingDraftDialog(
     var result by remember { mutableStateOf<PlannedOvernightTimingDraft?>(null) }
     var finished by remember { mutableStateOf(false) }
     fun change(next: OvernightTimingFields) {
+        if (saving) return
         input = next
         request = null
         result = null
@@ -86,7 +88,7 @@ internal fun PlannedOvernightTimingDraftDialog(
     AlertDialog(
         modifier = Modifier.testTag("planned-overnight-timing-draft"),
         title = { Text(stringResource(R.string.overnight_draft_title)) },
-        onDismissRequest = close,
+        onDismissRequest = { if (!saving) close() },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.overnight_draft_fixed_start, marker.start.toLocalDate().toString()))
@@ -105,18 +107,24 @@ internal fun PlannedOvernightTimingDraftDialog(
                         modifier = Modifier.testTag("overnight-draft-invalid"))
                 }
                 result?.let { OvernightTimingDraftResult(it, locale) }
-                Text(stringResource(R.string.overnight_draft_no_save))
+                if (saving) Text(stringResource(R.string.overnight_review_loading))
             }
         },
         confirmButton = {
-            TextButton(
-                enabled = request == null,
+            val prepared = result?.change?.takeIf { finished && request == input }
+            if (prepared != null) {
+                TextButton(enabled = !saving, onClick = { save(prepared) },
+                    modifier = Modifier.testTag("overnight-draft-save")) {
+                    Text(stringResource(R.string.overnight_draft_save))
+                }
+            } else TextButton(
+                enabled = request == null && !saving,
                 onClick = { request = input },
                 modifier = Modifier.testTag("overnight-draft-check"),
             ) { Text(stringResource(R.string.overnight_draft_check)) }
         },
         dismissButton = {
-            TextButton(onClick = close, modifier = Modifier.testTag("overnight-draft-close")) {
+            TextButton(enabled = !saving, onClick = close, modifier = Modifier.testTag("overnight-draft-close")) {
                 Text(stringResource(R.string.overnight_review_close))
             }
         },
