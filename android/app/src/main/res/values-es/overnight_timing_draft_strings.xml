@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="overnight_draft_open">Preparar un cambio de horario</string>
+    <string name="overnight_draft_title">Borrador del horario nocturno</string>
+    <string name="overnight_draft_fixed_start">Fecha de inicio: %1$s</string>
+    <string name="overnight_draft_start">Inicio (HH:mm)</string>
+    <string name="overnight_draft_end_date">Fecha de fin (AAAA-MM-DD)</string>
+    <string name="overnight_draft_end">Fin (HH:mm)</string>
+    <string name="overnight_draft_check">Comprobar horario</string>
+    <string name="overnight_draft_invalid">Estas fechas u horas no pueden usar las mismas zonas confirmadas con desfases inequívocos. Revisa el plan guardado y los datos introducidos.</string>
+    <string name="overnight_draft_no_save">Solo es una vista previa. No se guardará nada.</string>
+    <string name="overnight_draft_overlap">El borrador se solapa con un evento guardado.</string>
+    <string name="overnight_draft_unknown_conflicts">Algunos horarios guardados no están verificados; no se pueden descartar solapamientos.</string>
+</resources>
