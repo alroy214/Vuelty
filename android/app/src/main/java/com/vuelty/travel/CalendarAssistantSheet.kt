@@ -717,7 +717,7 @@ internal fun CalendarAssistantSheet(
                     }
                     AssistantDraftReview(result.value, { onApply(listOf(it)) }) { answer = AssistantAnswer.None }
                 }
-                is AssistantAnswer.GuideWeek -> AssistantGuideWeekReview(result.draft, repository, workspace, nantes.now, onApplyWeek, weekSaving, onOpenDay) {
+                is AssistantAnswer.GuideWeek -> AssistantGuideWeekReview(result.draft, repository, workspace, nantes.now, onApplyWeek, weekSaving, onOpenDay, openGuideSource) {
                     answer = AssistantAnswer.None
                 }
                 is AssistantAnswer.Draft -> AssistantDraftReview(result.value, { onApply(listOf(it)) }) {
@@ -1220,7 +1220,7 @@ private fun GuideDayHandoff(
 private fun AssistantGuideWeekReview(
     draft: GuideWeekDraft, repository: TripRepository, workspace: CalendarWorkspace, now: () -> java.time.Instant,
     onApply: (List<AssistantChange>) -> Unit, saving: Boolean, onOpenDay: (LocalDate) -> Unit,
-    onDiscard: () -> Unit,
+    openGuideSource: (String) -> Unit, onDiscard: () -> Unit,
 ) {
     var options by remember(draft) { mutableStateOf(draft.options) }
     var selected by remember(draft) { mutableStateOf(draft.options.map { it.change.after.id }.toSet()) }
@@ -1375,6 +1375,22 @@ private fun AssistantGuideWeekReview(
                     }
                 }
             }
+        }
+    }
+    if (draft.multiDay) {
+        val savedSources = options.filter { it.change.after.id in selected }.mapNotNull { option ->
+            option.visit.cachedListingAt?.let { option.page to it }
+        }.distinctBy { (page, fetchedAt) -> page.source to fetchedAt }
+        savedSources.forEach { (page, fetchedAt) ->
+            val localDate = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
+                .withLocale(uiLocale).withZone(java.time.ZoneOffset.UTC).format(fetchedAt)
+            Text(stringResource(R.string.guide_review_cached_source, page.title, localDate),
+                modifier = Modifier.testTag("guide-review-cached-source"))
+            TextButton(
+                enabled = !saving && !busy,
+                onClick = { openGuideSource(page.source.toString()) },
+                modifier = Modifier.testTag("guide-review-open-cached-source"),
+            ) { Text(stringResource(R.string.travel_guide_open, page.title)) }
         }
     }
     if (expired) Text(stringResource(R.string.calendar_assistant_week_expired))

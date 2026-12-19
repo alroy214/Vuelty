@@ -419,6 +419,10 @@ class CalendarAssistantGuideUiTest {
         val third = later.plusDays(1)
         val trip = Trip(title = "Private trip", destinations = "Kyoto, Japan", start = if (laterWindow) date.minusDays(7) else date, end = when { singleDay -> date; multi && !shortCached -> third; else -> later })
         val calls = AtomicInteger()
+        val sourceLinks = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val linkRecorder = object : androidx.compose.ui.platform.UriHandler {
+            override fun openUri(uri: String) { sourceLinks.add(uri) }
+        }
         val guide = OnlineTravelGuide { uri ->
             when (calls.getAndIncrement()) {
                 0 -> {
@@ -468,7 +472,8 @@ class CalendarAssistantGuideUiTest {
                     activity.setContent {
                         MaterialTheme {
                             CompositionLocalProvider(LocalOnlineTravelGuide provides guide, LocalNantesPreviewRuntime provides clock,
-                                LocalSavedTravelGuideStore provides SavedTravelGuideStore(cacheDirectory) { now }) {
+                                LocalSavedTravelGuideStore provides SavedTravelGuideStore(cacheDirectory) { now },
+                                androidx.compose.ui.platform.LocalUriHandler provides linkRecorder) {
                                 TripCalendar(activity, repository, trip, onTrips = {})
                             }
                         }
@@ -584,6 +589,13 @@ class CalendarAssistantGuideUiTest {
                     assertEquals(original, dao.events(trip.id).toSet())
                     assertEquals(0L, dao.trip(trip.id)?.revision)
                     if (laterWindow) {
+                        assertTrue(sourceLinks.isEmpty())
+                        compose.onNodeWithTag("guide-review-cached-source").performScrollTo()
+                            .assertTextContains("Kyoto/Higashiyama", substring = true)
+                        compose.onNodeWithTag("guide-review-open-cached-source").performScrollTo().performClick()
+                        assertEquals(listOf("https://en.wikivoyage.org/wiki/Kyoto/Higashiyama"), sourceLinks.toList())
+                        assertEquals(0, calls.get())
+                        assertEquals(0L, dao.trip(trip.id)?.revision)
                         click(target.getString(R.string.travel_guide_week_apply))
                         compose.waitUntil(10_000) { dao.trip(trip.id)?.revision == 1L }
                         val additions = dao.events(trip.id).toSet() - original
