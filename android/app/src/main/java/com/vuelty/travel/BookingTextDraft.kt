@@ -25,6 +25,26 @@ internal data class BookingTextDraft(val title: String, val date: LocalDate, val
     }
 }
 
+internal enum class BookingScheduleConflict { OVERLAP, UNKNOWN_TIMING }
+
+/** Timing facts from the same Room snapshot as the calendar displayed in Import. */
+class BookingScheduleRead internal constructor(
+    private val facts: List<Pair<LocalDate, TravelInterval?>>,
+) {
+    override fun equals(other: Any?): Boolean =
+        this === other || (other is BookingScheduleRead && facts == other.facts)
+
+    override fun hashCode(): Int = facts.hashCode()
+
+    internal fun conflict(draft: BookingTextDraft): BookingScheduleConflict? = when {
+        facts.any { (_, timing) -> timing?.overlaps(draft.timing) == true } -> BookingScheduleConflict.OVERLAP
+        // Preserve the writer's conservative bounds for legacy or malformed timing.
+        facts.any { (date, timing) -> timing == null && date <= draft.date.plusDays(2) } ->
+            BookingScheduleConflict.UNKNOWN_TIMING
+        else -> null
+    }
+}
+
 internal fun isCanonicalBookingId(value: String): Boolean =
     runCatching { UUID.fromString(value).toString() == value }.getOrDefault(false)
 

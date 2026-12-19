@@ -44,6 +44,22 @@ class BookingTextDraftTest {
         rejected(fields.copy(date = "2026-10-25", start = "01:30", end = "02:30"), BookingTextIssue.DST)
     }
 
+    @Test fun bookingScheduleDistinguishesOverlapTouchingIntervalsAndUnknownTiming() {
+        fun draft(start: String, end: String): BookingTextDraft =
+            (validateBookingTextFields(fields.copy(start = start, end = end), trip) as BookingTextValidation.Ready).draft
+        val saved = draft("10:00", "11:00")
+        val known = BookingScheduleRead(listOf(day to saved.timing))
+        val sameSnapshot = BookingScheduleRead(listOf(day to draft("10:00", "11:00").timing))
+        assertEquals(known, sameSnapshot)
+        assertEquals(known.hashCode(), sameSnapshot.hashCode())
+        assertFalse(known == BookingScheduleRead(listOf(day to null)))
+        assertEquals(BookingScheduleConflict.OVERLAP, known.conflict(draft("10:30", "11:30")))
+        assertNull(known.conflict(draft("11:00", "12:00")))
+        val unknown = BookingScheduleRead(listOf(day to null))
+        assertEquals(BookingScheduleConflict.UNKNOWN_TIMING, unknown.conflict(saved))
+        assertNull(BookingScheduleRead(listOf(day.plusDays(3) to null)).conflict(saved))
+    }
+
     @Test fun duplicateWarningRecognizesCopiedAccentsAndNonBreakingSpacesOnlyForComparison() {
         val copied = "Tren\u00A0Me\u0301rida"
         val draft = (validateBookingTextFields(fields.copy(title = copied), trip) as BookingTextValidation.Ready).draft
