@@ -56,4 +56,21 @@ class GuideActivityDraftTest {
         assertTrue(draft("01:00", "01:30", current) is CalendarAssistantDraft.Ready)
         assertEquals(listOf(overnight, booking), current.calendar.events)
     }
+
+    @Test fun exactGuideVisitDoesNotTrustUnknownOrStaleOvernightTiming() {
+        val previous = day.minusDays(1)
+        val overnight = Event(id = "prior", title = "Evening plan", date = previous,
+            start = LocalTime.of(23, 0), end = LocalTime.of(23, 30), category = Category.OTHER)
+        val current = workspace.copy(trip = trip.copy(start = previous),
+            calendar = CalendarSnapshot(7, listOf(overnight, booking)))
+        val unknown = PlannedOvernightOccupancy(7, mapOf(overnight.id to PlannedOvernightRead.Unsupported))
+        val stale = PlannedOvernightOccupancy(6, mapOf(overnight.id to
+            PlannedOvernightRead.Explicit(previous.atTime(23, 0), day.atTime(1, 0))))
+        assertEquals(CalendarAssistantDraft.Rejected.UnclearTiming,
+            draft("00:30", "00:45", current.copy(plannedOvernight = unknown)))
+        assertEquals(CalendarAssistantDraft.Rejected.UnclearTiming,
+            draft("00:30", "00:45", current.copy(plannedOvernight = stale)))
+        assertTrue(draft("00:30", "00:45", current) is CalendarAssistantDraft.Ready)
+        assertEquals(listOf(overnight, booking), current.calendar.events)
+    }
 }
