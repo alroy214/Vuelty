@@ -24,6 +24,8 @@ data class TripIcsExportRows(
     val events: List<EventRow>,
     val zones: Map<LocalDate, ZoneId>,
     val overnight: Map<String, PlannedOvernightRead>,
+    val trip: TripRow,
+    val hasOvernightMarkers: Boolean,
 )
 
 enum class ReviewedVisitWrite { SAVED, ALREADY_SAVED, CONFLICT, STALE }
@@ -122,7 +124,7 @@ abstract class TravelDao {
             if (!current.supportsConfirmedZone(date)) return@mapNotNull null
             meta(ConfirmedDayZone.key(tripId, date))?.let(ConfirmedDayZone::parse)?.let { date to it }
         }.toMap()
-        return TripIcsExportRows(rows, zones, overnight)
+        return TripIcsExportRows(rows, zones, overnight, current, markers.isNotEmpty())
     }
 
     @Transaction open fun readConfirmedDayZone(
@@ -652,9 +654,12 @@ class TripRepository internal constructor(
     fun calendar(id:String)=dao.readCalendar(id)
     // Null means the event itself does not exist, distinct from a legacy event without timing.
     internal fun tripBackup(id: String): TripBackupV1? {
-        val (timeline, zones) = dao.readIcsExportRows(id) ?: return null
-        val trip = timeline.trip.model()
-        return TripBackupV1(trip.title, trip.destinations, trip.start, trip.end, timeline.events.mapIndexed { index, row ->
+        val snapshot = dao.readIcsExportRows(id) ?: return null
+        // The V1 backup still cannot reconstruct explicit overnight markers.
+        if (snapshot.hasOvernightMarkers) return null
+        val trip = snapshot.trip.model()
+        val zones = snapshot.zones
+        return TripBackupV1(trip.title, trip.destinations, trip.start, trip.end, snapshot.events.mapIndexed { index, row ->
             val event = row.model()
             BackupEventV1(index, event.title, event.date, event.start, event.end, event.category,
                 resolveIcsExportTiming(event, row.decodedTiming(), zones[event.date]))

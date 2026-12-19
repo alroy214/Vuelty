@@ -61,6 +61,7 @@ class PlannedOvernightReaderRoomTest {
             assertEquals(0, export().included) // The end date has no confirmed zone yet.
             mark(protected.id, "1|2026-12-16")
             dao.putMeta(MetaRow(ConfirmedDayZone.key(trip.id, next), "Europe/Lisbon"))
+            assertNull(repository.tripBackup(trip.id))
             val draft = export()
             assertEquals(1, draft.included)
             assertEquals(1, draft.skipped)
