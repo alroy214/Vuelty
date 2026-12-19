@@ -234,7 +234,7 @@ abstract class TravelDao {
         }.toMap()
         return CalendarWorkspace(trip, CalendarSnapshot(current.revision, rows.map { it.model() }),
             stays(tripId).map { it.model() }, rows.filter { it.travelTiming != null }.mapTo(mutableSetOf()) { it.id },
-            PlannedOvernightOccupancy(current.revision, marked))
+            PlannedOvernightOccupancy(current.revision, marked), rows.bookingScheduleRead())
 
     }
     @Transaction open fun writeCalendar(tripId:String,next:CalendarSnapshot,authorizedProtectedIds:Set<String>):Boolean{
@@ -366,15 +366,7 @@ abstract class TravelDao {
         if (previous.any { it.id == candidate.id } || draft.possibleDuplicate(previous.map { it.model() })) {
             return ReviewedVisitWrite.CONFLICT
         }
-        for (row in previous) {
-            when (val existing = row.decodedTiming()) {
-                is TravelIntervalStorage.Read.Resolved ->
-                    if (existing.interval.overlaps(draft.timing)) return ReviewedVisitWrite.CONFLICT
-                TravelIntervalStorage.Read.Invalid, TravelIntervalStorage.Read.Legacy ->
-                    // A nearby or earlier legacy row could cross this date; don't infer its zone or duration.
-                    if (LocalDate.parse(row.date) <= draft.date.plusDays(2)) return ReviewedVisitWrite.CONFLICT
-            }
-        }
+        if (previous.bookingScheduleRead().conflict(draft) != null) return ReviewedVisitWrite.CONFLICT
         if (advance(current.id, expectedRevision, expectedRevision + 1) != 1) return ReviewedVisitWrite.STALE
         insertReviewedVisit(candidate)
         check(event(current.id, candidate.id) == candidate)
@@ -820,3 +812,7 @@ class TripRepository internal constructor(
         return trip
     }
 }
+
+private fun List<EventRow>.bookingScheduleRead() = BookingScheduleRead(map { row ->
+    LocalDate.parse(row.date) to (row.decodedTiming() as? TravelIntervalStorage.Read.Resolved)?.interval
+})
