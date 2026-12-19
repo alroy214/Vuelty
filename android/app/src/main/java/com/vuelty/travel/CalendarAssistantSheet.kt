@@ -717,7 +717,7 @@ internal fun CalendarAssistantSheet(
                     }
                     AssistantDraftReview(result.value, { onApply(listOf(it)) }) { answer = AssistantAnswer.None }
                 }
-                is AssistantAnswer.GuideWeek -> AssistantGuideWeekReview(result.draft, repository, workspace, nantes.now, onApplyWeek, weekSaving) {
+                is AssistantAnswer.GuideWeek -> AssistantGuideWeekReview(result.draft, repository, workspace, nantes.now, onApplyWeek, weekSaving, onOpenDay) {
                     answer = AssistantAnswer.None
                 }
                 is AssistantAnswer.Draft -> AssistantDraftReview(result.value, { onApply(listOf(it)) }) {
@@ -1219,7 +1219,8 @@ private fun GuideDayHandoff(
 @Composable
 private fun AssistantGuideWeekReview(
     draft: GuideWeekDraft, repository: TripRepository, workspace: CalendarWorkspace, now: () -> java.time.Instant,
-    onApply: (List<AssistantChange>) -> Unit, saving: Boolean, onDiscard: () -> Unit,
+    onApply: (List<AssistantChange>) -> Unit, saving: Boolean, onOpenDay: (LocalDate) -> Unit,
+    onDiscard: () -> Unit,
 ) {
     var options by remember(draft) { mutableStateOf(draft.options) }
     var selected by remember(draft) { mutableStateOf(draft.options.map { it.change.after.id }.toSet()) }
@@ -1242,6 +1243,10 @@ private fun AssistantGuideWeekReview(
         TextButton(onClick = onDiscard) { Text(stringResource(R.string.calendar_assistant_discard)) }
         return
     }
+    if (draft.multiDay) Text(
+        stringResource(R.string.guide_review_day_coverage, selected.size, options.size + draft.unplanned.size),
+        modifier = Modifier.testTag("guide-multi-coverage"),
+    )
     if (draft.multiDay) draft.unplanned.forEach { skipped ->
         val why = when (skipped.reason) {
             GuideUnplannedReason.NotSelected -> if (hebrew) R.string.travel_guide_skipped_no_activity_hebrew
@@ -1251,8 +1256,17 @@ private fun AssistantGuideWeekReview(
             GuideUnplannedReason.NoFit -> if (hebrew) R.string.travel_guide_skipped_no_fit_hebrew
                 else R.string.travel_guide_skipped_no_fit
         }
-        Text("${skipped.date.format(format)} · ${stringResource(why)}",
-            modifier = Modifier.testTag("guide-multi-skipped-${skipped.date}"))
+
+        val detail = listOfNotNull(skipped.date.format(format), skipped.selectedListing, stringResource(why))
+            .joinToString(" · ")
+        Text(detail, modifier = Modifier.testTag("guide-multi-skipped-${skipped.date}"))
+        if (skipped.reason == GuideUnplannedReason.ConfirmZone) {
+            TextButton(
+                enabled = !saving && !busy,
+                onClick = { onOpenDay(skipped.date) },
+                modifier = Modifier.testTag("guide-multi-open-zone-day-${skipped.date}"),
+            ) { Text(stringResource(R.string.guide_review_open_day_discards)) }
+        }
     }
     if (options.isEmpty()) {
         Text(stringResource(R.string.travel_guide_week_no_room))

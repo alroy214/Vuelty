@@ -36,6 +36,7 @@ import java.time.LocalTime
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -395,6 +396,9 @@ class CalendarAssistantGuideUiTest {
     @Test fun savedGuideReopensForMultiDayPlanningAndAppliesWithoutAProviderRead() =
         exerciseEditableGuideWeek(stale = false, multi = true, cachedGuide = true)
 
+    @Test fun savedGuideReviewOpensTheUnresolvedDayWithoutSavingOrFetching() =
+        exerciseEditableGuideWeek(stale = false, multi = true, cachedGuide = true, missingZone = true)
+
     @Test fun twoDayTripPlansWithSavedGuideWithoutAProviderRead() =
         exerciseEditableGuideWeek(stale = false, multi = true, cachedGuide = true, shortCached = true)
 
@@ -407,7 +411,7 @@ class CalendarAssistantGuideUiTest {
 
     private fun exerciseEditableGuideWeek(stale: Boolean, suggest: Boolean = false, swap: Boolean = false,
         timed: Boolean = false, starter: Boolean = false, multi: Boolean = false, cachedGuide: Boolean = false,
-        shortCached: Boolean = false, singleDay: Boolean = false, laterWindow: Boolean = false,
+        shortCached: Boolean = false, singleDay: Boolean = false, laterWindow: Boolean = false, missingZone: Boolean = false,
     ) {
         val target = InstrumentationRegistry.getInstrumentation().targetContext
         val date = LocalDate.of(2026, 12, 15)
@@ -452,7 +456,7 @@ class CalendarAssistantGuideUiTest {
             val dao = db.travelDao()
             dao.create(TripRow(trip.id, trip.title, trip.destinations, trip.start.toString(), trip.end.toString(), trip.travelers,
                 trip.budget, trip.currency, trip.interests, trip.pace, false), original.toList(), emptyList())
-            if (starter || multi) listOf(date, later, third).filter { it <= trip.end }.forEach {
+            if (starter || multi) listOf(date, later, third).filter { it <= trip.end && (!missingZone || it != third) }.forEach {
                 dao.putMeta(MetaRow(ConfirmedDayZone.key(trip.id, it), "Asia/Tokyo"))
             }
             val repository = TripRepository(dao)
@@ -557,6 +561,23 @@ class CalendarAssistantGuideUiTest {
                     }
                     await(target.getString(R.string.nantes_auto_day_option, "Kyoto National Museum",
                         if (laterWindow) "11:15" else "13:00", if (laterWindow) "12:00" else "13:45"))
+                    if (missingZone) {
+                        compose.onNodeWithTag("guide-multi-coverage").performScrollTo()
+                            .assertTextContains("2 of 3", substring = true)
+                        compose.onNodeWithTag("guide-multi-skipped-$third").performScrollTo()
+                            .assertTextContains("Third known listing", substring = true)
+                        compose.onNodeWithTag("guide-multi-open-zone-day-$third").performScrollTo().performClick()
+                        compose.waitUntil(10_000) {
+                            compose.onAllNodesWithTag("guide-multi-coverage").fetchSemanticsNodes().isEmpty()
+                                && compose.onAllNodesWithTag("trip-day-clock-settings").fetchSemanticsNodes().isNotEmpty()
+                        }
+                        await("Protected day")
+                        assertEquals(original, dao.events(trip.id).toSet())
+                        assertEquals(0L, dao.trip(trip.id)?.revision)
+                        assertNull(dao.meta(ConfirmedDayZone.key(trip.id, third)))
+                        assertEquals(0, calls.get())
+                        return
+                    }
                     if (shortCached) compose.onNodeWithTag("guide-multi-skipped-$third").assertDoesNotExist()
                     else compose.onNodeWithTag("guide-multi-skipped-$third").performScrollTo().assertTextContains(
                         "No fitting slot for the selected activity and duration", substring = true)

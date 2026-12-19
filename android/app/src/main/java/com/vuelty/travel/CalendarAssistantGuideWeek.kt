@@ -141,7 +141,9 @@ private fun fitGuideWeekVisit(
     return GuideWeekOption(change, event.date.atTime(event.start).atZone(zone).toInstant(), zone, page, visit)
 }
 
-internal data class GuideUnplannedDay(val date: LocalDate, val reason: GuideUnplannedReason)
+internal data class GuideUnplannedDay(
+    val date: LocalDate, val reason: GuideUnplannedReason, val selectedListing: String? = null,
+)
 internal enum class GuideUnplannedReason { NotSelected, ConfirmZone, NoFit }
 
 internal fun assistantGuideMultiDay(
@@ -172,7 +174,7 @@ internal fun assistantGuideMultiDay(
         val zone = snapshot.confirmedZone
         val option = zone?.let { fitGuideWeekVisit(selection.page, visit, workspace, snapshot, it, now) }
         if (option != null) options += option
-        else skipped += GuideUnplannedDay(date, if (zone == null) GuideUnplannedReason.ConfirmZone else GuideUnplannedReason.NoFit)
+        else skipped += GuideUnplannedDay(date, if (zone == null) GuideUnplannedReason.ConfirmZone else GuideUnplannedReason.NoFit, visit.title)
     }
     return GuideWeekDraft(options, now, unplanned = skipped, multiDay = true)
 }
