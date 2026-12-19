@@ -243,10 +243,24 @@ internal fun assistantGuideActivity(
         }
     }
     if (draft !is CalendarAssistantDraft.Ready) return draft
+    if (overlapsOvernightGuideContinuation(draft.change.after, workspace)) {
+        return CalendarAssistantDraft.Rejected.NoRoom
+    }
     return CalendarAssistantDraft.Ready(draft.change.copy(after = draft.change.after.copy(
         category = Category.SIGHTSEEING,
         notes = "Wikivoyage guide listing. Tentative calendar slot; hours, availability and travel unverified.\nSource: ${page.source}",
     )))
+}
+
+private fun overlapsOvernightGuideContinuation(event: Event, workspace: CalendarWorkspace): Boolean {
+    val occupancy = workspace.plannedOvernight ?: return false
+    val end = event.end ?: return true
+    val startAt = event.date.atTime(event.start)
+    val endAt = event.date.atTime(end)
+    return occupancy.markedEvents.keys.any { id ->
+        val slice = occupancy.continuationOn(id, event.date, workspace.calendar.revision)
+        slice != null && slice.start < endAt && startAt < slice.endExclusive
+    }
 }
 
 /** Both listings fit in chosen order or nothing is offered for approval. */

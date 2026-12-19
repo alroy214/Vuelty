@@ -44,4 +44,16 @@ class GuideActivityDraftTest {
         assertEquals(CalendarAssistantDraft.Rejected.UnclearTiming, draft("10:00", "10:15",
             workspace.copy(calendar = CalendarSnapshot(7, listOf(booking.copy(end = null))))))
     }
+    @Test fun exactGuideVisitCannotOverlapAKnownOvernightContinuation() {
+        val previous = day.minusDays(1)
+        val overnight = Event(id = "overnight", title = "Evening plan", date = previous,
+            start = LocalTime.of(23, 0), end = LocalTime.of(1, 0), category = Category.OTHER)
+        val interval = PlannedOvernightRead.Explicit(previous.atTime(23, 0), day.atTime(1, 0))
+        val current = workspace.copy(trip = trip.copy(start = previous),
+            calendar = CalendarSnapshot(7, listOf(overnight, booking)),
+            plannedOvernight = PlannedOvernightOccupancy(7, mapOf(overnight.id to interval)))
+        assertEquals(CalendarAssistantDraft.Rejected.NoRoom, draft("00:30", "00:45", current))
+        assertTrue(draft("01:00", "01:30", current) is CalendarAssistantDraft.Ready)
+        assertEquals(listOf(overnight, booking), current.calendar.events)
+    }
 }
