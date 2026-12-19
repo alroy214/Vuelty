@@ -354,6 +354,11 @@ abstract class TravelDao {
         val previous=events(tripId).associateBy{it.id}
         val currentEvents=previous.mapValues{it.value.model()}
         val nextById = next.events.associateBy { it.id }
+        val markedOvernight = previous.keys.filterTo(mutableSetOf()) {
+            meta(plannedOvernightKey(tripId, it)) != null
+        }
+        // Event-only whole-calendar history must not edit or orphan an overnight marker.
+        if (markedOvernight.any { currentEvents[it] != nextById[it] }) return false
         if ((currentEvents.keys + nextById.keys).any { id ->
                 isReviewedParisWalkPairEvent(id) && currentEvents[id] != nextById[id]
             }
@@ -375,6 +380,7 @@ abstract class TravelDao {
         val rows=next.events.map{event->
             val row=event.row(tripId)
             val existing=previous[event.id]
+            if (existing != null && event.id in markedOvernight) return@map existing
             // Retain both valid and unrecognized records on edits unrelated to timing.
             if(existing!=null&&LocalDate.parse(existing.date)==event.date&&
                 LocalTime.parse(existing.start)==event.start&&existing.end?.let(LocalTime::parse)==event.end){
@@ -783,6 +789,14 @@ class TripRepository internal constructor(
     // Not called by UI yet: CalendarStore snapshots cannot own the marker inverse.
     internal fun commitOvernightTiming(change: OvernightTimingChange): Boolean =
         dao.applyOvernightTimingChange(change)
+
+    internal fun applyOvernightTiming(store: CalendarStore, change: OvernightTimingChange): CalendarResult =
+        store.applyOvernight(change.trip.revision, change.before.row.model(), change.after.row.model()) { revision, reverse ->
+            val expected = change.trip.copy(revision = revision)
+            val before = if (reverse) change.after else change.before
+            val after = if (reverse) change.before else change.after
+            commitOvernightTiming(OvernightTimingChange(expected, before, after))
+        }
 
     internal fun originalLocalSchedule(tripId: String, eventId: String, revision: Long): EventCompletion? =
         dao.readOriginalLocalSchedule(tripId, eventId, revision)

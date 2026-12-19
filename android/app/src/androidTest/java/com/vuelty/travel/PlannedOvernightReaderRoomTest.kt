@@ -35,7 +35,7 @@ import org.junit.runner.RunWith
 class PlannedOvernightReaderRoomTest {
     @get:Rule val compose = createEmptyComposeRule()
 
-    @Test fun exactOvernightDraftCanCommitUndoAndRedoWithoutKeepingStaleAuthority() {
+    @Test fun overnightHistoryInterleavesWithOrdinaryChangesWithoutLosingMarker() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val db = Room.inMemoryDatabaseBuilder(context, TravelDatabase::class.java).build()
         try {
@@ -78,19 +78,32 @@ class PlannedOvernightReaderRoomTest {
             assertEquals(0L, dao.trip(trip.id)?.revision)
             dao.putMeta(MetaRow(key, change.before.marker))
 
-            assertTrue(repository.commitOvernightTiming(change))
+            val store = CalendarStore(repository.calendar(trip.id), { snapshot, authorized ->
+                repository.persist(trip.id, snapshot, authorized)
+            })
+            assertTrue(repository.applyOvernightTiming(store, change) is CalendarResult.Applied)
             assertEquals(change.after.row, dao.event(trip.id, row.id))
             assertEquals(change.after.marker, dao.meta(key))
-            assertEquals(1L, dao.trip(trip.id)?.revision)
+            assertEquals(1L, store.snapshot.revision)
             assertTrue(!repository.commitOvernightTiming(change))
-            assertTrue(repository.commitOvernightTiming(undo))
+            assertTrue(store.apply(CalendarChangeSet(1, deletes = setOf(row.id))) is CalendarResult.Rejected)
+            val ordinary = Event(title = "Unrelated", date = trip.start, start = LocalTime.NOON,
+                end = LocalTime.of(13, 0), category = Category.OTHER)
+            assertTrue(store.apply(CalendarChangeSet(1, upserts = listOf(ordinary))) is CalendarResult.Applied)
+            assertEquals(change.after.marker, dao.meta(key))
+            assertTrue(store.undo(1) is CalendarResult.Rejected)
+            assertTrue(store.undo(2) is CalendarResult.Applied)
+            assertNull(dao.event(trip.id, ordinary.id))
+            assertTrue(store.undo(3) is CalendarResult.Applied)
             assertEquals(row, dao.event(trip.id, row.id))
             assertEquals(change.before.marker, dao.meta(key))
-            assertEquals(2L, dao.trip(trip.id)?.revision)
-            assertTrue(repository.commitOvernightTiming(checkNotNull(undo.inverse())))
+            assertTrue(store.redo(4) is CalendarResult.Applied)
+            assertTrue(store.redo(5) is CalendarResult.Applied)
+            assertNotNull(dao.event(trip.id, ordinary.id))
             assertEquals(change.after.row, dao.event(trip.id, row.id))
             assertEquals(change.after.marker, dao.meta(key))
-            assertEquals(3L, dao.trip(trip.id)?.revision)
+            assertEquals(store.snapshot.events.toSet(), repository.calendar(trip.id).events.toSet())
+            assertEquals(6L, dao.trip(trip.id)?.revision)
         } finally {
             db.close()
         }
