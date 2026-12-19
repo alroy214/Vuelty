@@ -18,11 +18,13 @@ import androidx.room.Room
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -49,12 +51,22 @@ class PlannedOvernightReaderRoomTest {
             assertEquals(PlannedOvernightRead.Legacy, dao.readPlannedOvernight(trip.id, row.id, 0))
             assertNull(dao.readPlannedOvernight(trip.id, row.id, 1))
             assertNotNull(dao.readIcsExportRows(trip.id))
+            val repository = TripRepository(dao)
+            fun export() = checkNotNull(repository.tripIcsExport(trip.id, Instant.parse("2026-12-15T12:00:00Z")))
+            dao.putMeta(MetaRow(ConfirmedDayZone.key(trip.id, date), "Europe/Madrid"))
             mark(row.id, "2|2026-12-16")
-            assertNull(dao.readIcsExportRows(trip.id))
+            assertEquals(0, export().included)
             assertEquals(PlannedOvernightRead.Unsupported, dao.readPlannedOvernight(trip.id, row.id, 0))
             mark(row.id, "1|2026-12-16")
-            assertNull(dao.readIcsExportRows(trip.id))
+            assertEquals(0, export().included) // The end date has no confirmed zone yet.
             mark(protected.id, "1|2026-12-16")
+            dao.putMeta(MetaRow(ConfirmedDayZone.key(trip.id, next), "Europe/Lisbon"))
+            val draft = export()
+            assertEquals(1, draft.included)
+            assertEquals(1, draft.skipped)
+            assertTrue(draft.bytes.toString(Charsets.UTF_8).contains(
+                "DTSTART:20261215T220000Z\r\nDTEND:20261216T010000Z"
+            ))
             assertEquals(PlannedOvernightRead.Explicit(date.atTime(LocalTime.of(23, 0)), next.atTime(LocalTime.of(1, 0))),
                 dao.readPlannedOvernight(trip.id, row.id, 0))
             assertEquals(PlannedOvernightRead.Unsupported, dao.readPlannedOvernight(trip.id, protected.id, 0))
@@ -69,7 +81,6 @@ class PlannedOvernightReaderRoomTest {
             assertNull(occupancy.continuationOn(row.id, next, expectedRevision = 1))
             assertNull(occupancy.continuationOn(protected.id, next, expectedRevision = 0))
             assertEquals(PlannedOvernightRead.Unsupported, occupancy.markedEvents[protected.id])
-            val repository = TripRepository(dao)
             ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
                 scenario.onActivity { activity ->
                     activity.setContent {
