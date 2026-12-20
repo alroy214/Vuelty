@@ -68,8 +68,8 @@ class CalendarAssistantGuideUiTest {
         val db = Room.inMemoryDatabaseBuilder(target, TravelDatabase::class.java).build()
         try {
             val dao = db.travelDao()
-            val first = EventRow(trip.id, "first-stop", "First visit", date.toString(),
-                "10:00", "10:30", Category.SIGHTSEEING.name, "First venue", "", false)
+            val first = EventRow(trip.id, "first-stop", if (expectHebrew) "First visit (Museum) 2" else "First visit", date.toString(),
+                "10:00", "10:30", Category.SIGHTSEEING.name, if (expectHebrew) "Kyoto, Japan (East)" else "First venue", "", false)
             val next = EventRow(trip.id, "protected-stop", "Reserved lunch", date.toString(),
                 "10:55", "11:30", Category.FOOD.name, "Second venue", "", true)
             val overlap = EventRow(trip.id, "overlapping-stop", "Third visit", date.toString(),
@@ -133,16 +133,20 @@ class CalendarAssistantGuideUiTest {
                 fun label(default: Int, hebrew: Int) = if (expectHebrew) hebrew else default
                 val heading = target.getString(label(R.string.calendar_assistant_route_saved_title,
                     R.string.calendar_assistant_route_saved_title_hebrew))
-                val firstRange = target.getString(label(R.string.calendar_assistant_route_stop_range, R.string.calendar_assistant_route_stop_range_hebrew), "10:00", "10:30", first.title)
-                val firstLocation = target.getString(label(R.string.calendar_assistant_route_saved_location, R.string.calendar_assistant_route_saved_location_hebrew), first.location)
-                val repeatedLocation = target.getString(label(R.string.calendar_assistant_route_saved_location, R.string.calendar_assistant_route_saved_location_hebrew), later.location)
-                val conflict = target.getString(label(R.string.calendar_assistant_route_leg_overlap, R.string.calendar_assistant_route_leg_overlap_hebrew), next.title, overlap.title)
-                val nonAdjacentConflict = target.getString(
-                    label(R.string.calendar_assistant_route_leg_overlap, R.string.calendar_assistant_route_leg_overlap_hebrew), next.title, later.title,
-                )
-                val appointmentConflict = target.getString(
-                    label(R.string.calendar_assistant_route_leg_overlap, R.string.calendar_assistant_route_leg_overlap_hebrew), appointment.title, first.title,
-                )
+                // RLM + LTR embedding + PDF + RLM keeps each Latin name, and the
+                // entire range as one token, inside the Hebrew paragraph direction.
+                fun latinInRoute(value: String) =
+                    if (expectHebrew) "\u200F\u202A$value\u202C\u200F" else value
+                val firstRange = if (expectHebrew) target.getString(
+                    R.string.calendar_assistant_route_stop_hebrew, latinInRoute("10:00–10:30"), latinInRoute(first.title),
+                ) else target.getString(R.string.calendar_assistant_route_stop_range, "10:00", "10:30", first.title)
+                val locationLabel = label(R.string.calendar_assistant_route_saved_location, R.string.calendar_assistant_route_saved_location_hebrew)
+                val firstLocation = target.getString(locationLabel, latinInRoute(first.location))
+                val repeatedLocation = target.getString(locationLabel, latinInRoute(later.location))
+                val overlapLabel = label(R.string.calendar_assistant_route_leg_overlap, R.string.calendar_assistant_route_leg_overlap_hebrew)
+                val conflict = target.getString(overlapLabel, latinInRoute(next.title), latinInRoute(overlap.title))
+                val nonAdjacentConflict = target.getString(overlapLabel, latinInRoute(next.title), latinInRoute(later.title))
+                val appointmentConflict = target.getString(overlapLabel, latinInRoute(appointment.title), latinInRoute(first.title))
                 compose.waitUntil(10_000) {
                     compose.onAllNodesWithText(heading).fetchSemanticsNodes().isNotEmpty() &&
                         compose.onAllNodesWithText(appointmentConflict).fetchSemanticsNodes().isNotEmpty() &&
