@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import java.util.Locale
@@ -95,12 +96,23 @@ internal fun OfflineTripWalletEntry(tripId: String, locale: Locale) {
                     error?.let { Text(context.getString(it.resource(locale)), color = MaterialTheme.colorScheme.error) }
                     if (!busy && tickets.isEmpty()) Text(context.getString(WalletText.EMPTY.resource(locale)))
                     tickets.forEachIndexed { index, ticket ->
+                        val label = context.getString(WalletText.ROW.resource(locale), index + 1, ticket.kind.name)
+                        val viewLabel = context.getString(WalletText.VIEW_TICKET.resource(locale), label)
+                        val removeLabel = context.getString(WalletText.REMOVE_TICKET.resource(locale), label)
                         ListItem(
-                            headlineContent = { Text(context.getString(WalletText.ROW.resource(locale), index + 1, ticket.kind.name)) },
+                            headlineContent = { Text(label) },
                             trailingContent = {
                                 Row {
-                                    TextButton(enabled = !busy, onClick = { viewingPage = 0; viewingId = ticket.id.toString() }) { Text(context.getString(WalletText.VIEW.resource(locale))) }
-                                    TextButton(enabled = !busy, onClick = { removing = ticket }) { Text(context.getString(WalletText.REMOVE.resource(locale))) }
+                                    TextButton(
+                                        enabled = !busy,
+                                        onClick = { viewingPage = 0; viewingId = ticket.id.toString() },
+                                        modifier = Modifier.semantics { contentDescription = viewLabel },
+                                    ) { Text(context.getString(WalletText.VIEW.resource(locale))) }
+                                    TextButton(
+                                        enabled = !busy,
+                                        onClick = { removing = ticket },
+                                        modifier = Modifier.semantics { contentDescription = removeLabel },
+                                    ) { Text(context.getString(WalletText.REMOVE.resource(locale))) }
                                 }
                             },
                         )
@@ -119,7 +131,13 @@ internal fun OfflineTripWalletEntry(tripId: String, locale: Locale) {
         AlertDialog(
             onDismissRequest = { removing = null },
             title = { Text(context.getString(WalletText.REMOVE_TITLE.resource(locale))) },
-            text = { Text(context.getString(WalletText.REMOVE_DETAIL.resource(locale))) },
+            text = {
+                Column {
+                    val index = tickets.indexOf(ticket)
+                    if (index >= 0) Text(context.getString(WalletText.ROW.resource(locale), index + 1, ticket.kind.name))
+                    Text(context.getString(WalletText.REMOVE_DETAIL.resource(locale)))
+                }
+            },
             confirmButton = {
                 TextButton(onClick = { removing = null; refresh { store.remove(ticket) } }) { Text(context.getString(WalletText.REMOVE.resource(locale))) }
             },
@@ -139,6 +157,8 @@ private enum class WalletText(private val english: Int, private val hebrew: Int,
     EMPTY(R.string.offline_ticket_empty, R.string.offline_ticket_empty_hebrew, R.string.offline_ticket_empty_spanish),
     VIEW(R.string.offline_ticket_view, R.string.offline_ticket_view_hebrew, R.string.offline_ticket_view_spanish),
     REMOVE(R.string.offline_ticket_remove, R.string.offline_ticket_remove_hebrew, R.string.offline_ticket_remove_spanish),
+    VIEW_TICKET(R.string.offline_ticket_view_ticket, R.string.offline_ticket_view_ticket_hebrew, R.string.offline_ticket_view_ticket_spanish),
+    REMOVE_TICKET(R.string.offline_ticket_remove_ticket, R.string.offline_ticket_remove_ticket_hebrew, R.string.offline_ticket_remove_ticket_spanish),
     CHOOSE(R.string.offline_ticket_choose, R.string.offline_ticket_choose_hebrew, R.string.offline_ticket_choose_spanish),
     CLOSE(R.string.offline_ticket_close, R.string.offline_ticket_close_hebrew, R.string.offline_ticket_close_spanish),
     REMOVE_TITLE(R.string.offline_ticket_remove_title, R.string.offline_ticket_remove_title_hebrew, R.string.offline_ticket_remove_title_spanish),

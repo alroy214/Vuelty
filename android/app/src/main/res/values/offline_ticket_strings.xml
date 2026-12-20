@@ -60,4 +60,10 @@
     <string name="offline_ticket_row_spanish">Billete %1$d · %2$s</string>
     <string name="offline_ticket_page_desc_spanish">Página %1$d del billete</string>
     <string name="offline_ticket_page_spanish">Página %1$d de %2$d</string>
+    <string name="offline_ticket_view_ticket">View %1$s</string>
+    <string name="offline_ticket_remove_ticket">Remove %1$s</string>
+    <string name="offline_ticket_view_ticket_hebrew">הצגת %1$s</string>
+    <string name="offline_ticket_remove_ticket_hebrew">הסרת %1$s</string>
+    <string name="offline_ticket_view_ticket_spanish">Ver %1$s</string>
+    <string name="offline_ticket_remove_ticket_spanish">Eliminar %1$s</string>
 </resources>
