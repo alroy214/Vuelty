@@ -116,6 +116,12 @@ class OfflineTripNotesUiTest {
             val reopened = database()
             try {
                 openMountedNotes(reopened) {
+                    compose.onNodeWithText("Save notes").assertDoesNotExist()
+                    for ((label, value) in fields.zip(values)) {
+                        field(label).assertDoesNotExist()
+                        compose.onNodeWithText(value).performScrollTo().assertIsDisplayed()
+                    }
+                    compose.onNodeWithText("Edit notes").assertIsDisplayed().performClick()
                     assertValues(values)
                     edit(List(3) { "" })
                     assertValues(List(3) { "" })
@@ -197,9 +203,11 @@ class OfflineTripNotesUiTest {
                     compose.onAllNodesWithText("Address in the local language").fetchSemanticsNodes().size == 1
                 }
                 compose.onNodeWithText(error).assertDoesNotExist()
-                compose.onNode(hasText("Address in the local language") and hasSetTextAction())
-                    .assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(recovered.address)))
-                compose.onNodeWithText("Cancel").performClick()
+                compose.onNode(hasText("Address in the local language") and hasSetTextAction()).assertDoesNotExist()
+                compose.onNodeWithText(recovered.address).assertIsDisplayed()
+                compose.onNodeWithText("Insurance details").assertDoesNotExist()
+                compose.onNodeWithText("Save notes").assertDoesNotExist()
+                compose.onNodeWithText("Close").performClick()
                 assertEquals(recovered, notes.read())
                 assertEquals(listOf(ticket), wallet.list())
             }
