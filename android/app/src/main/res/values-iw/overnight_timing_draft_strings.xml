@@ -11,4 +11,8 @@
     <string name="overnight_draft_save">שמירת שעות</string>
     <string name="overnight_draft_overlap">הטיוטה חופפת לאירוע שמור ביומן.</string>
     <string name="overnight_draft_unknown_conflicts">חלק מהזמנים השמורים אינם מאומתים; אי אפשר לשלול חפיפה.</string>
+    <string name="overnight_draft_discard_title">למחוק את שינויי הזמנים?</string>
+    <string name="overnight_draft_discard_detail">השינויים לא נשמרו. האירוע ביומן לא ישתנה.</string>
+    <string name="overnight_draft_discard">ביטול השינויים</string>
+    <string name="overnight_draft_keep_editing">המשך עריכה</string>
 </resources>

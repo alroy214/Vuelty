@@ -258,6 +258,12 @@ class PlannedOvernightReaderRoomTest {
                 compose.onNodeWithTag("overnight-draft-warning").assertIsDisplayed()
                 compose.onNodeWithText("Save event").assertDoesNotExist()
                 compose.onNodeWithTag("overnight-draft-close").performClick()
+                compose.onNodeWithTag("overnight-draft-discard-confirmation").assertIsDisplayed()
+                compose.onNodeWithTag("overnight-draft-keep-editing").performClick()
+                compose.onNodeWithTag("overnight-draft-end").assertTextContains("01:15")
+                compose.onNodeWithTag("overnight-draft-warning").performScrollTo().assertIsDisplayed()
+                compose.onNodeWithTag("overnight-draft-close").performClick()
+                compose.onNodeWithTag("overnight-draft-discard").performClick()
                 compose.onNodeWithTag("planned-overnight-close").performClick()
 
                 compose.onNodeWithTag("calendar-week-toggle").performClick()
