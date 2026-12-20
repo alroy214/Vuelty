@@ -3,7 +3,11 @@ package com.vuelty.travel
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -12,6 +16,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.text.AnnotatedString
 import androidx.room.Room
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -81,10 +86,16 @@ class EventCompletionRoomTest {
                     compose.onNodeWithTag("event-completion-open").performClick()
                     compose.onNodeWithTag("event-actual-start").performScrollTo().performTextReplacement("12:10")
                     compose.onNodeWithText("Cancel").performClick()
-                    await("Record completion")
+                    // The dialog title and the underlying button share "Record completion".
+                    compose.waitUntil(10_000) {
+                        compose.onAllNodesWithTag("event-actual-start").fetchSemanticsNodes().isEmpty()
+                    }
                     assertNull(repo.eventCompletion(trip.id, event.id, 0))
-                    compose.onNodeWithTag("event-completion-open").performClick()
-                    compose.onNodeWithText("Save completion").performClick()
+                    compose.onNodeWithTag("event-completion-open").assertIsDisplayed().performClick()
+                    val blankClock = SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(""))
+                    compose.onNodeWithTag("event-actual-start").assert(blankClock)
+                    compose.onNodeWithTag("event-actual-end").assert(blankClock)
+                    compose.onNodeWithText("Save completion").assertIsDisplayed().assertIsEnabled().performClick()
                     await("No actual times entered.")
                     assertEquals(EventCompletion.fromPlanned(event), repo.eventCompletion(trip.id, event.id, 0))
                     compose.onNodeWithTag("event-completion-open").performClick()
