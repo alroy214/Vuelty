@@ -44,6 +44,34 @@ class CalendarAssistantRouteTest {
         }
     }
 
+    @Test fun simultaneousKnownStartsFlagOverlapRegardlessOfWhichStopSortsFirst() {
+        val exact = first.copy(id = "m", location = "Venue")
+        for (openId in listOf("a", "z")) {
+            val open = second.copy(id = openId, start = exact.start, end = null, location = "Meet here")
+            val stops = savedAssistantRoute(workspace(open, exact), day).stops
+            assertEquals(AssistantSavedLeg.ScheduleOverlap, stops.last().fromPrevious)
+            assertEquals(stops.first().event, stops.last().overlappingEvent)
+            assertNull(stops.last().scheduledGapMinutes)
+        }
+    }
+
+    @Test fun flagsAnOrdinaryAppointmentKnownToStartWithinAnExactStopButNotAtItsEnd() {
+        val exact = first.copy(location = "Venue")
+        val appointment = second.copy(id = "ordinary", category = Category.OTHER, location = "",
+            start = time("10:10"), end = null)
+        val data = workspace(exact, appointment)
+        val stop = savedAssistantRoute(data, day).stops.single()
+        assertEquals(AssistantSavedLeg.ScheduleOverlap, stop.fromPrevious)
+        assertEquals(appointment, stop.overlappingEvent)
+        assertNull(stop.scheduledGapMinutes)
+        for (outside in listOf(appointment.copy(start = time("10:30")), appointment.copy(start = time("09:59")))) {
+            val clear = savedAssistantRoute(workspace(exact, outside), day).stops.single()
+            assertNull(clear.overlappingEvent)
+        }
+        val imported = data.copy(eventsWithTimingRecord = setOf(appointment.id))
+        assertTrue(savedAssistantRoute(imported, day).stops.none { it.overlappingEvent != null })
+    }
+
     @Test fun reportsOnlySavedClockGapNotDirectionsOrCalendarChanges() {
         val prior = first.copy(location = "First place")
         val next = second.copy(location = "Next place", locked = true)
