@@ -24,3 +24,17 @@ quality for Hebrew separately, and record device, Android version, latency,
 memory, and failure cases before proposing production integration.
 
 [Version-pinned Kotlin API](https://github.com/google-ai-edge/LiteRT-LM/blob/v0.16.1/docs/api/kotlin/getting_started.md)
+
+## App handoff
+
+The app-owned guide retriever supplies public destination/category labels and
+up to five `PublicTravelSource` records (title, excerpt, canonical article URL)
+to `LocalTravelAssistant.grounded().rank(...)`. Do not pass trip notes,
+calendar data or account information into the retriever. The local model
+sees only bounded source text, not links. Model commentary is optional
+and labeled as generated phrasing, not verified source text. Render source
+citations only from the returned original records, never as linkified model
+text. Invalid model output, missing weights or a runtime error returns the
+retriever's source order with no commentary; an empty retrieval returns no
+recommendation. The lab's manual prompt is a smoke test, not the grounded
+Vuelty UI. Retrieval/UI and main-app runtime wiring are not included here.
