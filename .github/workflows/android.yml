@@ -31,6 +31,49 @@ jobs:
           name: Vuelty-Preview
           path: android/dist/${{ steps.package.outputs.apk_name }}
           if-no-files-found: error
+      - name: Verify opt-in unsigned Android manifests
+        # One-time proof for the exact same-repository identity rollout PR.
+        if: >-
+          github.event_name == 'pull_request' &&
+          github.event.pull_request.number == 185 &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          github.event.pull_request.head.ref == 'fix/148-align-unsigned-android-distribution'
+        run: |
+          set -euo pipefail
+          proof=$(mktemp -d "${RUNNER_TEMP:?}/vuelty-manifests.XXXXXXXX")
+          trap 'rm -rf -- "$proof"' EXIT
+          cat > "$proof/build-dir.init.gradle" <<'GRADLE'
+          gradle.beforeProject { p ->
+              p.layout.buildDirectory.set(new File(System.getenv("VUELTY_MANIFEST_BUILD_ROOT"), p.path.replace(':', '_')))
+          }
+          GRADLE
+          for channel in preview stable; do
+            export VUELTY_MANIFEST_BUILD_ROOT="$proof/$channel"
+            gradle --no-daemon --init-script "$proof/build-dir.init.gradle" \
+              --project-cache-dir "$proof/cache-$channel" :app:processReleaseManifestForPackage \
+              -PvueltyChannel="$channel" -PvueltyVersionCode=4
+            python3 - "$VUELTY_MANIFEST_BUILD_ROOT/_app" "$channel" <<'PY'
+          import pathlib
+          import sys
+          import xml.etree.ElementTree as ET
+
+          build = pathlib.Path(sys.argv[1])
+          channel = sys.argv[2]
+          manifests = list((build / "intermediates" / "packaged_manifests").rglob("AndroidManifest.xml"))
+          if len(manifests) != 1:
+              raise SystemExit(f"Expected one packaged {channel} manifest, found {len(manifests)}")
+          root = ET.parse(manifests[0]).getroot()
+          android = "{http://schemas.android.com/apk/res/android}"
+          actual = (root.get("package"), root.get(android + "versionCode"), root.get(android + "versionName"))
+          expected = {
+              "preview": ("com.vuelty.travel.preview", "4", "0.3.0-preview"),
+              "stable": ("com.vuelty.travel", "4", "0.3.0"),
+          }[channel]
+          if actual != expected:
+              raise SystemExit(f"{channel} metadata: expected {expected}, got {actual}")
+          print(f"{channel} packaged manifest passed: {actual}")
+          PY
+          done
   publish:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     needs: build
