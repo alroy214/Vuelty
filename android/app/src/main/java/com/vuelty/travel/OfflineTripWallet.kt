@@ -17,6 +17,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import java.util.Locale
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
@@ -193,7 +196,11 @@ private fun OfflineTicketViewer(store: OfflineTicketStore, ticket: OfflineTicket
                         }
                     }
                     result == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
-                    else -> Text(context.getString(WalletText.CANNOT_OPEN.resource(locale)))
+                    else -> Text(
+                        context.getString(WalletText.CANNOT_OPEN.resource(locale)),
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        color = MaterialTheme.colorScheme.error,
+                    )
                 }
             }
         },

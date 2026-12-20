@@ -13,7 +13,7 @@
     <string name="offline_ticket_viewer">Offline ticket</string>
     <string name="offline_ticket_previous">Previous</string>
     <string name="offline_ticket_next">Next</string>
-    <string name="offline_ticket_cannot_open">This ticket could not be opened.</string>
+    <string name="offline_ticket_cannot_open">This copy could not be opened. Close this preview and choose a readable PDF, PNG, or JPEG.</string>
     <string name="offline_ticket_unsupported">Choose a PDF, PNG, or JPEG that opens on this device.</string>
     <string name="offline_ticket_too_large">This file is over 8 MiB. Choose a smaller copy.</string>
     <string name="offline_ticket_access_error">Could not access offline tickets. Your original files have not changed.</string>
@@ -33,7 +33,7 @@
     <string name="offline_ticket_viewer_hebrew">כרטיס ללא אינטרנט</string>
     <string name="offline_ticket_previous_hebrew">הקודם</string>
     <string name="offline_ticket_next_hebrew">הבא</string>
-    <string name="offline_ticket_cannot_open_hebrew">לא הצלחנו לפתוח את הכרטיס.</string>
+    <string name="offline_ticket_cannot_open_hebrew">לא הצלחנו לפתוח את העותק הזה. סגור את התצוגה ובחר קובץ PDF, PNG או JPEG שאפשר לפתוח.</string>
     <string name="offline_ticket_unsupported_hebrew">בחר קובץ PDF, PNG או JPEG שנפתח במכשיר הזה.</string>
     <string name="offline_ticket_too_large_hebrew">הקובץ גדול מ־8 מ״ב. בחר עותק קטן יותר.</string>
     <string name="offline_ticket_access_error_hebrew">לא הצלחנו לגשת לכרטיסים השמורים. הקבצים המקוריים שלך לא השתנו.</string>
@@ -53,7 +53,7 @@
     <string name="offline_ticket_viewer_spanish">Billete sin conexión</string>
     <string name="offline_ticket_previous_spanish">Anterior</string>
     <string name="offline_ticket_next_spanish">Siguiente</string>
-    <string name="offline_ticket_cannot_open_spanish">No se pudo abrir este billete.</string>
+    <string name="offline_ticket_cannot_open_spanish">No se pudo abrir esta copia. Cierra la vista previa y elige un PDF, PNG o JPEG que se pueda abrir.</string>
     <string name="offline_ticket_unsupported_spanish">Elige un archivo PDF, PNG o JPEG que se pueda abrir en este dispositivo.</string>
     <string name="offline_ticket_too_large_spanish">El archivo supera los 8 MiB. Elige una copia más pequeña.</string>
     <string name="offline_ticket_access_error_spanish">No se pudo acceder a los billetes guardados. Tus archivos originales no han cambiado.</string>
