@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -53,6 +54,7 @@ internal fun GuideLodgingComparison(
     page: TravelGuidePage,
     choices: List<String>,
     fetchedAt: Instant?,
+    revision: Long? = null,
     onDismiss: () -> Unit,
 ) {
     if (choices.size < 2) return
@@ -71,6 +73,8 @@ internal fun GuideLodgingComparison(
     val difference = if (comparable) manualLodgingDelta(firstPrice, secondPrice, currency) else null
     // Dialog windows can supply their own Android configuration.
     val language = LocalConfiguration.current.locales[0]?.language
+    val links = LocalUriHandler.current
+    val revisionUri = guideListingRevisionUri(revision)
     CompositionLocalProvider(LocalLodgingLanguage provides language) {
         AlertDialog(
             onDismissRequest = onDismiss,
@@ -81,6 +85,14 @@ internal fun GuideLodgingComparison(
                     Text(lodgingString(R.string.guide_lodging_compare_limits))
                     fetchedAt?.let {
                         Text(lodgingString(R.string.guide_lodging_listing_date, it.atZone(ZoneOffset.UTC).toLocalDate().toString()))
+                    }
+                    TextButton(
+                        modifier = Modifier.testTag("guide-stay-listing-source"),
+                        onClick = { links.openUri(revisionUri ?: page.source.toString()) },
+                    ) {
+                        Text(if (revisionUri != null && revision != null) {
+                            stringResource(R.string.travel_guide_source_revision, revision)
+                        } else stringResource(R.string.travel_guide_open, page.title))
                     }
                     Text(lodgingString(R.string.guide_lodging_choice, 1, first))
                     choices.filter { it != second }.forEach { place ->
