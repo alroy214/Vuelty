@@ -3,9 +3,12 @@ package com.vuelty.travel
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -14,7 +17,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.AnnotatedString
 import androidx.room.Room
 import androidx.test.core.app.ActivityScenario
@@ -44,9 +47,9 @@ class OfflineTripNotesUiTest {
         val privateStore = stores.notesForTrip(tripId)
 
         fun database() = Room.databaseBuilder(context, TravelDatabase::class.java, dbName).build()
-        fun awaitText(text: String, present: Boolean = true) {
+        fun awaitText(text: String) {
             compose.waitUntil(12_000) {
-                compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() == present
+                compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
             }
         }
         fun field(label: String) = compose.onNode(hasText(label) and hasSetTextAction())
@@ -59,9 +62,27 @@ class OfflineTripNotesUiTest {
         }
         fun edit(values: List<String>) {
             for ((label, value) in fields.zip(values)) {
-                field(label).performScrollTo().performTextReplacement(value)
+                // Persistence is the subject of this test, not the emulator keyboard.
+                field(label).performScrollTo().performSemanticsAction(SemanticsActions.SetText) { setText ->
+                    assertTrue("Notes field did not accept its synthetic draft: $label", setText(AnnotatedString(value)))
+                }
             }
         }
+        fun saveNotes(stage: String) {
+            val save = compose.onNodeWithText("Save notes")
+            save.assertIsDisplayed().assertIsEnabled()
+            android.util.Log.i("VueltyNotesFixture", "$stage: Save displayed and enabled")
+            save.performSemanticsAction(SemanticsActions.OnClick) { click ->
+                assertTrue("$stage: Save did not handle the click action", click())
+            }
+            android.util.Log.i("VueltyNotesFixture", "$stage: Save handled the semantics action")
+            compose.waitUntil(12_000) {
+                assertTrue("$stage: the editor reported a save error",
+                    compose.onAllNodesWithText("Could not save the notes.").fetchSemanticsNodes().isEmpty())
+                compose.onAllNodesWithText("Private trip notes").fetchSemanticsNodes().isEmpty()
+            }
+        }
+
         fun openMountedNotes(db: TravelDatabase, assertions: () -> Unit) {
             val repository = TripRepository(db.travelDao(), stores)
             val persisted = repository.trips().single { it.id == tripId }
@@ -84,8 +105,8 @@ class OfflineTripNotesUiTest {
                 openMountedNotes(first) {
                     assertValues(List(3) { "" })
                     edit(values)
-                    compose.onNodeWithText("Save notes").performClick()
-                    awaitText("Private trip notes", present = false)
+                    assertValues(values)
+                    saveNotes("Initial write")
                 }
             } finally {
                 first.close()
@@ -95,8 +116,8 @@ class OfflineTripNotesUiTest {
                 openMountedNotes(reopened) {
                     assertValues(values)
                     edit(List(3) { "" })
-                    compose.onNodeWithText("Save notes").performClick()
-                    awaitText("Private trip notes", present = false)
+                    assertValues(List(3) { "" })
+                    saveNotes("Clear reopened notes")
                 }
                 assertTrue(privateStore.read().empty)
                 assertEquals(0L, reopened.travelDao().trip(tripId)?.revision)
