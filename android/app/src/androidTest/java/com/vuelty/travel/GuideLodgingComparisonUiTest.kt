@@ -7,6 +7,8 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -115,8 +117,12 @@ class GuideLodgingComparisonUiTest {
             compose.onNodeWithText(compare).performClick()
             compose.onNodeWithText(target.getString(R.string.guide_lodging_choice, 1, names[0])).assertExists()
             compose.onNodeWithText(target.getString(R.string.guide_lodging_listing_date, "2026-11-02")).assertExists()
-            compose.onNodeWithText(target.getString(R.string.travel_guide_source_revision, 123L)).assertExists()
-            compose.onNodeWithTag("guide-stay-listing-source").performScrollTo().performClick()
+            val revisionLabel = target.getString(R.string.travel_guide_source_revision, 123L)
+            val comparisonSource = compose.onNode(
+                hasTestTag("guide-stay-listing-source") and hasText(revisionLabel)
+            )
+            comparisonSource.assertExists()
+            comparisonSource.performScrollTo().performClick()
             compose.runOnIdle {
                 assertEquals(listOf("https://en.wikivoyage.org/wiki/Special:PermanentLink/123"), opened)
                 assertEquals(0, reads.get())
