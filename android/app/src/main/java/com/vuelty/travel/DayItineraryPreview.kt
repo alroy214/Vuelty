@@ -17,6 +17,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
@@ -103,7 +104,10 @@ internal fun DayItineraryPreview(
                 }
             }
             ItineraryPresentation.Stale -> item { Text(stringResource(R.string.itinerary_preview_stale)) }
-            is ItineraryPresentation.Unavailable -> item { Text(stringResource(state.reason.message())) }
+            is ItineraryPresentation.Unavailable -> {
+                item { Text(stringResource(state.reason.message())) }
+                if (state.sourcedVisits.isNotEmpty()) item { SourcedVisitLinks(state.sourcedVisits) }
+            }
             is ItineraryPresentation.Ready -> {
                 item {
                     val date = state.day.date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL))
@@ -118,6 +122,21 @@ internal fun DayItineraryPreview(
                         style = MaterialTheme.typography.bodySmall)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SourcedVisitLinks(visits: List<SourcedVisit>) {
+    val uriHandler = LocalUriHandler.current
+    Column {
+        Text(
+            stringResource(R.string.itinerary_preview_sources_without_route),
+            Modifier.semantics { heading() },
+            style = MaterialTheme.typography.titleSmall,
+        )
+        visits.forEach { visit ->
+            TextButton(onClick = { uriHandler.openUri(visit.source.toString()) }) { Text(visit.name) }
         }
     }
 }

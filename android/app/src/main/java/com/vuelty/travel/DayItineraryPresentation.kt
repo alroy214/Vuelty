@@ -1,5 +1,10 @@
 package com.vuelty.travel
 
+import java.net.URI
+
+/** Independently reviewed visit source, not a scheduled stop. */
+internal data class SourcedVisit(val name: String, val source: URI)
+
 /** The caller supplies a current snapshot independently of the request that built the proposal. */
 internal sealed interface ItineraryPreviewRequest {
     val requested: DayPreviewContext
@@ -8,14 +13,18 @@ internal sealed interface ItineraryPreviewRequest {
     data class Complete(
         override val requested: DayPreviewContext,
         val proposal: TripDayProposal,
-        val activityNames: Map<String, String> = emptyMap()
+        val activityNames: Map<String, String> = emptyMap(),
+        val sourcedVisits: List<SourcedVisit> = emptyList(),
     ) : ItineraryPreviewRequest
 }
 
 internal sealed interface ItineraryPresentation {
     data object Loading : ItineraryPresentation
     data object Stale : ItineraryPresentation
-    data class Unavailable(val reason: Reason) : ItineraryPresentation
+    data class Unavailable(
+        val reason: Reason,
+        val sourcedVisits: List<SourcedVisit> = emptyList(),
+    ) : ItineraryPresentation
     data class Ready(
         val day: DayPreviewContext,
         val stops: List<Stop>,
@@ -56,7 +65,9 @@ internal fun presentDayItinerary(
             DayPreviewState.TripSnapshotMissing -> unavailable(ItineraryPresentation.Reason.CURRENT_DAY_MISSING)
             DayPreviewState.InvalidContext -> unavailable(ItineraryPresentation.Reason.UNSUPPORTED_DAY)
             DayPreviewState.PlannerInformationMissing -> unavailable(ItineraryPresentation.Reason.EVIDENCE_MISSING)
-            DayPreviewState.TransferUnknown -> unavailable(ItineraryPresentation.Reason.ROUTE_UNKNOWN)
+            DayPreviewState.TransferUnknown -> ItineraryPresentation.Unavailable(
+                ItineraryPresentation.Reason.ROUTE_UNKNOWN, complete.sourcedVisits,
+            )
             DayPreviewState.NoVerifiedActivities -> unavailable(ItineraryPresentation.Reason.NO_VERIFIED_ACTIVITIES)
             is DayPreviewState.Ready -> ItineraryPresentation.Ready(
                 preview.context,

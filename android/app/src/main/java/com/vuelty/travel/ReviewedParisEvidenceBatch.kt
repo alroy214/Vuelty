@@ -41,15 +41,22 @@ internal fun reviewParisDayRequest(
         visit to checked
     }
     if (accepted.map { it.second.input.occurrenceId }.distinct().size != accepted.size) return null
-    val walks = batch.walks.map { it.plannerWalk(scope, now)?.input ?: return null }
+    // An unreviewed transfer contributes no route evidence. It does not invalidate
+    // independently checked visit sources or authorize a connection of its own.
+    val walks = batch.walks.mapNotNull { it.plannerWalk(scope, now)?.input }
     val stay = accepted.mapNotNull { (_, checked) -> checked.reviewedStay(now) }
     val inputs = ScopedDayInputs(scope, batch.start, batch.end, batch.existingPlaces.toMap(),
         accepted.map { it.second.input }, walks + stay)
     val names = accepted.mapNotNull { (candidate, checked) ->
-        candidate.displayName?.trim()?.takeIf { it.isNotEmpty() && it.length <= 120 }
+        candidate.displayName?.trim()?.takeIf { name ->
+            name.isNotEmpty() && name.length <= 120 && name.none { it.isISOControl() }
+        }
             ?.let { checked.input.occurrenceId to it }
     }.toMap()
+    val visitSources = accepted.mapNotNull { (_, checked) ->
+        names[checked.input.occurrenceId]?.let { SourcedVisit(it, checked.provenance.officialSource) }
+    }.distinct().sortedBy(SourcedVisit::name)
     return ItineraryPreviewRequest.Complete(
-        scope, previewTripDay(current, scope.date, scope.zone, inputs), names
+        scope, previewTripDay(current, scope.date, scope.zone, inputs), names, visitSources,
     )
 }

@@ -116,19 +116,25 @@ class ParisPlannerEvidenceTest {
         assertEquals(listOf("Jardin Nelson Mandela", "Tuileries"), ready.stops.map { it.name })
         assertEquals(List(2) { ProposalAdmission.WALK_IN_NOT_GUARANTEED }, ready.stops.map { it.activity.admission })
         assertEquals(ItineraryPresentation.Unavailable(ItineraryPresentation.Reason.EVIDENCE_MISSING), result(null))
-        assertEquals(ItineraryPresentation.Unavailable(ItineraryPresentation.Reason.ROUTE_UNKNOWN),
-            result(batch.copy(walks = emptyList())))
+        val unavailable = result(batch.copy(walks = emptyList())) as ItineraryPresentation.Unavailable
+        assertEquals(ItineraryPresentation.Reason.ROUTE_UNKNOWN, unavailable.reason)
+        assertEquals(listOf(
+            SourcedVisit("Jardin Nelson Mandela", batch.visits.first().evidence.officialSource),
+            SourcedVisit("Tuileries", visit.officialSource),
+        ), unavailable.sourcedVisits)
+        val unreviewedWalk = recordedWalk().copy(endpointContinuityVerified = false)
+        assertEquals(unavailable, result(batch.copy(walks = listOf(unreviewedWalk))))
+        val blocked = checkNotNull(reviewParisDayRequest(snapshot, context, batch.copy(walks = emptyList()), now))
+        assertEquals(ItineraryPresentation.Stale, presentDayItinerary(context.copy(revision = 3), blocked))
     }
 
     @Test
-    fun callerBatchRejectsStaleDaysDuplicateVisitsAndUnreviewedRouteEndpoints() {
+    fun callerBatchRejectsStaleDaysAndDuplicateVisits() {
         val (snapshot, batch) = callerFixture()
         assertNull(reviewParisDayRequest(snapshot.copy(revision = 3), context, batch, now))
         assertNull(reviewParisDayRequest(snapshot, context.copy(date = context.date.plusDays(1)), batch, now))
         assertNull(reviewParisDayRequest(snapshot, context, batch, now.plusSeconds(86_400)))
         assertNull(reviewParisDayRequest(snapshot, context, batch.copy(visits = batch.visits + batch.visits.first()), now))
-        val gap = recordedWalk().copy(endpointContinuityVerified = false)
-        assertNull(reviewParisDayRequest(snapshot, context, batch.copy(walks = listOf(gap)), now))
     }
 
     @Test
