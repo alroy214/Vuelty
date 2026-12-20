@@ -164,4 +164,47 @@ class OfflineTripNotesUiTest {
             stores.removeTrip(tripId)
         }
     }
+
+
+    @Test fun unreadableOfflineNotesCanBeRetriedWithoutClosingOrOverwriting() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val tripId = UUID.randomUUID().toString()
+        val stores = TripTicketStores(context.noBackupFilesDir)
+        val wallet = stores.forTrip(tripId)
+        val notes = stores.notesForTrip(tripId)
+        try {
+            val ticket = wallet.importSelected("%PDF-1.7\nsynthetic ticket".byteInputStream())
+            val local = java.io.File(wallet.localFile(ticket).parentFile, "private-notes-v1")
+            val malformed = byteArrayOf(0, 0, 0, 2)
+            local.writeBytes(malformed)
+            ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.setContent { MaterialTheme { OfflineTripWalletEntry(tripId, Locale.ENGLISH) } }
+                }
+                compose.onNodeWithText("Offline notes").performClick()
+                val error = "Could not read the saved notes."
+                compose.waitUntil(12_000) {
+                    compose.onAllNodesWithText(error).fetchSemanticsNodes().size == 1
+                }
+                compose.onNodeWithText(error).assertIsDisplayed()
+                compose.onNodeWithText("Save notes").assertDoesNotExist()
+                compose.onNodeWithText("Try again").assertIsDisplayed().assertIsEnabled()
+                assertTrue(local.readBytes().contentEquals(malformed))
+                val recovered = OfflineTripNotes(address = "Synthetic address")
+                notes.save(recovered)
+                compose.onNodeWithText("Try again").performClick()
+                compose.waitUntil(12_000) {
+                    compose.onAllNodesWithText("Address in the local language").fetchSemanticsNodes().size == 1
+                }
+                compose.onNodeWithText(error).assertDoesNotExist()
+                compose.onNode(hasText("Address in the local language") and hasSetTextAction())
+                    .assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(recovered.address)))
+                compose.onNodeWithText("Cancel").performClick()
+                assertEquals(recovered, notes.read())
+                assertEquals(listOf(ticket), wallet.list())
+            }
+        } finally {
+            stores.removeTrip(tripId)
+        }
+    }
 }

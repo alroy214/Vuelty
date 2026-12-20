@@ -11,4 +11,5 @@
     <string name="offline_notes_save_error">Could not save the notes.</string>
     <string name="offline_notes_save">Save notes</string>
     <string name="offline_notes_cancel">Cancel</string>
+    <string name="offline_notes_retry">Try again</string>
 </resources>
