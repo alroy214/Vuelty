@@ -15,9 +15,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
@@ -106,7 +108,8 @@ internal fun OnlineTravelGuideCard(
         suppliedStore ?: SavedTravelGuideStore(context.applicationContext.noBackupFilesDir)
     }
     var savedGuide by remember(lookup, kind, store) { mutableStateOf<SavedTravelGuide?>(null) }
-    var savedGuideOpen by remember(lookup, kind, store) { mutableStateOf(false) }
+    // Restore only the disclosure state; reload the guide from the private cache.
+    var savedGuideOpen by key(lookup, kind) { rememberSaveable { mutableStateOf(false) } }
     LaunchedEffect(lookup, kind, store) {
         savedGuide = withContext(Dispatchers.IO) { store.load(lookup, kind) }
     }
@@ -160,7 +163,6 @@ internal fun OnlineTravelGuideCard(
         TextButton(enabled = !busy, onClick = {
             busy = true
             failed = false
-            savedGuideOpen = false
             selected = null
             listingsFetchedAt = null
             reviewedPlace = null
