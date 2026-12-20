@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="offline_notes_open">הערות ללא אינטרנט</string>
+    <string name="offline_notes_title">הערות פרטיות לטיול</string>
+    <string name="offline_notes_hint">אפשר להזין פרטים משלך. ההערות נשארות במכשיר הזה ולא נכללות בגיבויים או בייצוא ליומן.</string>
+    <string name="offline_notes_address">כתובת בשפה המקומית</string>
+    <string name="offline_notes_contact">איש קשר לחירום</string>
+    <string name="offline_notes_insurance">פרטי ביטוח</string>
+    <string name="offline_notes_length">אפשר להזין עד 1,000 תווים בכל שדה.</string>
+    <string name="offline_notes_read_error">לא הצלחנו לקרוא את ההערות השמורות.</string>
+    <string name="offline_notes_save_error">לא הצלחנו לשמור את ההערות.</string>
+    <string name="offline_notes_save">שמירת הערות</string>
+    <string name="offline_notes_cancel">ביטול</string>
+</resources>

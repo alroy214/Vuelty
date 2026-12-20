@@ -82,7 +82,7 @@ internal fun OfflineTripWalletEntry(tripId: String, locale: Locale) {
     }
     Row {
         TextButton(onClick = { wallet = true }) { Text(context.getString(WalletText.TITLE.resource(locale))) }
-        OfflineTripNotesEntry(tripId)
+        OfflineTripNotesEntry(tripId, locale)
     }
     if (wallet && viewingId == null && removing == null) {
         AlertDialog(

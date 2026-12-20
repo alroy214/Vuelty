@@ -3,6 +3,7 @@ package com.vuelty.travel
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -24,6 +25,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.time.LocalDate
+import java.util.Locale
 import java.util.UUID
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -129,6 +131,37 @@ class OfflineTripNotesUiTest {
         } finally {
             stores.removeTrip(tripId)
             context.deleteDatabase(dbName)
+        }
+    }
+
+
+    @Test fun privateNotesUseSelectedLanguageWithoutClearingUnsubmittedDraft() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val tripId = UUID.randomUUID().toString()
+        val stores = TripTicketStores(context.noBackupFilesDir)
+        val locale = mutableStateOf(Locale.forLanguageTag("he"))
+        try {
+            ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.setContent { MaterialTheme { OfflineTripWalletEntry(tripId, locale.value) } }
+                }
+                compose.onNodeWithText("הערות ללא אינטרנט").performClick()
+                compose.waitUntil(12_000) {
+                    compose.onAllNodesWithText("כתובת בשפה המקומית").fetchSemanticsNodes().size == 1
+                }
+                compose.onNodeWithText("הערות פרטיות לטיול").assertIsDisplayed()
+                val draft = AnnotatedString("כתובת בדיקה")
+                compose.onNode(hasText("כתובת בשפה המקומית") and hasSetTextAction())
+                    .performSemanticsAction(SemanticsActions.SetText) { setText -> assertTrue(setText(draft)) }
+                compose.runOnIdle { locale.value = Locale.forLanguageTag("es") }
+                compose.onNodeWithText("Notas privadas del viaje").assertIsDisplayed()
+                compose.onNode(hasText("Dirección en el idioma local") and hasSetTextAction())
+                    .performScrollTo().assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, draft))
+                compose.onNodeWithText("Cancelar").performClick()
+                assertTrue(stores.notesForTrip(tripId).read().empty)
+            }
+        } finally {
+            stores.removeTrip(tripId)
         }
     }
 }
