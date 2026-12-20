@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="offline_notes_open">Offline notes</string>
+    <string name="offline_notes_title">Private trip notes</string>
+    <string name="offline_notes_hint">Enter your own details. These notes stay on this device and aren’t included in backups or calendar exports.</string>
+    <string name="offline_notes_address">Address in the local language</string>
+    <string name="offline_notes_contact">Emergency contact</string>
+    <string name="offline_notes_insurance">Insurance details</string>
+    <string name="offline_notes_length">Use up to 1,000 characters in each field.</string>
+    <string name="offline_notes_read_error">Could not read the saved notes.</string>
+    <string name="offline_notes_save_error">Could not save the notes.</string>
+    <string name="offline_notes_save">Save notes</string>
+    <string name="offline_notes_cancel">Cancel</string>
+</resources>
