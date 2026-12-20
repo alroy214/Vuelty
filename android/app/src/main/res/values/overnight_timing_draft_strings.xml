@@ -11,4 +11,8 @@
     <string name="overnight_draft_save">Save timing</string>
     <string name="overnight_draft_overlap">The draft overlaps a saved calendar item.</string>
     <string name="overnight_draft_unknown_conflicts">Some other saved items have unverified timing; overlaps could not be ruled out.</string>
+    <string name="overnight_draft_discard_title">Discard timing changes?</string>
+    <string name="overnight_draft_discard_detail">These edits haven’t been saved. The scheduled event won’t change.</string>
+    <string name="overnight_draft_discard">Discard changes</string>
+    <string name="overnight_draft_keep_editing">Keep editing</string>
 </resources>

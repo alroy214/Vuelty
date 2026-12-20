@@ -60,9 +60,15 @@ internal fun PlannedOvernightTimingDraftDialog(
 ) {
     val marker = original.marker
     val clock = remember { DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT) }
-    var input by remember {
-        mutableStateOf(OvernightTimingFields(clock.format(marker.start), marker.endExclusive.toLocalDate().toString(),
-            clock.format(marker.endExclusive)))
+    val initial = remember(marker) {
+        OvernightTimingFields(clock.format(marker.start), marker.endExclusive.toLocalDate().toString(),
+            clock.format(marker.endExclusive))
+    }
+    var input by remember { mutableStateOf(initial) }
+    var confirmDiscard by remember { mutableStateOf(false) }
+    fun requestClose() {
+        if (saving) return
+        if (input != initial) confirmDiscard = true else close()
     }
     var request by remember { mutableStateOf<OvernightTimingFields?>(null) }
     var result by remember { mutableStateOf<PlannedOvernightTimingDraft?>(null) }
@@ -85,10 +91,29 @@ internal fun PlannedOvernightTimingDraftDialog(
         }
         finished = true
     }
+    if (confirmDiscard) {
+        AlertDialog(
+            modifier = Modifier.testTag("overnight-draft-discard-confirmation"),
+            onDismissRequest = { confirmDiscard = false },
+            title = { Text(stringResource(R.string.overnight_draft_discard_title)) },
+            text = { Text(stringResource(R.string.overnight_draft_discard_detail)) },
+            confirmButton = {
+                TextButton(onClick = close, modifier = Modifier.testTag("overnight-draft-discard")) {
+                    Text(stringResource(R.string.overnight_draft_discard))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDiscard = false }, modifier = Modifier.testTag("overnight-draft-keep-editing")) {
+                    Text(stringResource(R.string.overnight_draft_keep_editing))
+                }
+            },
+        )
+        return
+    }
     AlertDialog(
         modifier = Modifier.testTag("planned-overnight-timing-draft"),
         title = { Text(stringResource(R.string.overnight_draft_title)) },
-        onDismissRequest = { if (!saving) close() },
+        onDismissRequest = ::requestClose,
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.overnight_draft_fixed_start, marker.start.toLocalDate().toString()))
@@ -124,7 +149,7 @@ internal fun PlannedOvernightTimingDraftDialog(
             ) { Text(stringResource(R.string.overnight_draft_check)) }
         },
         dismissButton = {
-            TextButton(enabled = !saving, onClick = close, modifier = Modifier.testTag("overnight-draft-close")) {
+            TextButton(enabled = !saving, onClick = ::requestClose, modifier = Modifier.testTag("overnight-draft-close")) {
                 Text(stringResource(R.string.overnight_review_close))
             }
         },
