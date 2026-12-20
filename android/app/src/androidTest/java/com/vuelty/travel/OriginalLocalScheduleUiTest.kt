@@ -16,7 +16,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
-import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.text.AnnotatedString
 import androidx.room.Room
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -92,10 +92,11 @@ class OriginalLocalScheduleUiTest {
                     compose.onNodeWithTag("calendar-event-edit").assertIsDisplayed()
                     click("Edit")
                     val startField = compose.onNodeWithTag("event-edit-start").performScrollTo()
-                    startField.performTextReplacement("11:30")
+                    // This fixture verifies schedule persistence, not system keyboard insets.
+                    startField.performSemanticsAction(SemanticsActions.SetText) { setText ->
+                        assertTrue("The start field did not accept the synthetic value", setText(AnnotatedString("11:30")))
+                    }
                     startField.assertTextContains("11:30")
-                    // Text replacement can start the system IME's inset animation. Exercise the
-                    // visible, enabled Save action without injecting a tap at moving coordinates.
                     compose.onNodeWithText("Save event").performScrollTo().assertIsDisplayed().assertIsEnabled()
                         .performSemanticsAction(SemanticsActions.OnClick)
                     compose.waitUntil(10_000) { dao.trip(trip.id)?.revision == 1L }
