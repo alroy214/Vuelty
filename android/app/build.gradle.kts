@@ -31,6 +31,13 @@ kotlin.sourceSets.getByName("main").kotlin.srcDir(appearanceSource)
 
 android {
     sourceSets.getByName("main").java.srcDir(preferencesSource)
+    // Keep the opt-in distribution APK online without widening Stable or local release builds.
+    if (distributionChannel == "preview") {
+        sourceSets.getByName("release") {
+            manifest.srcFile("src/previewDistribution/AndroidManifest.xml")
+            res.srcDir("src/previewDistribution/res")
+        }
+    }
     namespace = "com.vuelty.travel"
     compileSdk = 35
     defaultConfig {
