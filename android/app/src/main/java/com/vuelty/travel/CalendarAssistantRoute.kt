@@ -82,11 +82,18 @@ internal fun savedAssistantRoute(workspace: CalendarWorkspace, date: LocalDate):
     val visible = relevant.take(SAVED_ROUTE_STOP_LIMIT)
     return AssistantSavedRoute(date, visible.mapIndexed { index, current ->
         val previous = visible.getOrNull(index - 1)
-        val overlappingEvent = current.exactEnd()?.let { end ->
-            visible.take(index).lastOrNull { it.exactEnd()?.isAfter(current.start) == true }
+        val end = current.exactEnd()
+        val overlappingEvent = when {
+            end != null -> visible.take(index).lastOrNull { it.exactEnd()?.isAfter(current.start) == true }
                 ?: otherAppointments.firstOrNull { appointment ->
                     appointment.start < end && appointment.exactEnd()?.isAfter(current.start) == true
                 }
+            // A known local start inside an exact saved range is already a conflict, even with no end.
+            current.end == null && current.id !in workspace.eventsWithTimingRecord -> {
+                fun Event.coversStart() = start <= current.start && exactEnd()?.isAfter(current.start) == true
+                visible.take(index).lastOrNull { it.coversStart() } ?: otherAppointments.firstOrNull { it.coversStart() }
+            }
+            else -> null
         }
         val leg = when {
             overlappingEvent != null -> AssistantSavedLeg.ScheduleOverlap
