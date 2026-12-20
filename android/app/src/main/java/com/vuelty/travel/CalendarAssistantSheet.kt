@@ -1,5 +1,7 @@
 package com.vuelty.travel
 
+import android.text.BidiFormatter
+import android.text.TextDirectionHeuristics
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -1591,15 +1593,29 @@ private fun AssistantRouteChecklist(
                         modifier = Modifier.testTag("saved-route-arrival-${event.id}"),
                         onClick = { onOpenTravelEvent(event, hebrew, route.date) },
                     ) {
-                        Text(stringResource(if (hebrew) R.string.calendar_assistant_route_arrival_entry_hebrew
-                            else R.string.calendar_assistant_route_arrival_entry,
-                            event.title, arrival.localTime.toLocalTime().toString(), arrival.zone.id))
+                        val clock = arrival.localTime.toLocalTime().toString()
+                        val title = if (hebrew) stringResource(
+                            R.string.calendar_assistant_route_stop_hebrew,
+                            savedRouteRtlClock("$clock (${arrival.zone.id})"), savedRouteRtlText(event.title),
+                        ) else stringResource(
+                            R.string.calendar_assistant_route_arrival_entry,
+                            event.title, clock, arrival.zone.id,
+                        )
+                        Text(title)
                     }
                 }
             }
         }
     }
 }
+
+// The route card selects Hebrew even when the rest of the UI is English. Use that
+// paragraph direction for inserted place names, and keep start/end clocks together.
+private fun savedRouteRtlText(value: String): String =
+    BidiFormatter.getInstance(true).unicodeWrap(value)
+
+private fun savedRouteRtlClock(value: String): String =
+    BidiFormatter.getInstance(true).unicodeWrap(value, TextDirectionHeuristics.LTR)
 
 @Composable
 private fun SavedRouteText(route: AssistantSavedRoute, locale: java.util.Locale, hebrew: Boolean, onOpenTravelEvent: (Event, Boolean, LocalDate) -> Unit) {
@@ -1619,7 +1635,9 @@ private fun SavedRouteText(route: AssistantSavedRoute, locale: java.util.Locale,
                 AssistantSavedLeg.SavedWalkNeedsRecheck -> R.string.calendar_assistant_route_leg_old
             }
             if (compared != null) {
-                Text(stringResource(savedRouteLabel(label, hebrew), compared.title, event.title), style = MaterialTheme.typography.bodySmall)
+                val from = if (hebrew) savedRouteRtlText(compared.title) else compared.title
+                val to = if (hebrew) savedRouteRtlText(event.title) else event.title
+                Text(stringResource(savedRouteLabel(label, hebrew), from, to), style = MaterialTheme.typography.bodySmall)
             }
             stop.historicalWalk?.let { history ->
                 val paris = history.checkedAt.atZone(parisReviewZone)
@@ -1640,13 +1658,21 @@ private fun SavedRouteText(route: AssistantSavedRoute, locale: java.util.Locale,
                 Text(stringResource(savedRouteLabel(label, hebrew), minutes), style = MaterialTheme.typography.bodySmall)
             }
         }
-        val stopTitle = stop.displayEnd?.let { end ->
-            stringResource(savedRouteLabel(R.string.calendar_assistant_route_stop_range, hebrew), event.start.toString(), end.toString(), event.title)
-        } ?: stringResource(savedRouteLabel(R.string.calendar_assistant_route_stop, hebrew), event.start.toString(), event.title)
+        val stopTitle = when {
+            hebrew -> {
+                val range = stop.displayEnd?.let { "${event.start}–$it" } ?: event.start.toString()
+                stringResource(R.string.calendar_assistant_route_stop_hebrew,
+                    savedRouteRtlClock(range), savedRouteRtlText(event.title))
+            }
+            stop.displayEnd != null -> stringResource(R.string.calendar_assistant_route_stop_range,
+                event.start.toString(), stop.displayEnd.toString(), event.title)
+            else -> stringResource(R.string.calendar_assistant_route_stop, event.start.toString(), event.title)
+        }
         Text(stopTitle, style = MaterialTheme.typography.titleSmall)
         val savedLocation = event.location.trim()
         if (savedLocation.isNotEmpty() && !savedLocation.equals(event.title.trim(), ignoreCase = true)) {
-            Text(stringResource(savedRouteLabel(R.string.calendar_assistant_route_saved_location, hebrew), savedLocation),
+            val location = if (hebrew) savedRouteRtlText(savedLocation) else savedLocation
+            Text(stringResource(savedRouteLabel(R.string.calendar_assistant_route_saved_location, hebrew), location),
                 style = MaterialTheme.typography.bodySmall)
         }
         if (stop.hasTravelTiming) TextButton(
