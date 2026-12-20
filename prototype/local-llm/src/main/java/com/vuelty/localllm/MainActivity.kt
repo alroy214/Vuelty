@@ -31,12 +31,14 @@ class MainActivity : Activity() {
     private lateinit var ask: Button
     private lateinit var model: ModelStore
     private lateinit var assistant: LocalTravelAssistant
+    private lateinit var modelCache: File
     private var busy = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         model = ModelStore(File(noBackupFilesDir, "models"))
-        assistant = LocalTravelAssistant(model, cacheDir)
+        modelCache = File(cacheDir, "local-model")
+        assistant = LocalTravelAssistant(model, modelCache)
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             val pad = (16 * resources.displayMetrics.density).toInt()
@@ -61,7 +63,10 @@ class MainActivity : Activity() {
             setText(R.string.remove_model)
             setOnClickListener {
                 task {
-                    withContext(Dispatchers.IO) { check(!model.installed.exists() || model.installed.delete()) }
+                    withContext(Dispatchers.IO) {
+                        check(!model.installed.exists() || model.installed.delete())
+                        check(modelCache.deleteRecursively())
+                    }
                     answer.text = ""
                 }
             }

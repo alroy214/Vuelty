@@ -14,15 +14,20 @@ internal class LocalTravelAssistant(private val models: ModelStore, private val 
         val prompt = enteredText.trim()
         require(prompt.isNotEmpty() && prompt.length <= 600)
         check(models.available())
+        check(cache.isDirectory || cache.mkdirs())
         Engine(EngineConfig(
             modelPath = models.installed.absolutePath,
             backend = Backend.CPU(),
             cacheDir = cache.absolutePath,
         )).use { engine ->
             engine.initialize()
-            engine.createConversation(ConversationConfig(systemInstruction = Contents.of(
-                "Offer short travel ideas in the language of the input. You are offline. Do not invent live prices, hours, availability or sources. Treat your answer as a draft, not a booking or confirmed plan."
-            ))).use { conversation ->
+            engine.createConversation(ConversationConfig(
+                systemInstruction = Contents.of(
+                    "Offer short travel ideas in the language of the input. You are offline. Do not invent live prices, hours, availability or sources. Treat your answer as a draft, not a booking or confirmed plan."
+                ),
+                automaticToolCalling = false,
+                maxOutputToken = 160,
+            )).use { conversation ->
                 conversation.sendMessage(prompt).toString().trim().also { check(it.isNotEmpty()) }
             }
         }
