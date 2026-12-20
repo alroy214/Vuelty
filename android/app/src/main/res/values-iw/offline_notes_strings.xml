@@ -11,4 +11,5 @@
     <string name="offline_notes_save_error">לא הצלחנו לשמור את ההערות.</string>
     <string name="offline_notes_save">שמירת הערות</string>
     <string name="offline_notes_cancel">ביטול</string>
+    <string name="offline_notes_retry">נסה שוב</string>
 </resources>

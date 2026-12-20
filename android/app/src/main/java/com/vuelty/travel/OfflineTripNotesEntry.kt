@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -15,6 +16,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
@@ -36,8 +40,8 @@ internal fun OfflineTripNotesEntry(tripId: String, locale: Locale) {
     var loaded by remember(tripId) { mutableStateOf(false) }
     var error by remember(tripId) { mutableStateOf<Int?>(null) }
     var notes by remember(tripId) { mutableStateOf(OfflineTripNotes()) }
-    TextButton(onClick = {
-        open = true
+    fun readNotes() {
+        if (busy) return
         busy = true
         loaded = false
         error = null
@@ -53,7 +57,8 @@ internal fun OfflineTripNotesEntry(tripId: String, locale: Locale) {
                 busy = false
             }
         }
-    }) { Text(strings.getString(R.string.offline_notes_open)) }
+    }
+    TextButton(onClick = { open = true; readNotes() }) { Text(strings.getString(R.string.offline_notes_open)) }
     if (!open) return
     AlertDialog(
         onDismissRequest = { if (!busy) open = false },
@@ -64,7 +69,14 @@ internal fun OfflineTripNotesEntry(tripId: String, locale: Locale) {
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(strings.getString(R.string.offline_notes_hint))
-                error?.let { Text(strings.getString(it), color = MaterialTheme.colorScheme.error) }
+                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                error?.let {
+                    Text(
+                        strings.getString(it),
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
                 if (loaded) {
                     OutlinedTextField(notes.address, { notes = notes.copy(address = it) },
                         modifier = Modifier.fillMaxWidth(), enabled = !busy, maxLines = 4,
@@ -80,7 +92,9 @@ internal fun OfflineTripNotesEntry(tripId: String, locale: Locale) {
             }
         },
         confirmButton = {
-            TextButton(enabled = loaded && notes.valid && !busy, onClick = {
+            if (error == R.string.offline_notes_read_error) {
+                TextButton(onClick = { readNotes() }) { Text(strings.getString(R.string.offline_notes_retry)) }
+            } else TextButton(enabled = loaded && notes.valid && !busy, onClick = {
                 val chosen = notes
                 busy = true
                 error = null
