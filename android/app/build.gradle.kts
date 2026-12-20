@@ -1,4 +1,20 @@
 plugins { id("com.android.application"); id("org.jetbrains.kotlin.android"); id("org.jetbrains.kotlin.plugin.compose"); id("com.google.devtools.ksp") }
+// Distribution identity is opt-in. This module does not configure any signing key.
+val appVersion = "0.3.0"
+val legacyVersionCode = 3
+val distributionChannel = providers.gradleProperty("vueltyChannel").orNull
+val distributionCodeInput = providers.gradleProperty("vueltyVersionCode").orNull
+val distributionVersionCode = distributionCodeInput?.toIntOrNull()
+require(distributionChannel == null || distributionChannel in setOf("preview", "stable")) {
+    "Unsupported Vuelty distribution channel."
+}
+require((distributionChannel == null) == (distributionCodeInput == null)) {
+    "Supply the Vuelty distribution channel and Android version code together."
+}
+require(distributionChannel == null || (distributionVersionCode ?: 0) in (legacyVersionCode + 1)..2_100_000_000) {
+    "Distribution Android version code must be greater than the legacy version code."
+}
+
 val preferencesRevision = rootProject.file("shared-preferences.rev").readText().trim()
 require(preferencesRevision.matches(Regex("[0-9a-f]{40}"))) { "Invalid shared preferences revision" }
 val sharedSource = rootProject.file(".gradle/vuelty-preferences/$preferencesRevision/shared")
@@ -17,7 +33,14 @@ android {
     sourceSets.getByName("main").java.srcDir(preferencesSource)
     namespace = "com.vuelty.travel"
     compileSdk = 35
-    defaultConfig { applicationId = "com.vuelty.travel"; minSdk = 26; targetSdk = 35; versionCode = 3; versionName = "0.3.0-preview"; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
+    defaultConfig {
+        applicationId = if (distributionChannel == "preview") "com.vuelty.travel.preview" else "com.vuelty.travel"
+        minSdk = 26
+        targetSdk = 35
+        versionCode = distributionVersionCode ?: legacyVersionCode
+        versionName = if (distributionChannel == "stable") appVersion else "$appVersion-preview"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
     buildFeatures { compose = true; buildConfig = true }
     buildTypes {
         getByName("debug") {
