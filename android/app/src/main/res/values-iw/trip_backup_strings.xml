@@ -14,13 +14,13 @@
     <string name="trip_backup_choose_location">בחירת מיקום לשמירה</string>
     <string name="trip_backup_cancel">ביטול</string>
     <string name="trip_backup_preview_title">תצוגה מקדימה של גיבוי הטיול</string>
-    <string name="trip_backup_plan_counts">תוכניות ביומן: %1$d. ללא אזור זמן מאומת: %2$d.</string>
+    <string name="trip_backup_plan_counts">תוכניות ביומן: %1$d. מתוכן %2$d כוללות שעות מקומיות בלבד.</string>
     <string name="trip_backup_preview_disclosure">לא בוצעו שינויים. הגיבוי אינו כולל הערות פרטיות, כרטיסים, מקומות לינה, מיקומים או נתוני חשבון.</string>
     <string name="trip_backup_first_twenty">מוצגות 20 התוכניות הראשונות.</string>
     <string name="trip_backup_review_restore">סקירה לפני שחזור</string>
     <string name="trip_backup_close_preview">סגירת תצוגה מקדימה</string>
     <string name="trip_backup_restore_title">לשחזר כטיול חדש?</string>
-    <string name="trip_backup_restore_disclosure">נוצר טיול נפרד עם %1$d תוכניות מקומיות. טיולים והזמנות קיימים לא משתנים. התוכניות האלה אינן אישורי הזמנה. שעות שלא אומתו נשארות לא מאומתות. הערות פרטיות וכרטיסים לא ישוחזרו.</string>
+    <string name="trip_backup_restore_disclosure">נוצר טיול נפרד עם שם הטיול, היעדים, התאריכים ו־%1$d תוכניות מקומיות ביומן. טיולים קיימים לא משתנים. לא יתווסף אזור זמן לתוכניות עם שעות מקומיות בלבד. לא ישוחזרו הזמנות או מצב ההגנה שלהן, שעות בפועל או מצב השלמת תוכניות, מקומות לינה, מיקומים, הערות פרטיות, כרטיסים, העדפות טיול או נתוני חשבון.</string>
     <string name="trip_backup_restore_failed">לא ניתן לשחזר את הגיבוי. הטיולים וההזמנות הקיימים לא שונו.</string>
     <string name="trip_backup_restored">הגיבוי שוחזר כטיול חדש. הוא מופיע תחת הטיולים שלך.</string>
     <string name="trip_backup_create">יצירת טיול חדש</string>

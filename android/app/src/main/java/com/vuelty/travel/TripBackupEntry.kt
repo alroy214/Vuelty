@@ -16,6 +16,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
@@ -24,7 +27,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun TripBackupEntry(tripId: String?, repository: TripRepository, onRestored: () -> Unit) {
+internal fun TripBackupEntry(
+    tripId: String?, repository: TripRepository, onRestored: () -> Unit, enabled: Boolean = true,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var busy by remember(tripId) { mutableStateOf(false) }
@@ -82,9 +87,9 @@ internal fun TripBackupEntry(tripId: String?, repository: TripRepository, onRest
         }
     }
     if (tripId != null) {
-        TextButton(enabled = !busy && pending == null, onClick = { reviewExport = true }) { Text(stringResource(R.string.trip_backup_save)) }
+        TextButton(enabled = enabled && !busy && pending == null, onClick = { reviewExport = true }) { Text(stringResource(R.string.trip_backup_save)) }
     }
-    TextButton(enabled = !busy && pending == null, onClick = {
+    TextButton(enabled = enabled && !busy && pending == null, onClick = {
         status = null
         try {
             reader.launch(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
@@ -96,7 +101,7 @@ internal fun TripBackupEntry(tripId: String?, repository: TripRepository, onRest
             status = R.string.trip_backup_no_picker
         }
     }) { Text(stringResource(R.string.trip_backup_preview)) }
-    status?.let { Text(stringResource(it)) }
+    status?.let { Text(stringResource(it), Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
     if (reviewExport && tripId != null) {
         AlertDialog(
             onDismissRequest = { reviewExport = false },
@@ -152,7 +157,9 @@ internal fun TripBackupEntry(tripId: String?, repository: TripRepository, onRest
             onDismissRequest = { if (!busy) reviewRestore = null },
             title = { Text(stringResource(R.string.trip_backup_restore_title)) },
             text = {
-                Text(stringResource(R.string.trip_backup_restore_disclosure, backup.events.size))
+                Column(Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState())) {
+                    Text(stringResource(R.string.trip_backup_restore_disclosure, backup.events.size))
+                }
             },
             confirmButton = {
                 TextButton(enabled = !busy, onClick = {

@@ -73,10 +73,13 @@ internal fun TripHome(
                     FilledTonalIconButton(onClick={model.newTrip()},enabled=trips!=null&&!busy){Icon(Icons.Default.Add,stringResource(R.string.trip_home_create))}
                 }
                 if(error.isNotBlank()){Text(error,color=MaterialTheme.colorScheme.error);TextButton(onClick={model.refresh()},enabled=!busy){Text(stringResource(R.string.trip_home_retry))}}
-                if(busy||trips==null){if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())}
-                else {
-                    Button(onClick={model.newTrip()},modifier=Modifier.fillMaxWidth()){Text(stringResource(R.string.trip_home_create))}
-                    TripBackupEntry(null, repository, onRestored = model::refresh)
+                if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
+                if(trips!=null){
+                    if(!busy)Button(onClick={model.newTrip()},modifier=Modifier.fillMaxWidth()){Text(stringResource(R.string.trip_home_create))}
+                    // Keep restore feedback mounted while its trip-list refresh is running.
+                    TripBackupEntry(null, repository, onRestored = model::refresh, enabled = !busy)
+                }
+                if(!busy&&trips!=null) {
                     if(trips.orEmpty().isEmpty())Text(stringResource(R.string.trip_home_empty),Modifier.padding(vertical=18.dp))
                     LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(vertical=12.dp)){
                         items(trips.orEmpty(),key={it.id}){trip->

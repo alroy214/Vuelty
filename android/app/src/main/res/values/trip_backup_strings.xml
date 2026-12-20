@@ -14,13 +14,13 @@
     <string name="trip_backup_choose_location">Choose save location</string>
     <string name="trip_backup_cancel">Cancel</string>
     <string name="trip_backup_preview_title">Trip backup preview</string>
-    <string name="trip_backup_plan_counts">Calendar plans: %1$d. Without a verified time zone: %2$d.</string>
+    <string name="trip_backup_plan_counts">Calendar plans: %1$d · Local times only: %2$d.</string>
     <string name="trip_backup_preview_disclosure">No changes were made. Private notes, tickets, stays, locations and account data are not in this backup.</string>
     <string name="trip_backup_first_twenty">Showing the first 20 plans.</string>
     <string name="trip_backup_review_restore">Review restore</string>
     <string name="trip_backup_close_preview">Close preview</string>
     <string name="trip_backup_restore_title">Restore as a new trip?</string>
-    <string name="trip_backup_restore_disclosure">Creates a separate trip with %1$d local plans. Existing trips and bookings stay unchanged. These plans are not booking confirmations. Unverified times stay unverified. Private notes and tickets are not restored.</string>
+    <string name="trip_backup_restore_disclosure">Creates a separate trip with its name, destinations, dates and %1$d local calendar plans. Existing trips stay unchanged. Plans with local times only won’t get a time zone. Bookings and protected status, plan completion and actual times, stays, locations, private notes, tickets, trip preferences and account data are not restored.</string>
     <string name="trip_backup_restore_failed">Could not restore the backup. Existing trips and bookings were not changed.</string>
     <string name="trip_backup_restored">Restored as a new trip. Find it under Your trips.</string>
     <string name="trip_backup_create">Create new trip</string>

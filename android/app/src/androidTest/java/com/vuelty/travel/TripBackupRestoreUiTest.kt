@@ -27,6 +27,9 @@ import androidx.test.platform.app.InstrumentationRegistry
 import java.time.LocalDate
 import java.time.LocalTime
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -55,13 +58,21 @@ class TripBackupRestoreUiTest {
         }))
         val database = Room.inMemoryDatabaseBuilder(context, TravelDatabase::class.java).build()
         val stores = TripTicketStores(context.noBackupFilesDir)
+        val refreshStarted = CountDownLatch(1)
+        val releaseRefresh = CountDownLatch(1)
+        val holdRefresh = AtomicBoolean(true)
         try {
             checkNotNull(resolver.openOutputStream(picked)).use { it.write(TripBackupCodec.encode(backup)) }
             val dao = database.travelDao()
             // Keep the emulator's normal trip preferences and on-disk wallet unrelated to this test.
             val repository = TripRepository(dao)
             val localTrips = object : TripHomeRepository {
-                override fun load() = repository.trips()
+                override fun load() = repository.trips().also { trips ->
+                    if (trips.isNotEmpty() && holdRefresh.getAndSet(false)) {
+                        refreshStarted.countDown()
+                        check(releaseRefresh.await(20, TimeUnit.SECONDS))
+                    }
+                }
                 override fun create(trip: Trip) = repository.create(trip)
                 override fun edit(trip: Trip) = repository.edit(trip)
                 override fun delete(id: String) = repository.delete(id)
@@ -109,8 +120,10 @@ class TripBackupRestoreUiTest {
                 fun review() {
                     compose.onNodeWithText("Preview trip backup").performClick()
                     awaitCount("Trip backup preview")
+                    awaitCount(context.getString(R.string.trip_backup_plan_counts, 1, 1))
                     compose.onNodeWithText("Review restore").performClick()
                     awaitCount("Restore as a new trip?")
+                    awaitCount(context.getString(R.string.trip_backup_restore_disclosure, 1))
                 }
                 awaitCount("Your trips")
                 awaitCount("Preview trip backup")
@@ -124,7 +137,15 @@ class TripBackupRestoreUiTest {
                 review()
                 assertTrue(dao.trips().isEmpty())
                 compose.onNodeWithText("Create new trip").performClick()
+                assertTrue(refreshStarted.await(12, TimeUnit.SECONDS))
+                val completion = context.getString(R.string.trip_backup_restored)
+                try {
+                    awaitCount(completion)
+                } finally {
+                    releaseRefresh.countDown()
+                }
                 awaitCount(title)
+                awaitCount(completion)
                 val first = dao.trips().single()
                 val saved = dao.events(first.id).single()
                 assertFalse(saved.locked)
@@ -145,6 +166,7 @@ class TripBackupRestoreUiTest {
                 }
             }
         } finally {
+            releaseRefresh.countDown()
             resolver.delete(picked, null, null)
             database.close()
         }

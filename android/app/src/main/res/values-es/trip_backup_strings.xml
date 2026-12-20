@@ -14,13 +14,13 @@
     <string name="trip_backup_choose_location">Elegir dónde guardar</string>
     <string name="trip_backup_cancel">Cancelar</string>
     <string name="trip_backup_preview_title">Vista previa de la copia del viaje</string>
-    <string name="trip_backup_plan_counts">Planes del calendario: %1$d. Sin zona horaria verificada: %2$d.</string>
+    <string name="trip_backup_plan_counts">Planes del calendario: %1$d · Solo horas locales: %2$d.</string>
     <string name="trip_backup_preview_disclosure">No se hicieron cambios. Esta copia no incluye notas privadas, entradas, alojamientos, ubicaciones ni datos de la cuenta.</string>
     <string name="trip_backup_first_twenty">Se muestran los primeros 20 planes.</string>
     <string name="trip_backup_review_restore">Revisar antes de restaurar</string>
     <string name="trip_backup_close_preview">Cerrar vista previa</string>
     <string name="trip_backup_restore_title">¿Restaurar como un viaje nuevo?</string>
-    <string name="trip_backup_restore_disclosure">Se crea un viaje separado con %1$d planes locales. No se modifican los viajes ni las reservas existentes. Estos planes no son confirmaciones de reserva. Las horas sin verificar siguen sin verificarse. No se restauran las notas privadas ni las entradas.</string>
+    <string name="trip_backup_restore_disclosure">Se crea un viaje separado con el nombre, los destinos, las fechas y %1$d planes locales del calendario. Los viajes existentes no cambian. No se añade una zona horaria a los planes que solo tienen horas locales. No se restauran las reservas ni su estado protegido, el estado de realización ni los horarios reales de los planes, los alojamientos, las ubicaciones, las notas privadas, las entradas, las preferencias del viaje ni los datos de la cuenta.</string>
     <string name="trip_backup_restore_failed">No se pudo restaurar la copia. No se modificaron los viajes ni las reservas existentes.</string>
     <string name="trip_backup_restored">Se restauró como un viaje nuevo. Está en Tus viajes.</string>
     <string name="trip_backup_create">Crear viaje nuevo</string>
