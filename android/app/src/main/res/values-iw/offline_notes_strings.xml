@@ -12,4 +12,6 @@
     <string name="offline_notes_save">שמירת הערות</string>
     <string name="offline_notes_cancel">ביטול</string>
     <string name="offline_notes_retry">נסה שוב</string>
+    <string name="offline_notes_edit">עריכת הערות</string>
+    <string name="offline_notes_close">סגירה</string>
 </resources>

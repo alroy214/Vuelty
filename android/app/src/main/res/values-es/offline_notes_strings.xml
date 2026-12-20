@@ -12,4 +12,6 @@
     <string name="offline_notes_save">Guardar notas</string>
     <string name="offline_notes_cancel">Cancelar</string>
     <string name="offline_notes_retry">Volver a intentar</string>
+    <string name="offline_notes_edit">Editar notas</string>
+    <string name="offline_notes_close">Cerrar</string>
 </resources>

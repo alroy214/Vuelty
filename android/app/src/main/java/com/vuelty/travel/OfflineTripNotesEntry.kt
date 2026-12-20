@@ -19,6 +19,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
@@ -38,6 +39,7 @@ internal fun OfflineTripNotesEntry(tripId: String, locale: Locale) {
     var open by remember(tripId) { mutableStateOf(false) }
     var busy by remember(tripId) { mutableStateOf(false) }
     var loaded by remember(tripId) { mutableStateOf(false) }
+    var editing by remember(tripId) { mutableStateOf(false) }
     var error by remember(tripId) { mutableStateOf<Int?>(null) }
     var notes by remember(tripId) { mutableStateOf(OfflineTripNotes()) }
     fun readNotes() {
@@ -48,6 +50,7 @@ internal fun OfflineTripNotesEntry(tripId: String, locale: Locale) {
         scope.launch {
             try {
                 notes = withContext(Dispatchers.IO) { store.read() }
+                editing = notes.empty
                 loaded = true
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -68,7 +71,7 @@ internal fun OfflineTripNotesEntry(tripId: String, locale: Locale) {
                 Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(strings.getString(R.string.offline_notes_hint))
+                if (!loaded || editing) Text(strings.getString(R.string.offline_notes_hint))
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 error?.let {
                     Text(
@@ -77,7 +80,12 @@ internal fun OfflineTripNotesEntry(tripId: String, locale: Locale) {
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
-                if (loaded) {
+                if (loaded && !editing) {
+                    OfflineTripNoteReference(strings.getString(R.string.offline_notes_address), notes.address)
+                    OfflineTripNoteReference(strings.getString(R.string.offline_notes_contact), notes.emergencyContact)
+                    OfflineTripNoteReference(strings.getString(R.string.offline_notes_insurance), notes.insurance)
+                }
+                if (loaded && editing) {
                     OutlinedTextField(notes.address, { notes = notes.copy(address = it) },
                         modifier = Modifier.fillMaxWidth(), enabled = !busy, maxLines = 4,
                         label = { Text(strings.getString(R.string.offline_notes_address)) })
@@ -94,6 +102,8 @@ internal fun OfflineTripNotesEntry(tripId: String, locale: Locale) {
         confirmButton = {
             if (error == R.string.offline_notes_read_error) {
                 TextButton(onClick = { readNotes() }) { Text(strings.getString(R.string.offline_notes_retry)) }
+            } else if (loaded && !editing) {
+                TextButton(onClick = { editing = true }) { Text(strings.getString(R.string.offline_notes_edit)) }
             } else TextButton(enabled = loaded && notes.valid && !busy, onClick = {
                 val chosen = notes
                 busy = true
@@ -112,6 +122,18 @@ internal fun OfflineTripNotesEntry(tripId: String, locale: Locale) {
                 }
             }) { Text(strings.getString(R.string.offline_notes_save)) }
         },
-        dismissButton = { TextButton(enabled = !busy, onClick = { open = false }) { Text(strings.getString(R.string.offline_notes_cancel)) } },
+        dismissButton = {
+            val label = if (loaded && !editing) R.string.offline_notes_close else R.string.offline_notes_cancel
+            TextButton(enabled = !busy, onClick = { open = false }) { Text(strings.getString(label)) }
+        },
     )
+}
+
+@Composable
+private fun OfflineTripNoteReference(label: String, value: String) {
+    if (value.isBlank()) return
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(label, style = MaterialTheme.typography.labelLarge)
+        Text(value, style = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Content))
+    }
 }
