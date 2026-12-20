@@ -124,6 +124,7 @@ internal fun OnlineTravelGuideCard(
     var suggestWeek by remember(lookup, kind) { mutableStateOf(false) }
     var multiDay by remember(lookup, kind) { mutableStateOf(false) }
     var cachedMultiDay by remember(lookup, kind, store) { mutableStateOf<SavedTravelGuide?>(null) }
+    var browserUnavailable by remember(lookup, kind) { mutableStateOf(false) }
     var busy by remember(lookup, kind) { mutableStateOf(false) }
     var failed by remember(lookup, kind) { mutableStateOf(false) }
     fun choose(page: TravelGuidePage) {
@@ -181,6 +182,25 @@ internal fun OnlineTravelGuideCard(
         }) {
             Text(stringResource(if (kind == TravelGuideKind.Activities)
                 R.string.travel_guide_find_activities else R.string.travel_guide_find_lodging))
+        }
+        val browserLinks = guideBrowserSearchLinks(lookup, kind)
+        if (browserLinks != null) {
+            Text(stringResource(R.string.guide_browser_search_note), style = MaterialTheme.typography.bodySmall)
+            fun openSearch(url: String) {
+                browserUnavailable = false
+                try {
+                    links.openUri(url)
+                } catch (_: IllegalArgumentException) {
+                    browserUnavailable = true
+                }
+            }
+            TextButton(onClick = { openSearch(browserLinks.google) }) {
+                Text(stringResource(R.string.guide_browser_search_google))
+            }
+            TextButton(onClick = { openSearch(browserLinks.reddit) }) {
+                Text(stringResource(R.string.guide_browser_search_reddit))
+            }
+            if (browserUnavailable) Text(stringResource(R.string.guide_browser_search_unavailable))
         }
         if (!busy && places == null) savedGuide?.let { cached ->
             TextButton(onClick = { savedGuideOpen = !savedGuideOpen }) {
