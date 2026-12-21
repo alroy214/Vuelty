@@ -17,11 +17,16 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDisplayed
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -116,8 +121,10 @@ class OfflineTripWalletUiTest {
                     compose.onNodeWithContentDescription(description).assertIsDisplayed()
                 }
                 awaitText("Import")
-                compose.onNodeWithTag("trip-tab-3").performClick()
-                compose.onNodeWithText("Offline tickets").performClick()
+                compose.onNodeWithTag("trip-tab-3").assertIsDisplayed().performClick()
+                val openWallet = hasText("Offline tickets") and hasClickAction()
+                compose.waitUntil(12_000) { compose.onNode(openWallet).isDisplayed() }
+                compose.onNode(openWallet).assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
                 awaitText("No tickets saved for this trip.")
                 compose.onNodeWithText("Choose file").performClick()
                 compose.onNodeWithText("No tickets saved for this trip.").assertIsDisplayed()
