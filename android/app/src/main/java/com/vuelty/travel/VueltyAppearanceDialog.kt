@@ -63,7 +63,7 @@ internal fun VueltyAppearanceDialog(bindings: VueltyAppearanceBindings, dismiss:
                 VueltyPreviewCheckCard(
                     supported = context.packageName == "com.vuelty.travel.preview",
                     download = { offer, checkActive, progress ->
-                        packages.verifyDownloaded(offer, VueltyPreviewInstaller.staging(context), checkActive, progress)
+                        packages.verifyDownloaded(offer, VueltyPreviewInstaller.staging(context.applicationContext), checkActive, progress)
                     },
                     install = { VueltyPreviewInstaller.open(context, it) },
                 ) {

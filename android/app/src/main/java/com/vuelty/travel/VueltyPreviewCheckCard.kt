@@ -9,6 +9,7 @@ import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -16,6 +17,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -26,6 +28,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.io.File
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -44,6 +47,36 @@ private sealed interface PreviewCheckStatus {
     data class Available(val offer: VueltyPreviewOffer) : PreviewCheckStatus
 }
 
+private class PreviewUpdateSession(val scope: CoroutineScope) {
+    val status = mutableStateOf<PreviewCheckStatus>(PreviewCheckStatus.Idle)
+    val installerMessage = mutableStateOf<Int?>(null)
+    val staged = arrayOfNulls<File>(1)
+    var downloadJob: Job? = null
+}
+
+private val LocalPreviewUpdateSession = staticCompositionLocalOf<PreviewUpdateSession?> { null }
+
+@Composable
+private fun rememberPreviewUpdateSession(key: Any): PreviewUpdateSession {
+    val scope = rememberCoroutineScope()
+    val session = remember(key, scope) { PreviewUpdateSession(scope) }
+    DisposableEffect(session) {
+        onDispose {
+            session.downloadJob?.cancel()
+            session.staged[0]?.delete()
+            session.staged[0] = null
+        }
+    }
+    return session
+}
+
+/** Retain a deliberately started transfer while Settings is closed, only for this Activity. */
+@Composable
+internal fun VueltyPreviewUpdateHost(content: @Composable () -> Unit) {
+    val session = rememberPreviewUpdateSession(Unit)
+    CompositionLocalProvider(LocalPreviewUpdateSession provides session, content = content)
+}
+
 @Composable
 internal fun VueltyPreviewCheckCard(
     supported: Boolean,
@@ -51,17 +84,11 @@ internal fun VueltyPreviewCheckCard(
     install: ((File) -> Int)? = null,
     lookup: () -> VueltyPreviewOffer?,
 ) {
-    val scope = rememberCoroutineScope()
-    var status by remember(supported) { mutableStateOf<PreviewCheckStatus>(PreviewCheckStatus.Idle) }
-    var downloadJob by remember { mutableStateOf<Job?>(null) }
-    var installerMessage by remember { mutableStateOf<Int?>(null) }
-    val staged = remember { arrayOfNulls<File>(1) }
-    DisposableEffect(Unit) {
-        onDispose {
-            staged[0]?.delete()
-            staged[0] = null
-        }
-    }
+    val session = LocalPreviewUpdateSession.current ?: rememberPreviewUpdateSession(supported)
+    val scope = session.scope
+    var status by session.status
+    var installerMessage by session.installerMessage
+    val staged = session.staged
     val available = when (val current = status) {
         is PreviewCheckStatus.Available -> current.offer
         is PreviewCheckStatus.DownloadFailed -> current.offer
@@ -99,7 +126,7 @@ internal fun VueltyPreviewCheckCard(
                         if (status is PreviewCheckStatus.Available || status is PreviewCheckStatus.DownloadFailed) {
                             val progress = MutableStateFlow(0)
                             status = PreviewCheckStatus.Downloading(available, progress)
-                            downloadJob = scope.launch {
+                            session.downloadJob = scope.launch {
                                 var pending: File? = null
                                 try {
                                     val verified = withContext(Dispatchers.IO) {
@@ -151,7 +178,7 @@ internal fun VueltyPreviewCheckCard(
                     onClick = {
                         val current = status as? PreviewCheckStatus.Downloading
                         if (current != null) {
-                            downloadJob?.cancel()
+                            session.downloadJob?.cancel()
                             status = PreviewCheckStatus.Available(current.offer)
                         }
                     },
