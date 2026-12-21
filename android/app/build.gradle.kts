@@ -24,6 +24,11 @@ require(modelRuntime in setOf("none", "lab")) {
 require(modelRuntime != "lab" || distributionChannel != "stable") {
     "The model runtime lab may not target Stable."
 }
+val measureShrunkenBase = providers.gradleProperty("vueltyMeasureShrunkenBase").orElse("false").get()
+require(measureShrunkenBase in setOf("true", "false")) { "Invalid Vuelty size measurement mode." }
+require(measureShrunkenBase == "false" || (distributionChannel == null && modelRuntime == "none")) {
+    "Size measurement is Debug-only, with optional model components excluded."
+}
 val localModelInDebug = modelRuntime == "lab"
 val localModelInRelease = modelRuntime == "lab" && distributionChannel == "preview"
 
@@ -69,6 +74,12 @@ android {
     buildFeatures { compose = true; buildConfig = true }
     buildTypes {
         getByName("debug") {
+            if (measureShrunkenBase == "true") {
+                isMinifyEnabled = true
+                isShrinkResources = true
+                proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+                testProguardFile("measure-shrunken-base-test.pro")
+            }
             buildConfigField("boolean", "GOOGLE_CALENDAR_PREVIEW_ENABLED",
                 providers.gradleProperty("vueltyGoogleCalendarPreview").map { (it == "true").toString() }.getOrElse("false"))
         }
@@ -99,6 +110,10 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-test-manifest")
     androidTestImplementation(platform("androidx.compose:compose-bom:2024.12.01"))
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    if (measureShrunkenBase == "true") {
+        // The AndroidX test APK is also processed by R8 in this opt-in mode.
+        androidTestImplementation("com.google.errorprone:error_prone_annotations:2.36.0")
+    }
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
