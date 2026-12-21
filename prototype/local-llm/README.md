@@ -3,7 +3,10 @@
 Standalone test app; not linked to the Vuelty app or release build. LiteRT-LM
 0.16.1 requires newer Kotlin metadata support than Vuelty's Kotlin 2.0.21,
 so this lab pins its own build tools. CPU only; targets ARM64 devices.
-No account, URL/API key, network permission or access to saved trips.
+No account, API key or access to saved trips. Online search defaults off.
+When enabled, the local model decides whether it needs Wikivoyage sources.
+Only the separately entered public destination is sent over HTTPS. The
+question and model execution stay on the device.
 
 Build with JDK 17, Gradle 8.13 and Android SDK 36:
 `gradle -p prototype/local-llm testDebugUnitTest assembleDebug`.
@@ -36,5 +39,5 @@ and labeled as generated phrasing, not verified source text. Render source
 citations only from the returned original records, never as linkified model
 text. Invalid model output, missing weights or a runtime error returns the
 retriever's source order with no commentary; an empty retrieval returns no
-recommendation. The lab's manual prompt is a smoke test, not the grounded
-Vuelty UI. Retrieval/UI and main-app runtime wiring are not included here.
+recommendation. The lab offers an opt-in Wikivoyage search and source links for testing.
+Main-app runtime wiring is not included here.

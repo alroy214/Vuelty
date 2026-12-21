@@ -2,6 +2,7 @@ package com.vuelty.localllm
 
 import android.app.Activity
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.text.InputFilter
 import android.view.View
@@ -10,6 +11,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Switch
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -78,18 +80,72 @@ class MainActivity : Activity() {
             isSaveEnabled = false
         }
         add(prompt)
+        val search = Switch(this).apply {
+            setText(R.string.online_search)
+            isChecked = false
+            isSaveEnabled = false
+        }
+        val destination = EditText(this).apply {
+            setHint(R.string.destination_hint)
+            setSingleLine(true)
+            filters = arrayOf(InputFilter.LengthFilter(80))
+            isSaveEnabled = false
+            visibility = View.GONE
+        }
+        add(search)
+        add(destination)
+        search.setOnCheckedChangeListener { _, enabled ->
+            destination.visibility = if (enabled) View.VISIBLE else View.GONE
+        }
+        val sources = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         ask = Button(this).apply {
             setText(R.string.ask)
             setOnClickListener {
                 val question = prompt.text.toString().trim()
                 if (question.isBlank()) return@setOnClickListener
                 answer.text = ""
-                task { answer.text = assistant.ask(question) }
+                sources.removeAllViews()
+                val online = search.isChecked
+                val publicDestination = destination.text.toString().trim()
+                task {
+                    val searchRequested = online && publicDestination.isNotEmpty() &&
+                        assistant.requestsSearch(question)
+                    if (!searchRequested) {
+                        answer.text = assistant.ask(question)
+                        return@task
+                    }
+                    val retrieved = try { WikivoyageSearch().find(publicDestination) }
+                    catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { emptyList() }
+                    val result = assistant.grounded().rank(publicDestination, question, retrieved)
+                    if (result.sources.isEmpty()) {
+                        answer.text = getString(R.string.search_unavailable) + "\n\n" + assistant.ask(question)
+                        return@task
+                    }
+                    answer.text = result.modelNote?.let { note ->
+                        getString(R.string.model_note, note.text, note.citedSources.first().title)
+                    } ?: getString(R.string.sources_only)
+                    result.sources.forEach { source ->
+                        sources.addView(Button(this@MainActivity).apply {
+                            text = source.title
+                            setOnClickListener {
+                                try {
+                                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(source.canonicalUrl))
+                                        .addCategory(Intent.CATEGORY_BROWSABLE))
+                                } catch (_: android.content.ActivityNotFoundException) {
+                                    answer.setText(R.string.browser_unavailable)
+                                }
+                            }
+                        })
+                        sources.addView(TextView(this@MainActivity).apply { text = source.excerpt })
+                    }
+                }
             }
         }
         add(ask)
         answer = TextView(this).apply { setTextIsSelectable(true); isSaveEnabled = false }
         add(answer)
+        add(sources)
         setContentView(ScrollView(this).apply { addView(body) })
         render()
     }

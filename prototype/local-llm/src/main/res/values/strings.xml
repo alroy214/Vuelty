@@ -1,6 +1,6 @@
 <resources>
     <string name="app_name">Vuelty Local Lab</string>
-    <string name="explanation">Runs offline. Check all suggestions independently. Nothing is sent or saved to your trips.</string>
+    <string name="explanation">The model runs on your device. Online search sends only the public destination you enter, when the model needs sources. Nothing is saved to your trips.</string>
     <string name="import_model">Import verified Gemma model</string>
     <string name="remove_model">Remove model</string>
     <string name="prompt_hint">Enter a short travel question</string>
@@ -9,4 +9,10 @@
     <string name="ready">Model ready.</string>
     <string name="busy">Working on device…</string>
     <string name="failed">Could not complete this step. Check the model file, free space or device compatibility.</string>
+    <string name="online_search">Search the web</string>
+    <string name="destination_hint">Public destination, e.g. Lisbon</string>
+    <string name="search_unavailable">No online sources available. Local answer:</string>
+    <string name="sources_only">Sources from Wikivoyage</string>
+    <string name="model_note">%1$s\nSource: %2$s</string>
+    <string name="browser_unavailable">No browser found for this link.</string>
 </resources>

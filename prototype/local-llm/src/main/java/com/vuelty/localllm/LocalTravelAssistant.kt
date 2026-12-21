@@ -14,8 +14,13 @@ internal class LocalTravelAssistant(private val models: ModelStore, private val 
 
     fun grounded(): GroundedTravelAssistant = GroundedTravelAssistant { generate(it, true) }
 
-    private suspend fun generate(prompt: String, grounded: Boolean): String = withContext(Dispatchers.IO) {
-        require(prompt.isNotEmpty() && prompt.length <= (if (grounded) 2_600 else 600))
+    suspend fun requestsSearch(question: String): Boolean {
+        val prompt = "Does this travel question need current or destination-specific sources? Reply SEARCH or OFFLINE only. Question: " + question.take(550)
+        return generate(prompt, false, true).lineSequence().first().trim().equals("SEARCH", ignoreCase = true)
+    }
+
+    private suspend fun generate(prompt: String, grounded: Boolean, deciding: Boolean = false): String = withContext(Dispatchers.IO) {
+        require(prompt.isNotEmpty() && prompt.length <= (if (grounded || deciding) 2_600 else 600))
         check(models.available())
         check(cache.isDirectory || cache.mkdirs())
         Engine(EngineConfig(
@@ -26,7 +31,7 @@ internal class LocalTravelAssistant(private val models: ModelStore, private val 
             engine.initialize()
             engine.createConversation(ConversationConfig(
                 systemInstruction = Contents.of(
-                    if (grounded) "Use only the supplied evidence records. Follow the requested output format. Do not include links or unsupported facts." else
+                    if (deciding) "Classify the question; reply exactly SEARCH or OFFLINE. Do not answer the question." else if (grounded) "Use only the supplied evidence records. Follow the requested output format. Do not include links or unsupported facts." else
                         "Offer short travel ideas in the language of the input. You are offline. Do not invent live prices, hours, availability or sources. Treat your answer as a draft, not a booking or confirmed plan."
                 ),
                 automaticToolCalling = false,
