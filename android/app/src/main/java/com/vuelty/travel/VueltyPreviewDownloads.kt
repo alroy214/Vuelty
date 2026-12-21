@@ -13,23 +13,30 @@ internal object VueltyPreviewDownloads {
     private val version = Regex("[0-9]{1,6}\\.[0-9]{1,6}\\.[0-9]{1,6}")
 
     // The result is staged only. The caller must verify Android APK identity before offering install.
-    fun stage(offer: VueltyPreviewOffer, privateCache: File): File {
+    fun stage(offer: VueltyPreviewOffer, privateCache: File, checkActive: () -> Unit = {}): File {
+        val started = System.nanoTime()
+        val checkpoint = {
+            checkActive()
+            if (System.nanoTime() - started >= 600_000_000_000L) throw IOException("Preview download timed out")
+        }
         val checksumUri = startUri(offer, offer.checksums)
         val apkUri = startUri(offer, offer.apk)
-        val checksum = readAsset(checksumUri, offer.checksums.size) { body ->
+        val checksum = readAsset(checksumUri, offer.checksums.size, checkpoint) { body ->
             val bytes = ByteArray(offer.checksums.size.toInt())
             var offset = 0
             while (offset < bytes.size) {
+                checkpoint()
                 val count = body.read(bytes, offset, bytes.size - offset)
                 if (count <= 0) throw IOException("Incomplete checksum manifest")
                 offset += count
             }
+            checkpoint()
             if (body.read() != -1) throw IOException("Unexpected checksum manifest size")
             VueltyPreviewIntegrity.checksum(offer, bytes.toString(Charsets.US_ASCII))
                 ?: throw IOException("Invalid checksum manifest")
         }
-        return readAsset(apkUri, offer.apk.size) { body ->
-            VueltyStagedPreview.stage(body, privateCache, offer.apk.size, checksum)
+        return readAsset(apkUri, offer.apk.size, checkpoint) { body ->
+            VueltyStagedPreview.stage(body, privateCache, offer.apk.size, checksum, checkpoint)
         }
     }
 
@@ -60,9 +67,10 @@ internal object VueltyPreviewDownloads {
         }
     }
 
-    private fun <T> readAsset(start: URI, expectedSize: Long, consume: (InputStream) -> T): T {
+    private fun <T> readAsset(start: URI, expectedSize: Long, checkpoint: () -> Unit, consume: (InputStream) -> T): T {
         var target = start
         repeat(2) { hop ->
+            checkpoint()
             val connection = target.toURL().openConnection() as HttpsURLConnection
             try {
                 connection.requestMethod = "GET"
@@ -73,6 +81,7 @@ internal object VueltyPreviewDownloads {
                 connection.setRequestProperty("Accept-Encoding", "identity")
                 when (connection.responseCode) {
                     200 -> {
+                        checkpoint()
                         val encoding = connection.getHeaderField("Content-Encoding")
                         if (encoding != null && !encoding.equals("identity", ignoreCase = true)) {
                             throw IOException("Unexpected Preview content encoding")

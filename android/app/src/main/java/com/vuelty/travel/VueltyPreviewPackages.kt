@@ -25,17 +25,19 @@ internal class VueltyPreviewPackages(private val context: Context) {
     }
 
     /** Blocking. Caller must publish busy state and call only after the user's explicit download tap. */
-    fun verifyDownloaded(offer: VueltyPreviewOffer, privateCache: File): File {
+    fun verifyDownloaded(offer: VueltyPreviewOffer, privateCache: File, checkActive: () -> Unit = {}): File {
         if (installed().applicationId != "com.vuelty.travel.preview") {
             throw IOException("Updates are unavailable for this installation")
         }
-        val apk = VueltyPreviewDownloads.stage(offer, privateCache)
+        val apk = VueltyPreviewDownloads.stage(offer, privateCache, checkActive)
         var verified = false
         try {
+            checkActive()
             val candidate = archive(apk)
             if (candidate == null || !VueltyPreviewIntegrity.matches(offer, installed(), candidate)) {
                 throw IOException("Preview package, version or signer did not match")
             }
+            checkActive()
             verified = true
             return apk
         } finally {

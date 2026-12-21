@@ -6,4 +6,9 @@
     <string name="preview_update_error">לא ניתן לבדוק כרגע. נסה שוב.</string>
     <string name="preview_update_found">גרסת בדיקות %1$s זמינה.</string>
     <string name="preview_update_check">בדיקת עדכונים</string>
+    <string name="preview_update_download">הורדה ואימות</string>
+    <string name="preview_update_downloading">מורידה ומאמתת…</string>
+    <string name="preview_update_cancel">ביטול הורדה</string>
+    <string name="preview_update_verified">העדכון הורד ואומת.</string>
+    <string name="preview_update_download_error">לא ניתן להוריד או לאמת את העדכון. נסה שוב.</string>
 </resources>

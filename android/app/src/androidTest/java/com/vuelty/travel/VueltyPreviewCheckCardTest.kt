@@ -5,12 +5,14 @@ import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -43,5 +45,41 @@ class VueltyPreviewCheckCardTest {
             compose.onNodeWithText(empty).assertIsDisplayed()
             assertEquals(1, requests.get())
         }
+    }
+    @Test fun offerDoesNotDownloadUntilTappedAndPrivateFileIsClearedOnClose() {
+        val requests = AtomicInteger()
+        var file: File? = null
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            lateinit var verified: String
+            val asset = VueltyReleaseAsset("test", "https://example.invalid", 1)
+            val offer = VueltyPreviewOffer(400, "1.2.3", asset, asset)
+            scenario.onActivity { activity ->
+                verified = activity.getString(R.string.preview_update_verified)
+                file = File(activity.cacheDir, "update-card-proof.apk")
+                activity.setContent {
+                    MaterialTheme {
+                        VueltyPreviewCheckCard(
+                            supported = true,
+                            download = { selected, checkActive ->
+                                checkActive()
+                                assertEquals(offer, selected)
+                                requests.incrementAndGet()
+                                requireNotNull(file).apply { writeText("fixture") }
+                            },
+                        ) { offer }
+                    }
+                }
+            }
+            compose.onNodeWithTag("preview-update-check").performClick()
+            compose.waitUntil(10_000) {
+                compose.onAllNodesWithTag("preview-update-download").fetchSemanticsNodes().isNotEmpty()
+            }
+            assertEquals(0, requests.get())
+            compose.onNodeWithTag("preview-update-download").performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithText(verified).fetchSemanticsNodes().isNotEmpty() }
+            assertEquals(1, requests.get())
+            assertEquals(true, file?.isFile)
+        }
+        assertEquals(false, file?.exists())
     }
 }

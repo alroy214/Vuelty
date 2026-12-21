@@ -6,4 +6,9 @@
     <string name="preview_update_error">No se pudo comprobar. Inténtalo de nuevo.</string>
     <string name="preview_update_found">La vista previa %1$s está disponible.</string>
     <string name="preview_update_check">Buscar actualizaciones</string>
+    <string name="preview_update_download">Descargar y verificar</string>
+    <string name="preview_update_downloading">Descargando y verificando…</string>
+    <string name="preview_update_cancel">Cancelar descarga</string>
+    <string name="preview_update_verified">La actualización se descargó y verificó.</string>
+    <string name="preview_update_download_error">No se pudo descargar o verificar la actualización. Inténtalo de nuevo.</string>
 </resources>

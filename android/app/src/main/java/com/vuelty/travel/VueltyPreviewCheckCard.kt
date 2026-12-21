@@ -8,6 +8,7 @@ import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -20,7 +21,10 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import java.io.File
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -30,13 +34,33 @@ private sealed interface PreviewCheckStatus {
     data object Checking : PreviewCheckStatus
     data object NoOffer : PreviewCheckStatus
     data object Unavailable : PreviewCheckStatus
+    data class Downloading(val offer: VueltyPreviewOffer) : PreviewCheckStatus
+    data class Ready(val offer: VueltyPreviewOffer) : PreviewCheckStatus
+    data class DownloadFailed(val offer: VueltyPreviewOffer) : PreviewCheckStatus
     data class Available(val offer: VueltyPreviewOffer) : PreviewCheckStatus
 }
 
 @Composable
-internal fun VueltyPreviewCheckCard(supported: Boolean, lookup: () -> VueltyPreviewOffer?) {
+internal fun VueltyPreviewCheckCard(
+    supported: Boolean,
+    download: ((VueltyPreviewOffer, () -> Unit) -> File)? = null,
+    lookup: () -> VueltyPreviewOffer?,
+) {
     val scope = rememberCoroutineScope()
     var status by remember(supported) { mutableStateOf<PreviewCheckStatus>(PreviewCheckStatus.Idle) }
+    var downloadJob by remember { mutableStateOf<Job?>(null) }
+    val staged = remember { arrayOfNulls<File>(1) }
+    DisposableEffect(Unit) {
+        onDispose {
+            staged[0]?.delete()
+            staged[0] = null
+        }
+    }
+    val available = when (val current = status) {
+        is PreviewCheckStatus.Available -> current.offer
+        is PreviewCheckStatus.DownloadFailed -> current.offer
+        else -> null
+    }
     OutlinedCard(Modifier.fillMaxWidth().testTag("preview-update-card")) {
         Column(Modifier.padding(12.dp)) {
             Text(stringResource(R.string.preview_update_title), style = MaterialTheme.typography.titleSmall)
@@ -45,17 +69,62 @@ internal fun VueltyPreviewCheckCard(supported: Boolean, lookup: () -> VueltyPrev
                 PreviewCheckStatus.Checking -> stringResource(R.string.preview_update_checking)
                 PreviewCheckStatus.NoOffer -> stringResource(R.string.preview_update_none)
                 PreviewCheckStatus.Unavailable -> stringResource(R.string.preview_update_error)
+                is PreviewCheckStatus.Downloading -> stringResource(R.string.preview_update_downloading)
+                is PreviewCheckStatus.Ready -> stringResource(R.string.preview_update_verified)
+                is PreviewCheckStatus.DownloadFailed -> stringResource(R.string.preview_update_download_error)
                 is PreviewCheckStatus.Available -> stringResource(R.string.preview_update_found, current.offer.version)
             }
             if (result != null) {
                 Text(result, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             }
+            if (supported && download != null && available != null) {
+                TextButton(
+                    modifier = Modifier.testTag("preview-update-download"),
+                    onClick = {
+                        if (status is PreviewCheckStatus.Available || status is PreviewCheckStatus.DownloadFailed) {
+                            status = PreviewCheckStatus.Downloading(available)
+                            downloadJob = scope.launch {
+                                var pending: File? = null
+                                try {
+                                    val verified = withContext(Dispatchers.IO) {
+                                        download(available) { ensureActive() }.also { pending = it }
+                                    }
+                                    staged[0] = verified
+                                    pending = null
+                                    status = PreviewCheckStatus.Ready(available)
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) {
+                                    ensureActive()
+                                    status = PreviewCheckStatus.DownloadFailed(available)
+                                } finally {
+                                    pending?.delete()
+                                }
+                            }
+                        }
+                    },
+                ) { Text(stringResource(R.string.preview_update_download)) }
+            }
+            if (status is PreviewCheckStatus.Downloading) {
+                TextButton(
+                    modifier = Modifier.testTag("preview-update-cancel-download"),
+                    onClick = {
+                        val current = status as? PreviewCheckStatus.Downloading
+                        if (current != null) {
+                            downloadJob?.cancel()
+                            status = PreviewCheckStatus.Available(current.offer)
+                        }
+                    },
+                ) { Text(stringResource(R.string.preview_update_cancel)) }
+            }
             if (supported) {
                 TextButton(
                     modifier = Modifier.testTag("preview-update-check"),
-                    enabled = status != PreviewCheckStatus.Checking,
+                    enabled = status != PreviewCheckStatus.Checking && status !is PreviewCheckStatus.Downloading,
                     onClick = {
-                        if (status != PreviewCheckStatus.Checking) {
+                        if (status != PreviewCheckStatus.Checking && status !is PreviewCheckStatus.Downloading) {
+                            staged[0]?.delete()
+                            staged[0] = null
                             status = PreviewCheckStatus.Checking
                             scope.launch {
                                 status = try {

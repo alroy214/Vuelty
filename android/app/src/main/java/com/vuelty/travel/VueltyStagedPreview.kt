@@ -10,7 +10,13 @@ internal object VueltyStagedPreview {
     private const val maxBytes = 128L * 1024 * 1024
     private val digestFormat = Regex("[a-f0-9]{64}")
 
-    fun stage(input: InputStream, cache: File, expectedBytes: Long, expectedSha: String): File {
+    fun stage(
+        input: InputStream,
+        cache: File,
+        expectedBytes: Long,
+        expectedSha: String,
+        checkpoint: () -> Unit = {},
+    ): File {
         require(expectedBytes in 1L..maxBytes && digestFormat.matches(expectedSha))
         require(cache.isDirectory)
         val file = File.createTempFile("vuelty-preview-", ".apk", cache)
@@ -21,12 +27,14 @@ internal object VueltyStagedPreview {
                 val buffer = ByteArray(32 * 1024)
                 var left = expectedBytes
                 while (left > 0) {
+                    checkpoint()
                     val count = input.read(buffer, 0, minOf(left, buffer.size.toLong()).toInt())
                     if (count <= 0) throw IOException("Incomplete preview")
                     digest.update(buffer, 0, count)
                     output.write(buffer, 0, count)
                     left -= count
                 }
+                checkpoint()
                 if (input.read() != -1) throw IOException("Unexpected preview length")
             }
             val hex = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
