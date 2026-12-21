@@ -1,19 +1,17 @@
-name: Measure unsigned model-enabled Vuelty Preview
+name: Vuelty ARM64 compressed engine proof
 on:
   pull_request:
     branches: [fix/slim-exact-compose-icons-218]
-    paths: ['.github/workflows/measure-unsigned-preview.yml']
+    paths: ['.github/workflows/measure-unsigned-preview.yml', 'scripts/prove-model-engine-arm64.sh']
 permissions:
   contents: read
 jobs:
-  measure:
+  engine:
     if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'dot/measure-unsigned-preview-219'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 22
     steps:
       - uses: actions/checkout@v4
-      - name: Provision pinned shared preferences
-        run: bash scripts/bootstrap-shared-preferences.sh
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -22,36 +20,17 @@ jobs:
         with:
           gradle-version: '8.13'
           cache-read-only: true
-      - name: Assemble the model-enabled Preview distribution variant unsigned
-        working-directory: android
-        run: gradle --no-daemon :app:assembleRelease -PvueltyChannel=preview -PvueltyVersionCode=1126 -PvueltyModelRuntime=lab
-      - name: Report package identity and direct APK bytes
-        working-directory: android
+      - name: Build CI-only package, verify Android APK and byte-exact compressed engine
+        run: MODE=build bash scripts/prove-model-engine-arm64.sh "$RUNNER_TEMP/vuelty-engine-proof"
+      - name: Enable CI emulator hardware acceleration
         run: |
-          set -euo pipefail
-          apk=app/build/outputs/apk/release/app-release-unsigned.apk
-          aapt="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -1)"
-          test -x "$aapt"
-          "$aapt" dump badging "$apk" | sed -n '1p' | tee -a "$GITHUB_STEP_SUMMARY"
-          "$aapt" dump badging "$apk" | sed -n '1p' | grep -F "name='com.vuelty.travel.preview'"
-          if "${aapt%/*}/apksigner" verify "$apk"; then
-            echo "Unexpected signer on size-proof APK" >&2
-            exit 1
-          fi
-          stat -c 'Unsigned distribution APK bytes: %s' "$apk" | tee -a "$GITHUB_STEP_SUMMARY"
-          sha256sum "$apk" | tee -a "$GITHUB_STEP_SUMMARY"
-          APK="$apk" python3 - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
-          import os, zipfile
-          with zipfile.ZipFile(os.environ['APK']) as apk:
-              entries = apk.infolist()
-              weights = [e.filename for e in entries if e.filename.lower().endswith(('.litertlm', '.tflite', '.gguf', '.safetensors', '.task'))]
-              assert not weights, f'Unexpected bundled model weights: {weights}'
-              print('Bundled weights: none')
-              print('Compressed native libraries:', sum(e.compress_size for e in entries if e.filename.startswith('lib/')))
-          PY
-      - uses: actions/upload-artifact@v4
+          test -c /dev/kvm
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+      - uses: reactivecircus/android-emulator-runner@v2
         with:
-          name: Vuelty-unsigned-model-size-analysis-only
-          path: android/app/build/outputs/apk/release/app-release-unsigned.apk
-          if-no-files-found: error
-          retention-days: 7
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: MODE=install bash scripts/prove-model-engine-arm64.sh "$RUNNER_TEMP/vuelty-engine-proof"
