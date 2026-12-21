@@ -31,3 +31,20 @@ language quality, production release, or online search.
 
 Reference: [pinned LiteRT-LM 0.16.1 API](https://github.com/google-ai-edge/LiteRT-LM/blob/v0.16.1/kotlin/java/com/google/ai/edge/litertlm/Config.kt)
 and [model publisher specifications](https://huggingface.co/litert-community/Qwen3-0.6B-int4).
+
+## Connected Android: prove the download button first
+
+Run on a dedicated, authorized ARM64 lab installation without a saved Qwen file.
+This explicitly requests one real transfer of exactly 347,251,840 bytes
+from the pinned official release. Use an unmetered connection. Do not clear
+or uninstall any existing installation to meet this condition. This validation
+has no fake transport and does not run in ordinary CI.
+
+    cd android
+    gradle --no-daemon -PvueltyModelRuntime=lab -Pandroid.testInstrumentationRunnerArguments.class=com.vuelty.travel.QwenRealAndroidDownloadTest -Pandroid.testInstrumentationRunnerArguments.vueltyQwenRealDownload=true :app:connectedDebugAndroidTest
+
+The test mounts the same Ask model entry used by the app, taps its real Download
+button, and requires the verified-saved UI and a fresh exact size/SHA check of
+the app-private file. A successful test leaves the verified file installed for
+the separate offline smoke above, rather than downloading it twice. Without
+the explicit test argument, the test is skipped and transfers nothing.
