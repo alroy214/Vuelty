@@ -78,6 +78,7 @@ android {
                 isMinifyEnabled = true
                 isShrinkResources = true
                 proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+                testProguardFile("measure-shrunken-base-test.pro")
             }
             buildConfigField("boolean", "GOOGLE_CALENDAR_PREVIEW_ENABLED",
                 providers.gradleProperty("vueltyGoogleCalendarPreview").map { (it == "true").toString() }.getOrElse("false"))
