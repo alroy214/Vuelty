@@ -1,4 +1,4 @@
-name: Measure unsigned Vuelty Preview
+name: Measure unsigned model-enabled Vuelty Preview
 on:
   pull_request:
     branches: [fix/slim-exact-compose-icons-218]
@@ -22,9 +22,9 @@ jobs:
         with:
           gradle-version: '8.13'
           cache-read-only: true
-      - name: Assemble the actual Preview distribution variant unsigned
+      - name: Assemble the model-enabled Preview distribution variant unsigned
         working-directory: android
-        run: gradle --no-daemon :app:assembleRelease -PvueltyChannel=preview -PvueltyVersionCode=1126
+        run: gradle --no-daemon :app:assembleRelease -PvueltyChannel=preview -PvueltyVersionCode=1126 -PvueltyModelRuntime=lab
       - name: Report package identity and direct APK bytes
         working-directory: android
         run: |
@@ -40,9 +40,18 @@ jobs:
           fi
           stat -c 'Unsigned distribution APK bytes: %s' "$apk" | tee -a "$GITHUB_STEP_SUMMARY"
           sha256sum "$apk" | tee -a "$GITHUB_STEP_SUMMARY"
+          APK="$apk" python3 - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import os, zipfile
+          with zipfile.ZipFile(os.environ['APK']) as apk:
+              entries = apk.infolist()
+              weights = [e.filename for e in entries if e.filename.lower().endswith(('.litertlm', '.tflite', '.gguf', '.safetensors', '.task'))]
+              assert not weights, f'Unexpected bundled model weights: {weights}'
+              print('Bundled weights: none')
+              print('Compressed native libraries:', sum(e.compress_size for e in entries if e.filename.startswith('lib/')))
+          PY
       - uses: actions/upload-artifact@v4
         with:
-          name: Vuelty-unsigned-size-analysis-only
+          name: Vuelty-unsigned-model-size-analysis-only
           path: android/app/build/outputs/apk/release/app-release-unsigned.apk
           if-no-files-found: error
           retention-days: 7
