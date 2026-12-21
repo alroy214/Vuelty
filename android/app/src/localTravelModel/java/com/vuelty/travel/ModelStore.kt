@@ -25,7 +25,7 @@ internal class ModelStore(
 
     // Read only the document the user selected, into private storage. Never pass
     // unverified bytes to the native runtime or overwrite a verified model on failure.
-    fun install(input: InputStream, checkCancelled: () -> Unit = {}) {
+    fun install(input: InputStream, onProgress: (Long) -> Unit = {}, checkCancelled: () -> Unit = {}) {
         check(dir.isDirectory || dir.mkdirs())
         val stage = File.createTempFile("model-", ".part", dir)
         try {
@@ -41,6 +41,7 @@ internal class ModelStore(
                     require(copied <= spec.bytes) { "Unexpected model size." }
                     hash.update(buffer, 0, n)
                     output.write(buffer, 0, n)
+                    onProgress(copied)
                 }
             }
             val digest = hash.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }

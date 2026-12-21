@@ -1,0 +1,9 @@
+<resources>
+    <string name="local_model_qwen_size">Qwen3 0.6B · 347 251 840 bytes</string>
+    <string name="local_model_qwen_staged">Archivo Qwen verificado y guardado. Ejecutar Qwen en esta app aún no está disponible.</string>
+    <string name="local_model_qwen_error">No se pudo guardar ni eliminar Qwen. Revisa el espacio y la conexión e inténtalo de nuevo.</string>
+    <string name="local_model_qwen_progress">Descargando Qwen: %1$d%%</string>
+    <string name="local_model_qwen_cancel">Cancelar descarga</string>
+    <string name="local_model_qwen_download">Descargar Qwen</string>
+    <string name="local_model_qwen_remove">Eliminar archivo Qwen</string>
+</resources>

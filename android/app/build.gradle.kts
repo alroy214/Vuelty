@@ -60,7 +60,10 @@ android {
         versionName = if (distributionChannel == "stable") appVersion else "$appVersion-preview"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
-    if (localModelInDebug) sourceSets.getByName("test").java.srcDir("src/modelLabTest/java")
+    if (localModelInDebug) {
+        sourceSets.getByName("test").java.srcDir("src/modelLabTest/java")
+        sourceSets.getByName("androidTest").java.srcDir("src/modelLabAndroidTest/java")
+    }
 
     sourceSets.getByName("debug").java.srcDir(
         if (localModelInDebug) "src/localTravelModel/java" else "src/withoutTravelModel/java",

@@ -1,0 +1,38 @@
+name: Vuelty installed model download UI
+on:
+  pull_request:
+    paths:
+      - 'android/app/src/localTravelModel/java/com/vuelty/travel/QwenDownloadCard.kt'
+      - 'android/app/src/modelLabAndroidTest/**'
+      - '.github/workflows/vuelty-model-download-ui.yml'
+permissions:
+  contents: read
+jobs:
+  installed-trace:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash scripts/bootstrap-shared-preferences.sh
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+      - name: Build lab test APK before emulator starts
+        working-directory: android
+        run: gradle --no-daemon -PvueltyModelRuntime=lab :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Enable hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: cd android && gradle --no-daemon -PvueltyModelRuntime=lab -Pandroid.testInstrumentationRunnerArguments.class=com.vuelty.travel.QwenDownloadCardTest :app:connectedDebugAndroidTest

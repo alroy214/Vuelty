@@ -97,6 +97,15 @@ private fun LocalTravelModelPanel() {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.testTag("local-travel-model-panel")) {
         Text(stringResource(R.string.local_model_privacy), style = MaterialTheme.typography.bodySmall)
         if (!supportsModel) Text(stringResource(R.string.local_model_device))
+        if (supportsModel) {
+            val qwenDir = remember(context) { File(context.noBackupFilesDir, "travel-assistant-models") }
+            val qwen = remember(qwenDir) { QwenModelDownload.storeIn(qwenDir) }
+            QwenDownloadCard(
+                available = qwen::available,
+                fetch = { check, progress -> QwenModelDownload.download(qwenDir, check, progress) },
+                remove = { check(!qwen.installed.exists() || qwen.installed.delete()) },
+            )
+        }
         if (!installed && supportsModel) {
             Text(stringResource(R.string.local_model_import_hint))
             TextButton(

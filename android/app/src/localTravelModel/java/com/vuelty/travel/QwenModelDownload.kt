@@ -11,8 +11,9 @@ internal object QwenModelDownload {
     const val fileName = "qwen3_0.6b_nothink_q4_block32_ekv1280.litertlm"
     private const val revision = "6aa2daf8aba4aa456797fb8040b36a3948bcfda7"
     const val source = "https://huggingface.co/litert-community/Qwen3-0.6B-int4/resolve/$revision/$fileName"
+    const val modelBytes = 347_251_840L
     private val spec = ModelSpec(
-        347_251_840L,
+        modelBytes,
         "2df6821ec12702dafd33915e7a1a1adc7c4b053f3672fd9555dfaf3a114c4139",
     )
 
@@ -30,11 +31,16 @@ internal object QwenModelDownload {
         return uri
     }
 
-    fun download(privateDir: File, checkCancelled: () -> Unit) {
+    fun download(privateDir: File, checkCancelled: () -> Unit, onProgress: (Long) -> Unit) {
         val limit = System.nanoTime() + TimeUnit.MINUTES.toNanos(30)
         fun checkActive() {
             checkCancelled()
             if (System.nanoTime() - limit >= 0) throw IOException("Model download timed out")
+        }
+
+        checkActive()
+        if ((!privateDir.isDirectory && !privateDir.mkdirs()) || privateDir.usableSpace < modelBytes) {
+            throw IOException("Insufficient private storage for the model")
         }
 
         var next = URI(source)
@@ -58,7 +64,7 @@ internal object QwenModelDownload {
                         if (connection.contentLengthLong != spec.bytes ||
                             (transferEncoding != null && !transferEncoding.equals("identity", ignoreCase = true))
                         ) throw IOException("Model transfer did not match the pinned size")
-                        connection.inputStream.use { storeIn(privateDir).install(it, ::checkActive) }
+                        connection.inputStream.use { storeIn(privateDir).install(it, onProgress, ::checkActive) }
                         return
                     }
                     else -> throw IOException("Model source is unavailable (${connection.responseCode})")
