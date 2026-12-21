@@ -112,32 +112,34 @@ class MainActivity:ComponentActivity(){
             }
             val palette = customizedColors(base, settings.appearance, wallpaperActive)
             LaunchedEffect(dark) { setAppearanceBars(dark) }
-            VueltyAppearance(dark, palette) {
-                TripHome(
-                    this,
-                    VueltyAppearanceBindings(
-                        settings = settings,
-                        change = { update ->
-                            val next = update(settings)
-                            appearance.settings = next
-                            settings = next
-                        },
-                        personalPalette = PersonalPalette(
-                            colors = swatches,
-                            add = { color ->
-                                appearance.customColors = listOf(color) + swatches
-                                swatches = appearance.customColors
+            VueltyPreviewUpdateHost {
+                VueltyAppearance(dark, palette) {
+                    TripHome(
+                        this,
+                        VueltyAppearanceBindings(
+                            settings = settings,
+                            change = { update ->
+                                val next = update(settings)
+                                appearance.settings = next
+                                settings = next
                             },
-                            remove = { color ->
-                                appearance.customColors = swatches.filterNot { it == color }
-                                swatches = appearance.customColors
-                            },
+                            personalPalette = PersonalPalette(
+                                colors = swatches,
+                                add = { color ->
+                                    appearance.customColors = listOf(color) + swatches
+                                    swatches = appearance.customColors
+                                },
+                                remove = { color ->
+                                    appearance.customColors = swatches.filterNot { it == color }
+                                    swatches = appearance.customColors
+                                },
+                            ),
+                            languageOptions = vueltyLanguageOptions,
+                            activeLanguage = activeLanguage,
+                            selectLanguage = { setVueltyLanguage(this, it) },
                         ),
-                        languageOptions = vueltyLanguageOptions,
-                        activeLanguage = activeLanguage,
-                        selectLanguage = { setVueltyLanguage(this, it) },
-                    ),
-                )
+                    )
+                }
             }
         }
     }

@@ -1,0 +1,113 @@
+package com.vuelty.travel
+
+import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.net.URI
+import javax.net.ssl.HttpsURLConnection
+
+/** Blocking transport for an explicit Preview download. Call off the main thread. */
+internal object VueltyPreviewDownloads {
+    private const val origin = "https://github.com/alroy214/Vuelty/releases/download/"
+    private const val assetHost = "release-assets.githubusercontent.com"
+    private val version = Regex("[0-9]{1,6}\\.[0-9]{1,6}\\.[0-9]{1,6}")
+
+    // The result is staged only. The caller must verify Android APK identity before offering install.
+    fun stage(
+        offer: VueltyPreviewOffer,
+        privateCache: File,
+        checkActive: () -> Unit = {},
+        onBytesWritten: (Long) -> Unit = {},
+    ): File {
+        val started = System.nanoTime()
+        val checkpoint = {
+            checkActive()
+            if (System.nanoTime() - started >= 600_000_000_000L) throw IOException("Preview download timed out")
+        }
+        val checksumUri = startUri(offer, offer.checksums)
+        val apkUri = startUri(offer, offer.apk)
+        val checksum = readAsset(checksumUri, offer.checksums.size, checkpoint) { body ->
+            val bytes = ByteArray(offer.checksums.size.toInt())
+            var offset = 0
+            while (offset < bytes.size) {
+                checkpoint()
+                val count = body.read(bytes, offset, bytes.size - offset)
+                if (count <= 0) throw IOException("Incomplete checksum manifest")
+                offset += count
+            }
+            checkpoint()
+            if (body.read() != -1) throw IOException("Unexpected checksum manifest size")
+            VueltyPreviewIntegrity.checksum(offer, bytes.toString(Charsets.US_ASCII))
+                ?: throw IOException("Invalid checksum manifest")
+        }
+        return readAsset(apkUri, offer.apk.size, checkpoint) { body ->
+            VueltyStagedPreview.stage(body, privateCache, offer.apk.size, checksum, checkpoint, onBytesWritten)
+        }
+    }
+
+    internal fun startUri(offer: VueltyPreviewOffer, asset: VueltyReleaseAsset): URI {
+        require(offer.build in 1L..999999999L && version.matches(offer.version))
+        val name = when (asset) {
+            offer.checksums -> {
+                require(asset.size in 1L..8192L)
+                "SHA256SUMS.txt"
+            }
+            offer.apk -> {
+                require(asset.size in 1L..(128L * 1024 * 1024))
+                "Vuelty-Preview-v${offer.version}-build-${offer.build}.apk"
+            }
+            else -> throw IllegalArgumentException("Unknown Preview asset")
+        }
+        val expected = origin + "main-preview-${offer.build}/" + name
+        require(asset.name == name && asset.downloadUrl == expected)
+        return URI(expected)
+    }
+
+    internal fun assetRedirect(location: String?): URI? {
+        if (location == null || location.length > 8192) return null
+        val target = runCatching { URI(location) }.getOrNull() ?: return null
+        return target.takeIf {
+            it.scheme == "https" && it.rawAuthority == assetHost &&
+                it.rawFragment == null && it.rawPath.startsWith("/github-production-release-asset-")
+        }
+    }
+
+    private fun <T> readAsset(start: URI, expectedSize: Long, checkpoint: () -> Unit, consume: (InputStream) -> T): T {
+        var target = start
+        repeat(2) { hop ->
+            checkpoint()
+            val connection = target.toURL().openConnection() as HttpsURLConnection
+            try {
+                connection.requestMethod = "GET"
+                connection.instanceFollowRedirects = false
+                connection.useCaches = false
+                connection.connectTimeout = 10_000
+                connection.readTimeout = 15_000
+                connection.setRequestProperty("Accept-Encoding", "identity")
+                when (connection.responseCode) {
+                    200 -> {
+                        checkpoint()
+                        val encoding = connection.getHeaderField("Content-Encoding")
+                        if (encoding != null && !encoding.equals("identity", ignoreCase = true)) {
+                            throw IOException("Unexpected Preview content encoding")
+                        }
+                        val declared = connection.getHeaderField("Content-Length")
+                        if (declared != null && declared.toLongOrNull() != expectedSize) {
+                            throw IOException("Unexpected Preview content length")
+                        }
+                        return connection.inputStream.use(consume)
+                    }
+                    301, 302, 303, 307, 308 -> {
+                        if (hop != 0) throw IOException("Unexpected Preview redirect chain")
+                        target = assetRedirect(connection.getHeaderField("Location"))
+                            ?: throw IOException("Unexpected Preview download host")
+                    }
+                    else -> throw IOException("Preview asset not available")
+                }
+            } finally {
+                connection.disconnect()
+            }
+        }
+        throw IOException("Preview download did not complete")
+    }
+}

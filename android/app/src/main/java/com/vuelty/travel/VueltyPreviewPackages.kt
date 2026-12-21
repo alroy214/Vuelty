@@ -1,0 +1,77 @@
+package com.vuelty.travel
+
+import android.content.Context
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.os.Build
+import java.io.File
+import java.io.IOException
+import java.security.MessageDigest
+
+/** Reads Android's current signers, not historical certificates in the signing lineage. */
+internal class VueltyPreviewPackages(private val context: Context) {
+    private val manager = context.packageManager
+
+    @Suppress("DEPRECATION")
+    fun installed(): VueltyApkIdentity =
+        identity(manager.getPackageInfo(context.packageName, signingFlags()))
+            ?: throw IOException("Installed Preview signing identity unavailable")
+
+    @Suppress("DEPRECATION")
+    fun archive(apk: File): VueltyApkIdentity? {
+        if (!apk.isFile) return null
+        val info = manager.getPackageArchiveInfo(apk.absolutePath, signingFlags()) ?: return null
+        return identity(info)
+    }
+
+    /** Blocking. Caller must publish busy state and call only after the user's explicit download tap. */
+    fun verifyDownloaded(
+        offer: VueltyPreviewOffer,
+        privateCache: File,
+        checkActive: () -> Unit = {},
+        onBytesWritten: (Long) -> Unit = {},
+    ): File {
+        if (installed().applicationId != "com.vuelty.travel.preview") {
+            throw IOException("Updates are unavailable for this installation")
+        }
+        val apk = VueltyPreviewDownloads.stage(offer, privateCache, checkActive, onBytesWritten)
+        var verified = false
+        try {
+            checkActive()
+            val candidate = archive(apk)
+            if (candidate == null || !VueltyPreviewIntegrity.matches(offer, installed(), candidate)) {
+                throw IOException("Preview package, version or signer did not match")
+            }
+            checkActive()
+            verified = true
+            return apk
+        } finally {
+            if (!verified) apk.delete()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun signingFlags(): Int = if (Build.VERSION.SDK_INT >= 28) {
+        PackageManager.GET_SIGNING_CERTIFICATES
+    } else {
+        PackageManager.GET_SIGNATURES
+    }
+
+    @Suppress("DEPRECATION")
+    private fun identity(info: PackageInfo): VueltyApkIdentity? {
+        val name = info.versionName ?: return null
+        val code = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
+        val signatures = if (Build.VERSION.SDK_INT >= 28) {
+            info.signingInfo?.apkContentsSigners
+        } else {
+            info.signatures
+        }
+        if (signatures.isNullOrEmpty() || code <= 0) return null
+        val signerDigests = signatures.map { signature ->
+            MessageDigest.getInstance("SHA-256").digest(signature.toByteArray()).joinToString("") {
+                "%02x".format(it.toInt() and 0xff)
+            }
+        }.toSet()
+        return VueltyApkIdentity(info.packageName, name, code, signerDigests)
+    }
+}
