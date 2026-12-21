@@ -24,6 +24,11 @@ require(modelRuntime in setOf("none", "lab")) {
 require(modelRuntime != "lab" || distributionChannel != "stable") {
     "The model runtime lab may not target Stable."
 }
+val measureShrunkenBase = providers.gradleProperty("vueltyMeasureShrunkenBase").orElse("false").get()
+require(measureShrunkenBase in setOf("true", "false")) { "Invalid Vuelty size measurement mode." }
+require(measureShrunkenBase == "false" || (distributionChannel == null && modelRuntime == "none")) {
+    "Size measurement is Debug-only, with optional model components excluded."
+}
 val localModelInDebug = modelRuntime == "lab"
 val localModelInRelease = modelRuntime == "lab" && distributionChannel == "preview"
 
@@ -69,6 +74,11 @@ android {
     buildFeatures { compose = true; buildConfig = true }
     buildTypes {
         getByName("debug") {
+            if (measureShrunkenBase == "true") {
+                isMinifyEnabled = true
+                isShrinkResources = true
+                proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            }
             buildConfigField("boolean", "GOOGLE_CALENDAR_PREVIEW_ENABLED",
                 providers.gradleProperty("vueltyGoogleCalendarPreview").map { (it == "true").toString() }.getOrElse("false"))
         }
