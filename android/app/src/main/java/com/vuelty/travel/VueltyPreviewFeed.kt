@@ -7,6 +7,7 @@ internal data class VueltyReleaseEntry(
     val draft: Boolean,
     val prerelease: Boolean,
     val assets: List<VueltyReleaseAsset>,
+    val notes: String? = null,
 )
 
 internal data class VueltyPreviewOffer(
@@ -14,6 +15,7 @@ internal data class VueltyPreviewOffer(
     val version: String,
     val apk: VueltyReleaseAsset,
     val checksums: VueltyReleaseAsset,
+    val notes: String? = null,
 )
 
 /** Feed selection only. Android still has to validate installed package, version and signer. */
@@ -39,6 +41,6 @@ internal object VueltyPreviewFeed {
         val prefix = origin + entry.tag + "/"
         if (app.downloadUrl != prefix + app.name || checksums.downloadUrl != prefix + checksums.name) return null
         if (app.size !in 1L..(128L * 1024 * 1024) || checksums.size !in 1L..8192L) return null
-        return VueltyPreviewOffer(build, match.groupValues[1], app, checksums)
+        return VueltyPreviewOffer(build, match.groupValues[1], app, checksums, entry.notes)
     }
 }

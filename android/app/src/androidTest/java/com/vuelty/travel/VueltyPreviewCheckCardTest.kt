@@ -53,7 +53,7 @@ class VueltyPreviewCheckCardTest {
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
             lateinit var verified: String
             val asset = VueltyReleaseAsset("test", "https://example.invalid", 1)
-            val offer = VueltyPreviewOffer(400, "1.2.3", asset, asset)
+            val offer = VueltyPreviewOffer(400, "1.2.3", asset, asset, "Notes <b>plain</b>")
             scenario.onActivity { activity ->
                 verified = activity.getString(R.string.preview_update_verified)
                 file = File(activity.cacheDir, "update-card-proof.apk")
@@ -80,6 +80,7 @@ class VueltyPreviewCheckCardTest {
             compose.waitUntil(10_000) {
                 compose.onAllNodesWithTag("preview-update-download").fetchSemanticsNodes().isNotEmpty()
             }
+            compose.onNodeWithText("Notes <b>plain</b>").assertIsDisplayed()
             assertEquals(0, requests.get())
             compose.onNodeWithTag("preview-update-download").performClick()
             compose.waitUntil(10_000) { compose.onAllNodesWithText(verified).fetchSemanticsNodes().isNotEmpty() }

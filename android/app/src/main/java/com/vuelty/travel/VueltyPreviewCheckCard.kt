@@ -20,6 +20,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.io.File
 import kotlinx.coroutines.CancellationException
@@ -78,6 +79,15 @@ internal fun VueltyPreviewCheckCard(
             }
             if (result != null) {
                 Text(result, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            }
+            available?.notes?.let { notes ->
+                Text(
+                    notes,
+                    Modifier.testTag("preview-update-notes"),
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 5,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
             if (supported && download != null && available != null) {
                 TextButton(

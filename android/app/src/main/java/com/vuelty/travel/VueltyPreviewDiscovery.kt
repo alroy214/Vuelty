@@ -63,9 +63,21 @@ internal object VueltyPreviewDiscovery {
             val parsed = (0 until assets.length()).map { indexInRelease ->
                 asset(assets.optJSONObject(indexInRelease)) ?: return@mapNotNull null
             }
-            VueltyReleaseEntry(tag, draft, prerelease, parsed)
+            VueltyReleaseEntry(tag, draft, prerelease, parsed, notes(item.opt("body")))
         }
         return VueltyPreviewFeed.next(entries, installed.versionCode - versionCodeOffset)
+    }
+
+    private fun notes(wire: Any?): String? {
+        val raw = wire as? String ?: return null
+        return raw.take(1200).map { char ->
+            when {
+                char == '\r' -> ' '
+                char == '\n' || char == '\t' -> char
+                char.isISOControl() || Character.getType(char) == Character.FORMAT.toInt() -> ' '
+                else -> char
+            }
+        }.joinToString("").trim().ifEmpty { null }
     }
 
     private fun asset(wire: JSONObject?): VueltyReleaseAsset? {
