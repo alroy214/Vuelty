@@ -1,0 +1,53 @@
+name: Measure lightweight Vuelty base
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/measure-vuelty-base.yml'
+      - 'android/app/build.gradle.kts'
+permissions:
+  contents: read
+jobs:
+  compare:
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'dot/vuelty-measure-shrunken-base'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TEST_CLASSES: com.vuelty.travel.CalendarPersistenceTest,com.vuelty.travel.OfflineTripNotesUiTest,com.vuelty.travel.CalendarAssistantGuideUiTest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Provision pinned shared preferences
+        run: bash scripts/bootstrap-shared-preferences.sh
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+          cache-read-only: true
+      - name: Measure the ordinary and shrunken APKs at the same commit
+        working-directory: android
+        run: |
+          set -euo pipefail
+          gradle --no-daemon :app:assembleDebug
+          plain="$(stat -c '%s' app/build/outputs/apk/debug/app-debug.apk)"
+          gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest -PvueltyMeasureShrunkenBase=true
+          lite="$(stat -c '%s' app/build/outputs/apk/debug/app-debug.apk)"
+          printf 'Ordinary APK: %s bytes\nShrunken APK: %s bytes\n' "$plain" "$lite" | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$lite" -lt "$plain"
+      - name: Verify core flows on the installed shrunken APK
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: cd android && gradle --no-daemon :app:connectedDebugAndroidTest -PvueltyMeasureShrunkenBase=true "-Pandroid.testInstrumentationRunnerArguments.class=$TEST_CLASSES"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Vuelty-size-measurement-test-results
+          path: android/app/build/outputs/androidTest-results/
+          if-no-files-found: ignore
