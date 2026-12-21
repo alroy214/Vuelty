@@ -2239,7 +2239,9 @@ class SelectedDayReviewUiTest {
                 assertTrue(dao.writeConfirmedDayZone(trip.id, day, 0, "Europe/Paris"))
                 withCalendar(db, ParisGardenReviewRuntime(routeClock::get) { error("No garden hours requested") },
                     walkSources = walks, nantesRuntime = NantesPreviewRuntime(routeClock::get)) {
-                    compose.onNodeWithTag("calendar-assistant-open").performClick()
+                    val assistant = hasTestTag("calendar-assistant-open") and hasClickAction()
+                    compose.waitUntil(12_000) { compose.onNode(assistant).isDisplayed() }
+                    compose.onNode(assistant).assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
                     assertEquals(0, calls.get())
                     val input = compose.onNodeWithTag("calendar-assistant-input")
                     input.performTextReplacement("Replan my route")
