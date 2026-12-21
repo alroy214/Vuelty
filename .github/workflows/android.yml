@@ -35,11 +35,12 @@ jobs:
           name: Vuelty-Preview
           path: android/dist/${{ steps.package.outputs.apk_name }}
           if-no-files-found: error
-      - name: Verify opt-in unsigned Android manifest and guide network isolation
+      - name: Verify unsigned Android channel, network and installer isolation
         if: >-
           (github.event_name == 'pull_request' &&
            github.event.pull_request.head.repo.full_name == github.repository &&
-           github.event.pull_request.head.ref == 'dot/preview-guide-internet') ||
+           (github.event.pull_request.head.ref == 'dot/preview-guide-internet' ||
+            github.event.pull_request.head.ref == 'dot/vuelty-preview-feed-policy')) ||
           (github.event_name == 'push' && github.ref == 'refs/heads/integration/148-150-preview')
         run: |
           set -euo pipefail
@@ -81,19 +82,42 @@ jobs:
           expected_network = "@xml/preview_guide_network" if channel == "preview" else None
           if internet != (channel == "preview") or network_config != expected_network:
               raise SystemExit(f"{channel} unexpected manifest network scope: {internet=}, {network_config=}")
+          expected_installer = channel == "preview"
+          installer_permission = any(node.get(android + "name") == "android.permission.REQUEST_INSTALL_PACKAGES"
+                                     for node in root.findall("uses-permission"))
+          installers = [node for node in application.findall("provider")
+                        if (node.get(android + "name") or "").endswith(".VueltyPreviewUpdateProvider")]
+          if installer_permission != expected_installer or len(installers) != int(expected_installer):
+              raise SystemExit(f"{channel}: installer permission/provider crossed channel boundary")
           if channel == "preview":
+              provider = installers[0]
+              if (provider.get(android + "authorities"), provider.get(android + "exported"),
+                  provider.get(android + "grantUriPermissions")) != (
+                  "com.vuelty.travel.preview.preview.updates", "false", "true",
+              ):
+                  raise SystemExit("Preview installer must grant URI reads without exporting the provider")
+              metadata = [(item.get(android + "name"), item.get(android + "resource"))
+                          for item in provider.findall("meta-data")]
+              paths = ET.parse("app/src/previewDistribution/res/xml/preview_update_paths.xml").getroot()
+              if (metadata != [("android.support.FILE_PROVIDER_PATHS", "@xml/preview_update_paths")]
+                  or paths.tag != "paths" or [(item.tag, item.attrib) for item in paths] != [
+                      ("cache-path", {"name": "verified-updates", "path": "verified-preview-updates/"})
+                  ]):
+                  raise SystemExit("Preview installer file scope changed")
               scope = ET.parse("app/src/previewDistribution/res/xml/preview_guide_network.xml").getroot()
               base, wiki = list(scope)
               if (base.tag, base.attrib, [node.tag for node in base], list(base[0])) != (
                   "base-config", {"cleartextTrafficPermitted": "false"}, ["trust-anchors"], [],
               ):
                   raise SystemExit("Preview default network trust is not closed")
-              if (wiki.tag, wiki.attrib, [node.tag for node in wiki], wiki[0].text, wiki[0].attrib,
-                  [node.attrib for node in wiki[1]]) != (
-                  "domain-config", {"cleartextTrafficPermitted": "false"}, ["domain", "trust-anchors"],
-                  "en.wikivoyage.org", {"includeSubdomains": "false"}, [{"src": "system"}],
+              if (wiki.tag, wiki.attrib, [node.tag for node in wiki],
+                  [node.text for node in wiki[:-1]], [node.attrib for node in wiki[:-1]],
+                  wiki[-1].attrib, [(node.tag, node.attrib) for node in wiki[-1]]) != (
+                  "domain-config", {"cleartextTrafficPermitted": "false"}, ["domain"] * 4 + ["trust-anchors"],
+                  ["en.wikivoyage.org", "api.github.com", "github.com", "release-assets.githubusercontent.com"],
+                  [{"includeSubdomains": "false"}] * 4, {}, [("certificates", {"src": "system"})],
               ):
-                  raise SystemExit("Preview TLS trust is not restricted to official Wikivoyage")
+                  raise SystemExit("Preview TLS trust is not restricted to the exact approved hosts")
           print(f"{channel} packaged manifest passed: {actual}, {internet=}, {network_config=}")
           PY
           done

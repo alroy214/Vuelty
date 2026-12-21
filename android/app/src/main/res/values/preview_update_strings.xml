@@ -1,0 +1,18 @@
+<resources>
+    <string name="preview_update_title">Preview updates</string>
+    <string name="preview_update_unsupported">This installation does not use the Preview update channel.</string>
+    <string name="preview_update_checking">Checking for an update…</string>
+    <string name="preview_update_none">No newer Preview is available.</string>
+    <string name="preview_update_error">Could not check for updates. Try again.</string>
+    <string name="preview_update_found">Preview %1$s is available.</string>
+    <string name="preview_update_check">Check for updates</string>
+    <string name="preview_update_download">Download and verify</string>
+    <string name="preview_update_downloading">Downloading and verifying…</string>
+    <string name="preview_update_cancel">Cancel download</string>
+    <string name="preview_update_verified">The update was downloaded and verified.</string>
+    <string name="preview_update_download_error">Could not download or verify the update. Try again.</string>
+    <string name="preview_update_install">Install update</string>
+    <string name="preview_update_installer_opened">Finish the update in the Android installer. The update has not been installed yet.</string>
+    <string name="preview_update_install_permission">Allow Vuelty to install updates in Android settings, then tap Install update again.</string>
+    <string name="preview_update_install_error">Could not open the Android installer.</string>
+</resources>

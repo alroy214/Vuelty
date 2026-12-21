@@ -1,0 +1,213 @@
+package com.vuelty.travel
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import java.io.File
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private sealed interface PreviewCheckStatus {
+    data object Idle : PreviewCheckStatus
+    data object Checking : PreviewCheckStatus
+    data object NoOffer : PreviewCheckStatus
+    data object Unavailable : PreviewCheckStatus
+    data class Downloading(val offer: VueltyPreviewOffer, val progress: MutableStateFlow<Int>) : PreviewCheckStatus
+    data class Ready(val offer: VueltyPreviewOffer) : PreviewCheckStatus
+    data class DownloadFailed(val offer: VueltyPreviewOffer) : PreviewCheckStatus
+    data class Available(val offer: VueltyPreviewOffer) : PreviewCheckStatus
+}
+
+private class PreviewUpdateSession(val scope: CoroutineScope) {
+    val status = mutableStateOf<PreviewCheckStatus>(PreviewCheckStatus.Idle)
+    val installerMessage = mutableStateOf<Int?>(null)
+    val staged = arrayOfNulls<File>(1)
+    var downloadJob: Job? = null
+}
+
+private val LocalPreviewUpdateSession = staticCompositionLocalOf<PreviewUpdateSession?> { null }
+
+@Composable
+private fun rememberPreviewUpdateSession(key: Any): PreviewUpdateSession {
+    val scope = rememberCoroutineScope()
+    val session = remember(key, scope) { PreviewUpdateSession(scope) }
+    DisposableEffect(session) {
+        onDispose {
+            session.downloadJob?.cancel()
+            session.staged[0]?.delete()
+            session.staged[0] = null
+        }
+    }
+    return session
+}
+
+/** Retain a deliberately started transfer while Settings is closed, only for this Activity. */
+@Composable
+internal fun VueltyPreviewUpdateHost(content: @Composable () -> Unit) {
+    val session = rememberPreviewUpdateSession(Unit)
+    CompositionLocalProvider(LocalPreviewUpdateSession provides session, content = content)
+}
+
+@Composable
+internal fun VueltyPreviewCheckCard(
+    supported: Boolean,
+    download: ((VueltyPreviewOffer, () -> Unit, (Long) -> Unit) -> File)? = null,
+    install: ((File) -> Int)? = null,
+    lookup: () -> VueltyPreviewOffer?,
+) {
+    val session = LocalPreviewUpdateSession.current ?: rememberPreviewUpdateSession(supported)
+    val scope = session.scope
+    var status by session.status
+    var installerMessage by session.installerMessage
+    val staged = session.staged
+    val available = when (val current = status) {
+        is PreviewCheckStatus.Available -> current.offer
+        is PreviewCheckStatus.DownloadFailed -> current.offer
+        else -> null
+    }
+    OutlinedCard(Modifier.fillMaxWidth().testTag("preview-update-card")) {
+        Column(Modifier.padding(12.dp)) {
+            Text(stringResource(R.string.preview_update_title), style = MaterialTheme.typography.titleSmall)
+            val result = when (val current = status) {
+                PreviewCheckStatus.Idle -> if (supported) null else stringResource(R.string.preview_update_unsupported)
+                PreviewCheckStatus.Checking -> stringResource(R.string.preview_update_checking)
+                PreviewCheckStatus.NoOffer -> stringResource(R.string.preview_update_none)
+                PreviewCheckStatus.Unavailable -> stringResource(R.string.preview_update_error)
+                is PreviewCheckStatus.Downloading -> stringResource(R.string.preview_update_downloading)
+                is PreviewCheckStatus.Ready -> stringResource(R.string.preview_update_verified)
+                is PreviewCheckStatus.DownloadFailed -> stringResource(R.string.preview_update_download_error)
+                is PreviewCheckStatus.Available -> stringResource(R.string.preview_update_found, current.offer.version)
+            }
+            if (result != null) {
+                Text(result, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            }
+            available?.notes?.let { notes ->
+                Text(
+                    notes,
+                    Modifier.testTag("preview-update-notes"),
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 5,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (supported && download != null && available != null) {
+                TextButton(
+                    modifier = Modifier.testTag("preview-update-download"),
+                    onClick = {
+                        if (status is PreviewCheckStatus.Available || status is PreviewCheckStatus.DownloadFailed) {
+                            val progress = MutableStateFlow(0)
+                            status = PreviewCheckStatus.Downloading(available, progress)
+                            session.downloadJob = scope.launch {
+                                var pending: File? = null
+                                try {
+                                    val verified = withContext(Dispatchers.IO) {
+                                        download(available, { ensureActive() }) { written ->
+                                            progress.value = (100 * written / available.apk.size).toInt().coerceIn(0, 99)
+                                        }.also { pending = it }
+                                    }
+                                    staged[0] = verified
+                                    pending = null
+                                    status = PreviewCheckStatus.Ready(available)
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) {
+                                    ensureActive()
+                                    status = PreviewCheckStatus.DownloadFailed(available)
+                                } finally {
+                                    pending?.delete()
+                                }
+                            }
+                        }
+                    },
+                ) { Text(stringResource(R.string.preview_update_download)) }
+            }
+            if (supported && install != null && status is PreviewCheckStatus.Ready) {
+                if (installerMessage == R.string.preview_update_installer_opened) {
+                    Text(stringResource(R.string.preview_update_installer_opened))
+                } else {
+                    installerMessage?.let { Text(stringResource(it)) }
+                    TextButton(modifier = Modifier.testTag("preview-update-install"), onClick = {
+                        val apk = staged[0]
+                        if (apk != null) {
+                            installerMessage = install(apk)
+                            if (installerMessage == R.string.preview_update_installer_opened) staged[0] = null
+                        }
+                    }) { Text(stringResource(R.string.preview_update_install)) }
+                }
+            }
+            val loading = status as? PreviewCheckStatus.Downloading
+            if (loading != null) {
+                val progress by loading.progress.collectAsState()
+                val meter = Modifier.fillMaxWidth().testTag("preview-update-progress")
+                if (progress == 0) {
+                    LinearProgressIndicator(meter)
+                } else {
+                    LinearProgressIndicator(progress = { progress / 100f }, modifier = meter)
+                }
+                TextButton(
+                    modifier = Modifier.testTag("preview-update-cancel-download"),
+                    onClick = {
+                        val current = status as? PreviewCheckStatus.Downloading
+                        if (current != null) {
+                            session.downloadJob?.cancel()
+                            status = PreviewCheckStatus.Available(current.offer)
+                        }
+                    },
+                ) { Text(stringResource(R.string.preview_update_cancel)) }
+            }
+            if (supported) {
+                TextButton(
+                    modifier = Modifier.testTag("preview-update-check"),
+                    enabled = status != PreviewCheckStatus.Checking && status !is PreviewCheckStatus.Downloading,
+                    onClick = {
+                        if (status != PreviewCheckStatus.Checking && status !is PreviewCheckStatus.Downloading) {
+                            installerMessage = null
+                            staged[0]?.delete()
+                            staged[0] = null
+                            status = PreviewCheckStatus.Checking
+                            scope.launch {
+                                status = try {
+                                    val offer = withContext(Dispatchers.IO) { lookup() }
+                                    if (offer == null) PreviewCheckStatus.NoOffer else PreviewCheckStatus.Available(offer)
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) {
+                                    PreviewCheckStatus.Unavailable
+                                }
+                            }
+                        }
+                    },
+                ) { Text(stringResource(R.string.preview_update_check)) }
+            }
+        }
+    }
+}

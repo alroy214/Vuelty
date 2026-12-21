@@ -15,8 +15,10 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -39,6 +41,8 @@ internal data class VueltyAppearanceBindings(
 
 @Composable
 internal fun VueltyAppearanceDialog(bindings: VueltyAppearanceBindings, dismiss: () -> Unit) {
+    val context = LocalContext.current
+    val packages = remember(context) { VueltyPreviewPackages(context.applicationContext) }
     AlertDialog(
         onDismissRequest = dismiss,
         title = { Text(stringResource(R.string.appearance_title)) },
@@ -55,6 +59,16 @@ internal fun VueltyAppearanceDialog(bindings: VueltyAppearanceBindings, dismiss:
                     change = bindings.change,
                     palette = bindings.personalPalette,
                 )
+                HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                VueltyPreviewCheckCard(
+                    supported = context.packageName == "com.vuelty.travel.preview",
+                    download = { offer, checkActive, progress ->
+                        packages.verifyDownloaded(offer, VueltyPreviewInstaller.staging(context.applicationContext), checkActive, progress)
+                    },
+                    install = { VueltyPreviewInstaller.open(context, it) },
+                ) {
+                    VueltyPreviewDiscovery.find(packages.installed())
+                }
             }
         },
         confirmButton = { TextButton(onClick = dismiss) { Text(stringResource(R.string.appearance_done)) } },

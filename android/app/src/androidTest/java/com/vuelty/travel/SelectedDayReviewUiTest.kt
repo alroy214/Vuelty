@@ -9,6 +9,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Offset
 import android.view.KeyEvent
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.assertIsDisplayed
@@ -279,9 +280,13 @@ class SelectedDayReviewUiTest {
                     assertUnchanged(dao)
                     openLateSlot()
                     val titleField = compose.onNodeWithTag("event-edit-title").performScrollTo()
-                    titleField.performTextReplacement("Late local plan")
-                    titleField.assertTextContains("Late local plan").performImeAction()
-                    awaitText("Save event").performScrollTo().assertIsDisplayed().performClick()
+                    titleField.performSemanticsAction(SemanticsActions.SetText) { set ->
+                        assertTrue(set(AnnotatedString("Late local plan")))
+                    }
+                    titleField.assertTextContains("Late local plan")
+                    compose.onNode(hasText("Save event") and hasClickAction())
+                        .performScrollTo().assertIsDisplayed().assertIsEnabled()
+                        .performSemanticsAction(SemanticsActions.OnClick)
                     compose.waitUntil(12_000) { compose.onAllNodesWithText("Event editor").fetchSemanticsNodes().isEmpty() }
                     val event = dao.events(trip.id).single { it.title == "Late local plan" }
                     assertEquals(day.toString(), event.date)
@@ -2234,7 +2239,9 @@ class SelectedDayReviewUiTest {
                 assertTrue(dao.writeConfirmedDayZone(trip.id, day, 0, "Europe/Paris"))
                 withCalendar(db, ParisGardenReviewRuntime(routeClock::get) { error("No garden hours requested") },
                     walkSources = walks, nantesRuntime = NantesPreviewRuntime(routeClock::get)) {
-                    compose.onNodeWithTag("calendar-assistant-open").performClick()
+                    val assistant = hasTestTag("calendar-assistant-open") and hasClickAction()
+                    compose.waitUntil(12_000) { compose.onNode(assistant).isDisplayed() }
+                    compose.onNode(assistant).assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
                     assertEquals(0, calls.get())
                     val input = compose.onNodeWithTag("calendar-assistant-input")
                     input.performTextReplacement("Replan my route")
