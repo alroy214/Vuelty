@@ -11,4 +11,8 @@
     <string name="preview_update_cancel">Cancelar descarga</string>
     <string name="preview_update_verified">La actualización se descargó y verificó.</string>
     <string name="preview_update_download_error">No se pudo descargar o verificar la actualización. Inténtalo de nuevo.</string>
+    <string name="preview_update_install">Instalar actualización</string>
+    <string name="preview_update_installer_opened">Termina la actualización en el instalador de Android. Todavía no se ha instalado.</string>
+    <string name="preview_update_install_permission">Permite que Vuelty instale actualizaciones en los ajustes y vuelve a tocar Instalar actualización.</string>
+    <string name="preview_update_install_error">No se pudo abrir el instalador de Android.</string>
 </resources>

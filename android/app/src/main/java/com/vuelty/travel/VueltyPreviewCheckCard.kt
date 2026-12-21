@@ -44,11 +44,13 @@ private sealed interface PreviewCheckStatus {
 internal fun VueltyPreviewCheckCard(
     supported: Boolean,
     download: ((VueltyPreviewOffer, () -> Unit) -> File)? = null,
+    install: ((File) -> Int)? = null,
     lookup: () -> VueltyPreviewOffer?,
 ) {
     val scope = rememberCoroutineScope()
     var status by remember(supported) { mutableStateOf<PreviewCheckStatus>(PreviewCheckStatus.Idle) }
     var downloadJob by remember { mutableStateOf<Job?>(null) }
+    var installerMessage by remember { mutableStateOf<Int?>(null) }
     val staged = remember { arrayOfNulls<File>(1) }
     DisposableEffect(Unit) {
         onDispose {
@@ -105,6 +107,20 @@ internal fun VueltyPreviewCheckCard(
                     },
                 ) { Text(stringResource(R.string.preview_update_download)) }
             }
+            if (supported && install != null && status is PreviewCheckStatus.Ready) {
+                if (installerMessage == R.string.preview_update_installer_opened) {
+                    Text(stringResource(R.string.preview_update_installer_opened))
+                } else {
+                    installerMessage?.let { Text(stringResource(it)) }
+                    TextButton(modifier = Modifier.testTag("preview-update-install"), onClick = {
+                        val apk = staged[0]
+                        if (apk != null) {
+                            installerMessage = install(apk)
+                            if (installerMessage == R.string.preview_update_installer_opened) staged[0] = null
+                        }
+                    }) { Text(stringResource(R.string.preview_update_install)) }
+                }
+            }
             if (status is PreviewCheckStatus.Downloading) {
                 TextButton(
                     modifier = Modifier.testTag("preview-update-cancel-download"),
@@ -123,6 +139,7 @@ internal fun VueltyPreviewCheckCard(
                     enabled = status != PreviewCheckStatus.Checking && status !is PreviewCheckStatus.Downloading,
                     onClick = {
                         if (status != PreviewCheckStatus.Checking && status !is PreviewCheckStatus.Downloading) {
+                            installerMessage = null
                             staged[0]?.delete()
                             staged[0] = null
                             status = PreviewCheckStatus.Checking

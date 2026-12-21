@@ -49,6 +49,7 @@ class VueltyPreviewCheckCardTest {
     @Test fun offerDoesNotDownloadUntilTappedAndPrivateFileIsClearedOnClose() {
         val requests = AtomicInteger()
         var file: File? = null
+        val installations = AtomicInteger()
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
             lateinit var verified: String
             val asset = VueltyReleaseAsset("test", "https://example.invalid", 1)
@@ -66,6 +67,11 @@ class VueltyPreviewCheckCardTest {
                                 requests.incrementAndGet()
                                 requireNotNull(file).apply { writeText("fixture") }
                             },
+                            install = {
+                                assertEquals(file, it)
+                                installations.incrementAndGet()
+                                R.string.preview_update_install_permission
+                            },
                         ) { offer }
                     }
                 }
@@ -78,6 +84,10 @@ class VueltyPreviewCheckCardTest {
             compose.onNodeWithTag("preview-update-download").performClick()
             compose.waitUntil(10_000) { compose.onAllNodesWithText(verified).fetchSemanticsNodes().isNotEmpty() }
             assertEquals(1, requests.get())
+            assertEquals(true, file?.isFile)
+            assertEquals(0, installations.get())
+            compose.onNodeWithTag("preview-update-install").performClick()
+            compose.runOnIdle { assertEquals(1, installations.get()) }
             assertEquals(true, file?.isFile)
         }
         assertEquals(false, file?.exists())
