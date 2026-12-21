@@ -41,9 +41,11 @@ internal object VueltyPreviewInstaller {
                 return R.string.preview_update_install_permission
             }
             val uri = FileProvider.getUriForFile(context, context.packageName + ".preview.updates", apk)
-            context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
-                .setClipData(ClipData.newRawUri("Vuelty Preview", uri))
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+            val installer = Intent(Intent.ACTION_VIEW)
+                .setDataAndType(uri, "application/vnd.android.package-archive")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            installer.clipData = ClipData.newRawUri("Vuelty Preview", uri)
+            context.startActivity(installer)
             R.string.preview_update_installer_opened
         } catch (_: ActivityNotFoundException) {
             R.string.preview_update_install_error
