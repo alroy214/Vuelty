@@ -15,8 +15,12 @@ internal data class ModelSpec(val bytes: Long, val sha256: String) {
     }
 }
 
-internal class ModelStore(private val dir: File, private val spec: ModelSpec = ModelSpec.gemma) {
-    val installed = File(dir, "gemma3-1b-it-int4.litertlm")
+internal class ModelStore(
+    private val dir: File,
+    private val spec: ModelSpec = ModelSpec.gemma,
+    fileName: String = "gemma3-1b-it-int4.litertlm",
+) {
+    val installed = File(dir, fileName)
     fun available(): Boolean = installed.isFile && installed.length() == spec.bytes
 
     // Read only the document the user selected, into private storage. Never pass
