@@ -20,4 +20,11 @@ jobs:
         with:
           gradle-version: '8.13'
           cache-read-only: true
-      - run: gradle --no-daemon -p prototype/local-llm testDebugUnitTest lintDebug
+      - run: gradle --no-daemon -p prototype/local-llm testDebugUnitTest lintDebug assembleDebug
+      - name: Upload the lab APK only
+        uses: actions/upload-artifact@v4
+        with:
+          name: Vuelty-Local-Lab-APK
+          path: prototype/local-llm/build/outputs/apk/debug/*-debug.apk
+          if-no-files-found: error
+          retention-days: 7
