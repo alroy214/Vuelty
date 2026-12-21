@@ -108,7 +108,7 @@ class MainActivity : Activity() {
                 val online = search.isChecked
                 val publicDestination = destination.text.toString().trim()
                 task {
-                    val searchRequested = online && publicDestination.isNotEmpty() &&
+                    val searchRequested = approvedOnlineDestination(online, publicDestination) != null &&
                         assistant.requestsSearch(question)
                     if (!searchRequested) {
                         answer.text = assistant.ask(question)

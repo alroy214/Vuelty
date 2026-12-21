@@ -1,0 +1,18 @@
+<resources>
+    <string name="app_name">וולטי: מעבדת מודל מקומי</string>
+    <string name="explanation">המודל רץ במכשיר. כשהמודל זקוק למקורות, החיפוש המקוון שולח רק את היעד הציבורי שהזנת. דבר לא נשמר בנסיעות שלך.</string>
+    <string name="import_model">ייבוא מודל ג׳מה</string>
+    <string name="remove_model">הסרת המודל</string>
+    <string name="prompt_hint">שאלה קצרה על הנסיעה</string>
+    <string name="ask">שאל במכשיר</string>
+    <string name="missing">אין מודל. יש לייבא את קובץ ג׳מה שבהוראות ההתקנה (584 מ״ב).</string>
+    <string name="ready">המודל מוכן.</string>
+    <string name="busy">מעבד את הבקשה במכשיר…</string>
+    <string name="failed">הפעולה לא הושלמה. כדאי לבדוק את קובץ המודל, את המקום הפנוי או את תאימות המכשיר.</string>
+    <string name="online_search">חיפוש באינטרנט</string>
+    <string name="destination_hint">יעד ציבורי, למשל ליסבון</string>
+    <string name="search_unavailable">לא נמצאו מקורות באינטרנט. תשובה מקומית:</string>
+    <string name="sources_only">מקורות מוויקימסע</string>
+    <string name="model_note">%1$s\nמקור: %2$s</string>
+    <string name="browser_unavailable">לא נמצא דפדפן לפתיחת הקישור.</string>
+</resources>

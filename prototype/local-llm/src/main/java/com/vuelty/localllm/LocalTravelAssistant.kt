@@ -16,7 +16,7 @@ internal class LocalTravelAssistant(private val models: ModelStore, private val 
 
     suspend fun requestsSearch(question: String): Boolean {
         val prompt = "Does this travel question need current or destination-specific sources? Reply SEARCH or OFFLINE only. Question: " + question.take(550)
-        return generate(prompt, false, true).lineSequence().first().trim().equals("SEARCH", ignoreCase = true)
+        return modelRequestsOnlineSearch(generate(prompt, false, true))
     }
 
     private suspend fun generate(prompt: String, grounded: Boolean, deciding: Boolean = false): String = withContext(Dispatchers.IO) {
