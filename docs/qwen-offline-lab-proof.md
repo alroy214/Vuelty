@@ -9,7 +9,10 @@ tool calling disabled. No itinerary, user query, account or network is used.
 1. Use the same ARM64 lab app installation and signature throughout. From
    the lab Ask panel, explicitly download the Qwen file and wait for the
    verified/saved label. Do not clear app data or uninstall.
-2. Enable airplane mode and turn off Wi-Fi, then connect via USB ADB.
+2. Enable airplane mode, turn off Wi-Fi and Bluetooth tethering, and remove
+   Ethernet/USB tethering. Connect over USB ADB only, and leave all network
+   transports disconnected until the proof ends. Airplane mode by itself
+   is not sufficient; Android can keep Wi-Fi on.
 3. Run only the real smoke on that device:
 
        cd android
@@ -18,6 +21,11 @@ tool calling disabled. No itinerary, user query, account or network is used.
 Without the explicit test argument the smoke is skipped, not passed. With it,
 the test fails if an ARM64 device or the stored model is missing, if the model
 does not re-verify, or if the native response does not match the diagnostic.
+The test checks airplane mode, no default network and no visible
+Internet-capable network immediately before and after inference. These are
+snapshots; keep the radios and network accessories disconnected throughout.
+The connectivity query temporarily adopts the shell's network-state permission
+inside the instrumentation process; it adds no app manifest permission.
 A pass proves one live offline prompt on that device, not general Ask support,
 language quality, production release, or online search.
 
