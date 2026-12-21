@@ -3,6 +3,7 @@ package com.vuelty.travel
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -166,6 +167,65 @@ class VueltyPreviewCheckCardTest {
             assertEquals(0, writes.get())
             assertEquals(0, installs.get())
         }
+    }
+
+
+    @Test fun startedDownloadContinuesWhenSettingsLeavesAndReentersTheHost() {
+        val requests = AtomicInteger()
+        val installs = AtomicInteger()
+        val finishDownload = CountDownLatch(1)
+        val settingsOpen = mutableStateOf(true)
+        val asset = VueltyReleaseAsset("test", "https://example.invalid", 10)
+        val offer = VueltyPreviewOffer(400, "1.2.3", asset, asset)
+        var staged: File? = null
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                staged = File(activity.cacheDir, "hosted-preview-proof.apk")
+                activity.setContent {
+                    MaterialTheme {
+                        VueltyPreviewUpdateHost {
+                            if (settingsOpen.value) {
+                                VueltyPreviewCheckCard(supported = true, download = { selected, checkActive, progress ->
+                                    checkActive()
+                                    assertEquals(offer, selected)
+                                    requests.incrementAndGet()
+                                    progress(5)
+                                    check(finishDownload.await(20, TimeUnit.SECONDS))
+                                    checkActive()
+                                    requireNotNull(staged).apply { writeText("fixture") }
+                                }, install = {
+                                    installs.incrementAndGet()
+                                    R.string.preview_update_install_permission
+                                }) { offer }
+                            }
+                        }
+                    }
+                }
+            }
+            fun awaitTag(tag: String) {
+                compose.waitUntil(10_000) { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
+            }
+            try {
+                compose.onNodeWithTag("preview-update-check").performClick()
+                awaitTag("preview-update-download")
+                compose.onNodeWithTag("preview-update-download").performClick()
+                awaitTag("preview-update-progress")
+                compose.waitUntil(10_000) { requests.get() == 1 }
+                compose.runOnIdle { settingsOpen.value = false }
+                compose.onNodeWithTag("preview-update-card").assertDoesNotExist()
+                compose.runOnIdle { settingsOpen.value = true }
+                awaitTag("preview-update-progress")
+                compose.onNodeWithTag("preview-update-install").assertDoesNotExist()
+                assertEquals(1, requests.get())
+            } finally {
+                finishDownload.countDown()
+            }
+            awaitTag("preview-update-install")
+            assertEquals(1, requests.get())
+            assertEquals(0, installs.get())
+            assertEquals(true, staged?.isFile)
+        }
+        assertEquals(false, staged?.exists())
     }
 
 }
