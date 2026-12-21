@@ -2,6 +2,7 @@ package com.vuelty.travel
 
 import java.io.IOException
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -13,7 +14,9 @@ class VueltyStagedPreviewTest {
 
     @Test fun returnsOnlyTheVerifiedBytes() {
         val payload = "abc".toByteArray()
-        val staged = VueltyStagedPreview.stage(payload.inputStream(), temporary.root, 3, hash)
+        val progress = mutableListOf<Long>()
+        val staged = VueltyStagedPreview.stage(payload.inputStream(), temporary.root, 3, hash, onBytesWritten = { progress.add(it) })
+        assertEquals(listOf(3L), progress)
         assertArrayEquals(payload, staged.readBytes())
     }
 

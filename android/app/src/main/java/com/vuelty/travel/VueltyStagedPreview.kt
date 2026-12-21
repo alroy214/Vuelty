@@ -16,6 +16,7 @@ internal object VueltyStagedPreview {
         expectedBytes: Long,
         expectedSha: String,
         checkpoint: () -> Unit = {},
+        onBytesWritten: (Long) -> Unit = {},
     ): File {
         require(expectedBytes in 1L..maxBytes && digestFormat.matches(expectedSha))
         require(cache.isDirectory)
@@ -33,6 +34,7 @@ internal object VueltyStagedPreview {
                     digest.update(buffer, 0, count)
                     output.write(buffer, 0, count)
                     left -= count
+                    onBytesWritten(expectedBytes - left)
                 }
                 checkpoint()
                 if (input.read() != -1) throw IOException("Unexpected preview length")

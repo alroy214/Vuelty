@@ -25,11 +25,16 @@ internal class VueltyPreviewPackages(private val context: Context) {
     }
 
     /** Blocking. Caller must publish busy state and call only after the user's explicit download tap. */
-    fun verifyDownloaded(offer: VueltyPreviewOffer, privateCache: File, checkActive: () -> Unit = {}): File {
+    fun verifyDownloaded(
+        offer: VueltyPreviewOffer,
+        privateCache: File,
+        checkActive: () -> Unit = {},
+        onBytesWritten: (Long) -> Unit = {},
+    ): File {
         if (installed().applicationId != "com.vuelty.travel.preview") {
             throw IOException("Updates are unavailable for this installation")
         }
-        val apk = VueltyPreviewDownloads.stage(offer, privateCache, checkActive)
+        val apk = VueltyPreviewDownloads.stage(offer, privateCache, checkActive, onBytesWritten)
         var verified = false
         try {
             checkActive()

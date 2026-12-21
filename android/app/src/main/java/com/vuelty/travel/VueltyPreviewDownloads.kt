@@ -13,7 +13,12 @@ internal object VueltyPreviewDownloads {
     private val version = Regex("[0-9]{1,6}\\.[0-9]{1,6}\\.[0-9]{1,6}")
 
     // The result is staged only. The caller must verify Android APK identity before offering install.
-    fun stage(offer: VueltyPreviewOffer, privateCache: File, checkActive: () -> Unit = {}): File {
+    fun stage(
+        offer: VueltyPreviewOffer,
+        privateCache: File,
+        checkActive: () -> Unit = {},
+        onBytesWritten: (Long) -> Unit = {},
+    ): File {
         val started = System.nanoTime()
         val checkpoint = {
             checkActive()
@@ -36,7 +41,7 @@ internal object VueltyPreviewDownloads {
                 ?: throw IOException("Invalid checksum manifest")
         }
         return readAsset(apkUri, offer.apk.size, checkpoint) { body ->
-            VueltyStagedPreview.stage(body, privateCache, offer.apk.size, checksum, checkpoint)
+            VueltyStagedPreview.stage(body, privateCache, offer.apk.size, checksum, checkpoint, onBytesWritten)
         }
     }
 

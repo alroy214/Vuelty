@@ -3,12 +3,14 @@ package com.vuelty.travel
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -26,6 +28,7 @@ import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -35,7 +38,7 @@ private sealed interface PreviewCheckStatus {
     data object Checking : PreviewCheckStatus
     data object NoOffer : PreviewCheckStatus
     data object Unavailable : PreviewCheckStatus
-    data class Downloading(val offer: VueltyPreviewOffer) : PreviewCheckStatus
+    data class Downloading(val offer: VueltyPreviewOffer, val progress: MutableStateFlow<Int>) : PreviewCheckStatus
     data class Ready(val offer: VueltyPreviewOffer) : PreviewCheckStatus
     data class DownloadFailed(val offer: VueltyPreviewOffer) : PreviewCheckStatus
     data class Available(val offer: VueltyPreviewOffer) : PreviewCheckStatus
@@ -44,7 +47,7 @@ private sealed interface PreviewCheckStatus {
 @Composable
 internal fun VueltyPreviewCheckCard(
     supported: Boolean,
-    download: ((VueltyPreviewOffer, () -> Unit) -> File)? = null,
+    download: ((VueltyPreviewOffer, () -> Unit, (Long) -> Unit) -> File)? = null,
     install: ((File) -> Int)? = null,
     lookup: () -> VueltyPreviewOffer?,
 ) {
@@ -94,12 +97,15 @@ internal fun VueltyPreviewCheckCard(
                     modifier = Modifier.testTag("preview-update-download"),
                     onClick = {
                         if (status is PreviewCheckStatus.Available || status is PreviewCheckStatus.DownloadFailed) {
-                            status = PreviewCheckStatus.Downloading(available)
+                            val progress = MutableStateFlow(0)
+                            status = PreviewCheckStatus.Downloading(available, progress)
                             downloadJob = scope.launch {
                                 var pending: File? = null
                                 try {
                                     val verified = withContext(Dispatchers.IO) {
-                                        download(available) { ensureActive() }.also { pending = it }
+                                        download(available, { ensureActive() }) { written ->
+                                            progress.value = (100 * written / available.apk.size).toInt().coerceIn(0, 99)
+                                        }.also { pending = it }
                                     }
                                     staged[0] = verified
                                     pending = null
@@ -131,7 +137,14 @@ internal fun VueltyPreviewCheckCard(
                     }) { Text(stringResource(R.string.preview_update_install)) }
                 }
             }
-            if (status is PreviewCheckStatus.Downloading) {
+            val loading = status as? PreviewCheckStatus.Downloading
+            if (loading != null) {
+                val progress by loading.progress.collectAsState()
+                if (progress == 0) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                } else {
+                    LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth())
+                }
                 TextButton(
                     modifier = Modifier.testTag("preview-update-cancel-download"),
                     onClick = {

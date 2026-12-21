@@ -61,7 +61,7 @@ class VueltyPreviewCheckCardTest {
                     MaterialTheme {
                         VueltyPreviewCheckCard(
                             supported = true,
-                            download = { selected, checkActive ->
+                            download = { selected, checkActive, _ ->
                                 checkActive()
                                 assertEquals(offer, selected)
                                 requests.incrementAndGet()
