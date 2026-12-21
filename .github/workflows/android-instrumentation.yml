@@ -8,6 +8,7 @@ on:
       - 'android/app/src/androidTest/**'
       - 'android/app/src/main/java/com/vuelty/travel/TripRepository.kt'
       - 'android/app/src/main/java/com/vuelty/travel/CalendarWorkspaceRepository.kt'
+      - 'android/app/src/main/java/com/vuelty/travel/CalendarAssistantSheet.kt'
       - '.github/workflows/android-instrumentation.yml'
 permissions:
   contents: read

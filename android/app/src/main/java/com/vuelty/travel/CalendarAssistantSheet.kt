@@ -16,6 +16,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -453,7 +454,8 @@ internal fun CalendarAssistantSheet(
     }
     val reviewScroll = rememberScrollState()
     if (!showing) return
-    ModalBottomSheet(onDismissRequest = onClose) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(onDismissRequest = onClose, sheetState = sheetState) {
         Column(
             Modifier.fillMaxWidth().verticalScroll(reviewScroll).padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp).testTag("calendar-assistant-sheet"),
