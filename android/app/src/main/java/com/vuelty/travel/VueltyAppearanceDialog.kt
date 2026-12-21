@@ -42,7 +42,8 @@ internal data class VueltyAppearanceBindings(
 @Composable
 internal fun VueltyAppearanceDialog(bindings: VueltyAppearanceBindings, dismiss: () -> Unit) {
     val context = LocalContext.current
-    val packages = remember(context) { VueltyPreviewPackages(context.applicationContext) }
+    val appContext = context.applicationContext
+    val packages = remember(appContext) { VueltyPreviewPackages(appContext) }
     AlertDialog(
         onDismissRequest = dismiss,
         title = { Text(stringResource(R.string.appearance_title)) },
@@ -63,7 +64,7 @@ internal fun VueltyAppearanceDialog(bindings: VueltyAppearanceBindings, dismiss:
                 VueltyPreviewCheckCard(
                     supported = context.packageName == "com.vuelty.travel.preview",
                     download = { offer, checkActive, progress ->
-                        packages.verifyDownloaded(offer, VueltyPreviewInstaller.staging(context.applicationContext), checkActive, progress)
+                        packages.verifyDownloaded(offer, VueltyPreviewInstaller.staging(appContext), checkActive, progress)
                     },
                     install = { VueltyPreviewInstaller.open(context, it) },
                 ) {

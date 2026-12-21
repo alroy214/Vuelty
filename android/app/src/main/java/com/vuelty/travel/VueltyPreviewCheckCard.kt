@@ -26,6 +26,9 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.compose.viewModel
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -52,6 +55,12 @@ private class PreviewUpdateSession(val scope: CoroutineScope) {
     val installerMessage = mutableStateOf<Int?>(null)
     val staged = arrayOfNulls<File>(1)
     var downloadJob: Job? = null
+
+    fun dispose() {
+        downloadJob?.cancel()
+        staged[0]?.delete()
+        staged[0] = null
+    }
 }
 
 private val LocalPreviewUpdateSession = staticCompositionLocalOf<PreviewUpdateSession?> { null }
@@ -61,20 +70,30 @@ private fun rememberPreviewUpdateSession(key: Any): PreviewUpdateSession {
     val scope = rememberCoroutineScope()
     val session = remember(key, scope) { PreviewUpdateSession(scope) }
     DisposableEffect(session) {
-        onDispose {
-            session.downloadJob?.cancel()
-            session.staged[0]?.delete()
-            session.staged[0] = null
-        }
+        onDispose { session.dispose() }
     }
     return session
 }
 
-/** Retain a deliberately started transfer while Settings is closed, only for this Activity. */
+internal class VueltyPreviewUpdateViewModel : ViewModel() {
+    private val session = PreviewUpdateSession(viewModelScope)
+
+    @Composable
+    fun Provide(content: @Composable () -> Unit) {
+        CompositionLocalProvider(LocalPreviewUpdateSession provides session, content = content)
+    }
+
+    override fun onCleared() {
+        session.dispose()
+        super.onCleared()
+    }
+}
+
+/** Retain an explicit download across Settings and configuration changes, not Activity finish. */
 @Composable
 internal fun VueltyPreviewUpdateHost(content: @Composable () -> Unit) {
-    val session = rememberPreviewUpdateSession(Unit)
-    CompositionLocalProvider(LocalPreviewUpdateSession provides session, content = content)
+    val owner: VueltyPreviewUpdateViewModel = viewModel()
+    owner.Provide(content)
 }
 
 @Composable

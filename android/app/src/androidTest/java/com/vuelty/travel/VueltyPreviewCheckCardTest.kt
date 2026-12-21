@@ -170,7 +170,7 @@ class VueltyPreviewCheckCardTest {
     }
 
 
-    @Test fun startedDownloadContinuesWhenSettingsLeavesAndReentersTheHost() {
+    @Test fun startedDownloadSurvivesSettingsAndActivityRecreationWithoutInstalling() {
         val requests = AtomicInteger()
         val installs = AtomicInteger()
         val finishDownload = CountDownLatch(1)
@@ -181,6 +181,8 @@ class VueltyPreviewCheckCardTest {
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 staged = File(activity.cacheDir, "hosted-preview-proof.apk")
+            }
+            fun mount() = scenario.onActivity { activity ->
                 activity.setContent {
                     MaterialTheme {
                         VueltyPreviewUpdateHost {
@@ -190,7 +192,7 @@ class VueltyPreviewCheckCardTest {
                                     assertEquals(offer, selected)
                                     requests.incrementAndGet()
                                     progress(5)
-                                    check(finishDownload.await(20, TimeUnit.SECONDS))
+                                    check(finishDownload.await(30, TimeUnit.SECONDS))
                                     checkActive()
                                     requireNotNull(staged).apply { writeText("fixture") }
                                 }, install = {
@@ -202,6 +204,7 @@ class VueltyPreviewCheckCardTest {
                     }
                 }
             }
+            mount()
             fun awaitTag(tag: String) {
                 compose.waitUntil(10_000) { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
             }
@@ -215,7 +218,11 @@ class VueltyPreviewCheckCardTest {
                 compose.onNodeWithTag("preview-update-card").assertDoesNotExist()
                 compose.runOnIdle { settingsOpen.value = true }
                 awaitTag("preview-update-progress")
+                scenario.recreate()
+                mount()
+                awaitTag("preview-update-progress")
                 compose.onNodeWithTag("preview-update-install").assertDoesNotExist()
+                compose.onNodeWithTag("preview-update-download").assertDoesNotExist()
                 assertEquals(1, requests.get())
             } finally {
                 finishDownload.countDown()
