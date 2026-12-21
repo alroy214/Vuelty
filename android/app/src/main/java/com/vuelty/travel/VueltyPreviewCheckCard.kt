@@ -140,10 +140,11 @@ internal fun VueltyPreviewCheckCard(
             val loading = status as? PreviewCheckStatus.Downloading
             if (loading != null) {
                 val progress by loading.progress.collectAsState()
+                val meter = Modifier.fillMaxWidth().testTag("preview-update-progress")
                 if (progress == 0) {
-                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    LinearProgressIndicator(meter)
                 } else {
-                    LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth())
+                    LinearProgressIndicator(progress = { progress / 100f }, modifier = meter)
                 }
                 TextButton(
                     modifier = Modifier.testTag("preview-update-cancel-download"),
