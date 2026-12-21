@@ -15,7 +15,12 @@ import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -156,6 +161,34 @@ class OfflineTripWalletUiTest {
         }
     }
 
+    @Test fun unreadableLocalPdfOffersRecoveryInSelectedLanguage() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val id = UUID.randomUUID().toString()
+        val stores = TripTicketStores(context.noBackupFilesDir)
+        val store = stores.forTrip(id)
+        try {
+            // The local copy has a supported signature but cannot be decoded.
+            val ticket = store.importSelected("%PDF-1.7\ntruncated".byteInputStream())
+            ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.setContent { MaterialTheme { OfflineTripWalletEntry(id, Locale.forLanguageTag("he")) } }
+                }
+                compose.onNodeWithText("כרטיסים ללא אינטרנט").performClick()
+                compose.waitUntil(12_000) { compose.onAllNodesWithText("הצגה").fetchSemanticsNodes().size == 1 }
+                compose.onNodeWithText("הצגה").performClick()
+                val message = "לא הצלחנו לפתוח את העותק הזה. סגור את התצוגה ובחר קובץ PDF, PNG או JPEG שאפשר לפתוח."
+                compose.waitUntil(12_000) { compose.onAllNodesWithText(message).fetchSemanticsNodes().size == 1 }
+                compose.onNodeWithText(message).assertIsDisplayed()
+                    .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+                compose.onNodeWithText("סגירה").performClick()
+                compose.onNodeWithText("בחירת קובץ").assertIsDisplayed().assertIsEnabled()
+                assertEquals(listOf(ticket), store.list())
+            }
+        } finally {
+            stores.removeTrip(id)
+        }
+    }
+
     @Test fun openPdfKeepsItsPageWhenWalletLanguageChanges() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val id = UUID.randomUUID().toString()
@@ -194,6 +227,36 @@ class OfflineTripWalletUiTest {
                 awaitText("Página 2 de 2")
                 compose.onNodeWithContentDescription("Página 2 del billete").assertIsDisplayed()
                 compose.onNodeWithText("Siguiente").assertIsNotEnabled()
+            }
+        } finally {
+            stores.removeTrip(id)
+        }
+    }
+
+
+    @Test fun twoLocalCopiesHaveDistinctAccessibleActionsAndConfirmTheSelectedCopy() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val id = UUID.randomUUID().toString()
+        val stores = TripTicketStores(context.noBackupFilesDir)
+        val store = stores.forTrip(id)
+        try {
+            val first = store.importSelected("%PDF-1.7\nfirst".byteInputStream())
+            val second = store.importSelected("%PDF-1.7\nsecond".byteInputStream())
+            ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.setContent { MaterialTheme { OfflineTripWalletEntry(id, Locale.ENGLISH) } }
+                }
+                compose.onNodeWithText("Offline tickets").performClick()
+                compose.waitUntil(12_000) {
+                    compose.onAllNodesWithContentDescription("Remove Ticket 2 · PDF").fetchSemanticsNodes().size == 1
+                }
+                compose.onNodeWithContentDescription("View Ticket 1 · PDF").assertIsDisplayed()
+                compose.onNodeWithContentDescription("View Ticket 2 · PDF").assertIsDisplayed()
+                compose.onNodeWithContentDescription("Remove Ticket 2 · PDF").performClick()
+                compose.onNodeWithText("Ticket 2 · PDF").assertIsDisplayed()
+                compose.onNodeWithText("Ticket 1 · PDF").assertDoesNotExist()
+                compose.onNodeWithText("Cancel").performClick()
+                assertEquals(setOf(first, second), store.list().toSet())
             }
         } finally {
             stores.removeTrip(id)

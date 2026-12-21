@@ -1,0 +1,12 @@
+<network-security-config>
+    <!-- This release variant uses the platform TLS stack. Keep other in-app sources offline. -->
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors />
+    </base-config>
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="false">en.wikivoyage.org</domain>
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </domain-config>
+</network-security-config>

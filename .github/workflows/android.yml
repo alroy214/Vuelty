@@ -10,6 +10,9 @@ jobs:
         working-directory: android
     steps:
       - uses: actions/checkout@v4
+      - name: Provision pinned shared preferences
+        working-directory: .
+        run: bash scripts/bootstrap-shared-preferences.sh
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -17,6 +20,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+          # Keep draft/PR refs read-only; replenish the shared cache on the long-lived Preview branch.
+          cache-read-only: >-
+            ${{ github.ref != format('refs/heads/{0}', github.event.repository.default_branch) &&
+                !(github.event_name == 'push' && github.ref == 'refs/heads/integration/148-150-preview') }}
       - run: gradle --no-daemon testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest
       - name: Prepare standalone APK
         id: package
@@ -28,6 +35,68 @@ jobs:
           name: Vuelty-Preview
           path: android/dist/${{ steps.package.outputs.apk_name }}
           if-no-files-found: error
+      - name: Verify opt-in unsigned Android manifest and guide network isolation
+        if: >-
+          (github.event_name == 'pull_request' &&
+           github.event.pull_request.head.repo.full_name == github.repository &&
+           github.event.pull_request.head.ref == 'dot/preview-guide-internet') ||
+          (github.event_name == 'push' && github.ref == 'refs/heads/integration/148-150-preview')
+        run: |
+          set -euo pipefail
+          proof=$(mktemp -d "${RUNNER_TEMP:?}/vuelty-manifests.XXXXXXXX")
+          trap 'rm -rf -- "$proof"' EXIT
+          cat > "$proof/build-dir.init.gradle" <<'GRADLE'
+          gradle.beforeProject { p ->
+              p.layout.buildDirectory.set(new File(System.getenv("VUELTY_MANIFEST_BUILD_ROOT"), p.path.replace(':', '_')))
+          }
+          GRADLE
+          for channel in preview stable; do
+            export VUELTY_MANIFEST_BUILD_ROOT="$proof/$channel"
+            gradle --no-daemon --init-script "$proof/build-dir.init.gradle" \
+              --project-cache-dir "$proof/cache-$channel" :app:processReleaseManifestForPackage \
+              -PvueltyChannel="$channel" -PvueltyVersionCode=4
+            python3 - "$VUELTY_MANIFEST_BUILD_ROOT/_app" "$channel" <<'PY'
+          import pathlib
+          import sys
+          import xml.etree.ElementTree as ET
+
+          build = pathlib.Path(sys.argv[1])
+          channel = sys.argv[2]
+          manifests = list((build / "intermediates" / "packaged_manifests").rglob("AndroidManifest.xml"))
+          if len(manifests) != 1:
+              raise SystemExit(f"Expected one packaged {channel} manifest, found {len(manifests)}")
+          root = ET.parse(manifests[0]).getroot()
+          android = "{http://schemas.android.com/apk/res/android}"
+          actual = (root.get("package"), root.get(android + "versionCode"), root.get(android + "versionName"))
+          expected = {
+              "preview": ("com.vuelty.travel.preview", "4", "0.3.0-preview"),
+              "stable": ("com.vuelty.travel", "4", "0.3.0"),
+          }[channel]
+          if actual != expected:
+              raise SystemExit(f"{channel} metadata: expected {expected}, got {actual}")
+          internet = any(node.get(android + "name") == "android.permission.INTERNET"
+                         for node in root.findall("uses-permission"))
+          application = root.find("application")
+          network_config = application.get(android + "networkSecurityConfig")
+          expected_network = "@xml/preview_guide_network" if channel == "preview" else None
+          if internet != (channel == "preview") or network_config != expected_network:
+              raise SystemExit(f"{channel} unexpected manifest network scope: {internet=}, {network_config=}")
+          if channel == "preview":
+              scope = ET.parse("app/src/previewDistribution/res/xml/preview_guide_network.xml").getroot()
+              base, wiki = list(scope)
+              if (base.tag, base.attrib, [node.tag for node in base], list(base[0])) != (
+                  "base-config", {"cleartextTrafficPermitted": "false"}, ["trust-anchors"], [],
+              ):
+                  raise SystemExit("Preview default network trust is not closed")
+              if (wiki.tag, wiki.attrib, [node.tag for node in wiki], wiki[0].text, wiki[0].attrib,
+                  [node.attrib for node in wiki[1]]) != (
+                  "domain-config", {"cleartextTrafficPermitted": "false"}, ["domain", "trust-anchors"],
+                  "en.wikivoyage.org", {"includeSubdomains": "false"}, [{"src": "system"}],
+              ):
+                  raise SystemExit("Preview TLS trust is not restricted to official Wikivoyage")
+          print(f"{channel} packaged manifest passed: {actual}, {internet=}, {network_config=}")
+          PY
+          done
   publish:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     needs: build

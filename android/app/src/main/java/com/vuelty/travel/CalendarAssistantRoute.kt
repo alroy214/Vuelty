@@ -79,14 +79,29 @@ internal fun savedAssistantRoute(workspace: CalendarWorkspace, date: LocalDate):
         event.category != Category.OTHER || event.location.isNotBlank() || event.protected()
     }
     fun Event.exactEnd() = end?.takeIf { it > start && id !in workspace.eventsWithTimingRecord }
+    fun Event.hasKnownStartOnly() = end == null && id !in workspace.eventsWithTimingRecord
     val visible = relevant.take(SAVED_ROUTE_STOP_LIMIT)
     return AssistantSavedRoute(date, visible.mapIndexed { index, current ->
         val previous = visible.getOrNull(index - 1)
-        val overlappingEvent = current.exactEnd()?.let { end ->
-            visible.take(index).lastOrNull { it.exactEnd()?.isAfter(current.start) == true }
-                ?: otherAppointments.firstOrNull { appointment ->
-                    appointment.start < end && appointment.exactEnd()?.isAfter(current.start) == true
+        val end = current.exactEnd()
+        val overlappingEvent = when {
+            end != null -> {
+                // A known local start inside this exact range is enough, regardless of stop order.
+                val rangeEnd: LocalTime = end
+                fun Event.startsInsideRange() = hasKnownStartOnly() && start >= current.start && start < rangeEnd
+                visible.take(index).lastOrNull {
+                    it.exactEnd()?.isAfter(current.start) == true || it.startsInsideRange()
+                } ?: otherAppointments.firstOrNull { appointment ->
+                    (appointment.start < end && appointment.exactEnd()?.isAfter(current.start) == true) ||
+                        appointment.startsInsideRange()
                 }
+            }
+            // A known local start inside an exact saved range is already a conflict, even with no end.
+            current.hasKnownStartOnly() -> {
+                fun Event.coversStart() = start <= current.start && exactEnd()?.isAfter(current.start) == true
+                visible.take(index).lastOrNull { it.coversStart() } ?: otherAppointments.firstOrNull { it.coversStart() }
+            }
+            else -> null
         }
         val leg = when {
             overlappingEvent != null -> AssistantSavedLeg.ScheduleOverlap

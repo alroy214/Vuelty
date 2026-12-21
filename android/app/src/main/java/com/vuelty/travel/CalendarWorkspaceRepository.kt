@@ -4,6 +4,7 @@ package com.vuelty.travel
 data class CalendarWorkspace(val trip:Trip,val calendar:CalendarSnapshot,val stays:List<Stay>,
     val eventsWithTimingRecord: Set<String> = emptySet(),
     val plannedOvernight: PlannedOvernightOccupancy? = null,
+    val bookingSchedule: BookingScheduleRead? = null,
 )
 
 /** Blocking domain-facing boundary. Invoke from a dedicated IO dispatcher. */

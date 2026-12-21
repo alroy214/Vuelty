@@ -1,5 +1,7 @@
 package com.vuelty.travel
 
+import android.text.BidiFormatter
+import android.text.TextDirectionHeuristics
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -106,6 +108,7 @@ internal fun CalendarAssistantSheet(
     onOpenTravelEvent: (Event, Boolean, LocalDate) -> Unit,
     onApply: (List<AssistantChange>) -> Unit,
     onApplyWeek: (List<AssistantChange>) -> Unit,
+    weekSaving: Boolean = false,
 ) {
     var input by remember(workspace.trip.id, day) { mutableStateOf("") }
     var answer by remember(workspace.trip.id, workspace.calendar.revision, day, startItinerary) {
@@ -716,7 +719,7 @@ internal fun CalendarAssistantSheet(
                     }
                     AssistantDraftReview(result.value, { onApply(listOf(it)) }) { answer = AssistantAnswer.None }
                 }
-                is AssistantAnswer.GuideWeek -> AssistantGuideWeekReview(result.draft, repository, workspace, nantes.now, onApplyWeek) {
+                is AssistantAnswer.GuideWeek -> AssistantGuideWeekReview(result.draft, repository, workspace, nantes.now, onApplyWeek, weekSaving, onOpenDay, openGuideSource) {
                     answer = AssistantAnswer.None
                 }
                 is AssistantAnswer.Draft -> AssistantDraftReview(result.value, { onApply(listOf(it)) }) {
@@ -1218,7 +1221,8 @@ private fun GuideDayHandoff(
 @Composable
 private fun AssistantGuideWeekReview(
     draft: GuideWeekDraft, repository: TripRepository, workspace: CalendarWorkspace, now: () -> java.time.Instant,
-    onApply: (List<AssistantChange>) -> Unit, onDiscard: () -> Unit,
+    onApply: (List<AssistantChange>) -> Unit, saving: Boolean, onOpenDay: (LocalDate) -> Unit,
+    openGuideSource: (String) -> Unit, onDiscard: () -> Unit,
 ) {
     var options by remember(draft) { mutableStateOf(draft.options) }
     var selected by remember(draft) { mutableStateOf(draft.options.map { it.change.after.id }.toSet()) }
@@ -1241,6 +1245,10 @@ private fun AssistantGuideWeekReview(
         TextButton(onClick = onDiscard) { Text(stringResource(R.string.calendar_assistant_discard)) }
         return
     }
+    if (draft.multiDay) Text(
+        stringResource(R.string.guide_review_day_coverage, selected.size, options.size + draft.unplanned.size),
+        modifier = Modifier.testTag("guide-multi-coverage"),
+    )
     if (draft.multiDay) draft.unplanned.forEach { skipped ->
         val why = when (skipped.reason) {
             GuideUnplannedReason.NotSelected -> if (hebrew) R.string.travel_guide_skipped_no_activity_hebrew
@@ -1250,8 +1258,17 @@ private fun AssistantGuideWeekReview(
             GuideUnplannedReason.NoFit -> if (hebrew) R.string.travel_guide_skipped_no_fit_hebrew
                 else R.string.travel_guide_skipped_no_fit
         }
-        Text("${skipped.date.format(format)} · ${stringResource(why)}",
-            modifier = Modifier.testTag("guide-multi-skipped-${skipped.date}"))
+
+        val detail = listOfNotNull(skipped.date.format(format), skipped.selectedListing, stringResource(why))
+            .joinToString(" · ")
+        Text(detail, modifier = Modifier.testTag("guide-multi-skipped-${skipped.date}"))
+        if (skipped.reason == GuideUnplannedReason.ConfirmZone) {
+            TextButton(
+                enabled = !saving && !busy,
+                onClick = { onOpenDay(skipped.date) },
+                modifier = Modifier.testTag("guide-multi-open-zone-day-${skipped.date}"),
+            ) { Text(stringResource(R.string.guide_review_open_day_discards)) }
+        }
     }
     if (options.isEmpty()) {
         Text(stringResource(R.string.travel_guide_week_no_room))
@@ -1362,10 +1379,26 @@ private fun AssistantGuideWeekReview(
             }
         }
     }
+    if (draft.multiDay) {
+        val savedSources = options.filter { it.change.after.id in selected }.mapNotNull { option ->
+            option.visit.cachedListingAt?.let { option.page to it }
+        }.distinctBy { (page, fetchedAt) -> page.source to fetchedAt }
+        savedSources.forEach { (page, fetchedAt) ->
+            val localDate = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
+                .withLocale(uiLocale).withZone(java.time.ZoneOffset.UTC).format(fetchedAt)
+            Text(stringResource(R.string.guide_review_cached_source, page.title, localDate),
+                modifier = Modifier.testTag("guide-review-cached-source"))
+            TextButton(
+                enabled = !saving && !busy,
+                onClick = { openGuideSource(page.source.toString()) },
+                modifier = Modifier.testTag("guide-review-open-cached-source"),
+            ) { Text(stringResource(R.string.travel_guide_open, page.title)) }
+        }
+    }
     if (expired) Text(stringResource(R.string.calendar_assistant_week_expired))
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         TextButton(onClick = onDiscard) { Text(stringResource(R.string.calendar_assistant_discard)) }
-        if (options.isNotEmpty()) Button(enabled = selected.isNotEmpty() && !expired && editing == null && !busy, onClick = {
+        if (options.isNotEmpty()) Button(enabled = selected.isNotEmpty() && !expired && editing == null && !busy && !saving, onClick = {
             val instant = now()
             val changes = options.filter { it.change.after.id in selected }
             if (!draft.isFresh(instant) || changes.any { it.startsAt <= instant }) expired = true
@@ -1560,15 +1593,29 @@ private fun AssistantRouteChecklist(
                         modifier = Modifier.testTag("saved-route-arrival-${event.id}"),
                         onClick = { onOpenTravelEvent(event, hebrew, route.date) },
                     ) {
-                        Text(stringResource(if (hebrew) R.string.calendar_assistant_route_arrival_entry_hebrew
-                            else R.string.calendar_assistant_route_arrival_entry,
-                            event.title, arrival.localTime.toLocalTime().toString(), arrival.zone.id))
+                        val clock = arrival.localTime.toLocalTime().toString()
+                        val title = if (hebrew) stringResource(
+                            R.string.calendar_assistant_route_stop_hebrew,
+                            savedRouteRtlClock("$clock (${arrival.zone.id})"), savedRouteRtlText(event.title),
+                        ) else stringResource(
+                            R.string.calendar_assistant_route_arrival_entry,
+                            event.title, clock, arrival.zone.id,
+                        )
+                        Text(title)
                     }
                 }
             }
         }
     }
 }
+
+// The route card selects Hebrew even when the rest of the UI is English. Use that
+// paragraph direction for inserted place names, and keep start/end clocks together.
+private fun savedRouteRtlText(value: String): String =
+    BidiFormatter.getInstance(true).unicodeWrap(value)
+
+private fun savedRouteRtlClock(value: String): String =
+    BidiFormatter.getInstance(true).unicodeWrap(value, TextDirectionHeuristics.LTR)
 
 @Composable
 private fun SavedRouteText(route: AssistantSavedRoute, locale: java.util.Locale, hebrew: Boolean, onOpenTravelEvent: (Event, Boolean, LocalDate) -> Unit) {
@@ -1588,7 +1635,9 @@ private fun SavedRouteText(route: AssistantSavedRoute, locale: java.util.Locale,
                 AssistantSavedLeg.SavedWalkNeedsRecheck -> R.string.calendar_assistant_route_leg_old
             }
             if (compared != null) {
-                Text(stringResource(savedRouteLabel(label, hebrew), compared.title, event.title), style = MaterialTheme.typography.bodySmall)
+                val from = if (hebrew) savedRouteRtlText(compared.title) else compared.title
+                val to = if (hebrew) savedRouteRtlText(event.title) else event.title
+                Text(stringResource(savedRouteLabel(label, hebrew), from, to), style = MaterialTheme.typography.bodySmall)
             }
             stop.historicalWalk?.let { history ->
                 val paris = history.checkedAt.atZone(parisReviewZone)
@@ -1609,13 +1658,21 @@ private fun SavedRouteText(route: AssistantSavedRoute, locale: java.util.Locale,
                 Text(stringResource(savedRouteLabel(label, hebrew), minutes), style = MaterialTheme.typography.bodySmall)
             }
         }
-        val stopTitle = stop.displayEnd?.let { end ->
-            stringResource(savedRouteLabel(R.string.calendar_assistant_route_stop_range, hebrew), event.start.toString(), end.toString(), event.title)
-        } ?: stringResource(savedRouteLabel(R.string.calendar_assistant_route_stop, hebrew), event.start.toString(), event.title)
+        val stopTitle = when {
+            hebrew -> {
+                val range = stop.displayEnd?.let { "${event.start}–$it" } ?: event.start.toString()
+                stringResource(R.string.calendar_assistant_route_stop_hebrew,
+                    savedRouteRtlClock(range), savedRouteRtlText(event.title))
+            }
+            stop.displayEnd != null -> stringResource(R.string.calendar_assistant_route_stop_range,
+                event.start.toString(), stop.displayEnd.toString(), event.title)
+            else -> stringResource(R.string.calendar_assistant_route_stop, event.start.toString(), event.title)
+        }
         Text(stopTitle, style = MaterialTheme.typography.titleSmall)
         val savedLocation = event.location.trim()
         if (savedLocation.isNotEmpty() && !savedLocation.equals(event.title.trim(), ignoreCase = true)) {
-            Text(stringResource(savedRouteLabel(R.string.calendar_assistant_route_saved_location, hebrew), savedLocation),
+            val location = if (hebrew) savedRouteRtlText(savedLocation) else savedLocation
+            Text(stringResource(savedRouteLabel(R.string.calendar_assistant_route_saved_location, hebrew), location),
                 style = MaterialTheme.typography.bodySmall)
         }
         if (stop.hasTravelTiming) TextButton(

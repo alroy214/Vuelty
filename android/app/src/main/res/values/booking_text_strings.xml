@@ -30,14 +30,14 @@
     <string name="booking_text_confirm_add">Add to calendar</string>
     <string name="booking_ics_pick">Choose a local .ics file</string>
     <string name="booking_ics_reading">Reading one calendar event on this device…</string>
-    <string name="booking_ics_unsupported">Can’t preview this file. Choose one non-repeating event with same-day, minute-precision start and end in UTC or the same supported named zone. Attached files and embedded zone rules aren’t supported.</string>
+    <string name="booking_ics_unsupported">Can’t preview this file. Choose one non-repeating event with minute-precision times that start and finish on the same day, in UTC or one supported time zone. Attached files and embedded zone rules aren’t supported.</string>
     <string name="booking_ics_source">Source: .ics file you chose · unverified</string>
     <string name="booking_ics_review_copy">Review before adding as an unverified plan. Named zones use the time rules on this device.</string>
     <string name="booking_ics_back">Back to import options</string>
     <string name="booking_ics_retry">Choose another .ics file</string>
     <string name="booking_ics_size">This file is larger than 32 KB. Export a single event in a smaller file.</string>
     <string name="booking_ics_recurring">This file has a repeat rule or more than one event. Export just one non-repeating event.</string>
-    <string name="booking_ics_event_time">Use a start and end on the same day at minute precision, both in UTC or in the same supported time zone. Skipped and repeated clock times aren’t imported.</string>
+    <string name="booking_ics_event_time">Use a start and an end, or a duration in hours and minutes. The event must finish on the same day in UTC or one supported time zone. Skipped and repeated clock times aren’t imported.</string>
     <string name="booking_ics_unreadable">Couldn’t read that local file. Select another file, or paste the booking details below.</string>
     <string name="booking_ics_no_picker">Android couldn’t open a local file picker. You can still paste the booking details below.</string>
     <string name="booking_ics_stale">The trip changed or the screen was reopened while choosing this file. Select it again to preview it here.</string>

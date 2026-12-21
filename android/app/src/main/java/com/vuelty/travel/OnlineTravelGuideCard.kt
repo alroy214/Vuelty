@@ -15,9 +15,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
@@ -39,6 +41,7 @@ private data class LodgingComparisonSource(
     val page: TravelGuidePage,
     val places: List<String>,
     val fetchedAt: Instant?,
+    val revision: Long?,
 )
 
 internal val LocalOnlineTravelGuide = staticCompositionLocalOf { OnlineTravelGuide() }
@@ -50,14 +53,17 @@ internal fun canSearchOnlineTravelGuide(destination: String): Boolean {
         lookup.none(Char::isISOControl)
 }
 
+internal fun guideListingRevisionUri(revision: Long?): String? = revision?.takeIf { it > 0 }
+    ?.let { "https://en.wikivoyage.org/wiki/Special:PermanentLink/$it" }
+
 @Composable
 private fun GuideSourceCredit(page: TravelGuidePage, revision: Long?) {
     val links = LocalUriHandler.current
     TextButton(onClick = { links.openUri(page.source.toString()) }) {
         Text(stringResource(R.string.travel_guide_open, page.title))
     }
-    if (revision != null) {
-        TextButton(onClick = { links.openUri("https://en.wikivoyage.org/wiki/Special:PermanentLink/$revision") }) {
+    if (revision != null) guideListingRevisionUri(revision)?.let { uri ->
+        TextButton(onClick = { links.openUri(uri) }) {
             Text(stringResource(R.string.travel_guide_source_revision, revision))
         }
     }
@@ -102,7 +108,8 @@ internal fun OnlineTravelGuideCard(
         suppliedStore ?: SavedTravelGuideStore(context.applicationContext.noBackupFilesDir)
     }
     var savedGuide by remember(lookup, kind, store) { mutableStateOf<SavedTravelGuide?>(null) }
-    var savedGuideOpen by remember(lookup, kind, store) { mutableStateOf(false) }
+    // Restore only the disclosure state; reload the guide from the private cache.
+    var savedGuideOpen by key(lookup, kind) { rememberSaveable { mutableStateOf(false) } }
     LaunchedEffect(lookup, kind, store) {
         savedGuide = withContext(Dispatchers.IO) { store.load(lookup, kind) }
     }
@@ -156,7 +163,6 @@ internal fun OnlineTravelGuideCard(
         TextButton(enabled = !busy, onClick = {
             busy = true
             failed = false
-            savedGuideOpen = false
             selected = null
             listingsFetchedAt = null
             reviewedPlace = null
@@ -198,7 +204,9 @@ internal fun OnlineTravelGuideCard(
                 }
                 if (kind == TravelGuideKind.Lodging && cached.places.distinct().size >= 2) {
                     TextButton(onClick = {
-                        compareLodging = LodgingComparisonSource(cached.page, cached.places.distinct(), cached.fetchedAt)
+                        compareLodging = LodgingComparisonSource(
+                            cached.page, cached.places.distinct(), cached.fetchedAt, cached.revision,
+                        )
                     }) {
                         Text(lodgingString(R.string.guide_lodging_compare))
                     }
@@ -260,7 +268,9 @@ internal fun OnlineTravelGuideCard(
                     }
                     if (kind == TravelGuideKind.Lodging && found.distinct().size >= 2) {
                         TextButton(onClick = {
-                            compareLodging = LodgingComparisonSource(page, found.distinct(), listingsFetchedAt)
+                            compareLodging = LodgingComparisonSource(
+                                page, found.distinct(), listingsFetchedAt, revision,
+                            )
                         }) { Text(lodgingString(R.string.guide_lodging_compare)) }
                     }
                     found.forEach { place ->
@@ -283,8 +293,8 @@ internal fun OnlineTravelGuideCard(
             GuideSourceCredit(page, revision)
         }
     }
-    compareLodging?.let { (page, choices, fetchedAt) ->
-        GuideLodgingComparison(page, choices, fetchedAt, onDismiss = { compareLodging = null })
+    compareLodging?.let { (page, choices, fetchedAt, revision) ->
+        GuideLodgingComparison(page, choices, fetchedAt, revision, onDismiss = { compareLodging = null })
     }
     cachedMultiDay?.let { cached ->
         if (onPlanMultiDay != null) {

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="overnight_review_loading">Checking the saved overnight plan…</string>
+    <string name="overnight_review_unavailable">The saved overnight timing is unavailable.</string>
+    <string name="overnight_review_start">Start: %1$s · %2$s</string>
+    <string name="overnight_review_end">End: %1$s · %2$s</string>
+    <string name="overnight_review_zone_unknown">Zone not confirmed</string>
+    <string name="overnight_review_unresolved">An exact interval is unavailable. A confirmed zone or an unambiguous local time is missing.</string>
+    <string name="overnight_review_read_only">This view does not change your calendar.</string>
+    <string name="overnight_review_close">Close</string>
+</resources>

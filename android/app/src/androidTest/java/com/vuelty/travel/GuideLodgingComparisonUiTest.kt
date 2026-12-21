@@ -5,6 +5,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -20,6 +24,7 @@ import java.io.IOException
 import java.time.Instant
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -67,6 +72,7 @@ class GuideLodgingComparisonUiTest {
         compose.onNodeWithText("הזינו מחיר בלי מפריד אלפים", substring = true).assertExists()
         compose.onNodeWithText("אפשרות 1: Fixture Lodge").assertExists()
         compose.onNodeWithText("תנאי ביטול בהצעה 1 (בהזנה ידנית): לא נבדק").assertExists()
+        compose.onNodeWithTag("guide-stay-listing-source").assertExists()
         compose.onNodeWithText("חזרה לתוצאות").performClick()
         assertEquals(1, dismissed.get())
     }
@@ -82,6 +88,10 @@ class GuideLodgingComparisonUiTest {
         val kind = TravelGuideKind.Lodging
         requireNotNull(store.save(destination, kind, page, names, 123L))
         val reads = AtomicInteger()
+        val opened = CopyOnWriteArrayList<String>()
+        val links = object : UriHandler {
+            override fun openUri(uri: String) { opened.add(uri) }
+        }
         val offline = OnlineTravelGuide { reads.incrementAndGet(); throw IOException("Offline fixture") }
         val compare = target.getString(R.string.guide_lodging_compare)
         val saved = target.getString(R.string.travel_guide_saved_open)
@@ -92,7 +102,11 @@ class GuideLodgingComparisonUiTest {
         try {
             compose.setContent {
                 MaterialTheme {
-                    CompositionLocalProvider(LocalOnlineTravelGuide provides offline, LocalSavedTravelGuideStore provides store) {
+                    CompositionLocalProvider(
+                        LocalOnlineTravelGuide provides offline,
+                        LocalSavedTravelGuideStore provides store,
+                        LocalUriHandler provides links,
+                    ) {
                         OnlineTravelGuideCard(destination, kind)
                     }
                 }
@@ -103,6 +117,16 @@ class GuideLodgingComparisonUiTest {
             compose.onNodeWithText(compare).performClick()
             compose.onNodeWithText(target.getString(R.string.guide_lodging_choice, 1, names[0])).assertExists()
             compose.onNodeWithText(target.getString(R.string.guide_lodging_listing_date, "2026-11-02")).assertExists()
+            val revisionLabel = target.getString(R.string.travel_guide_source_revision, 123L)
+            val comparisonSource = compose.onNode(
+                hasTestTag("guide-stay-listing-source") and hasText(revisionLabel)
+            )
+            comparisonSource.assertExists()
+            comparisonSource.performScrollTo().performClick()
+            compose.runOnIdle {
+                assertEquals(listOf("https://en.wikivoyage.org/wiki/Special:PermanentLink/123"), opened)
+                assertEquals(0, reads.get())
+            }
             fun cancellation(quote: Int, value: Int) =
                 target.getString(R.string.guide_lodging_cancellation, quote, target.getString(value))
             val unknown = R.string.guide_lodging_cancellation_unknown

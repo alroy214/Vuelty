@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="trip_backup_write_failed">No se pudo guardar la copia. Es posible que haya quedado un archivo incompleto en la ubicación elegida.</string>
+    <string name="trip_backup_saved">Se guardó la copia del viaje.</string>
+    <string name="trip_backup_not_written">No se escribió ninguna copia. Vuelve a elegir una ubicación.</string>
+    <string name="trip_backup_read_failed">No se pudo leer la copia. Es posible que esté dañada, sea demasiado grande o use una versión no compatible.</string>
+    <string name="trip_backup_not_selected">No se seleccionó una copia legible. Vuelve a elegir un archivo de copia local.</string>
+    <string name="trip_backup_save">Guardar copia del viaje</string>
+    <string name="trip_backup_no_picker">No hay un selector de archivos local disponible.</string>
+    <string name="trip_backup_preview">Previsualizar copia del viaje</string>
+    <string name="trip_backup_export_title">Guardar copia de este viaje</string>
+    <string name="trip_backup_export_disclosure">Incluye el nombre del viaje, los destinos, las fechas y los títulos, categorías y horarios de los planes del calendario. No incluye alojamientos, ubicaciones, notas privadas, entradas ni datos de la cuenta. El archivo no está cifrado.</string>
+    <string name="trip_backup_prepare_failed">No se pudo preparar la copia ni elegir dónde guardarla.</string>
+    <string name="trip_backup_choose_location">Elegir dónde guardar</string>
+    <string name="trip_backup_cancel">Cancelar</string>
+    <string name="trip_backup_preview_title">Vista previa de la copia del viaje</string>
+    <string name="trip_backup_plan_counts">Planes del calendario: %1$d · Solo horas locales: %2$d.</string>
+    <string name="trip_backup_preview_disclosure">No se hicieron cambios. Esta copia no incluye notas privadas, entradas, alojamientos, ubicaciones ni datos de la cuenta.</string>
+    <string name="trip_backup_first_twenty">Se muestran los primeros 20 planes.</string>
+    <string name="trip_backup_review_restore">Revisar antes de restaurar</string>
+    <string name="trip_backup_close_preview">Cerrar vista previa</string>
+    <string name="trip_backup_restore_title">¿Restaurar como un viaje nuevo?</string>
+    <string name="trip_backup_restore_disclosure">Se crea un viaje separado con el nombre, los destinos, las fechas y %1$d planes locales del calendario. Los viajes existentes no cambian. No se añade una zona horaria a los planes que solo tienen horas locales. No se restauran las reservas ni su estado protegido, el estado de realización ni los horarios reales de los planes, los alojamientos, las ubicaciones, las notas privadas, las entradas, las preferencias del viaje ni los datos de la cuenta.</string>
+    <string name="trip_backup_restore_failed">No se pudo restaurar la copia. No se modificaron los viajes ni las reservas existentes.</string>
+    <string name="trip_backup_restored">Se restauró como un viaje nuevo. Está en Tus viajes.</string>
+    <string name="trip_backup_create">Crear viaje nuevo</string>
+</resources>

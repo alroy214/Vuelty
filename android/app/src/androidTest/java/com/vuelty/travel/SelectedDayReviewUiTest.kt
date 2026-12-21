@@ -1166,7 +1166,12 @@ class SelectedDayReviewUiTest {
                         }
                         assertEquals(0, cityRequests.get())
                         assertEquals(0, ignRequests.get())
-                        await(R.string.itinerary_monceau_walk_check).performScrollTo().performClick()
+                        val monceauCheck = hasText(context.getString(R.string.itinerary_monceau_walk_check)) and
+                            hasClickAction()
+                        compose.onNodeWithTag("selected-day-review-list").performScrollToNode(monceauCheck)
+                        compose.onNode(monceauCheck).performScrollTo().assertIsDisplayed()
+                        // Resolve a fresh node after lazy scrolling and invoke its action on the UI thread.
+                        compose.onNode(monceauCheck).performSemanticsAction(SemanticsActions.OnClick)
                         val map = compose.onNodeWithContentDescription(
                             context.getString(R.string.itinerary_monceau_walk_schematic_description))
                         if (times?.second == "19:00") {

@@ -20,6 +20,13 @@ data class MetaRow(@PrimaryKey val key:String,val value:String)
 
 /** Detached Room data read under one transaction; the repository decodes it after the read. */
 data class TripTimelineRows(val trip:TripRow,val events:List<EventRow>)
+data class TripIcsExportRows(
+    val events: List<EventRow>,
+    val zones: Map<LocalDate, ZoneId>,
+    val overnight: Map<String, PlannedOvernightRead>,
+    val trip: TripRow,
+    val hasOvernightMarkers: Boolean,
+)
 
 enum class ReviewedVisitWrite { SAVED, ALREADY_SAVED, CONFLICT, STALE }
 
@@ -99,17 +106,25 @@ abstract class TravelDao {
         val zone = meta(ConfirmedDayZone.key(tripId, date))?.let(ConfirmedDayZone::parse)
         return TripTimelineRows(current, events(tripId)) to zone
     }
-    @Transaction open fun readIcsExportRows(tripId: String): Pair<TripTimelineRows, Map<LocalDate, ZoneId>>? {
+    @Transaction open fun readIcsExportRows(tripId: String): TripIcsExportRows? {
         val current = trip(tripId)?.takeUnless { it.demo } ?: return null
-        // Neither the current backup envelope nor calendar export can preserve this marker.
-        if (metadataWithPrefix(plannedOvernightPrefix(tripId)).isNotEmpty()) return null
         val rows = events(tripId)
-        val dates = rows.map { LocalDate.parse(it.date) }.distinct()
+        val prefix = plannedOvernightPrefix(tripId)
+        val markers = metadataWithPrefix(prefix).associate { it.key to it.value }
+        val overnight = rows.mapNotNull { row ->
+            val marker = markers[prefix + row.id] ?: return@mapNotNull null
+            val timing = if (row.travelTiming != null || !canRecordEventCompletion(row.model())) {
+                PlannedOvernightRead.Unsupported
+            } else decodePlannedOvernight(row, marker)
+            row.id to timing
+        }.toMap()
+        val dates = (rows.map { LocalDate.parse(it.date) } + overnight.values
+            .filterIsInstance<PlannedOvernightRead.Explicit>().map { it.endExclusive.toLocalDate() }).distinct()
         val zones = dates.mapNotNull { date ->
             if (!current.supportsConfirmedZone(date)) return@mapNotNull null
             meta(ConfirmedDayZone.key(tripId, date))?.let(ConfirmedDayZone::parse)?.let { date to it }
         }.toMap()
-        return TripTimelineRows(current, rows) to zones
+        return TripIcsExportRows(rows, zones, overnight, current, markers.isNotEmpty())
     }
 
     @Transaction open fun readConfirmedDayZone(
@@ -176,6 +191,99 @@ abstract class TravelDao {
         return decodePlannedOvernight(row, saved)
     }
 
+    /** Read one explicit event and both already-confirmed day zones at its exact calendar revision. */
+    @Transaction open fun readOvernightReview(
+        tripId: String, expected: Event, revision: Long,
+    ): PlannedOvernightReview? {
+        val current = trip(tripId) ?: return null
+        val row = event(tripId, expected.id) ?: return null
+        if (current.demo || current.revision != revision || row.model() != expected ||
+            row.travelTiming != null || !canRecordEventCompletion(expected)) return null
+        val marker = meta(plannedOvernightKey(tripId, expected.id)) ?: return null
+        val explicit = decodePlannedOvernight(row, marker) as? PlannedOvernightRead.Explicit ?: return null
+        val dates = setOf(explicit.start.toLocalDate(), explicit.endExclusive.toLocalDate())
+        if (dates.any { !current.supportsConfirmedZone(it) }) return null
+        val zones = dates.mapNotNull { date ->
+            meta(ConfirmedDayZone.key(tripId, date))?.let(ConfirmedDayZone::parse)?.let { date to it }
+        }.toMap()
+        return PlannedOvernightReview(explicit, zones)
+    }
+
+    /** Apply one already prepared transition, including its exact inverse, as one Room write. */
+    @Transaction
+    internal open fun applyOvernightTimingChange(change: OvernightTimingChange): Boolean {
+        val expected = change.trip
+        if (expected.demo || expected.revision < 0 || expected.revision == Long.MAX_VALUE) return false
+        val before = change.before
+        val after = change.after
+        val old = before.row
+        val proposed = after.row
+        if (old.tripId != expected.id || old.travelTiming != null || !canRecordEventCompletion(old.model()) ||
+            proposed != old.copy(start = proposed.start, end = proposed.end) || before == after
+        ) return false
+        val key = plannedOvernightKey(expected.id, old.id)
+        if (trip(expected.id) != expected || event(expected.id, old.id) != old || meta(key) != before.marker) {
+            return false
+        }
+        fun stillConfirmed(state: OvernightTimingState): Boolean {
+            val explicit = decodePlannedOvernight(state.row, state.marker)
+                as? PlannedOvernightRead.Explicit ?: return false
+            val dates = setOf(explicit.start.toLocalDate(), explicit.endExclusive.toLocalDate())
+            if (dates.any { !expected.supportsConfirmedZone(it) }) return false
+            val zones = dates.mapNotNull { date ->
+                meta(ConfirmedDayZone.key(expected.id, date))?.let(ConfirmedDayZone::parse)?.let { date to it }
+            }.toMap()
+            return resolveOvernightIcsExportTiming(explicit, zones) == state.timing
+        }
+        if (!stillConfirmed(before) || !stillConfirmed(after)) return false
+        if (advance(expected.id, expected.revision, expected.revision + 1) != 1) return false
+        upsertEvents(listOf(proposed))
+        putMeta(MetaRow(key, after.marker))
+        return true
+    }
+
+    /** Exact read-only check. The normal calendar/undo store cannot yet save an overnight marker. */
+    @Transaction open fun readOvernightTimingDraft(
+        tripId: String, expected: Event, revision: Long, prior: PlannedOvernightReview,
+        input: OvernightTimingFields,
+    ): PlannedOvernightTimingDraft? {
+        val reviewed = readOvernightReview(tripId, expected, revision) ?: return null
+        if (reviewed != prior) return null
+        val saved = reviewed.interval ?: return null
+        val current = trip(tripId) ?: return null
+        val proposal = parseOvernightTiming(input, reviewed.marker.start.toLocalDate()) ?: return null
+        val endDate = proposal.endExclusive.toLocalDate()
+        if (!current.supportsConfirmedZone(endDate)) return null
+        val endZone = meta(ConfirmedDayZone.key(tripId, endDate))?.let(ConfirmedDayZone::parse)
+        if (endZone != saved.end.zone) return null
+        val candidate = resolveOvernightIcsExportTiming(
+            proposal, mapOf(proposal.start.toLocalDate() to saved.start.zone, endDate to saved.end.zone),
+        ) ?: return null
+        val snapshot = readIcsExportRows(tripId) ?: return null
+        if (snapshot.trip.revision != revision) return null
+        val occupied = snapshot.events.filter { it.id != expected.id }.map { row ->
+            when (val marker = snapshot.overnight[row.id]) {
+                is PlannedOvernightRead.Explicit -> resolveOvernightIcsExportTiming(marker, snapshot.zones)
+                PlannedOvernightRead.Legacy, PlannedOvernightRead.Unsupported -> null
+                null -> {
+                    val event = row.model()
+                    resolveIcsExportTiming(event, row.decodedTiming(), snapshot.zones[event.date])
+                }
+            }
+        }
+        val conflict = when {
+            occupied.any { it?.overlaps(candidate) == true } -> OvernightDraftConflict.Conflict
+            occupied.any { it == null } -> OvernightDraftConflict.Unresolved
+            else -> OvernightDraftConflict.NoKnownOverlap
+        }
+        val ready = if (conflict == OvernightDraftConflict.NoKnownOverlap) {
+            val row = snapshot.events.singleOrNull { it.id == expected.id } ?: return null
+            val marker = meta(plannedOvernightKey(tripId, expected.id)) ?: return null
+            prepareOvernightTimingChange(current, row, marker, saved, candidate)
+        } else null
+        return PlannedOvernightTimingDraft(candidate, conflict, ready)
+    }
+
     @Transaction open fun readOriginalLocalSchedule(tripId: String, eventId: String, revision: Long): String? {
         val current = trip(tripId) ?: return null
         val row = event(tripId, eventId) ?: return null
@@ -234,7 +342,7 @@ abstract class TravelDao {
         }.toMap()
         return CalendarWorkspace(trip, CalendarSnapshot(current.revision, rows.map { it.model() }),
             stays(tripId).map { it.model() }, rows.filter { it.travelTiming != null }.mapTo(mutableSetOf()) { it.id },
-            PlannedOvernightOccupancy(current.revision, marked))
+            PlannedOvernightOccupancy(current.revision, marked), rows.bookingScheduleRead())
 
     }
     @Transaction open fun writeCalendar(tripId:String,next:CalendarSnapshot,authorizedProtectedIds:Set<String>):Boolean{
@@ -246,6 +354,11 @@ abstract class TravelDao {
         val previous=events(tripId).associateBy{it.id}
         val currentEvents=previous.mapValues{it.value.model()}
         val nextById = next.events.associateBy { it.id }
+        val markedOvernight = previous.keys.filterTo(mutableSetOf()) {
+            meta(plannedOvernightKey(tripId, it)) != null
+        }
+        // Event-only whole-calendar history must not edit or orphan an overnight marker.
+        if (markedOvernight.any { currentEvents[it] != nextById[it] }) return false
         if ((currentEvents.keys + nextById.keys).any { id ->
                 isReviewedParisWalkPairEvent(id) && currentEvents[id] != nextById[id]
             }
@@ -267,6 +380,7 @@ abstract class TravelDao {
         val rows=next.events.map{event->
             val row=event.row(tripId)
             val existing=previous[event.id]
+            if (existing != null && event.id in markedOvernight) return@map existing
             // Retain both valid and unrecognized records on edits unrelated to timing.
             if(existing!=null&&LocalDate.parse(existing.date)==event.date&&
                 LocalTime.parse(existing.start)==event.start&&existing.end?.let(LocalTime::parse)==event.end){
@@ -366,15 +480,7 @@ abstract class TravelDao {
         if (previous.any { it.id == candidate.id } || draft.possibleDuplicate(previous.map { it.model() })) {
             return ReviewedVisitWrite.CONFLICT
         }
-        for (row in previous) {
-            when (val existing = row.decodedTiming()) {
-                is TravelIntervalStorage.Read.Resolved ->
-                    if (existing.interval.overlaps(draft.timing)) return ReviewedVisitWrite.CONFLICT
-                TravelIntervalStorage.Read.Invalid, TravelIntervalStorage.Read.Legacy ->
-                    // A nearby or earlier legacy row could cross this date; don't infer its zone or duration.
-                    if (LocalDate.parse(row.date) <= draft.date.plusDays(2)) return ReviewedVisitWrite.CONFLICT
-            }
-        }
+        if (previous.bookingScheduleRead().conflict(draft) != null) return ReviewedVisitWrite.CONFLICT
         if (advance(current.id, expectedRevision, expectedRevision + 1) != 1) return ReviewedVisitWrite.STALE
         insertReviewedVisit(candidate)
         check(event(current.id, candidate.id) == candidate)
@@ -640,15 +746,19 @@ class TripRepository internal constructor(
     private val ticketStores: TripTicketStores? = null,
 ): CalendarWorkspaceRepository {
     constructor(context: Context): this(TravelDatabase.get(context).travelDao(), TripTicketStores(context.noBackupFilesDir))
-    fun trips() = dao.trips().map { it.model() }.also { trips ->
+    internal fun storedTripsWithoutCleanup() = dao.trips().map { it.model() }
+    fun trips() = storedTripsWithoutCleanup().also { trips ->
         runCatching { ticketStores?.removeOrphans(trips.map { it.id }) }
     }
     fun calendar(id:String)=dao.readCalendar(id)
     // Null means the event itself does not exist, distinct from a legacy event without timing.
     internal fun tripBackup(id: String): TripBackupV1? {
-        val (timeline, zones) = dao.readIcsExportRows(id) ?: return null
-        val trip = timeline.trip.model()
-        return TripBackupV1(trip.title, trip.destinations, trip.start, trip.end, timeline.events.mapIndexed { index, row ->
+        val snapshot = dao.readIcsExportRows(id) ?: return null
+        // The V1 backup still cannot reconstruct explicit overnight markers.
+        if (snapshot.hasOvernightMarkers) return null
+        val trip = snapshot.trip.model()
+        val zones = snapshot.zones
+        return TripBackupV1(trip.title, trip.destinations, trip.start, trip.end, snapshot.events.mapIndexed { index, row ->
             val event = row.model()
             BackupEventV1(index, event.title, event.date, event.start, event.end, event.category,
                 resolveIcsExportTiming(event, row.decodedTiming(), zones[event.date]))
@@ -669,6 +779,25 @@ class TripRepository internal constructor(
         return trip
     }
 
+    internal fun overnightReview(tripId: String, event: Event, revision: Long): PlannedOvernightReview? =
+        dao.readOvernightReview(tripId, event, revision)
+
+    internal fun overnightTimingDraft(tripId: String, event: Event, revision: Long,
+        prior: PlannedOvernightReview, input: OvernightTimingFields): PlannedOvernightTimingDraft? =
+        dao.readOvernightTimingDraft(tripId, event, revision, prior, input)
+
+    // Not called by UI yet: CalendarStore snapshots cannot own the marker inverse.
+    internal fun commitOvernightTiming(change: OvernightTimingChange): Boolean =
+        dao.applyOvernightTimingChange(change)
+
+    internal fun applyOvernightTiming(store: CalendarStore, change: OvernightTimingChange): CalendarResult =
+        store.applyOvernight(change.trip.revision, change.before.row.model(), change.after.row.model()) { revision, reverse ->
+            val expected = change.trip.copy(revision = revision)
+            val before = if (reverse) change.after else change.before
+            val after = if (reverse) change.before else change.after
+            commitOvernightTiming(OvernightTimingChange(expected, before, after))
+        }
+
     internal fun originalLocalSchedule(tripId: String, eventId: String, revision: Long): EventCompletion? =
         dao.readOriginalLocalSchedule(tripId, eventId, revision)
             ?.let(EventCompletion::decode)?.takeIf { it.actualStart == null && it.actualEnd == null }
@@ -685,10 +814,15 @@ class TripRepository internal constructor(
     ): Boolean = dao.writeEventCompletion(tripId, event.id, revision, previous?.encode(), next?.encode())
 
     internal fun tripIcsExport(id: String, now: java.time.Instant): TripIcsDraft? {
-        val (timeline, zones) = dao.readIcsExportRows(id) ?: return null
-        return TripIcsExport.render(id, timeline.events.map { row ->
+        val (rows, zones, overnight) = dao.readIcsExportRows(id) ?: return null
+        return TripIcsExport.render(id, rows.map { row ->
             val event = row.model()
-            IcsExportEvent(event.id, event.title, resolveIcsExportTiming(event, row.decodedTiming(), zones[event.date]))
+            val interval = when (val marker = overnight[row.id]) {
+                null -> resolveIcsExportTiming(event, row.decodedTiming(), zones[event.date])
+                is PlannedOvernightRead.Explicit -> resolveOvernightIcsExportTiming(marker, zones)
+                else -> null
+            }
+            IcsExportEvent(event.id, event.title, interval)
         }, now)
     }
 
@@ -819,3 +953,7 @@ class TripRepository internal constructor(
         return trip
     }
 }
+
+private fun List<EventRow>.bookingScheduleRead() = BookingScheduleRead(map { row ->
+    LocalDate.parse(row.date) to (row.decodedTiming() as? TravelIntervalStorage.Read.Resolved)?.interval
+})

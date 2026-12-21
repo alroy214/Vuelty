@@ -1,0 +1,12 @@
+<resources>
+    <string name="appearance_language_title">App language</string>
+    <string name="appearance_language_system">Follow device</string>
+    <string name="appearance_language_english">English</string>
+    <string name="appearance_language_hebrew">עברית</string>
+    <string name="appearance_language_spanish">Español</string>
+    <string name="trip_home_heading">Your trips</string>
+    <string name="trip_home_create">Create a trip</string>
+    <string name="trip_home_retry">Retry</string>
+    <string name="trip_home_empty">Start with a destination and dates. Your itinerary is saved on this device.</string>
+    <string name="trip_home_optional_sample">Explore an optional sample trip</string>
+</resources>

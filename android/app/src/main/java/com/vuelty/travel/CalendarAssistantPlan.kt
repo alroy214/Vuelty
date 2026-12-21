@@ -243,10 +243,31 @@ internal fun assistantGuideActivity(
         }
     }
     if (draft !is CalendarAssistantDraft.Ready) return draft
+    guideOvernightRejection(draft.change.after, workspace)?.let { return it }
     return CalendarAssistantDraft.Ready(draft.change.copy(after = draft.change.after.copy(
         category = Category.SIGHTSEEING,
         notes = "Wikivoyage guide listing. Tentative calendar slot; hours, availability and travel unverified.\nSource: ${page.source}",
     )))
+}
+
+private fun guideOvernightRejection(event: Event, workspace: CalendarWorkspace): CalendarAssistantDraft.Rejected? {
+    val occupancy = workspace.plannedOvernight ?: return null
+    val revision = workspace.calendar.revision
+    if (occupancy.revision != revision) return CalendarAssistantDraft.Rejected.UnclearTiming
+    // An unreadable marker on a prior saved event can spill into this day. Do not treat it as free time.
+    if (workspace.calendar.events.any { saved ->
+            saved.date < event.date && occupancy.markedEvents[saved.id] == PlannedOvernightRead.Unsupported
+        }
+    ) return CalendarAssistantDraft.Rejected.UnclearTiming
+    val end = event.end ?: return CalendarAssistantDraft.Rejected.UnclearTiming
+    val startAt = event.date.atTime(event.start)
+    val endAt = event.date.atTime(end)
+    return CalendarAssistantDraft.Rejected.NoRoom.takeIf {
+        occupancy.markedEvents.keys.any { id ->
+            val slice = occupancy.continuationOn(id, event.date, revision)
+            slice != null && slice.start < endAt && startAt < slice.endExclusive
+        }
+    }
 }
 
 /** Both listings fit in chosen order or nothing is offered for approval. */

@@ -29,21 +29,16 @@ import java.time.ZoneOffset
 import java.util.Locale
 
 @Composable
-fun TripHome(
-    context: Context,
-    darkMode: Boolean = false,
-    onDarkModeChange: ((Boolean) -> Unit)? = null,
-) {
+internal fun TripHome(context: Context, options: VueltyAppearanceBindings) {
     val repository = remember(context) { TripRepository(context) }
-    TripHome(context, repository, darkMode, onDarkModeChange)
+    TripHome(context, repository, options)
 }
 
 @Composable
 internal fun TripHome(
     context: Context,
     repository: TripRepository,
-    darkMode: Boolean = false,
-    onDarkModeChange: ((Boolean) -> Unit)? = null,
+    options: VueltyAppearanceBindings? = null,
 ) {
     var appearanceOpen by rememberSaveable { mutableStateOf(false) }
     val labels = rememberCalendarDisplayDates()
@@ -69,20 +64,23 @@ internal fun TripHome(
         ) {
             Column(Modifier.widthIn(max = 720.dp).fillMaxSize().testTag("trip-home-content").padding(horizontal = 20.dp)) {
                 Row(Modifier.fillMaxWidth().padding(vertical=14.dp),verticalAlignment=Alignment.CenterVertically){
-                    Column(Modifier.weight(1f)){Text("vuelty.",fontSize=29.sp,fontWeight=FontWeight.Bold);Text("Your trips",color=MaterialTheme.colorScheme.onSurfaceVariant)}
-                    if (onDarkModeChange != null) {
+                    Column(Modifier.weight(1f)){Text("vuelty.",fontSize=29.sp,fontWeight=FontWeight.Bold);Text(stringResource(R.string.trip_home_heading),color=MaterialTheme.colorScheme.onSurfaceVariant)}
+                    if (options != null) {
                         IconButton(onClick = { appearanceOpen = true }, modifier = Modifier.testTag("appearance-open")) {
                             Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.appearance_open))
                         }
                     }
-                    FilledTonalIconButton(onClick={model.newTrip()},enabled=trips!=null&&!busy){Icon(Icons.Default.Add,"Create trip")}
+                    FilledTonalIconButton(onClick={model.newTrip()},enabled=trips!=null&&!busy){Icon(Icons.Default.Add,stringResource(R.string.trip_home_create))}
                 }
-                if(error.isNotBlank()){Text(error,color=MaterialTheme.colorScheme.error);TextButton(onClick={model.refresh()},enabled=!busy){Text("Retry")}}
-                if(busy||trips==null){if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())}
-                else {
-                    Button(onClick={model.newTrip()},modifier=Modifier.fillMaxWidth()){Text("Create a trip")}
-                    TripBackupEntry(null, repository, onRestored = model::refresh)
-                    if(trips.orEmpty().isEmpty())Text("Start with a destination and dates. Your itinerary is saved on this device.",Modifier.padding(vertical=18.dp))
+                if(error.isNotBlank()){Text(error,color=MaterialTheme.colorScheme.error);TextButton(onClick={model.refresh()},enabled=!busy){Text(stringResource(R.string.trip_home_retry))}}
+                if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
+                if(trips!=null){
+                    if(!busy)Button(onClick={model.newTrip()},modifier=Modifier.fillMaxWidth()){Text(stringResource(R.string.trip_home_create))}
+                    // Keep restore feedback mounted while its trip-list refresh is running.
+                    TripBackupEntry(null, repository, onRestored = model::refresh, enabled = !busy)
+                }
+                if(!busy&&trips!=null) {
+                    if(trips.orEmpty().isEmpty())Text(stringResource(R.string.trip_home_empty),Modifier.padding(vertical=18.dp))
                     LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(vertical=12.dp)){
                         items(trips.orEmpty(),key={it.id}){trip->
                             var optionsOpen by remember(trip.id) { mutableStateOf(false) }
@@ -115,30 +113,13 @@ internal fun TripHome(
                             }
                         }
                     }
-                    TextButton(onClick={model.createSample()},enabled=!busy){Text("Explore an optional sample trip")}
+                    TextButton(onClick={model.createSample()},enabled=!busy){Text(stringResource(R.string.trip_home_optional_sample))}
                 }
             }
         }
     }
-    if (appearanceOpen && onDarkModeChange != null) {
-        AlertDialog(
-            onDismissRequest = { appearanceOpen = false },
-            title = { Text(stringResource(R.string.appearance_title)) },
-            text = {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.appearance_dark_mode), Modifier.weight(1f))
-                    Switch(
-                        checked = darkMode,
-                        onCheckedChange = onDarkModeChange,
-                        modifier = Modifier.testTag("appearance-dark-mode")
-                            .semantics { contentDescription = context.getString(R.string.appearance_dark_mode) },
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { appearanceOpen = false }) { Text(stringResource(R.string.appearance_done)) }
-            },
-        )
+    if (appearanceOpen && options != null) {
+        VueltyAppearanceDialog(options, dismiss = { appearanceOpen = false })
     }
     draft?.let{trip->
         TripEditor(trip,busy,onDismiss={model.dismissDraft()},onSave={model.save(it)},externalError=error)

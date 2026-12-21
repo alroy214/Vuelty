@@ -10,6 +10,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.assertContentDescriptionContains
@@ -35,6 +36,7 @@ import java.time.LocalTime
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -66,8 +68,8 @@ class CalendarAssistantGuideUiTest {
         val db = Room.inMemoryDatabaseBuilder(target, TravelDatabase::class.java).build()
         try {
             val dao = db.travelDao()
-            val first = EventRow(trip.id, "first-stop", "First visit", date.toString(),
-                "10:00", "10:30", Category.SIGHTSEEING.name, "First venue", "", false)
+            val first = EventRow(trip.id, "first-stop", if (expectHebrew) "First visit (Museum) 2" else "First visit", date.toString(),
+                "10:00", "10:30", Category.SIGHTSEEING.name, if (expectHebrew) "Kyoto, Japan (East)" else "First venue", "", false)
             val next = EventRow(trip.id, "protected-stop", "Reserved lunch", date.toString(),
                 "10:55", "11:30", Category.FOOD.name, "Second venue", "", true)
             val overlap = EventRow(trip.id, "overlapping-stop", "Third visit", date.toString(),
@@ -131,16 +133,20 @@ class CalendarAssistantGuideUiTest {
                 fun label(default: Int, hebrew: Int) = if (expectHebrew) hebrew else default
                 val heading = target.getString(label(R.string.calendar_assistant_route_saved_title,
                     R.string.calendar_assistant_route_saved_title_hebrew))
-                val firstRange = target.getString(label(R.string.calendar_assistant_route_stop_range, R.string.calendar_assistant_route_stop_range_hebrew), "10:00", "10:30", first.title)
-                val firstLocation = target.getString(label(R.string.calendar_assistant_route_saved_location, R.string.calendar_assistant_route_saved_location_hebrew), first.location)
-                val repeatedLocation = target.getString(label(R.string.calendar_assistant_route_saved_location, R.string.calendar_assistant_route_saved_location_hebrew), later.location)
-                val conflict = target.getString(label(R.string.calendar_assistant_route_leg_overlap, R.string.calendar_assistant_route_leg_overlap_hebrew), next.title, overlap.title)
-                val nonAdjacentConflict = target.getString(
-                    label(R.string.calendar_assistant_route_leg_overlap, R.string.calendar_assistant_route_leg_overlap_hebrew), next.title, later.title,
-                )
-                val appointmentConflict = target.getString(
-                    label(R.string.calendar_assistant_route_leg_overlap, R.string.calendar_assistant_route_leg_overlap_hebrew), appointment.title, first.title,
-                )
+                // RLM + LTR embedding + PDF + RLM keeps each Latin name, and the
+                // entire range as one token, inside the Hebrew paragraph direction.
+                fun latinInRoute(value: String) =
+                    if (expectHebrew) "\u200F\u202A$value\u202C\u200F" else value
+                val firstRange = if (expectHebrew) target.getString(
+                    R.string.calendar_assistant_route_stop_hebrew, latinInRoute("10:00–10:30"), latinInRoute(first.title),
+                ) else target.getString(R.string.calendar_assistant_route_stop_range, "10:00", "10:30", first.title)
+                val locationLabel = label(R.string.calendar_assistant_route_saved_location, R.string.calendar_assistant_route_saved_location_hebrew)
+                val firstLocation = target.getString(locationLabel, latinInRoute(first.location))
+                val repeatedLocation = target.getString(locationLabel, latinInRoute(later.location))
+                val overlapLabel = label(R.string.calendar_assistant_route_leg_overlap, R.string.calendar_assistant_route_leg_overlap_hebrew)
+                val conflict = target.getString(overlapLabel, latinInRoute(next.title), latinInRoute(overlap.title))
+                val nonAdjacentConflict = target.getString(overlapLabel, latinInRoute(next.title), latinInRoute(later.title))
+                val appointmentConflict = target.getString(overlapLabel, latinInRoute(appointment.title), latinInRoute(first.title))
                 compose.waitUntil(10_000) {
                     compose.onAllNodesWithText(heading).fetchSemanticsNodes().isNotEmpty() &&
                         compose.onAllNodesWithText(appointmentConflict).fetchSemanticsNodes().isNotEmpty() &&
@@ -394,6 +400,9 @@ class CalendarAssistantGuideUiTest {
     @Test fun savedGuideReopensForMultiDayPlanningAndAppliesWithoutAProviderRead() =
         exerciseEditableGuideWeek(stale = false, multi = true, cachedGuide = true)
 
+    @Test fun savedGuideReviewOpensTheUnresolvedDayWithoutSavingOrFetching() =
+        exerciseEditableGuideWeek(stale = false, multi = true, cachedGuide = true, missingZone = true)
+
     @Test fun twoDayTripPlansWithSavedGuideWithoutAProviderRead() =
         exerciseEditableGuideWeek(stale = false, multi = true, cachedGuide = true, shortCached = true)
 
@@ -406,7 +415,7 @@ class CalendarAssistantGuideUiTest {
 
     private fun exerciseEditableGuideWeek(stale: Boolean, suggest: Boolean = false, swap: Boolean = false,
         timed: Boolean = false, starter: Boolean = false, multi: Boolean = false, cachedGuide: Boolean = false,
-        shortCached: Boolean = false, singleDay: Boolean = false, laterWindow: Boolean = false,
+        shortCached: Boolean = false, singleDay: Boolean = false, laterWindow: Boolean = false, missingZone: Boolean = false,
     ) {
         val target = InstrumentationRegistry.getInstrumentation().targetContext
         val date = LocalDate.of(2026, 12, 15)
@@ -414,6 +423,10 @@ class CalendarAssistantGuideUiTest {
         val third = later.plusDays(1)
         val trip = Trip(title = "Private trip", destinations = "Kyoto, Japan", start = if (laterWindow) date.minusDays(7) else date, end = when { singleDay -> date; multi && !shortCached -> third; else -> later })
         val calls = AtomicInteger()
+        val sourceLinks = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val linkRecorder = object : androidx.compose.ui.platform.UriHandler {
+            override fun openUri(uri: String) { sourceLinks.add(uri) }
+        }
         val guide = OnlineTravelGuide { uri ->
             when (calls.getAndIncrement()) {
                 0 -> {
@@ -451,7 +464,7 @@ class CalendarAssistantGuideUiTest {
             val dao = db.travelDao()
             dao.create(TripRow(trip.id, trip.title, trip.destinations, trip.start.toString(), trip.end.toString(), trip.travelers,
                 trip.budget, trip.currency, trip.interests, trip.pace, false), original.toList(), emptyList())
-            if (starter || multi) listOf(date, later, third).filter { it <= trip.end }.forEach {
+            if (starter || multi) listOf(date, later, third).filter { it <= trip.end && (!missingZone || it != third) }.forEach {
                 dao.putMeta(MetaRow(ConfirmedDayZone.key(trip.id, it), "Asia/Tokyo"))
             }
             val repository = TripRepository(dao)
@@ -463,7 +476,8 @@ class CalendarAssistantGuideUiTest {
                     activity.setContent {
                         MaterialTheme {
                             CompositionLocalProvider(LocalOnlineTravelGuide provides guide, LocalNantesPreviewRuntime provides clock,
-                                LocalSavedTravelGuideStore provides SavedTravelGuideStore(cacheDirectory) { now }) {
+                                LocalSavedTravelGuideStore provides SavedTravelGuideStore(cacheDirectory) { now },
+                                androidx.compose.ui.platform.LocalUriHandler provides linkRecorder) {
                                 TripCalendar(activity, repository, trip, onTrips = {})
                             }
                         }
@@ -556,11 +570,54 @@ class CalendarAssistantGuideUiTest {
                     }
                     await(target.getString(R.string.nantes_auto_day_option, "Kyoto National Museum",
                         if (laterWindow) "11:15" else "13:00", if (laterWindow) "12:00" else "13:45"))
+                    if (missingZone) {
+                        compose.onNodeWithTag("guide-multi-coverage").performScrollTo()
+                            .assertTextContains("2 of 3", substring = true)
+                        compose.onNodeWithTag("guide-multi-skipped-$third").performScrollTo()
+                            .assertTextContains("Third known listing", substring = true)
+                        compose.onNodeWithTag("guide-multi-open-zone-day-$third").performScrollTo().performClick()
+                        compose.waitUntil(10_000) {
+                            compose.onAllNodesWithTag("guide-multi-coverage").fetchSemanticsNodes().isEmpty()
+                                && compose.onAllNodesWithTag("trip-day-clock-settings").fetchSemanticsNodes().isNotEmpty()
+                        }
+                        await("Protected day")
+                        assertEquals(original, dao.events(trip.id).toSet())
+                        assertEquals(0L, dao.trip(trip.id)?.revision)
+                        assertNull(dao.meta(ConfirmedDayZone.key(trip.id, third)))
+                        assertEquals(0, calls.get())
+                        return
+                    }
                     if (shortCached) compose.onNodeWithTag("guide-multi-skipped-$third").assertDoesNotExist()
                     else compose.onNodeWithTag("guide-multi-skipped-$third").performScrollTo().assertTextContains(
                         "No fitting slot for the selected activity and duration", substring = true)
                     assertEquals(original, dao.events(trip.id).toSet())
                     assertEquals(0L, dao.trip(trip.id)?.revision)
+                    if (laterWindow) {
+                        assertTrue(sourceLinks.isEmpty())
+                        compose.onNodeWithTag("guide-review-cached-source").performScrollTo()
+                            .assertTextContains("Kyoto/Higashiyama", substring = true)
+                        compose.onNodeWithTag("guide-review-open-cached-source").performScrollTo().performClick()
+                        assertEquals(listOf("https://en.wikivoyage.org/wiki/Kyoto/Higashiyama"), sourceLinks.toList())
+                        assertEquals(0, calls.get())
+                        assertEquals(0L, dao.trip(trip.id)?.revision)
+                        click(target.getString(R.string.travel_guide_week_apply))
+                        compose.waitUntil(10_000) { dao.trip(trip.id)?.revision == 1L }
+                        val additions = dao.events(trip.id).toSet() - original
+                        assertEquals(2, additions.size)
+                        assertEquals(setOf(date.toString(), later.toString()), additions.map { it.date }.toSet())
+                        assertTrue(additions.all { it.notes.contains("Saved guide listing from 2026-12-13T00:00:00Z") })
+                        assertTrue(dao.events(trip.id).toSet().containsAll(original))
+                        compose.waitUntil(10_000) {
+                            compose.onAllNodesWithText(target.getString(R.string.travel_guide_week_apply))
+                                .fetchSemanticsNodes().isEmpty()
+                        }
+                        compose.onNodeWithContentDescription("Undo").performClick()
+                        compose.onNodeWithText("Undo").performClick()
+                        compose.waitUntil(10_000) { dao.trip(trip.id)?.revision == 2L }
+                        assertEquals(original, dao.events(trip.id).toSet())
+                        assertEquals(0, calls.get())
+                        return
+                    }
                     compose.onNodeWithTag("guide-week-visit-$date").performScrollTo().performClick().assertIsOff()
                     compose.onNodeWithTag("guide-week-edit-$later").performScrollTo().performClick()
                     val refitTime = compose.onNodeWithTag("guide-week-edit-time").performScrollTo()

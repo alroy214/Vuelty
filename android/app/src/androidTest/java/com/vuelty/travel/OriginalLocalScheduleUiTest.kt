@@ -6,6 +6,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -14,7 +16,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
-import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.text.AnnotatedString
 import androidx.room.Room
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -89,8 +91,14 @@ class OriginalLocalScheduleUiTest {
                 withCalendar(repository) {
                     compose.onNodeWithTag("calendar-event-edit").assertIsDisplayed()
                     click("Edit")
-                    compose.onNodeWithTag("event-edit-start").performScrollTo().performTextReplacement("11:30")
-                    compose.onNodeWithText("Save event").performScrollTo().performClick()
+                    val startField = compose.onNodeWithTag("event-edit-start").performScrollTo()
+                    // This fixture verifies schedule persistence, not system keyboard insets.
+                    startField.performSemanticsAction(SemanticsActions.SetText) { setText ->
+                        assertTrue("The start field did not accept the synthetic value", setText(AnnotatedString("11:30")))
+                    }
+                    startField.assertTextContains("11:30")
+                    compose.onNodeWithText("Save event").performScrollTo().assertIsDisplayed().assertIsEnabled()
+                        .performSemanticsAction(SemanticsActions.OnClick)
                     compose.waitUntil(10_000) { dao.trip(trip.id)?.revision == 1L }
                     assertEquals(LocalTime.of(11, 30).toString(), dao.event(trip.id, event.id)?.start)
                     assertEquals(protected.row(), dao.event(trip.id, protected.id))

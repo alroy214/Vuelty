@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="guide_review_day_coverage">Days selected to save: %1$d of %2$d reviewed</string>
+    <string name="guide_review_open_day_discards">Open day without saving this draft</string>
+</resources>

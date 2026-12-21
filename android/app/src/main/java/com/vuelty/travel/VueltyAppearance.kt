@@ -1,5 +1,6 @@
 package com.vuelty.travel
 
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -34,9 +35,13 @@ internal val vueltyDarkScheme=darkColorScheme(
 )
 
 @Composable
-internal fun VueltyAppearance(dark: Boolean, content: @Composable () -> Unit) {
+internal fun VueltyAppearance(
+    dark: Boolean,
+    scheme: ColorScheme = if (dark) vueltyDarkScheme else vueltyLightScheme,
+    content: @Composable () -> Unit,
+) {
     CompositionLocalProvider(localDarkAppearance provides dark) {
-        MaterialTheme(colorScheme = if (dark) vueltyDarkScheme else vueltyLightScheme, content = content)
+        MaterialTheme(colorScheme = scheme, content = content)
     }
 }
 

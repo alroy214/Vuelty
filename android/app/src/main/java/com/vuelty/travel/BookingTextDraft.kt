@@ -1,5 +1,6 @@
 package com.vuelty.travel
 
+import java.text.Normalizer
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
@@ -21,6 +22,26 @@ internal data class BookingTextDraft(val title: String, val date: LocalDate, val
     fun possibleDuplicate(events: List<Event>): Boolean = events.any {
         it.date == date && it.start == timing.start.localTime.toLocalTime() &&
             comparableTitle(it.title) == comparableTitle(title)
+    }
+}
+
+internal enum class BookingScheduleConflict { OVERLAP, UNKNOWN_TIMING }
+
+/** Timing facts from the same Room snapshot as the calendar displayed in Import. */
+class BookingScheduleRead internal constructor(
+    private val facts: List<Pair<LocalDate, TravelInterval?>>,
+) {
+    override fun equals(other: Any?): Boolean =
+        this === other || (other is BookingScheduleRead && facts == other.facts)
+
+    override fun hashCode(): Int = facts.hashCode()
+
+    internal fun conflict(draft: BookingTextDraft): BookingScheduleConflict? = when {
+        facts.any { (_, timing) -> timing?.overlaps(draft.timing) == true } -> BookingScheduleConflict.OVERLAP
+        // Preserve the writer's conservative bounds for legacy or malformed timing.
+        facts.any { (date, timing) -> timing == null && date <= draft.date.plusDays(2) } ->
+            BookingScheduleConflict.UNKNOWN_TIMING
+        else -> null
     }
 }
 
@@ -46,8 +67,11 @@ internal class ApprovedBookingImport private constructor(
     }
 }
 
+private val bookingTitleSpaces = Regex("""[\s\p{Zs}]+""")
+
 private fun comparableTitle(title: String): String =
-    title.trim().replace(Regex("""\s+"""), " ").lowercase(Locale.ROOT)
+    Normalizer.normalize(title, Normalizer.Form.NFC)
+        .replace(bookingTitleSpaces, " ").trim().lowercase(Locale.ROOT)
 
 private val fieldNames = setOf("title", "date", "start", "end", "zone")
 private val dateSyntax = Regex("""[0-9]{4}-[0-9]{2}-[0-9]{2}""")
