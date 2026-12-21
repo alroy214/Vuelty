@@ -485,6 +485,7 @@ internal fun CalendarAssistantSheet(
                     Text(plan)
                 }
             }
+            LocalTravelModelEntry()
             when (val result = answer) {
                 AssistantAnswer.None, AssistantAnswer.Unsupported -> {
                     Text(stringResource(R.string.calendar_assistant_examples))

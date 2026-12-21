@@ -19,7 +19,7 @@ jobs:
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.9'
+          gradle-version: '8.13'
           # Keep draft/PR refs read-only; replenish the shared cache on the long-lived Preview branch.
           cache-read-only: >-
             ${{ github.ref != format('refs/heads/{0}', github.event.repository.default_branch) &&

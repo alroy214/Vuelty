@@ -15,6 +15,9 @@ require(distributionChannel == null || (distributionVersionCode ?: 0) in (legacy
     "Distribution Android version code must be greater than the legacy version code."
 }
 
+val localModelInDebug = distributionChannel != "stable"
+val localModelInRelease = distributionChannel == "preview"
+
 val preferencesRevision = rootProject.file("shared-preferences.rev").readText().trim()
 require(preferencesRevision.matches(Regex("[0-9a-f]{40}"))) { "Invalid shared preferences revision" }
 val sharedSource = rootProject.file(".gradle/vuelty-preferences/$preferencesRevision/shared")
@@ -39,7 +42,7 @@ android {
         }
     }
     namespace = "com.vuelty.travel"
-    compileSdk = 35
+    compileSdk = 36
     defaultConfig {
         applicationId = if (distributionChannel == "preview") "com.vuelty.travel.preview" else "com.vuelty.travel"
         minSdk = 26
@@ -48,6 +51,12 @@ android {
         versionName = if (distributionChannel == "stable") appVersion else "$appVersion-preview"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
+    sourceSets.getByName("debug").java.srcDir(
+        if (localModelInDebug) "src/localTravelModel/java" else "src/withoutTravelModel/java",
+    )
+    sourceSets.getByName("release").java.srcDir(
+        if (localModelInRelease) "src/localTravelModel/java" else "src/withoutTravelModel/java",
+    )
     buildFeatures { compose = true; buildConfig = true }
     buildTypes {
         getByName("debug") {
@@ -60,6 +69,8 @@ android {
 }
 ksp { arg("room.schemaLocation", "$projectDir/schemas") }
 dependencies {
+    if (localModelInDebug) debugImplementation("com.google.ai.edge.litertlm:litertlm-android:0.16.1")
+    if (localModelInRelease) releaseImplementation("com.google.ai.edge.litertlm:litertlm-android:0.16.1")
     implementation("androidx.room:room-runtime:2.7.2")
     ksp("androidx.room:room-compiler:2.7.2")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
