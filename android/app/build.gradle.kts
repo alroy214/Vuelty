@@ -15,8 +15,17 @@ require(distributionChannel == null || (distributionVersionCode ?: 0) in (legacy
     "Distribution Android version code must be greater than the legacy version code."
 }
 
-val localModelInDebug = distributionChannel != "stable"
-val localModelInRelease = distributionChannel == "preview"
+// Keep the native engine out of the normal APK. The lab option is for measuring
+// and exercising the existing model UI, not for the regular Preview feed.
+val modelRuntime = providers.gradleProperty("vueltyModelRuntime").orElse("none").get()
+require(modelRuntime in setOf("none", "lab")) {
+    "Unsupported Vuelty model runtime. Use none (default) or lab."
+}
+require(modelRuntime != "lab" || distributionChannel != "stable") {
+    "The model runtime lab may not target Stable."
+}
+val localModelInDebug = modelRuntime == "lab"
+val localModelInRelease = modelRuntime == "lab" && distributionChannel == "preview"
 
 val preferencesRevision = rootProject.file("shared-preferences.rev").readText().trim()
 require(preferencesRevision.matches(Regex("[0-9a-f]{40}"))) { "Invalid shared preferences revision" }
