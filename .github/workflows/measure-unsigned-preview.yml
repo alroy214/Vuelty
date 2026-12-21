@@ -1,0 +1,48 @@
+name: Measure unsigned Vuelty Preview
+on:
+  pull_request:
+    branches: [fix/slim-exact-compose-icons-218]
+    paths: ['.github/workflows/measure-unsigned-preview.yml']
+permissions:
+  contents: read
+jobs:
+  measure:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'dot/measure-unsigned-preview-219'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Provision pinned shared preferences
+        run: bash scripts/bootstrap-shared-preferences.sh
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+          cache-read-only: true
+      - name: Assemble the actual Preview distribution variant unsigned
+        working-directory: android
+        run: gradle --no-daemon :app:assembleRelease -PvueltyChannel=preview -PvueltyVersionCode=1126
+      - name: Report package identity and direct APK bytes
+        working-directory: android
+        run: |
+          set -euo pipefail
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          aapt="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -1)"
+          test -x "$aapt"
+          "$aapt" dump badging "$apk" | sed -n '1p' | tee -a "$GITHUB_STEP_SUMMARY"
+          "$aapt" dump badging "$apk" | sed -n '1p' | grep -F "name='com.vuelty.travel.preview'"
+          if "${aapt%/*}/apksigner" verify "$apk"; then
+            echo "Unexpected signer on size-proof APK" >&2
+            exit 1
+          fi
+          stat -c 'Unsigned distribution APK bytes: %s' "$apk" | tee -a "$GITHUB_STEP_SUMMARY"
+          sha256sum "$apk" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Vuelty-unsigned-size-analysis-only
+          path: android/app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 7
