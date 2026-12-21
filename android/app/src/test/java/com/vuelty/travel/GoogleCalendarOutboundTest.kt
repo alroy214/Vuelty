@@ -80,7 +80,7 @@ class GoogleCalendarOutboundTest {
         assertEquals(1, posts.map { it.body!!.getString("id") }.distinct().size)
         assertTrue(posts.all { it.uri.path == "/calendar/v3/calendars/$calendarId/events" &&
             it.uri.query == "sendUpdates=none&fields=id" &&
-            it.body!!.keySet() == setOf("id", "summary", "start", "end", "extendedProperties") })
+            it.body!!.keys().asSequence().toSet() == setOf("id", "summary", "start", "end", "extendedProperties") })
         assertTrue(wire.calls.none { it.uri.toString().contains("calendarList") || it.uri.toString().contains("primary") })
     }
 

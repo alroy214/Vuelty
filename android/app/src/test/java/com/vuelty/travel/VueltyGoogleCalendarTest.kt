@@ -39,7 +39,7 @@ class VueltyGoogleCalendarTest {
         client.createCalendarAfterApproval(true)
         assertEquals(1, wire.requests.size)
         assertEquals("/calendar/v3/calendars", wire.requests.single().uri.path)
-        assertEquals(setOf("summary"), wire.requests.single().body!!.keySet())
+        assertEquals(setOf("summary"), wire.requests.single().body!!.keys().asSequence().toSet())
         client.disconnect()
         assertThrows(IllegalStateException::class.java) { client.readChangesAfterApproval(true) }
         assertEquals(1, wire.requests.size)
@@ -75,7 +75,7 @@ class VueltyGoogleCalendarTest {
         assertEquals("sendUpdates=none&fields=id", insert.uri.query)
         assertEquals("fields=id,status,summary,start(dateTime),end(dateTime),extendedProperties(private)",
             wire.requests.last().uri.query)
-        assertEquals(setOf("id", "summary", "start", "end", "extendedProperties"), insert.body!!.keySet())
+        assertEquals(setOf("id", "summary", "start", "end", "extendedProperties"), insert.body!!.keys().asSequence().toSet())
         assertEquals("2026-12-14T14:00:00+09:00", insert.body!!.getJSONObject("start").getString("dateTime"))
         assertFalse(wire.requests.any { it.uri.toString().contains("primary") || it.uri.toString().contains("calendarList") })
         assertEquals(GoogleCalendarMethod.GET, wire.requests.last().method)
