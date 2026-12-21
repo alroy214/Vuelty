@@ -37,6 +37,12 @@ jobs:
           lite="$(stat -c '%s' app/build/outputs/apk/debug/app-debug.apk)"
           printf 'Ordinary APK: %s bytes\nShrunken APK: %s bytes\n' "$plain" "$lite" | tee -a "$GITHUB_STEP_SUMMARY"
           test "$lite" -lt "$plain"
+      - name: Enable hardware acceleration
+        run: |
+          test -c /dev/kvm
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
       - name: Verify core flows on the installed shrunken APK
         uses: reactivecircus/android-emulator-runner@v2
         with:
