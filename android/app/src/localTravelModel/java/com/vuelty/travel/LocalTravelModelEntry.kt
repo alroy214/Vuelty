@@ -97,7 +97,20 @@ private fun LocalTravelModelPanel() {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.testTag("local-travel-model-panel")) {
         Text(stringResource(R.string.local_model_privacy), style = MaterialTheme.typography.bodySmall)
         if (!supportsModel) Text(stringResource(R.string.local_model_device))
-        if (!installed) Text(stringResource(R.string.local_model_import_hint))
+        if (!installed && supportsModel) {
+            Text(stringResource(R.string.local_model_import_hint))
+            TextButton(
+                enabled = !busy,
+                modifier = Modifier.testTag("local-travel-model-official-source"),
+                onClick = {
+                    try {
+                        uriHandler.openUri("https://huggingface.co/litert-community/Gemma3-1B-IT")
+                    } catch (_: IllegalArgumentException) {
+                        failed = true
+                    }
+                },
+            ) { Text(stringResource(R.string.local_model_official_source)) }
+        }
         Button(enabled = supportsModel && !busy, onClick = { picker.launch(arrayOf("*/*")) }) {
             Text(stringResource(R.string.local_model_import))
         }

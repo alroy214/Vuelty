@@ -3,8 +3,9 @@
     <string name="local_model_close">Close on-device model</string>
     <string name="local_model_privacy">The model runs on this device. When you ask it to search online, only the public destination entered below can be sent to Wikivoyage. This panel never reads or changes your trips.</string>
     <string name="local_model_device">This Preview model needs an Android device with ARM64 support.</string>
-    <string name="local_model_import_hint">Import the supported Gemma 3 1B model file (584 MB). It is not downloaded or included in the app.</string>
-    <string name="local_model_import">Import model</string>
+    <string name="local_model_import_hint">Download gemma3-1b-it-int4.litertlm (584 MB) from the official source, then select it here. The source requires sign-in and acceptance of the Gemma terms.</string>
+    <string name="local_model_official_source">Open official source in browser</string>
+    <string name="local_model_import">Import Gemma file</string>
     <string name="local_model_remove">Remove model from Vuelty</string>
     <string name="local_model_question">Travel question</string>
     <string name="local_model_online">Search online (Wikivoyage)</string>

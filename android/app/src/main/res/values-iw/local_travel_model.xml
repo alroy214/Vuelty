@@ -3,8 +3,9 @@
     <string name="local_model_close">סגירת המודל המקומי</string>
     <string name="local_model_privacy">המודל רץ במכשיר. בחיפוש מקוון רק היעד הציבורי שהזנת כאן יכול להישלח לוויקימסע. המודל לא קורא או משנה את הנסיעות שלך.</string>
     <string name="local_model_device">המודל בגרסת הבדיקות דורש מכשיר אנדרואיד שתומך ב־ARM64.</string>
-    <string name="local_model_import_hint">יש לייבא את קובץ Gemma 3 1B הנתמך (584 מ״ב). הוא לא כלול באפליקציה ולא יורד אוטומטית.</string>
-    <string name="local_model_import">ייבוא המודל</string>
+    <string name="local_model_import_hint">יש להוריד ממקור רשמי את הקובץ gemma3-1b-it-int4.litertlm ‏(584 מ״ב), ואז לבחור אותו כאן. המקור דורש כניסה ואישור תנאי Gemma.</string>
+    <string name="local_model_official_source">פתיחת המקור הרשמי בדפדפן</string>
+    <string name="local_model_import">ייבוא קובץ Gemma</string>
     <string name="local_model_remove">הסרת המודל מוולטי</string>
     <string name="local_model_question">שאלה על נסיעה</string>
     <string name="local_model_online">חיפוש מקוון (ויקימסע)</string>
