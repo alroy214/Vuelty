@@ -1,0 +1,18 @@
+<resources>
+    <string name="local_model_open">Modelo en el dispositivo</string>
+    <string name="local_model_close">Cerrar el modelo en el dispositivo</string>
+    <string name="local_model_privacy">El modelo se ejecuta en este dispositivo. Si le pides que busque en Internet, solo podrá enviar a Wikivoyage el destino público que escribas abajo. Este panel nunca lee ni modifica tus viajes.</string>
+    <string name="local_model_device">El modelo de esta versión de prueba requiere un dispositivo Android compatible con ARM64.</string>
+    <string name="local_model_import_hint">Importa el archivo compatible del modelo Gemma 3 1B (584 MB). La aplicación no lo descarga ni lo incluye.</string>
+    <string name="local_model_import">Importar modelo</string>
+    <string name="local_model_remove">Eliminar el modelo de Vuelty</string>
+    <string name="local_model_question">Pregunta sobre viajes</string>
+    <string name="local_model_online">Buscar en Internet (Wikivoyage)</string>
+    <string name="local_model_destination">Destino público, p. ej., Lisboa</string>
+    <string name="local_model_send">Preguntar al modelo</string>
+    <string name="local_model_busy">Procesando en el dispositivo…</string>
+    <string name="local_model_error">No se pudo completar esta acción. Comprueba el archivo, el espacio disponible o la compatibilidad del dispositivo.</string>
+    <string name="local_model_search_error">No hay resultados en Internet. Se muestra una respuesta local.</string>
+    <string name="local_model_note">%1$s\nFuente: %2$s</string>
+    <string name="local_model_sources">Fuentes de Wikivoyage</string>
+</resources>
