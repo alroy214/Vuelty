@@ -1,10 +1,13 @@
 <network-security-config>
-    <!-- This release variant uses the platform TLS stack. Keep other in-app sources offline. -->
+    <!-- This release variant uses the platform TLS stack. Only approved guide and Preview update hosts use system TLS trust. -->
     <base-config cleartextTrafficPermitted="false">
         <trust-anchors />
     </base-config>
     <domain-config cleartextTrafficPermitted="false">
         <domain includeSubdomains="false">en.wikivoyage.org</domain>
+        <domain includeSubdomains="false">api.github.com</domain>
+        <domain includeSubdomains="false">github.com</domain>
+        <domain includeSubdomains="false">release-assets.githubusercontent.com</domain>
         <trust-anchors>
             <certificates src="system" />
         </trust-anchors>
