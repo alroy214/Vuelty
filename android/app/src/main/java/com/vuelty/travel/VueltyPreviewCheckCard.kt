@@ -55,11 +55,19 @@ private class PreviewUpdateSession(val scope: CoroutineScope) {
     val installerMessage = mutableStateOf<Int?>(null)
     val staged = arrayOfNulls<File>(1)
     var downloadJob: Job? = null
+    var handedToInstaller = false
+
+    fun clearStaged() {
+        // The stock installer can still have a read grant. Keep the verified
+        // cache file for its existing expiry window rather than racing its read.
+        if (!handedToInstaller) staged[0]?.delete()
+        staged[0] = null
+        handedToInstaller = false
+    }
 
     fun dispose() {
         downloadJob?.cancel()
-        staged[0]?.delete()
-        staged[0] = null
+        clearStaged()
     }
 }
 
@@ -170,18 +178,19 @@ internal fun VueltyPreviewCheckCard(
                 ) { Text(stringResource(R.string.preview_update_download)) }
             }
             if (supported && install != null && status is PreviewCheckStatus.Ready) {
-                if (installerMessage == R.string.preview_update_installer_opened) {
-                    Text(stringResource(R.string.preview_update_installer_opened))
-                } else {
-                    installerMessage?.let { Text(stringResource(it)) }
-                    TextButton(modifier = Modifier.testTag("preview-update-install"), onClick = {
-                        val apk = staged[0]
-                        if (apk != null) {
-                            installerMessage = install(apk)
-                            if (installerMessage == R.string.preview_update_installer_opened) staged[0] = null
+                installerMessage?.let { Text(stringResource(it)) }
+                TextButton(modifier = Modifier.testTag("preview-update-install"), onClick = {
+                    val apk = staged[0]
+                    if (apk != null) {
+                        val result = install(apk)
+                        installerMessage = result
+                        if (result == R.string.preview_update_installer_opened) {
+                            // Opening the installer is not confirmation that the user installed it.
+                            // Keep the explicit button so a cancellation can be retried without download.
+                            session.handedToInstaller = true
                         }
-                    }) { Text(stringResource(R.string.preview_update_install)) }
-                }
+                    }
+                }) { Text(stringResource(R.string.preview_update_install)) }
             }
             val loading = status as? PreviewCheckStatus.Downloading
             if (loading != null) {
@@ -210,8 +219,7 @@ internal fun VueltyPreviewCheckCard(
                     onClick = {
                         if (status != PreviewCheckStatus.Checking && status !is PreviewCheckStatus.Downloading) {
                             installerMessage = null
-                            staged[0]?.delete()
-                            staged[0] = null
+                            session.clearStaged()
                             status = PreviewCheckStatus.Checking
                             scope.launch {
                                 status = try {

@@ -30,6 +30,58 @@ import org.junit.runner.RunWith
 class VueltyPreviewCheckCardTest {
     @get:Rule val compose = createEmptyComposeRule()
 
+    @Test fun installerHandoffCanBeRetriedWithTheSameVerifiedFileAfterCancel() {
+        val requests = AtomicInteger()
+        val installerOpens = AtomicInteger()
+        var fixture: File? = null
+        try {
+            ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+                val asset = VueltyReleaseAsset("test", "https://example.invalid", 10)
+                val offer = VueltyPreviewOffer(400, "1.2.3", asset, asset)
+                scenario.onActivity { activity ->
+                    val apk = File(activity.cacheDir, "update-card-handoff-retry-proof.apk")
+                    fixture = apk
+                    activity.setContent {
+                        MaterialTheme {
+                            VueltyPreviewCheckCard(
+                                supported = true,
+                                download = { _, checkActive, _ ->
+                                    checkActive()
+                                    requests.incrementAndGet()
+                                    apk.apply { writeText("fixture") }
+                                },
+                                install = {
+                                    assertEquals(apk, it)
+                                    assertEquals(true, it.isFile)
+                                    installerOpens.incrementAndGet()
+                                    R.string.preview_update_installer_opened
+                                },
+                            ) { offer }
+                        }
+                    }
+                }
+                compose.onNodeWithTag("preview-update-check").performClick()
+                compose.waitUntil(10_000) {
+                    compose.onAllNodesWithTag("preview-update-download").fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithTag("preview-update-download").performClick()
+                compose.waitUntil(10_000) {
+                    compose.onAllNodesWithTag("preview-update-install").fetchSemanticsNodes().isNotEmpty()
+                }
+                val install = compose.onNodeWithTag("preview-update-install")
+                assertEquals(0, installerOpens.get())
+                install.performClick()
+                assertEquals(1, installerOpens.get())
+                install.assertIsDisplayed().performClick()
+                assertEquals(2, installerOpens.get())
+                assertEquals(1, requests.get())
+            }
+            // Closing our screen must not invalidate a handed-off content URI.
+            assertEquals(true, fixture?.isFile)
+        } finally {
+            fixture?.delete()
+        }
+    }
     @Test fun onlyChecksAfterAnExplicitTapAndRendersTheResult() {
         val requests = AtomicInteger()
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
