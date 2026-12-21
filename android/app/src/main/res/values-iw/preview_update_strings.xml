@@ -1,0 +1,9 @@
+<resources>
+    <string name="preview_update_title">עדכוני גרסת בדיקות</string>
+    <string name="preview_update_unsupported">ההתקנה הזו אינה משתמשת בערוץ העדכון של גרסאות הבדיקות.</string>
+    <string name="preview_update_checking">בודקת אם יש עדכון…</string>
+    <string name="preview_update_none">אין גרסת בדיקות חדשה יותר.</string>
+    <string name="preview_update_error">לא ניתן לבדוק כרגע. נסה שוב.</string>
+    <string name="preview_update_found">גרסת בדיקות %1$s זמינה.</string>
+    <string name="preview_update_check">בדיקת עדכונים</string>
+</resources>

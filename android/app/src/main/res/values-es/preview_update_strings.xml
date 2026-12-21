@@ -1,0 +1,9 @@
+<resources>
+    <string name="preview_update_title">Actualizaciones de vista previa</string>
+    <string name="preview_update_unsupported">Esta instalación no usa el canal de actualizaciones de vista previa.</string>
+    <string name="preview_update_checking">Buscando actualizaciones…</string>
+    <string name="preview_update_none">No hay una vista previa más reciente.</string>
+    <string name="preview_update_error">No se pudo comprobar. Inténtalo de nuevo.</string>
+    <string name="preview_update_found">La vista previa %1$s está disponible.</string>
+    <string name="preview_update_check">Buscar actualizaciones</string>
+</resources>

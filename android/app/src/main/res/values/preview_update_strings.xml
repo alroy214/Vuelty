@@ -1,0 +1,9 @@
+<resources>
+    <string name="preview_update_title">Preview updates</string>
+    <string name="preview_update_unsupported">This installation does not use the Preview update channel.</string>
+    <string name="preview_update_checking">Checking for an update…</string>
+    <string name="preview_update_none">No newer Preview is available.</string>
+    <string name="preview_update_error">Could not check for updates. Try again.</string>
+    <string name="preview_update_found">Preview %1$s is available.</string>
+    <string name="preview_update_check">Check for updates</string>
+</resources>

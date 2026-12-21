@@ -1,0 +1,47 @@
+package com.vuelty.travel
+
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import java.util.concurrent.atomic.AtomicInteger
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class VueltyPreviewCheckCardTest {
+    @get:Rule val compose = createEmptyComposeRule()
+
+    @Test fun onlyChecksAfterAnExplicitTapAndRendersTheResult() {
+        val requests = AtomicInteger()
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            lateinit var empty: String
+            scenario.onActivity { activity ->
+                empty = activity.getString(R.string.preview_update_none)
+                activity.setContent {
+                    MaterialTheme {
+                        VueltyPreviewCheckCard(supported = true) {
+                            requests.incrementAndGet()
+                            null
+                        }
+                    }
+                }
+            }
+            compose.onNodeWithTag("preview-update-check").assertIsDisplayed()
+            assertEquals(0, requests.get())
+            compose.onNodeWithTag("preview-update-check").performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithText(empty).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(empty).assertIsDisplayed()
+            assertEquals(1, requests.get())
+        }
+    }
+}
