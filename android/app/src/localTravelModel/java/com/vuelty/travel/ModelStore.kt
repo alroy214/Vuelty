@@ -3,6 +3,7 @@ package com.vuelty.travel
 import java.io.File
 import java.io.InputStream
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 
@@ -22,6 +23,31 @@ internal class ModelStore(
 ) {
     val installed = File(dir, fileName)
     fun available(): Boolean = installed.isFile && installed.length() == spec.bytes
+
+    // Only for an explicit inference request, on a worker thread. A size-only
+    // presence check is not enough after a file has been sitting in storage.
+    fun verifiedForUse(checkCancelled: () -> Unit = {}): File {
+        check(Files.isRegularFile(installed.toPath(), LinkOption.NOFOLLOW_LINKS) && available()) {
+            "The saved model is missing or invalid."
+        }
+        val hash = MessageDigest.getInstance("SHA-256")
+        var copied = 0L
+        installed.inputStream().buffered().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                checkCancelled()
+                val n = input.read(buffer)
+                if (n < 0) break
+                copied += n
+                check(copied <= spec.bytes) { "Unexpected model size." }
+                hash.update(buffer, 0, n)
+            }
+        }
+        val digest = hash.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        check(copied == spec.bytes && digest == spec.sha256) { "The saved model did not match the pinned release." }
+        checkCancelled()
+        return installed
+    }
 
     // Read only the document the user selected, into private storage. Never pass
     // unverified bytes to the native runtime or overwrite a verified model on failure.

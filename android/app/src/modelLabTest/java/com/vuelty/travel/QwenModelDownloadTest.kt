@@ -21,6 +21,20 @@ class QwenModelDownloadTest {
         )) assertThrows(IOException::class.java) { QwenModelDownload.permittedRedirect(uri) }
     }
 
+    @Test fun verifiedForUseRejectsSameSizeCorruptionAndHonorsCancellation() {
+        val spec = ModelSpec(3, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        val qwen = ModelStore(folder.root, spec, QwenModelDownload.fileName)
+        assertThrows(IllegalStateException::class.java) { qwen.verifiedForUse() }
+        qwen.install("abc".byteInputStream())
+        assertEquals(qwen.installed, qwen.verifiedForUse())
+        assertThrows(java.util.concurrent.CancellationException::class.java) {
+            qwen.verifiedForUse { throw java.util.concurrent.CancellationException() }
+        }
+        qwen.installed.writeText("abd")
+        assertEquals(true, qwen.available())
+        assertThrows(IllegalStateException::class.java) { qwen.verifiedForUse() }
+    }
+
     @Test fun modelSlotsAreSeparateAndUnverifiedBytesAreNotSaved() {
         val privateDir = folder.root
         val gemma = ModelStore(privateDir)

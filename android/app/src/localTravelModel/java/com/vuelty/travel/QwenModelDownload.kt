@@ -5,6 +5,10 @@ import java.io.IOException
 import java.net.URI
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.HttpsURLConnection
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 
 /** Fixed, anonymous artifact transport for the optional lab. Not called automatically. */
 internal object QwenModelDownload {
@@ -18,6 +22,13 @@ internal object QwenModelDownload {
     )
 
     fun storeIn(privateDir: File): ModelStore = ModelStore(privateDir, spec, fileName)
+
+    // For a future explicit start, immediately before constructing the native
+    // engine; this never starts inference or touches network/storage at startup.
+    suspend fun verifiedForInference(privateDir: File): File = withContext(Dispatchers.IO) {
+        val running = currentCoroutineContext()
+        storeIn(privateDir).verifiedForUse { running.ensureActive() }
+    }
 
     internal fun permittedRedirect(location: String?): URI {
         val uri = try {
