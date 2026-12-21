@@ -109,6 +109,10 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-test-manifest")
     androidTestImplementation(platform("androidx.compose:compose-bom:2024.12.01"))
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    if (measureShrunkenBase == "true") {
+        // The AndroidX test APK is also processed by R8 in this opt-in mode.
+        androidTestImplementation("com.google.errorprone:error_prone_annotations:2.36.0")
+    }
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
