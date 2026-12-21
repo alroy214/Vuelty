@@ -113,4 +113,59 @@ class VueltyPreviewCheckCardTest {
         }
         assertEquals(false, file?.exists())
     }
+    @Test fun cancellingADownloadRestoresTheOfferWithoutStagingOrInstalling() {
+        val entered = AtomicInteger()
+        val completed = CountDownLatch(1)
+        val unblock = CountDownLatch(1)
+        val writes = AtomicInteger()
+        val installs = AtomicInteger()
+        val asset = VueltyReleaseAsset("test", "https://example.invalid", 10)
+        val offer = VueltyPreviewOffer(400, "1.2.3", asset, asset)
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    MaterialTheme {
+                        VueltyPreviewCheckCard(
+                            supported = true,
+                            download = { _, checkActive, _ ->
+                                val file = File(activity.cacheDir, "cancelled-preview-proof.apk")
+                                try {
+                                    entered.incrementAndGet()
+                                    check(unblock.await(15, TimeUnit.SECONDS))
+                                    checkActive()
+                                    writes.incrementAndGet()
+                                    file.apply { writeText("fixture") }
+                                } finally {
+                                    completed.countDown()
+                                }
+                            },
+                            install = {
+                                installs.incrementAndGet()
+                                R.string.preview_update_installer_opened
+                            },
+                        ) { offer }
+                    }
+                }
+            }
+            try {
+                compose.onNodeWithTag("preview-update-check").performClick()
+                compose.waitUntil(10_000) {
+                    compose.onAllNodesWithTag("preview-update-download").fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithTag("preview-update-download").performClick()
+                compose.waitUntil(10_000) { entered.get() == 1 }
+                compose.onNodeWithTag("preview-update-cancel-download").performClick()
+                compose.onNodeWithTag("preview-update-download").assertIsDisplayed()
+                compose.onNodeWithTag("preview-update-install").assertDoesNotExist()
+            } finally {
+                unblock.countDown()
+            }
+            assertEquals(true, completed.await(10, TimeUnit.SECONDS))
+            compose.waitForIdle()
+            compose.onNodeWithTag("preview-update-install").assertDoesNotExist()
+            assertEquals(0, writes.get())
+            assertEquals(0, installs.get())
+        }
+    }
+
 }
