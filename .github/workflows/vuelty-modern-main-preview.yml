@@ -6,6 +6,11 @@ on:
         description: "Owner-allocated main-preview-N number (never reuse)"
         required: true
         type: string
+      publish_preview:
+        description: "Publish the verified signed artifact as a non-latest Preview"
+        required: true
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -126,10 +131,13 @@ jobs:
       github.run_attempt == '1' &&
       vars.VUELTY_MODERN_PREVIEW_SIGNING_ENABLED == 'true'
     needs: build
+    outputs:
+      signed_apk_sha: ${{ steps.signed-proof.outputs.apk-sha }}
+      signed_cert_sha: ${{ steps.signed-proof.outputs.cert-sha }}
+      signed_artifact_id: ${{ steps.signed-upload.outputs.artifact-id }}
     runs-on: ubuntu-latest
     timeout-minutes: 12
-    # Configure only for main, required reviewer, with no bypass. Do not use
-    # the job until owner approves exact source + allocated build + official key.
+    # Main only, no admin bypass. Exact reviewed source, allocated build and key are scoped here.
     environment: vuelty-preview-signing
     permissions:
       actions: read
@@ -214,6 +222,7 @@ jobs:
             --ks-pass env:SIGNING_PASSWORD --key-pass env:SIGNING_PASSWORD --v4-signing-enabled false \
             --out "signed/$name" unsigned/Vuelty-unsigned.apk
       - name: Verify signature, package and canonical checksum
+        id: signed-proof
         run: |
           set -euo pipefail
           name="Vuelty-Preview-v${SOURCE_VERSION}-build-${RELEASE_BUILD}.apk"
@@ -229,6 +238,7 @@ jobs:
             echo "::error::Unexpected debuggable APK."; exit 1
           fi
           (cd signed && sha256sum "$name" > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
+          printf 'apk-sha=%s\ncert-sha=%s\n' "$(cut -d ' ' -f1 signed/SHA256SUMS.txt)" "${CERT_PIN,,}" >> "$GITHUB_OUTPUT"
           {
             printf 'Signed artifact review only (not a GitHub Release).\n\n'
             printf 'Tag reserved for subsequent owner-approved release: main-preview-%s\n\n' "$RELEASE_BUILD"
@@ -237,8 +247,104 @@ jobs:
             cat signed/SHA256SUMS.txt
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        id: signed-upload
         with:
           name: Vuelty-modern-Preview-${{ inputs.preview_build }}-signed
           path: signed/
           if-no-files-found: error
           retention-days: 30
+
+  publish-preview:
+    if: >-
+      github.repository == 'alroy214/Vuelty' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      github.run_attempt == '1' && inputs.publish_preview
+    needs: [build, sign-official-preview]
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      actions: read
+      contents: write
+    env:
+      RELEASE_BUILD: ${{ inputs.preview_build }}
+      VERSION_CODE: ${{ needs.build.outputs.code }}
+      APK_SHA: ${{ needs.sign-official-preview.outputs.signed_apk_sha }}
+      CERT_SHA: ${{ needs.sign-official-preview.outputs.signed_cert_sha }}
+    steps:
+      # Never use the signing environment, signing secrets, or checkout in this job.
+      - name: Validate same-run proof and release scope
+        env:
+          ARTIFACT_ID: ${{ needs.sign-official-preview.outputs.signed_artifact_id }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_SHA" == "$GITHUB_WORKFLOW_SHA" ]]
+          [[ "$RELEASE_BUILD" =~ ^[1-9][0-9]{0,9}$ ]]
+          (( RELEASE_BUILD <= 2099999997 ))
+          [[ "$VERSION_CODE" == "$((RELEASE_BUILD + 3))" ]]
+          [[ "$APK_SHA" =~ ^[a-f0-9]{64}$ && "$CERT_SHA" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" | jq -e             --arg run "$GITHUB_RUN_ID" --arg sha "$GITHUB_SHA"             --arg name "Vuelty-modern-Preview-$RELEASE_BUILD-signed" '
+            .workflow_run.id == ($run | tonumber) and .workflow_run.head_sha == $sha
+            and .name == $name and .expired == false
+          ' >/dev/null
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+        with:
+          cmdline-tools-version: '15859902'
+          packages: 'build-tools;35.0.0'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ needs.sign-official-preview.outputs.signed_artifact_id }}
+          path: signed/
+          digest-mismatch: error
+      - name: Verify exact release APK, certificate and checksum independently
+        run: |
+          set -euo pipefail
+          cd signed
+          apk="Vuelty-Preview-v${SOURCE_VERSION}-build-${RELEASE_BUILD}.apk"
+          [[ $(find . -mindepth 1 | wc -l) -eq 2 && -f "$apk" && ! -L "$apk" ]]
+          [[ -f SHA256SUMS.txt && ! -L SHA256SUMS.txt ]]
+          printf '%s  %s\n' "$APK_SHA" "$apk" | cmp - SHA256SUMS.txt
+          sha256sum --strict -c SHA256SUMS.txt
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          certs=$("$tools/apksigner" verify --verbose --print-certs "$apk")
+          grep -Fx 'Verified using v2 scheme (APK Signature Scheme v2): true' <<< "$certs"
+          mapfile -t pins < <(sed -n 's/^Signer #[0-9]\+ certificate SHA-256 digest: //p' <<< "$certs")
+          [[ ${#pins[@]} -eq 1 && ${pins[0],,} == "$CERT_SHA" ]]
+          badging=$("$tools/aapt" dump badging "$apk")
+          [[ "$(sed -n '/^package: /p' <<< "$badging")" == "package: name='com.vuelty.travel.preview' versionCode='$VERSION_CODE' versionName='$SOURCE_VERSION-preview'"* ]]
+          ! grep -Fq 'application-debuggable' <<< "$badging"
+      - name: Publish verified non-latest Preview with no overwrite
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="main-preview-$RELEASE_BUILD"
+          apk="Vuelty-Preview-v${SOURCE_VERSION}-build-${RELEASE_BUILD}.apk"
+          repo="repos/$GITHUB_REPOSITORY"
+          [[ $(gh api "$repo/git/ref/heads/main" --jq .object.sha) == "$GITHUB_SHA" ]]
+          [[ $(gh api "$repo/contents/.github/workflows/android.yml?ref=$GITHUB_SHA" --jq .sha) == "$RETIRED_ANDROID_WORKFLOW_BLOB" ]]
+          gh api "$repo/compare/$SOURCE_SHA...$GITHUB_SHA" |
+            jq -e --arg sha "$SOURCE_SHA" '.merge_base_commit.sha == $sha' >/dev/null
+          gh api --paginate --slurp "$repo/git/matching-refs/tags/main-preview-?per_page=100" |
+            jq -e --argjson n "$RELEASE_BUILD" '
+              all(.[][] | .ref | select(test("^refs/tags/main-preview-[1-9][0-9]*$"));
+                  (split("-")[-1] | tonumber) < $n)
+            ' >/dev/null
+          gh api --paginate --slurp "$repo/releases?per_page=100" |
+            jq -e --arg tag "$tag" 'all(.[][]; .tag_name != $tag)' >/dev/null
+          gh release create "$tag" "signed/$apk" signed/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY"             --target "$SOURCE_SHA" --draft --prerelease --latest=false             --title "Vuelty Preview $SOURCE_VERSION ($RELEASE_BUILD)"             --notes 'Official modern Vuelty Preview. Stable is unchanged.'
+          sum_sha=$(sha256sum signed/SHA256SUMS.txt | cut -d ' ' -f1)
+          gh api --paginate --slurp "$repo/releases?per_page=100" | jq -e --arg tag "$tag" --arg apk "$apk" --arg src "$SOURCE_SHA"             --arg apk_digest "sha256:$APK_SHA" --arg sum_digest "sha256:$sum_sha" '
+              [.[][] | select(.tag_name == $tag)] | length == 1 and (.[0] |
+              .draft and .prerelease and .target_commitish == $src and (.assets | length) == 2
+              and any(.assets[]; .name == $apk and .digest == $apk_digest)
+              and any(.assets[]; .name == "SHA256SUMS.txt" and .digest == $sum_digest))
+            ' >/dev/null
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease,url,assets
