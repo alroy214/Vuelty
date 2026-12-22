@@ -232,8 +232,13 @@ class MainActivity:ComponentActivity(){
         edit=Event(title="",date=date,start=time,end=time.plusHours(1).takeIf{it>time},category=Category.SIGHTSEEING)
     }
     val span = windowDays.toLong()
-    val lastWindowStart = trip.end.minusDays(span - 1).coerceAtLeast(trip.start)
-    val windowStart = day.coerceIn(trip.start, lastWindowStart)
+    // A window is a trip-anchored page, not a rolling range around the selected day.
+    fun windowAnchor(date: LocalDate): LocalDate {
+        val offset = date.coerceIn(trip.start, trip.end).toEpochDay() - trip.start.toEpochDay()
+        return trip.start.plusDays(offset / span * span)
+    }
+    val windowStart = windowAnchor(day)
+    val lastWindowStart = windowAnchor(trip.end)
     val visibleDays = (0L until span).map(windowStart::plusDays).takeWhile { !it.isAfter(trip.end) }
     val week = visibleDays
     val labels = rememberCalendarDisplayDates()
@@ -247,6 +252,7 @@ class MainActivity:ComponentActivity(){
         else label("$count days", "$count ימים", "$count días")
     val gridLabel = label("Calendar", "לוח שנה", "Calendario")
     val agendaLabel = label("Agenda", "סדר יום", "Agenda")
+    val detailsLabel = label("Day details", "פרטי יום", "Detalles del día")
     val viewLabel = label("View", "תצוגה", "Vista")
     val rangeTitle = label("Date range", "טווח תאריכים", "Intervalo de fechas")
     fun pageTarget(delta: Long): LocalDate = when (view) {
@@ -585,32 +591,37 @@ class MainActivity:ComponentActivity(){
                             val selectedView = when (view) {
                                 CalendarDisplay.WEEK -> agendaLabel
                                 CalendarDisplay.MONTH -> stringResource(R.string.calendar_month)
-                                CalendarDisplay.DAY, CalendarDisplay.FOUR_DAYS -> gridLabel
+                                CalendarDisplay.DAY -> detailsLabel
+                                CalendarDisplay.FOUR_DAYS -> gridLabel
                             }
                             FilterChip(selected = layoutMenuOpen, onClick = { layoutMenuOpen = true },
                                 modifier = Modifier.testTag("calendar-view-mode"),
                                 label = { Text("$viewLabel: $selectedView") },
                                 trailingIcon = { Icon(Icons.Default.ArrowDropDown, null) })
                             DropdownMenu(expanded = layoutMenuOpen, onDismissRequest = { layoutMenuOpen = false }) {
-                                listOf("grid" to gridLabel, "agenda" to agendaLabel,
+                                listOf("grid" to gridLabel, "agenda" to agendaLabel, "day" to detailsLabel,
                                     "month" to stringResource(R.string.calendar_month)).forEach { (surface, text) ->
                                     DropdownMenuItem(text = { Text(text) },
                                         modifier = Modifier.testTag("calendar-view-$surface"),
                                         onClick = {
-                                            calendarSurface = surface
-                                            dayDetail = false
+                                            if (surface == "day") {
+                                                openDayDetail()
+                                            } else {
+                                                calendarSurface = surface
+                                                dayDetail = false
+                                            }
                                             layoutMenuOpen = false
                                         })
                                 }
                             }
                         }
                         Spacer(Modifier.width(8.dp))
-                        if (view != CalendarDisplay.MONTH) Box {
+                        if (view == CalendarDisplay.FOUR_DAYS || view == CalendarDisplay.WEEK) Box {
                             FilterChip(selected = windowMenuOpen, onClick = { windowMenuOpen = true },
                                 modifier = Modifier.testTag("calendar-date-range").semantics {
                                     contentDescription = rangeTitle
                                 },
-                                label = { Text(rangeLabel(if (dayDetail) 1 else windowDays)) },
+                                label = { Text(rangeLabel(windowDays)) },
                                 trailingIcon = { Icon(Icons.Default.ArrowDropDown, null) })
                             DropdownMenu(expanded = windowMenuOpen, onDismissRequest = { windowMenuOpen = false }) {
                                 listOf(1, 4, 7).forEach { count ->
