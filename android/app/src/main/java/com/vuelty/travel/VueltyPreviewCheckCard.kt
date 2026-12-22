@@ -130,7 +130,7 @@ internal fun VueltyPreviewCheckCard(
             val result = when (val current = status) {
                 PreviewCheckStatus.Idle -> if (supported) null else stringResource(R.string.preview_update_unsupported)
                 PreviewCheckStatus.Checking -> stringResource(R.string.preview_update_checking)
-                PreviewCheckStatus.NoOffer -> stringResource(R.string.preview_update_none)
+                PreviewCheckStatus.NoOffer -> stringResource(if (explicitEngineInstall) R.string.local_model_engine_no_offer else R.string.preview_update_none)
                 PreviewCheckStatus.Unavailable -> stringResource(R.string.preview_update_error)
                 is PreviewCheckStatus.Downloading -> stringResource(R.string.preview_update_downloading)
                 is PreviewCheckStatus.Ready -> stringResource(R.string.preview_update_verified)
