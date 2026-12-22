@@ -21,4 +21,5 @@
     <string name="local_model_engine_title">התקנת מנוע בינה מלאכותית במכשיר</string>
     <string name="local_model_engine_hint">פעולה זו מתקינה גרסת Preview חתומה וגדולה יותר. הטיולים נשארים במכשיר. המודל יורד בנפרד רק אם תבחר בכך.</string>
     <string name="local_model_engine_size">גודל הורדת האפליקציה: כ־%1$d MiB</string>
+    <string name="local_model_engine_no_offer">עדיין אין גרסת Preview חדשה יותר הכוללת מנוע בינה מלאכותית.</string>
 </resources>
