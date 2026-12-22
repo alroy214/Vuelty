@@ -1,0 +1,10 @@
+<resources>
+    <string name="guide_browser_search_show">Open external search</string>
+    <string name="guide_browser_search_hide">Hide external search</string>
+    <string name="guide_browser_search_city">Public city only</string>
+    <string name="guide_browser_search_note">Enter a city, not an address or trip details. The selected site receives only the query shown.</string>
+    <string name="guide_browser_search_query">External query: %1$s</string>
+    <string name="guide_browser_search_google">Search Google</string>
+    <string name="guide_browser_search_reddit">Search Reddit</string>
+    <string name="guide_browser_search_unavailable">No app could open the search link.</string>
+</resources>
