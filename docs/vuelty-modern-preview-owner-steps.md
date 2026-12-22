@@ -1,13 +1,16 @@
-# Reviewed local proposal: Vuelty modern Main Preview
+# Reviewed policy: Vuelty modern Main Preview
 
-- File to add: `.github/workflows/vuelty-modern-main-preview.yml`, only after
-  the independent #226 retires automatic legacy debug publication (current
-  expected workflow blob `a1f5d405de8f53768bf8ada7bc4dd1f4a15521fc`).
-- The owner must agree to the alternative trusted source policy: this lane runs
-  only from reviewed current main, but compiles **the exact pinned #221
-  fdcb9862574ec96ef3d802341e481e954781e8bf**, NOT the legacy main tree.
-  The `main-preview-N` tag format is required by the existing app discovery
-  contract; release notes must state the exact alternative source SHA.
+- Workflow: `.github/workflows/vuelty-modern-main-preview.yml`, introduced
+  by #228 after #226 retired automatic legacy debug publication. #229 retained
+  that retirement while integrating the modern app (expected Android CI blob
+  `c443a3ec65ca935c785d88a1730442d0c9fc7f5b`).
+- This lane runs only from reviewed current main and compiles **the exact
+  pinned integrated main merge #229
+  `e831114f6abba5ae7fb2b342578106e5179289c5`**. It includes reviewed #221–#224
+  and #227 changes; the older standalone #221 pin is superseded. The
+  `main-preview-N` tag format is required by the app discovery contract.
+  Release notes must state the exact pinned source SHA. A newer source or
+  Android CI blob requires another explicit reviewed pin update.
 - Do not merge #37 wholesale or promote #225's synthetic proof artifact.
   No Stable or PR publishing is defined. No GitHub Release mutation is
   present in the workflow. Default disabled signing (repository variable
@@ -35,7 +38,7 @@
 - Review exact successful signed job and the resulting final APK + checksum.
   With separate public Preview release authorization, browser creates new
   non-latest GitHub prerelease tag `main-preview-N` targeting exact source
-  fdcb986… and uploads only `Vuelty-Preview-v0.3.0-build-N.apk` and
+  `e831114f6abba5ae7fb2b342578106e5179289c5` and uploads only `Vuelty-Preview-v0.3.0-build-N.apk` and
   `SHA256SUMS.txt`. No existing tag/asset overwrite. Recheck tag absent and
   N highest immediately before publish. Record precise source/workflow/run
   provenance and independent hash. Repeat for second strictly newer N and
@@ -45,6 +48,6 @@
   and installs only the baseline manually. Phone + tablet each update from
   app Settings/real server including OS installer and preserve synthetic trip,
   plan and appearance. Do not use sideloaded target as success evidence.
-- This draft neither enables secret access nor touches live GitHub. Main
-  legacy Stable or debug installations (including old 719) are separate
+- This pin update neither enables signing nor changes key configuration.
+  Legacy Stable or debug installations (including old 719) are separate
   continuity/migration issues and must not be overwritten.

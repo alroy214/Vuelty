@@ -12,9 +12,9 @@ concurrency:
   group: vuelty-modern-main-preview
   cancel-in-progress: false
 env:
-  SOURCE_SHA: fdcb9862574ec96ef3d802341e481e954781e8bf
+  SOURCE_SHA: e831114f6abba5ae7fb2b342578106e5179289c5
   SOURCE_VERSION: '0.3.0'
-  RETIRED_ANDROID_WORKFLOW_BLOB: a1f5d405de8f53768bf8ada7bc4dd1f4a15521fc
+  RETIRED_ANDROID_WORKFLOW_BLOB: c443a3ec65ca935c785d88a1730442d0c9fc7f5b
 
 jobs:
   build:
@@ -52,7 +52,7 @@ jobs:
           printf 'code=%s\n' "$((RELEASE_BUILD + 3))" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          ref: fdcb9862574ec96ef3d802341e481e954781e8bf
+          ref: e831114f6abba5ae7fb2b342578106e5179289c5
           persist-credentials: false
       - name: Verify exact reviewed app source
         run: test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
