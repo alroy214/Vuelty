@@ -1,0 +1,10 @@
+<resources>
+    <string name="guide_browser_search_show">Abrir búsqueda externa</string>
+    <string name="guide_browser_search_hide">Ocultar búsqueda externa</string>
+    <string name="guide_browser_search_city">Solo una ciudad pública</string>
+    <string name="guide_browser_search_note">Introduce una ciudad, no una dirección ni datos del viaje. El sitio elegido solo recibe la consulta que se muestra.</string>
+    <string name="guide_browser_search_query">Consulta externa: %1$s</string>
+    <string name="guide_browser_search_google">Buscar en Google</string>
+    <string name="guide_browser_search_reddit">Buscar en Reddit</string>
+    <string name="guide_browser_search_unavailable">Ninguna aplicación pudo abrir el enlace de búsqueda.</string>
+</resources>
