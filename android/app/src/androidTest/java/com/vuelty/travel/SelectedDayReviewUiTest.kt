@@ -105,9 +105,9 @@ class SelectedDayReviewUiTest {
                         compose.onNodeWithContentDescription("Add event at $day $time").assertIsDisplayed()
                         compose.onNodeWithContentDescription("Add event at $day $time")
                             .performScrollTo().assertIsDisplayed()
-                        awaitText("4 days").performClick()
+                        selectView("day")
                         awaitText("No events").assertIsDisplayed()
-                        awaitText("Day").performClick()
+                        selectView("grid")
                         compose.onNodeWithContentDescription("Add event at $day $time")
                             .assertIsDisplayed()
                     }
@@ -486,13 +486,13 @@ class SelectedDayReviewUiTest {
                     }
                     compose.onNodeWithTag("calendar-hour-jump").performClick()
                     compose.onNodeWithTag("calendar-hour-option-8").assertIsSelected().performClick()
-                    awaitText("4 days").performClick()
+                    selectView("day")
                     reset.assertDoesNotExist()
-                    awaitText("Day").performClick()
+                    selectView("grid")
                     checkPercent(120)
-                    compose.onNodeWithTag("calendar-week-toggle").performClick()
+                    selectView("agenda")
                     reset.assertDoesNotExist()
-                    awaitText("4 days").performClick()
+                    selectView("grid")
                     checkPercent(120)
 
                     repeat(3) { increase.performTouchInput { click() } }
@@ -552,8 +552,7 @@ class SelectedDayReviewUiTest {
                     requests.incrementAndGet()
                     error("Viewing Week must not call providers")
                 }, selectedTrip) {
-                    val toggle = compose.onNodeWithTag("calendar-week-toggle")
-                    toggle.performClick().assertIsSelected()
+                    selectView("agenda")
                     val week = compose.onNodeWithTag("calendar-week-agenda").assertIsDisplayed()
                     compose.onNodeWithTag("calendar-week-day-$day").assertIsSelected()
                     val firstStay = "calendar-week-stay-$day-${stay.id}"
@@ -569,13 +568,15 @@ class SelectedDayReviewUiTest {
                     compose.onNodeWithTag(lastNight).assertIsDisplayed()
                     val target = "calendar-week-day-$last"
                     week.performScrollToNode(hasTestTag(target))
-                    compose.onNodeWithTag(target).assertIsSelected().performClick()
+                    compose.onNodeWithTag("calendar-week-day-${last.minusDays(1)}").assertIsSelected()
+                    compose.onNodeWithTag(target).performClick()
                     compose.onNodeWithTag("calendar-week-agenda").assertDoesNotExist()
                     compose.onNodeWithTag("calendar-day-stay-${stay.id}").assertDoesNotExist()
                     awaitText("Wed, Dec 16").assertIsDisplayed()
-                    awaitText("Day").performClick()
+                    selectView("grid")
                     compose.onNodeWithTag("calendar-grid-date-$last").assertIsSelected()
-                    toggle.performClick().assertIsSelected()
+                    selectView("agenda")
+                    compose.onNodeWithTag("calendar-week-agenda").assertIsDisplayed()
                     assertEquals(0, requests.get())
                     assertUnchanged(dao)
                 }
@@ -681,19 +682,19 @@ class SelectedDayReviewUiTest {
                     assertTrue(lastBounds.right > header.left + header.width * 0.95f)
                     compose.onNodeWithTag("calendar-grid-date-${sixDays.end}").performClick()
                     awaitText("Wed, Dec 16").assertIsDisplayed()
-                    awaitText("Day").performClick()
+                    selectView("grid")
                     awaitText("Dec 15 – Dec 16").assertIsDisplayed()
                     compose.onNodeWithContentDescription("Next dates").assertIsNotEnabled()
                     compose.onNodeWithContentDescription("Previous dates").assertIsEnabled()
                     compose.onNodeWithTag("calendar-grid-date-${sixDays.end}").assertIsSelected()
                     awaitText("Wed, Dec 16").assertIsDisplayed()
-                    awaitText("4 days").performClick()
+                    selectView("day")
                     compose.onNodeWithContentDescription("Next dates").assertIsNotEnabled()
                     compose.onNodeWithContentDescription("Previous dates").assertIsEnabled().performClick()
                     awaitText("Tue, Dec 15").assertIsDisplayed()
                     compose.onNodeWithContentDescription("Next dates").assertIsEnabled().performClick()
                     awaitText("Wed, Dec 16").assertIsDisplayed()
-                    awaitText("Day").performClick()
+                    selectView("grid")
                     assertTrue(compose.onAllNodesWithText("17").fetchSemanticsNodes().isEmpty())
                     compose.onNodeWithTag("calendar-grid-dates").performTouchInput { swipeRight() }
                     awaitText("Dec 11 – Dec 14").assertIsDisplayed()
@@ -1635,7 +1636,7 @@ class SelectedDayReviewUiTest {
                     await(R.string.nantes_night_note).assertExists()
                     assertEquals(1, calls.get())
                     await(R.string.itinerary_preview_back_to_schedule).performClick()
-                    awaitText("4 days").performClick()
+                    selectView("day")
                     compose.onNodeWithContentDescription("Next dates").performClick()
                     await(R.string.itinerary_preview_open).performClick()
                     await(R.string.itinerary_preview_zone_missing).assertExists()
@@ -2317,8 +2318,16 @@ class SelectedDayReviewUiTest {
         compose.onNodeWithText(frozen).assertIsDisplayed()
     }
 
+    private fun selectView(view: String) {
+        compose.waitUntil(12_000) {
+            compose.onAllNodesWithTag("calendar-view-mode").fetchSemanticsNodes().size == 1
+        }
+        compose.onNodeWithTag("calendar-view-mode").performClick()
+        compose.onNodeWithTag("calendar-view-$view").performClick()
+    }
+
     private fun openDay() {
-        awaitText("4 days").performClick()
+        selectView("day")
         await(R.string.itinerary_preview_open).assertIsDisplayed()
     }
 
@@ -2352,7 +2361,7 @@ class SelectedDayReviewUiTest {
                     awaitText("Dec 11 – Dec 12").assertIsDisplayed()
                     compose.onNodeWithTag("calendar-grid-date-$bookingDate").performClick()
                     awaitText("Sat, Dec 12").assertIsDisplayed()
-                    awaitText("Day").performClick()
+                    selectView("grid")
                     awaitText("Dec 11 – Dec 12").assertIsDisplayed()
                     compose.onNodeWithTag("calendar-grid-date-$bookingDate").assertIsSelected()
                     val reset = compose.onNodeWithTag("calendar-zoom-reset")
