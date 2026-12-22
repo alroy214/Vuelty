@@ -7,9 +7,14 @@ import com.google.ai.edge.litertlm.Contents
 import com.google.ai.edge.litertlm.ConversationConfig
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
-internal class LocalTravelAssistant(private val models: ModelStore, private val cache: File) {
+internal class LocalTravelAssistant(
+    private val models: ModelStore,
+    private val cache: File,
+    private val qwenContext: Boolean = false,
+) {
     suspend fun ask(enteredText: String): String = generate(enteredText.trim(), false)
 
     fun grounded(): GroundedTravelAssistant = GroundedTravelAssistant { generate(it, true) }
@@ -21,14 +26,22 @@ internal class LocalTravelAssistant(private val models: ModelStore, private val 
 
     private suspend fun generate(prompt: String, grounded: Boolean, deciding: Boolean = false): String = withContext(Dispatchers.IO) {
         require(prompt.isNotEmpty() && prompt.length <= (if (grounded || deciding) 2_600 else 600))
-        check(models.available())
+        val artifact = models.verifiedForUse { ensureActive() }
+        ensureActive()
         check(cache.isDirectory || cache.mkdirs())
-        Engine(EngineConfig(
-            modelPath = models.installed.absolutePath,
+        val config = if (qwenContext) EngineConfig(
+            modelPath = artifact.absolutePath,
+            backend = Backend.CPU(),
+            maxNumTokens = 1280,
+            cacheDir = cache.absolutePath,
+        ) else EngineConfig(
+            modelPath = artifact.absolutePath,
             backend = Backend.CPU(),
             cacheDir = cache.absolutePath,
-        )).use { engine ->
+        )
+        Engine(config).use { engine ->
             engine.initialize()
+            ensureActive()
             engine.createConversation(ConversationConfig(
                 systemInstruction = Contents.of(
                     if (deciding) "Classify the question; reply exactly SEARCH or OFFLINE. Do not answer the question." else if (grounded) "Use only the supplied evidence records. Follow the requested output format. Do not include links or unsupported facts." else
@@ -37,7 +50,10 @@ internal class LocalTravelAssistant(private val models: ModelStore, private val 
                 automaticToolCalling = false,
                 maxOutputToken = 160,
             )).use { conversation ->
-                conversation.sendMessage(prompt).toString().trim().also { check(it.isNotEmpty()) }
+                conversation.sendMessage(prompt).toString().trim().also {
+                    ensureActive()
+                    check(it.isNotEmpty())
+                }
             }
         }
     }
