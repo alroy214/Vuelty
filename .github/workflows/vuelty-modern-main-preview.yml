@@ -14,7 +14,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: vuelty-modern-main-preview
+  group: vuelty-signed-preview-global
   cancel-in-progress: false
 env:
   SOURCE_SHA: 2f597c09737982038e7482db84792f6ad1bb39a1
@@ -45,13 +45,13 @@ jobs:
           [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "$GITHUB_SHA" ]]
           [[ "$(gh api "repos/$GITHUB_REPOSITORY/contents/.github/workflows/android.yml?ref=$GITHUB_SHA" --jq .sha)" == "$RETIRED_ANDROID_WORKFLOW_BLOB" ]] ||
             { echo "::error::Review and retire the legacy debug publisher first (#226)."; exit 1; }
-          [[ "$RELEASE_BUILD" =~ ^[1-9][0-9]{0,9}$ ]]
-          (( RELEASE_BUILD <= 2099999997 ))
+          [[ "$RELEASE_BUILD" =~ ^[1-9][0-9]{0,8}$ ]]
+          (( RELEASE_BUILD <= 999999999 ))
           # All canonical tags, even unreleased ones, reserve their numbers.
           refs=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/main-preview-?per_page=100")
           jq -e --argjson n "$RELEASE_BUILD" '
             type == "array" and all(.[]; type == "array") and
-            ([.[][] | .ref | select(test("^refs/tags/main-preview-[1-9][0-9]*$"))
+            ([.[][] | .ref | select(test("^refs/tags/main-preview-(ai-)?[1-9][0-9]{0,8}$"))
               | split("-")[-1] | tonumber | select(. >= $n)] | length == 0)
           ' <<< "$refs" >/dev/null || { echo "::error::Build is not newer than all reserved canonical tags."; exit 1; }
           printf 'code=%s\n' "$((RELEASE_BUILD + 3))" >> "$GITHUB_OUTPUT"
@@ -158,8 +158,8 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$REVIEWED_SOURCE" == "$SOURCE_SHA" && "$REVIEWED_BUILD" == "$RELEASE_BUILD" ]]
-          [[ "$RELEASE_BUILD" =~ ^[1-9][0-9]{0,9}$ ]]
-          (( RELEASE_BUILD <= 2099999997 ))
+          [[ "$RELEASE_BUILD" =~ ^[1-9][0-9]{0,8}$ ]]
+          (( RELEASE_BUILD <= 999999999 ))
           [[ "$VERSION_CODE" == "$((RELEASE_BUILD + 3))" && "$UNSIGNED_SHA256" =~ ^[a-f0-9]{64}$ ]]
           [[ "$CERT_PIN" =~ ^[a-fA-F0-9]{64}$ && "$SIGNING_ALIAS" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$ ]]
           [[ "$GITHUB_SHA" == "$GITHUB_WORKFLOW_SHA" ]]
@@ -168,7 +168,7 @@ jobs:
           refs=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/main-preview-?per_page=100")
           jq -e --argjson n "$RELEASE_BUILD" '
             type == "array" and all(.[]; type == "array") and
-            ([.[][] | .ref | select(test("^refs/tags/main-preview-[1-9][0-9]*$"))
+            ([.[][] | .ref | select(test("^refs/tags/main-preview-(ai-)?[1-9][0-9]{0,8}$"))
               | split("-")[-1] | tonumber | select(. >= $n)] | length == 0)
           ' <<< "$refs" >/dev/null
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
@@ -280,8 +280,8 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$GITHUB_SHA" == "$GITHUB_WORKFLOW_SHA" ]]
-          [[ "$RELEASE_BUILD" =~ ^[1-9][0-9]{0,9}$ ]]
-          (( RELEASE_BUILD <= 2099999997 ))
+          [[ "$RELEASE_BUILD" =~ ^[1-9][0-9]{0,8}$ ]]
+          (( RELEASE_BUILD <= 999999999 ))
           [[ "$VERSION_CODE" == "$((RELEASE_BUILD + 3))" ]]
           [[ "$APK_SHA" =~ ^[a-f0-9]{64}$ && "$CERT_SHA" =~ ^[a-f0-9]{64}$ ]]
           [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
@@ -331,11 +331,16 @@ jobs:
           [[ $(gh api "$repo/contents/.github/workflows/android.yml?ref=$GITHUB_SHA" --jq .sha) == "$RETIRED_ANDROID_WORKFLOW_BLOB" ]]
           gh api "$repo/compare/$SOURCE_SHA...$GITHUB_SHA" |
             jq -e --arg sha "$SOURCE_SHA" '.merge_base_commit.sha == $sha' >/dev/null
-          gh api --paginate --slurp "$repo/git/matching-refs/tags/main-preview-?per_page=100" |
-            jq -e --argjson n "$RELEASE_BUILD" '
-              all(.[][] | .ref | select(test("^refs/tags/main-preview-[1-9][0-9]*$"));
-                  (split("-")[-1] | tonumber) < $n)
-            ' >/dev/null
+          assert_globally_newest() {
+            local owned_ref=$1
+            gh api --paginate --slurp "$repo/git/matching-refs/tags/main-preview-?per_page=100" |
+              jq -e --argjson n "$RELEASE_BUILD" --arg owned_ref "$owned_ref" '
+                type == "array" and all(.[]; type == "array") and
+                all(.[][] | .ref | select(test("^refs/tags/main-preview-(ai-)?[1-9][0-9]{0,8}$"))
+                    | select(. != $owned_ref); (split("-")[-1] | tonumber) < $n)
+              ' >/dev/null
+          }
+          assert_globally_newest ""
           gh api --paginate --slurp "$repo/releases?per_page=100" |
             jq -e --arg tag "$tag" 'all(.[][]; .tag_name != $tag)' >/dev/null
           # Atomically reserve this tag. A competing creator makes POST fail; never adopt a ref.
@@ -370,6 +375,7 @@ jobs:
           }
           assert_owned_tag
           verify_owned_release true
+          assert_globally_newest "refs/tags/$tag"
           gh api --method PATCH "$repo/releases/$release_id" \
             -F draft=false -F prerelease=true -f make_latest=false >/dev/null
           assert_owned_tag
