@@ -16,4 +16,6 @@
     <string name="local_model_search_error">אין תוצאות מהאינטרנט. מוצגת תשובה מקומית.</string>
     <string name="local_model_note">%1$s\nמקור: %2$s</string>
     <string name="local_model_sources">מקורות מוויקימסע</string>
+    <string name="local_model_unavailable_build">השאלה הזו דורשת מודל בינה מלאכותית שאינו זמין בגרסה הזאת. פקודות היומן עדיין עובדות.</string>
+    <string name="local_model_unavailable_download">לא מותקן מודל במכשיר. פתח את תפריט המודל במכשיר כדי לבחור הורדה או ייבוא.</string>
 </resources>

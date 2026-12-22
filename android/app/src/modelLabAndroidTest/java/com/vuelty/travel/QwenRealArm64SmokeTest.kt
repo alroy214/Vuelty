@@ -30,6 +30,11 @@ class QwenRealArm64SmokeTest {
         val accepted = QwenOfflineSmoke.run(modelDir, cache)
         requireOffline(instrumentation)
         assertTrue("The native model did not return the fixed diagnostic word", accepted)
+        val local = LocalTravelAssistant(QwenModelDownload.storeIn(modelDir),
+            File(context.cacheDir, "qwen-travel-assistant"), qwenContext = true)
+        val reply = local.ask("Suggest one indoor travel activity for a rainy afternoon.")
+        requireOffline(instrumentation)
+        assertTrue("The real Ask provider returned no offline answer", reply.isNotBlank())
     }
 
     @Suppress("DEPRECATION") // Snapshot every network: a non-default route is also disqualifying.

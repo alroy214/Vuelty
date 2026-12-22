@@ -34,6 +34,30 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** The main Ask input shares the verified, opt-in offline model; no trip or network access. */
+@Composable
+internal fun rememberLocalTravelAsk(): suspend (String) -> LocalAskResult {
+    val context = LocalContext.current.applicationContext
+    return remember(context) {
+        suspend fun respond(question: String): LocalAskResult = withContext(Dispatchers.IO) {
+            if ("arm64-v8a" !in Build.SUPPORTED_ABIS) {
+                return@withContext LocalAskResult.Unavailable(R.string.local_model_device)
+            }
+            val modelDir = File(context.noBackupFilesDir, "travel-assistant-models")
+            val qwen = QwenModelDownload.storeIn(modelDir)
+            val gemma = ModelStore(modelDir)
+            val useQwen = qwen.available()
+            val selected = if (useQwen) qwen else gemma
+            if (!selected.available()) {
+                return@withContext LocalAskResult.Unavailable(R.string.local_model_unavailable_download)
+            }
+            val cache = File(context.cacheDir, if (useQwen) "qwen-travel-assistant" else "travel-assistant-model")
+            LocalAskResult.Answer(LocalTravelAssistant(selected, cache, useQwen).ask(question))
+        }
+        ::respond
+    }
+}
+
 /** No trip, calendar, or account reference crosses into this Preview-only panel. */
 @Composable
 internal fun LocalTravelModelEntry() {

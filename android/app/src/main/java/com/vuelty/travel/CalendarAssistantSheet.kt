@@ -51,9 +51,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+internal sealed interface LocalAskResult {
+    data class Answer(val text: String) : LocalAskResult
+    data class Unavailable(@androidx.annotation.StringRes val message: Int) : LocalAskResult
+}
+
 private sealed interface AssistantAnswer {
     data object None : AssistantAnswer
-    data object Unsupported : AssistantAnswer
+    data class Local(val result: LocalAskResult) : AssistantAnswer
     data object Planning : AssistantAnswer
     data object StartItinerary : AssistantAnswer
     data class ItineraryNeedsDayZone(val date: LocalDate) : AssistantAnswer
@@ -116,6 +121,7 @@ internal fun CalendarAssistantSheet(
         mutableStateOf<AssistantAnswer>(if (startItinerary) AssistantAnswer.StartItinerary else AssistantAnswer.None)
     }
     val scope = rememberCoroutineScope()
+    val localAsk = rememberLocalTravelAsk()
     val openGuideSource = LocalUriHandler.current::openUri
     val keyboard = LocalSoftwareKeyboardController.current
     val breakTitle = stringResource(R.string.calendar_assistant_break)
@@ -447,7 +453,20 @@ internal fun CalendarAssistantSheet(
             }
             null -> when (val intent = calendarAssistantIntent(raw)) {
                 CalendarAssistantIntent.Plan -> plan(day)
-                null -> answer = AssistantAnswer.Unsupported
+                null -> {
+                    answer = AssistantAnswer.Planning
+                    scope.launch {
+                        answer = AssistantAnswer.Local(try {
+                            localAsk(raw.trim())
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            LocalAskResult.Unavailable(R.string.local_model_error)
+                        } catch (_: LinkageError) {
+                            LocalAskResult.Unavailable(R.string.local_model_error)
+                        })
+                    }
+                }
                 else -> answer = AssistantAnswer.Draft(assistantChange(intent, workspace, day))
             }
         }
@@ -479,7 +498,8 @@ internal fun CalendarAssistantSheet(
                 modifier = Modifier.fillMaxWidth().testTag("calendar-assistant-input"),
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(enabled = input.isNotBlank() && !asking, onClick = { submit(input) }) {
+                Button(enabled = input.isNotBlank() && !asking, onClick = { submit(input) },
+                    modifier = Modifier.testTag("calendar-assistant-send")) {
                     Text(stringResource(R.string.calendar_assistant_send))
                 }
                 val plan = stringResource(R.string.calendar_assistant_plan)
@@ -489,7 +509,14 @@ internal fun CalendarAssistantSheet(
             }
             LocalTravelModelEntry()
             when (val result = answer) {
-                AssistantAnswer.None, AssistantAnswer.Unsupported -> {
+                is AssistantAnswer.Local -> when (val local = result.result) {
+                    is LocalAskResult.Answer -> Text(local.text, modifier = Modifier.testTag("calendar-assistant-local-answer"))
+                    is LocalAskResult.Unavailable -> {
+                        Text(stringResource(local.message), modifier = Modifier.testTag("calendar-assistant-unavailable"))
+                        Text(stringResource(R.string.calendar_assistant_examples))
+                    }
+                }
+                AssistantAnswer.None -> {
                     Text(stringResource(R.string.calendar_assistant_examples))
                     if (sourceEnabled && !workspace.trip.demo && canSearchOnlineTravelGuide(workspace.trip.destinations)) {
                         TextButton(onClick = { submit("Find things to do") }) {
