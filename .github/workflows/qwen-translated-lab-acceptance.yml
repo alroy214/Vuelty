@@ -3,6 +3,9 @@ on:
   pull_request:
     branches: [dot/vuelty-paired-preview-size-221]
     paths: ['.github/workflows/qwen-translated-lab-acceptance.yml']
+concurrency:
+  group: vuelty-qwen-translated-lab-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -33,6 +36,37 @@ jobs:
           test -c /dev/kvm
           sudo chgrp "$(id -gn)" /dev/kvm
           sudo chmod g+rw /dev/kvm
+      - name: Prepare isolated emulator acceptance script
+        run: |
+          cat > "$RUNNER_TEMP/vuelty-qwen-acceptance.sh" <<'VUELTY_QWEN_ACCEPTANCE'
+          set -euo pipefail
+          abi="$(adb -e shell getprop ro.product.cpu.abilist64 | tr -d '\r')"
+          printf 'Runner uses an x86_64 Android emulator with ABI list: %s\n' "$abi"
+          case ",$abi," in *,arm64-v8a,*) ;; *) echo "::error::This emulator does not support ARM64 translation; no download or inference was attempted."; exit 1;; esac
+          adb -e install android/app/build/outputs/apk/debug/app-debug.apk
+          adb -e install android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          verify_test() {
+            local class="$1" flag="$2" record
+            record="$(adb -e shell am instrument -w -r -e class "com.vuelty.travel.$class" -e "$flag" true com.vuelty.travel.preview.test/androidx.test.runner.AndroidJUnitRunner | tr -d '\r')"
+            printf '%s\n' "$record"
+            grep -Fxq 'INSTRUMENTATION_CODE: -1' <<< "$record"
+            grep -Fxq 'INSTRUMENTATION_STATUS_CODE: 0' <<< "$record"
+            grep -Fxq 'OK (1 test)' <<< "$record"
+          }
+          echo '::group::1. Full opt-in download and on-device size/hash verification'
+          verify_test QwenRealAndroidDownloadTest vueltyQwenRealDownload
+          echo '::endgroup::'
+          echo 'Verified real model download and on-device digest on the translated emulator.' >> "$GITHUB_STEP_SUMMARY"
+          echo '::group::2. Offline native inference, same installed app'
+          adb -e shell cmd connectivity airplane-mode enable
+          adb -e shell svc wifi disable
+          adb -e shell svc data disable
+          test "$(adb -e shell settings get global airplane_mode_on | tr -d '\r')" = 1
+          verify_test QwenRealArm64SmokeTest vueltyQwenRealSmoke
+          echo '::endgroup::'
+          echo 'Verified one fixed offline prompt on the translated Android emulator. This is not physical-device acceptance or online-search evidence.' >> "$GITHUB_STEP_SUMMARY"
+          VUELTY_QWEN_ACCEPTANCE
+          bash -n "$RUNNER_TEMP/vuelty-qwen-acceptance.sh"
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -40,31 +74,4 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -memory 4608
-          script: |
-            set -euo pipefail
-            abi="$(adb -e shell getprop ro.product.cpu.abilist64 | tr -d '\r')"
-            printf 'Runner uses an x86_64 Android emulator with ABI list: %s\n' "$abi"
-            case ",$abi," in *,arm64-v8a,*) ;; *) echo "::error::This emulator does not support ARM64 translation; no download or inference was attempted."; exit 1;; esac
-            adb -e install android/app/build/outputs/apk/debug/app-debug.apk
-            adb -e install android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-            verify_test() {
-              local class="$1" flag="$2" record
-              record="$(adb -e shell am instrument -w -r -e class "com.vuelty.travel.$class" -e "$flag" true com.vuelty.travel.preview.test/androidx.test.runner.AndroidJUnitRunner | tr -d '\r')"
-              printf '%s\n' "$record"
-              grep -Fxq 'INSTRUMENTATION_CODE: -1' <<< "$record"
-              grep -Fxq 'INSTRUMENTATION_STATUS_CODE: 0' <<< "$record"
-              grep -Fxq 'OK (1 test)' <<< "$record"
-            }
-            echo '::group::1. Full opt-in download and on-device size/hash verification'
-            verify_test QwenRealAndroidDownloadTest vueltyQwenRealDownload
-            echo '::endgroup::'
-            echo 'Verified real model download and on-device digest on the translated emulator.' >> "$GITHUB_STEP_SUMMARY"
-            echo '::group::2. Offline native inference, same installed app'
-            adb -e shell cmd connectivity airplane-mode enable
-            adb -e shell svc wifi disable
-            adb -e shell svc data disable
-            adb -e shell svc bluetooth disable
-            test "$(adb -e shell settings get global airplane_mode_on | tr -d '\r')" = 1
-            verify_test QwenRealArm64SmokeTest vueltyQwenRealSmoke
-            echo '::endgroup::'
-            echo 'Verified one fixed offline prompt on the translated Android emulator. This is not physical-device acceptance or online-search evidence.' >> "$GITHUB_STEP_SUMMARY"
+          script: bash "$RUNNER_TEMP/vuelty-qwen-acceptance.sh"
