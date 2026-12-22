@@ -67,9 +67,11 @@ class CalendarLocaleUiTest {
                 compose.onNodeWithText("vendredi 1 janvier").assertIsDisplayed()
                 dateJump.assertTextContains("1 janv.")
 
-                compose.onNodeWithTag("calendar-week-toggle").performClick().assertIsSelected()
+                compose.onNodeWithTag("calendar-view-mode").performClick()
+                compose.onNodeWithTag("calendar-view-agenda").performClick()
                 compose.onNodeWithContentDescription("Next dates").performClick()
-                compose.onNodeWithTag("calendar-week-day-$end").assertIsSelected()
+                val finalWindowStart = start.plusDays(4)
+                compose.onNodeWithTag("calendar-week-day-$finalWindowStart").assertIsSelected()
                 dateJump.assertTextContains("4 janv. – 6 janv. 2027")
 
                 dateJump.performClick()
