@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="trip_home_options">Options for %1$s</string>
+    <string name="trip_home_edit">Edit trip</string>
+    <string name="trip_home_delete">Delete trip</string>
+</resources>

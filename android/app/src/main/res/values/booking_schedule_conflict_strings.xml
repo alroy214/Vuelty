@@ -1,0 +1,4 @@
+<resources>
+    <string name="booking_text_schedule_overlap">This time overlaps a saved calendar event.</string>
+    <string name="booking_text_schedule_unknown">A saved event is missing reliable timing, so a conflict can’t be ruled out.</string>
+</resources>

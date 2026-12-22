@@ -1,0 +1,64 @@
+name: Vuelty model transport candidate
+on:
+  pull_request:
+    paths:
+      - 'android/app/src/localTravelModel/java/com/vuelty/travel/QwenModelDownload.kt'
+      - 'android/app/src/modelLabTest/**'
+      - '.github/workflows/vuelty-model-transport.yml'
+permissions:
+  contents: read
+jobs:
+  compile-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash scripts/bootstrap-shared-preferences.sh
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+      - name: Exercise optional model transport and storage tests
+        working-directory: android
+        run: gradle --no-daemon -PvueltyModelRuntime=lab :app:testDebugUnitTest --tests com.vuelty.travel.QwenModelDownloadTest
+  anonymous-single-byte-proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Verify official pinned transport without fetching model weights
+        run: |
+          python3 - <<'PY'
+          from urllib.error import HTTPError
+          from urllib.parse import urlsplit
+          from urllib.request import build_opener, HTTPRedirectHandler, Request
+
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self, request, *args, **kwargs):
+                  return None
+
+          opener = build_opener(NoRedirect())
+          pinned = "https://huggingface.co/litert-community/Qwen3-0.6B-int4/resolve/6aa2daf8aba4aa456797fb8040b36a3948bcfda7/qwen3_0.6b_nothink_q4_block32_ekv1280.litertlm"
+          accept = {"Range": "bytes=0-0", "Accept-Encoding": "identity"}
+          try:
+              with opener.open(Request(pinned, headers=accept), timeout=15) as reply:
+                  raise AssertionError(f"Expected official CDN redirect, got {reply.status}")
+          except HTTPError as reply:
+              assert reply.code == 302, reply.code
+              assert reply.headers.get("x-linked-size") == "347251840"
+              assert reply.headers.get("x-linked-etag", "").strip('"') == "2df6821ec12702dafd33915e7a1a1adc7c4b053f3672fd9555dfaf3a114c4139"
+              location = reply.headers["Location"]
+              reply.close()
+
+          parsed = urlsplit(location)
+          assert parsed.scheme == "https" and parsed.hostname == "us.aws.cdn.hf.co"
+          assert parsed.port in (None, 443)
+          assert parsed.username is None and not parsed.fragment
+          with opener.open(Request(location, headers=accept), timeout=15) as reply:
+              assert reply.status == 206, reply.status
+              assert reply.headers["Content-Range"] == "bytes 0-0/347251840"
+              assert len(reply.read(2)) == 1
+          print("Official CDN served one anonymous byte of the pinned 347251840-byte model.")
+          PY

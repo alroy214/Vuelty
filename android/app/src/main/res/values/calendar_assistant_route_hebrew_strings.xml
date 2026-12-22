@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="calendar_assistant_route_saved_title_hebrew">המסלול מהיומן שלך</string>
+    <string name="calendar_assistant_route_saved_note_hebrew">התחנות מוצגות לפי הסדר ביומן. זו לא הנחיית ניווט, ואף תחנה לא תוזז.</string>
+    <string name="calendar_assistant_route_too_few_stops_hebrew">אין ביום הזה שתי תחנות שאפשר להשוות ביניהן.</string>
+    <string name="calendar_assistant_route_stop_hebrew">%2$s · %1$s</string>
+    <string name="calendar_assistant_route_stop_range_hebrew">%3$s · %1$s–%2$s</string>
+    <string name="calendar_assistant_route_saved_location_hebrew">המיקום ביומן: %1$s</string>
+    <string name="calendar_assistant_route_protected_hebrew">התחנה תישאר במקומה</string>
+    <string name="calendar_assistant_route_leg_directions_hebrew">אין הוראות ניווט מאומתות בין %1$s ל־%2$s</string>
+    <string name="calendar_assistant_route_scheduled_gap_hebrew">ביומן: %1$d דקות מסיום התחנה הקודמת. זה לא זמן הנסיעה.</string>
+    <string name="calendar_assistant_route_scheduled_gap_busy_hebrew">ביומן: %1$d דקות בין התחנות, וביניהן אירוע נוסף. זה לא זמן הנסיעה.</string>
+    <string name="calendar_assistant_route_scheduled_gap_uncertain_hebrew">ביומן: %1$d דקות בין התחנות. ייתכן שאירוע אחר תופס חלק מהזמן. זה לא זמן הנסיעה.</string>
+    <string name="calendar_assistant_route_leg_location_hebrew">במסלול מ־%1$s ל־%2$s חסר מיקום של אחת התחנות</string>
+    <string name="calendar_assistant_route_leg_time_hebrew">כדאי לבדוק את השעות לפני תכנון המסלול מ־%1$s ל־%2$s</string>
+    <string name="calendar_assistant_route_leg_overlap_hebrew">יש חפיפה ביומן בין %1$s ל־%2$s.</string>
+    <string name="calendar_assistant_route_leg_old_hebrew">נשמר מסלול הליכה מ־%1$s ל־%2$s. יש לבדוק שוב את הוראות הניווט.</string>
+    <string name="calendar_assistant_route_truncated_hebrew">מוצגות 12 התחנות הראשונות. שאר התחנות מופיעות ביומן.</string>
+    <string name="calendar_assistant_route_travel_timing_hebrew">לפתיחת פרטי הנסיעה</string>
+    <string name="calendar_assistant_route_return_hebrew">חזרה למסלול</string>
+    <string name="calendar_assistant_route_open_arrival_day_hebrew">פתיחת יום ההגעה</string>
+    <string name="calendar_assistant_route_arrivals_hebrew">מגיעים היום</string>
+    <string name="calendar_assistant_route_arrival_entry_hebrew">%1$s · %2$s (%3$s)</string>
+    <string name="calendar_assistant_route_open_departure_day_hebrew">פתיחת יום היציאה</string>
+    <string name="calendar_travel_timing_checking_hebrew">בודקים את זמני הנסיעה שנשמרו…</string>
+    <string name="calendar_travel_timing_unverified_hebrew">לא הצלחנו לאמת את זמני הנסיעה שנשמרו. כדאי לבדוק את התאריכים והשעות בהזמנה המקורית.</string>
+    <string name="calendar_assistant_route_invalid_date_he">כדי לראות מסלול שמור, יש להזין תאריך תקין בפורמט שנה-חודש-יום.</string>
+</resources>

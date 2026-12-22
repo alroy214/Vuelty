@@ -1,0 +1,74 @@
+package com.vuelty.travel
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
+import java.time.LocalDate
+import java.time.OffsetDateTime
+import java.util.UUID
+import org.junit.Assert.*
+import org.junit.Assume.assumeFalse
+import org.junit.Rule
+import org.junit.Test
+
+class GoogleCalendarPreviewConnectionTest {
+    @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun defaultPreviewShowsUnconfiguredDialogWithoutAccountPicker() {
+        assumeFalse(BuildConfig.GOOGLE_CALENDAR_PREVIEW_ENABLED)
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val day = LocalDate.of(2026, 12, 14)
+        val workspace = CalendarWorkspace(Trip(title = "Test", destinations = "Kyoto, Japan", start = day,
+            end = day), CalendarSnapshot(1L, emptyList()), emptyList())
+        compose.setContent { MaterialTheme { GoogleCalendarConnectEntry(workspace) } }
+        compose.onNodeWithTag("google-calendar-setup").performClick()
+        compose.onNodeWithText(context.getString(R.string.google_calendar_setup_missing)).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.google_calendar_choose_account)).assertDoesNotExist()
+        compose.onNodeWithText(context.getString(android.R.string.ok)).performClick()
+        compose.onNodeWithTag("google-calendar-setup").assertIsDisplayed()
+    }
+
+    @Test
+    fun googleChangesReviewShowsSourceClockAndNoApplyAction() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val shown = GoogleCalendarProposedAddition("fixture", "Museum afternoon",
+            OffsetDateTime.parse("2026-12-14T14:00+09:00"), OffsetDateTime.parse("2026-12-14T14:45+09:00"))
+        compose.setContent {
+            MaterialTheme {
+                Column { GoogleCalendarMergePreviewContent(GoogleCalendarMergePreview(listOf(shown), 1,
+                    mapOf(GoogleCalendarHold.EXISTING to 1, GoogleCalendarHold.CANCELLED to 1))) }
+            }
+        }
+        compose.onNodeWithText("Museum afternoon").assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.google_calendar_review_slot,
+            "2026-12-14", "14:00", "14:45", "UTC+09:00")).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.google_calendar_review_no_writes)).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.google_calendar_review_cancellations, 1)).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.calendar_assistant_apply)).assertDoesNotExist()
+    }
+
+    @Test
+    fun privateBindingReopensAfterNewStoreAndKeepsRawAccountOutOfDisk() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val directory = File(context.noBackupFilesDir, UUID.randomUUID().toString()).apply { check(mkdir()) }
+        val key = GoogleCalendarConnectionCoordinator.accountKey("fixture@example.invalid")
+        val expected = GoogleCalendarBinding(key, "preview-owned@group.calendar.google.com")
+        try {
+            DeviceGoogleCalendarBindingStore(directory).save(expected)
+            assertEquals(expected, DeviceGoogleCalendarBindingStore(directory).load())
+            val raw = File(directory, "google-calendar-binding-v1.json").readText()
+            assertFalse(raw.contains("fixture@example.invalid"))
+            assertFalse(raw.contains("accessToken"))
+            assertTrue(raw.contains(expected.calendarId!!))
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+}

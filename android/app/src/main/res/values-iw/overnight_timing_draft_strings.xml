@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="overnight_draft_open">הכנת שינוי זמנים</string>
+    <string name="overnight_draft_title">טיוטת זמנים לתכנון שחוצה חצות</string>
+    <string name="overnight_draft_fixed_start">תאריך התחלה: %1$s</string>
+    <string name="overnight_draft_start">התחלה (HH:mm)</string>
+    <string name="overnight_draft_end_date">תאריך סיום (YYYY-MM-DD)</string>
+    <string name="overnight_draft_end">סיום (HH:mm)</string>
+    <string name="overnight_draft_check">בדיקת זמנים</string>
+    <string name="overnight_draft_invalid">אי אפשר להשתמש באותם אזורי זמן מאושרים עם היסט חד־משמעי בזמנים האלה. בדוק את התכנון השמור ואת השדות שהזנת.</string>
+    <string name="overnight_draft_save">שמירת שעות</string>
+    <string name="overnight_draft_overlap">הטיוטה חופפת לאירוע שמור ביומן.</string>
+    <string name="overnight_draft_unknown_conflicts">חלק מהזמנים השמורים אינם מאומתים; אי אפשר לשלול חפיפה.</string>
+    <string name="overnight_draft_discard_title">למחוק את שינויי הזמנים?</string>
+    <string name="overnight_draft_discard_detail">השינויים לא נשמרו. האירוע ביומן לא ישתנה.</string>
+    <string name="overnight_draft_discard">ביטול השינויים</string>
+    <string name="overnight_draft_keep_editing">המשך עריכה</string>
+</resources>

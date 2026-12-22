@@ -18,26 +18,27 @@
 
 The [consolidated Android Preview](https://github.com/alroy214/Vuelty/pull/134) includes an editable 24-hour calendar, **Ask Vuelty** for day and week planning, and online travel-guide browsing for activities and stays. Guide listings are marked separately from verified opening hours and availability.
 
-The [default branch](https://github.com/alroy214/Vuelty/tree/main) is the early app baseline. Vuelty does not purchase tickets or book stays.
+This modern Preview is a test version. Vuelty does not purchase tickets or book stays. The optional model lab is separate from the normal Preview APK, and online guide use requires explicit choice. Official signed Preview updates are not yet available.
 
 ## Project layout
 
 | Path | Purpose |
 | --- | --- |
-| [`android/`](./android) | Native Android app. Minimum API 26; compile SDK 35, Kotlin 2.0.21, AGP 8.7.3, Gradle 8.9 and JDK 17 on the default branch. |
+| [`android/`](./android) | Native Android app. Minimum API 26; compile SDK 36, target SDK 35, Kotlin 2.2.21, AGP 8.11.1, Gradle 8.13 and JDK 17. |
 | [`prototype/`](./prototype) | Standalone web reference for the interaction design. |
-| [GitHub Actions](https://github.com/alroy214/Vuelty/actions) | Build checks, emulator tests and Preview artifacts. |
+| [GitHub Actions](https://github.com/alroy214/Vuelty/actions) | Build checks, emulator tests and internal Preview artifacts; no automatic debug publishing. |
 
-Open `android/` in Android Studio, or run:
+From the repository root, run the pinned shared preferences and appearance bootstrap (on Windows, use Git Bash), then open `android/` in Android Studio or build with:
 
 ```sh
+bash scripts/bootstrap-shared-preferences.sh
 cd android
 gradle testDebugUnitTest lintDebug assembleDebug
 ```
 
 <details>
-<summary>About the default-branch demo</summary>
+<summary>About the legacy demo</summary>
 
-The June 5–8, 2023 itinerary is a sample, not live travel data. Map and wallet in that baseline are placeholders. Its local text import does not guess arrival times. The baseline does not use cloud AI or production signing.
+The June 5–8, 2023 itinerary is a sample, not live travel data. Map and wallet in that baseline are placeholders. Its local text import does not guess arrival times. That legacy baseline does not use cloud AI or production signing.
 
 </details>

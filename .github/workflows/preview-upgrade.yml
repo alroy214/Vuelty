@@ -1,0 +1,99 @@
+name: Vuelty in-place Preview upgrade
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/preview-upgrade.yml'
+      - 'scripts/preview_upgrade_proof.py'
+
+permissions:
+  contents: read
+
+jobs:
+  upgrade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check out public Preview 308 source
+        uses: actions/checkout@v4
+        with:
+          ref: f37d2547993f77639a3deb0f6459e2b31bec8af5
+          path: preview-308-source
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+      - name: Provision pinned shared appearance for the candidate APK
+        run: bash scripts/bootstrap-shared-preferences.sh
+      - name: Build both debug APKs with this runner's disposable signer
+        run: |
+          # Explicitly use one disposable key. The app sources and release keys are unchanged.
+          KEYSTORE="$RUNNER_TEMP/vuelty-upgrade-debug.jks"
+          keytool -genkeypair -noprompt -keystore "$KEYSTORE" -storetype JKS \
+            -storepass android -keypass android -alias androiddebugkey \
+            -dname "CN=Vuelty disposable upgrade test" -keyalg RSA -keysize 2048 -validity 2
+          signing=(
+            "-Pandroid.injected.signing.store.file=$KEYSTORE"
+            "-Pandroid.injected.signing.store.type=JKS"
+            "-Pandroid.injected.signing.store.password=android"
+            "-Pandroid.injected.signing.key.alias=androiddebugkey"
+            "-Pandroid.injected.signing.key.password=android"
+          )
+          gradle --no-daemon -p preview-308-source/android "${signing[@]}" :app:assembleDebug
+          gradle --no-daemon -p android "${signing[@]}" :app:assembleDebug
+          OLD_APK=preview-308-source/android/app/build/outputs/apk/debug/app-debug.apk
+          NEW_APK=android/app/build/outputs/apk/debug/app-debug.apk
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
+          test -x "$APKSIGNER"
+          # Compare certificate bytes, not the version-dependent signer caption.
+          "$APKSIGNER" verify --print-certs-pem "$OLD_APK" > "$RUNNER_TEMP/vuelty-old-cert.txt"
+          "$APKSIGNER" verify --print-certs-pem "$NEW_APK" > "$RUNNER_TEMP/vuelty-new-cert.txt"
+          keytool -exportcert -keystore "$KEYSTORE" -storepass android -alias androiddebugkey > "$RUNNER_TEMP/vuelty-expected-cert.der"
+          python3 - "$RUNNER_TEMP" <<'PY'
+          import pathlib
+          import re
+          import ssl
+          import sys
+
+          work = pathlib.Path(sys.argv[1])
+          expected = (work / "vuelty-expected-cert.der").read_bytes()
+          for build in ("old", "new"):
+              verifier_output = (work / f"vuelty-{build}-cert.txt").read_text()
+              blocks = re.findall(
+                  r"-----BEGIN CERTIFICATE-----\s+[A-Za-z0-9+/=\s]+?-----END CERTIFICATE-----",
+                  verifier_output,
+              )
+              if not blocks:
+                  raise SystemExit(f"{build} verified APK did not report any PEM certificates")
+              if not expected or {ssl.PEM_cert_to_DER_cert(block) for block in blocks} != {expected}:
+                  raise SystemExit(f"{build} verified APK is not signed exclusively by the disposable test key")
+          print("Confirmed both APKs use the runner's disposable key.")
+          PY
+      - name: Enable emulator hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Upgrade a populated app without clearing data
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: python3 scripts/preview_upgrade_proof.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: preview-upgrade-synthetic-windows
+          path: |
+            vuelty-upgrade-last-window.xml
+            vuelty-upgrade-first-launcher-anr.xml
+          if-no-files-found: ignore

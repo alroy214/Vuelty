@@ -1,14 +1,90 @@
 plugins { id("com.android.application"); id("org.jetbrains.kotlin.android"); id("org.jetbrains.kotlin.plugin.compose"); id("com.google.devtools.ksp") }
+// Distribution identity is opt-in. This module does not configure any signing key.
+val appVersion = "0.3.0"
+val legacyVersionCode = 3
+val distributionChannel = providers.gradleProperty("vueltyChannel").orNull
+val distributionCodeInput = providers.gradleProperty("vueltyVersionCode").orNull
+val distributionVersionCode = distributionCodeInput?.toIntOrNull()
+require(distributionChannel == null || distributionChannel in setOf("preview", "stable")) {
+    "Unsupported Vuelty distribution channel."
+}
+require((distributionChannel == null) == (distributionCodeInput == null)) {
+    "Supply the Vuelty distribution channel and Android version code together."
+}
+require(distributionChannel == null || (distributionVersionCode ?: 0) in (legacyVersionCode + 1)..2_100_000_000) {
+    "Distribution Android version code must be greater than the legacy version code."
+}
+
+// Keep the native engine out of the normal APK. The lab option is for measuring
+// and exercising the existing model UI, not for the regular Preview feed.
+val modelRuntime = providers.gradleProperty("vueltyModelRuntime").orElse("none").get()
+require(modelRuntime in setOf("none", "lab")) {
+    "Unsupported Vuelty model runtime. Use none (default) or lab."
+}
+require(modelRuntime != "lab" || distributionChannel != "stable") {
+    "The model runtime lab may not target Stable."
+}
+val localModelInDebug = modelRuntime == "lab"
+val localModelInRelease = modelRuntime == "lab" && distributionChannel == "preview"
+
+val preferencesRevision = rootProject.file("shared-preferences.rev").readText().trim()
+require(preferencesRevision.matches(Regex("[0-9a-f]{40}"))) { "Invalid shared preferences revision" }
+val sharedSource = rootProject.file(".gradle/vuelty-preferences/$preferencesRevision/shared")
+val preferencesSource = sharedSource.resolve("android-preferences/src/main/java")
+val appearanceSource = sharedSource.resolve("android-appearance/src/main/kotlin")
+require(
+    preferencesSource.resolve("com/alroy/foundation/preferences/PreferencePolicy.java").isFile &&
+        appearanceSource.resolve("com/alroy/foundation/appearance/AppearancePanel.kt").isFile
+) {
+    "Shared preferences are not provisioned. Run bash scripts/bootstrap-shared-preferences.sh from the repository root."
+}
+
+kotlin.sourceSets.getByName("main").kotlin.srcDir(appearanceSource)
+
 android {
+    sourceSets.getByName("main").java.srcDir(preferencesSource)
+    // Keep the opt-in distribution APK online without widening Stable or local release builds.
+    if (distributionChannel == "preview") {
+        sourceSets.getByName("release") {
+            manifest.srcFile("src/previewDistribution/AndroidManifest.xml")
+            res.srcDir("src/previewDistribution/res")
+        }
+    }
     namespace = "com.vuelty.travel"
-    compileSdk = 35
-    defaultConfig { applicationId = "com.vuelty.travel"; minSdk = 26; targetSdk = 35; versionCode = 3; versionName = "0.3.0-preview"; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
-    buildFeatures { compose = true }
+    compileSdk = 36
+    defaultConfig {
+        applicationId = if (distributionChannel == "preview") "com.vuelty.travel.preview" else "com.vuelty.travel"
+        minSdk = 26
+        targetSdk = 35
+        versionCode = distributionVersionCode ?: legacyVersionCode
+        versionName = if (distributionChannel == "stable") appVersion else "$appVersion-preview"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+    if (localModelInDebug) {
+        sourceSets.getByName("test").java.srcDir("src/modelLabTest/java")
+        sourceSets.getByName("androidTest").java.srcDir("src/modelLabAndroidTest/java")
+    }
+
+    sourceSets.getByName("debug").java.srcDir(
+        if (localModelInDebug) "src/localTravelModel/java" else "src/withoutTravelModel/java",
+    )
+    sourceSets.getByName("release").java.srcDir(
+        if (localModelInRelease) "src/localTravelModel/java" else "src/withoutTravelModel/java",
+    )
+    buildFeatures { compose = true; buildConfig = true }
+    buildTypes {
+        getByName("debug") {
+            buildConfigField("boolean", "GOOGLE_CALENDAR_PREVIEW_ENABLED",
+                providers.gradleProperty("vueltyGoogleCalendarPreview").map { (it == "true").toString() }.getOrElse("false"))
+        }
+    }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
 }
 ksp { arg("room.schemaLocation", "$projectDir/schemas") }
 dependencies {
+    if (localModelInDebug) debugImplementation("com.google.ai.edge.litertlm:litertlm-android:0.16.1")
+    if (localModelInRelease) releaseImplementation("com.google.ai.edge.litertlm:litertlm-android:0.16.1")
     implementation("androidx.room:room-runtime:2.7.2")
     ksp("androidx.room:room-compiler:2.7.2")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
@@ -21,10 +97,15 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
-    implementation("androidx.compose.material:material-icons-extended")
+    implementation("androidx.compose.material:material-icons-core")
     implementation("androidx.compose.ui:ui-tooling-preview")
+    debugImplementation("com.google.android.gms:play-services-auth:22.0.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
+    androidTestImplementation(platform("androidx.compose:compose-bom:2024.12.01"))
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.2")
 }

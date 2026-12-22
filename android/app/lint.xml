@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!-- #24: These pre-existing screens still use their English resources as a fallback.
+         Localization must remove the applicable exclusion when completing a screen.
+         New language, appearance and trip-home resources are intentionally not excluded. -->
+    <issue id="MissingTranslation">
+        <ignore path="src/main/res/values/booking_text_strings.xml" />
+        <ignore path="src/main/res/values/calendar_assistant_route_hebrew_strings.xml" />
+        <ignore path="src/main/res/values/calendar_assistant_strings.xml" />
+        <ignore path="src/main/res/values/calendar_edit_affordance_strings.xml" />
+        <ignore path="src/main/res/values/calendar_month_strings.xml" />
+        <ignore path="src/main/res/values/calendar_navigation_strings.xml" />
+        <ignore path="src/main/res/values/calendar_overnight_strings.xml" />
+        <ignore path="src/main/res/values/calendar_zoom_strings.xml" />
+        <ignore path="src/main/res/values/discovery_strings.xml" />
+        <ignore path="src/main/res/values/event_completion_strings.xml" />
+        <ignore path="src/main/res/values/event_editor_picker_strings.xml" />
+        <ignore path="src/main/res/values/google_calendar_strings.xml" />
+        <ignore path="src/main/res/values/guide_lodging_hebrew_strings.xml" />
+        <ignore path="src/main/res/values/guide_multi_strings.xml" />
+        <ignore path="src/main/res/values/itinerary_date_window_strings.xml" />
+        <ignore path="src/main/res/values/itinerary_preview_strings.xml" />
+        <ignore path="src/main/res/values/nantes_garden_strings.xml" />
+        <ignore path="src/main/res/values/offline_ticket_strings.xml" />
+        <ignore path="src/main/res/values/saved_walk_provenance_strings.xml" />
+        <ignore path="src/main/res/values/trip_day_clock_strings.xml" />
+        <ignore path="src/main/res/values/trip_setup_strings.xml" />
+    </issue>
+</lint>

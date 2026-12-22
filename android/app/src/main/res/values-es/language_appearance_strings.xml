@@ -1,0 +1,18 @@
+<resources>
+    <string name="appearance_open">Ajustes de idioma y apariencia</string>
+    <string name="appearance_title">Idioma y apariencia</string>
+    <string name="appearance_done">Listo</string>
+    <string name="appearance_language_title">Idioma de la aplicación</string>
+    <string name="appearance_language_system">Según el dispositivo</string>
+    <string name="appearance_language_english">English</string>
+    <string name="appearance_language_hebrew">עברית</string>
+    <string name="appearance_language_spanish">Español</string>
+    <string name="trip_home_heading">Tus viajes</string>
+    <string name="trip_home_create">Crear un viaje</string>
+    <string name="trip_home_retry">Reintentar</string>
+    <string name="trip_home_empty">Empieza con un destino y unas fechas. Tu itinerario se guarda en este dispositivo.</string>
+    <string name="trip_home_optional_sample">Explorar un viaje de ejemplo</string>
+    <string name="trip_home_options">Opciones para %1$s</string>
+    <string name="trip_home_edit">Editar viaje</string>
+    <string name="trip_home_delete">Eliminar viaje</string>
+</resources>

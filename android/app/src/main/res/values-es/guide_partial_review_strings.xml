@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="guide_review_day_coverage">Días seleccionados para guardar: %1$d de %2$d revisados</string>
+    <string name="guide_review_open_day_discards">Abrir el día sin guardar este borrador</string>
+</resources>

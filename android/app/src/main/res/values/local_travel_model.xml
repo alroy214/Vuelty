@@ -1,0 +1,19 @@
+<resources>
+    <string name="local_model_open">On-device model</string>
+    <string name="local_model_close">Close on-device model</string>
+    <string name="local_model_privacy">The model runs on this device. When you ask it to search online, only the public destination entered below can be sent to Wikivoyage. This panel never reads or changes your trips.</string>
+    <string name="local_model_device">This Preview model needs an Android device with ARM64 support.</string>
+    <string name="local_model_import_hint">Download gemma3-1b-it-int4.litertlm (584 MB) from the official source, then select it here. The source requires sign-in and acceptance of the Gemma terms.</string>
+    <string name="local_model_official_source">Open official source in browser</string>
+    <string name="local_model_import">Import Gemma file</string>
+    <string name="local_model_remove">Remove model from Vuelty</string>
+    <string name="local_model_question">Travel question</string>
+    <string name="local_model_online">Search online (Wikivoyage)</string>
+    <string name="local_model_destination">Public destination, e.g. Lisbon</string>
+    <string name="local_model_send">Ask model</string>
+    <string name="local_model_busy">Working on device…</string>
+    <string name="local_model_error">Could not complete this action. Check the file, available storage or device compatibility.</string>
+    <string name="local_model_search_error">No online results available. Showing a local answer.</string>
+    <string name="local_model_note">%1$s\nSource: %2$s</string>
+    <string name="local_model_sources">Wikivoyage sources</string>
+</resources>
