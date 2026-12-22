@@ -179,7 +179,18 @@ class MainActivity:ComponentActivity(){
     var stayDraft by remember{mutableStateOf<Stay?>(null)}
     var stayDelete by remember{mutableStateOf<Stay?>(null)}
     var tab by rememberSaveable(trip.id){mutableIntStateOf(0)}
-    var view by rememberSaveable(trip.id) { mutableStateOf(CalendarDisplay.FOUR_DAYS) }
+    var calendarSurface by rememberSaveable(trip.id) { mutableStateOf("grid") }
+    var windowDays by rememberSaveable(trip.id) { mutableIntStateOf(4) }
+    var dayDetail by rememberSaveable(trip.id) { mutableStateOf(false) }
+    var layoutMenuOpen by remember(trip.id) { mutableStateOf(false) }
+    var windowMenuOpen by remember(trip.id) { mutableStateOf(false) }
+    val view = when {
+        dayDetail -> CalendarDisplay.DAY
+        calendarSurface == "month" -> CalendarDisplay.MONTH
+        calendarSurface == "agenda" -> CalendarDisplay.WEEK
+        else -> CalendarDisplay.FOUR_DAYS
+    }
+    fun openDayDetail() { dayDetail = true }
     val dateSaver=remember{androidx.compose.runtime.saveable.Saver<LocalDate,Long>(save={it.toEpochDay()},restore={LocalDate.ofEpochDay(it)})}
     var day by rememberSaveable(trip.id,stateSaver=dateSaver){mutableStateOf(trip.start)}
     var dateJumpOpen by rememberSaveable(trip.id) { mutableStateOf(false) }
@@ -220,14 +231,28 @@ class MainActivity:ComponentActivity(){
         if(date !in trip.start..trip.end){notice="Choose a date inside your trip.";return}
         edit=Event(title="",date=date,start=time,end=time.plusHours(1).takeIf{it>time},category=Category.SIGHTSEEING)
     }
-    val visibleDays = calendarGridDays(trip.start, trip.end, day)
+    val span = windowDays.toLong()
+    val lastWindowStart = trip.end.minusDays(span - 1).coerceAtLeast(trip.start)
+    val windowStart = day.coerceIn(trip.start, lastWindowStart)
+    val visibleDays = (0L until span).map(windowStart::plusDays).takeWhile { !it.isAfter(trip.end) }
+    val week = visibleDays
     val labels = rememberCalendarDisplayDates()
     val calendarLocale = labels.locale
-    val week = if (view == CalendarDisplay.WEEK) tripAgendaWeek(trip.start, trip.end, day, calendarLocale) else emptyList()
+    fun label(en: String, he: String, es: String): String = when (calendarLocale.language) {
+        "he", "iw" -> he
+        "es" -> es
+        else -> en
+    }
+    fun rangeLabel(count: Int): String = if (count == 1) label("1 day", "יום אחד", "1 día")
+        else label("$count days", "$count ימים", "$count días")
+    val gridLabel = label("Calendar", "לוח שנה", "Calendario")
+    val agendaLabel = label("Agenda", "סדר יום", "Agenda")
+    val viewLabel = label("View", "תצוגה", "Vista")
+    val rangeTitle = label("Date range", "טווח תאריכים", "Intervalo de fechas")
     fun pageTarget(delta: Long): LocalDate = when (view) {
         CalendarDisplay.DAY -> day.plusDays(delta).coerceIn(trip.start, trip.end)
-        CalendarDisplay.FOUR_DAYS -> stepCalendarGridDate(trip.start, trip.end, day, delta)
-        CalendarDisplay.WEEK -> stepCalendarWeek(trip.start, trip.end, day, calendarLocale, delta)
+        CalendarDisplay.FOUR_DAYS, CalendarDisplay.WEEK -> windowStart.plusDays(delta * span)
+            .coerceIn(trip.start, lastWindowStart).let { if (it == windowStart) day else it }
         CalendarDisplay.MONTH -> stepCalendarMonth(trip.start, trip.end, day, delta)
     }
     fun page(delta: Long) {
@@ -371,7 +396,7 @@ class MainActivity:ComponentActivity(){
             onOpenDay = { date ->
                 if (!busy && date in workspace.trip.start..workspace.trip.end) {
                     day = date
-                    view = CalendarDisplay.DAY
+                    openDayDetail()
                     showAssistant = false
                 }
             },
@@ -519,7 +544,10 @@ class MainActivity:ComponentActivity(){
                         }
                         IconToggleButton(
                             checked = view == CalendarDisplay.MONTH,
-                            onCheckedChange = { view = if (it) CalendarDisplay.MONTH else CalendarDisplay.DAY },
+                            onCheckedChange = {
+                                dayDetail = false
+                                calendarSurface = if (it) "month" else "grid"
+                            },
                             modifier = Modifier.size(44.dp).testTag("calendar-month-toggle"),
                         ) { Icon(Icons.Default.CalendarMonth, stringResource(R.string.calendar_month)) }
                         IconButton(onClick={tab=1},modifier=Modifier.size(44.dp)){Icon(Icons.Default.Hotel,"Accommodation",Modifier.size(21.dp))}
@@ -548,27 +576,61 @@ class MainActivity:ComponentActivity(){
                             Icon(Icons.Default.ArrowDropDown, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         IconButton(onClick={page(1)},enabled=pageTarget(1)!=day,modifier=Modifier.size(36.dp)){Icon(Icons.Default.ChevronRight,"Next dates",Modifier.size(20.dp))}
-                        TextButton(
-                            onClick = { view = if (view == CalendarDisplay.FOUR_DAYS) CalendarDisplay.DAY else CalendarDisplay.FOUR_DAYS },
-                            contentPadding = PaddingValues(horizontal = 4.dp),
-                        ) {
-                            Text(if (view == CalendarDisplay.DAY) "Day" else "4 days", fontSize = 12.sp)
-                            if (view != CalendarDisplay.WEEK) Icon(Icons.Default.ArrowDropDown, null, Modifier.size(12.dp))
-                        }
-                        TextButton(
-                            onClick = { view = if (view == CalendarDisplay.WEEK) CalendarDisplay.DAY else CalendarDisplay.WEEK },
-                            modifier = Modifier.testTag("calendar-week-toggle").semantics { selected = view == CalendarDisplay.WEEK },
-                            contentPadding = PaddingValues(horizontal = 4.dp),
-                        ) { Text(stringResource(R.string.calendar_week), fontSize = 12.sp) }
                         IconButton(onClick={sheet="History:undo"},enabled=ui.canUndo&&!busy,modifier=Modifier.size(36.dp)){Icon(Icons.Default.Undo,"Undo",Modifier.size(18.dp))}
                         IconButton(onClick={sheet="History:redo"},enabled=ui.canRedo&&!busy,modifier=Modifier.size(36.dp)){Icon(Icons.Default.Redo,"Redo",Modifier.size(18.dp))}
                     }
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Box {
+                            val selectedView = when (view) {
+                                CalendarDisplay.WEEK -> agendaLabel
+                                CalendarDisplay.MONTH -> stringResource(R.string.calendar_month)
+                                CalendarDisplay.DAY, CalendarDisplay.FOUR_DAYS -> gridLabel
+                            }
+                            FilterChip(selected = layoutMenuOpen, onClick = { layoutMenuOpen = true },
+                                modifier = Modifier.testTag("calendar-view-mode"),
+                                label = { Text("$viewLabel: $selectedView") },
+                                trailingIcon = { Icon(Icons.Default.ArrowDropDown, null) })
+                            DropdownMenu(expanded = layoutMenuOpen, onDismissRequest = { layoutMenuOpen = false }) {
+                                listOf("grid" to gridLabel, "agenda" to agendaLabel,
+                                    "month" to stringResource(R.string.calendar_month)).forEach { (surface, text) ->
+                                    DropdownMenuItem(text = { Text(text) },
+                                        modifier = Modifier.testTag("calendar-view-$surface"),
+                                        onClick = {
+                                            calendarSurface = surface
+                                            dayDetail = false
+                                            layoutMenuOpen = false
+                                        })
+                                }
+                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        if (view != CalendarDisplay.MONTH) Box {
+                            FilterChip(selected = windowMenuOpen, onClick = { windowMenuOpen = true },
+                                modifier = Modifier.testTag("calendar-date-range").semantics {
+                                    contentDescription = rangeTitle
+                                },
+                                label = { Text(rangeLabel(if (dayDetail) 1 else windowDays)) },
+                                trailingIcon = { Icon(Icons.Default.ArrowDropDown, null) })
+                            DropdownMenu(expanded = windowMenuOpen, onDismissRequest = { windowMenuOpen = false }) {
+                                listOf(1, 4, 7).forEach { count ->
+                                    DropdownMenuItem(text = { Text(rangeLabel(count)) },
+                                        modifier = Modifier.testTag("calendar-range-$count"),
+                                        onClick = {
+                                            windowDays = count
+                                            dayDetail = false
+                                            windowMenuOpen = false
+                                        })
+                                }
+                            }
+                        }
+                    }
                     if (!workspace.trip.demo && day in workspace.trip.start..workspace.trip.end) {
-                        if (events.isEmpty()) Button(
+                        if (events.isEmpty()) OutlinedButton(
                             onClick = { startItinerary = true; showAssistant = true }, enabled = !busy,
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp).testTag("start-trip-itinerary"),
                         ) { Text("Start your itinerary") }
-                        OutlinedButton(
+                        Button(
                             onClick = { startItinerary = false; showAssistant = true }, enabled = !busy,
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp)
                                 .testTag("calendar-assistant-open"),
@@ -603,7 +665,7 @@ class MainActivity:ComponentActivity(){
                             onPage = ::page,
                         ) { selectedDate ->
                             day = selectedDate
-                            view = CalendarDisplay.DAY
+                            openDayDetail()
                         }
                     } else if (view == CalendarDisplay.WEEK) {
                         key(week.first()) {
@@ -620,7 +682,7 @@ class MainActivity:ComponentActivity(){
                                 arrivals = arrivals, stays = stays, onPage = ::page, overnight = workspace.plannedOvernight,
                                 revision = revision, onOpenDay = {
                                     day = it
-                                    view = CalendarDisplay.DAY
+                                    openDayDetail()
                                 }, onEvent = { detail = it }, onArrival = { event, displayedDay ->
                                     if (!busy) events.singleOrNull { it == event }?.let { current ->
                                         routeDetailHebrew = false
@@ -716,7 +778,7 @@ class MainActivity:ComponentActivity(){
                                 }
                                 CalendarGrid(visibleDays,day,events,stays,trip,{detail=it},{stayDraft=it},
                                     arrivalCounts = arrivalCounts,
-                                    onDay={if(it in trip.start..trip.end){day=it;view=CalendarDisplay.DAY}},onSlot={d,t->if(d in trip.start..trip.end){day=d;newEvent(d,t)}},
+                                    onDay={if(it in trip.start..trip.end){day=it;openDayDetail()}},onSlot={d,t->if(d in trip.start..trip.end){day=d;newEvent(d,t)}},
                                     onPage={page(it)},onMove={candidate->
                                         val problem=validate(candidate,events)
                                         if(problem!=null)notice=problem else moveProposal=candidate
@@ -872,7 +934,7 @@ class MainActivity:ComponentActivity(){
                             TextButton(enabled = !busy, modifier = Modifier.testTag(actionTag),
                                 onClick = {
                                     day = destination
-                                    view = CalendarDisplay.DAY
+                                    openDayDetail()
                                     showAssistant = false
                                     closeDetail()
                                 },
