@@ -49,6 +49,40 @@ jobs:
         with:
           cmdline-tools-version: '15859902'
           packages: 'build-tools;35.0.0'
+      - name: Classify exact public release redirects without exposing signed URLs
+        run: |
+          python3 - <<'PY'
+          from urllib.error import HTTPError
+          from urllib.parse import urlsplit
+          from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self, request, fp, code, msg, headers, newurl):
+                  return None
+
+          opener = build_opener(NoRedirect)
+          for kind, filename in (("checksum", "SHA256SUMS.txt"),
+                                 ("apk", "Vuelty-Preview-v0.3.0-build-1210.apk")):
+              request = Request("https://github.com/alroy214/Vuelty/releases/download/main-preview-1210/" + filename,
+                                headers={"Accept-Encoding": "identity"})
+              try:
+                  with opener.open(request, timeout=15) as reply:
+                      print(f"{kind}: initial HTTP {reply.status}, no redirect")
+              except HTTPError as error:
+                  location = error.headers.get("Location", "")
+                  target = urlsplit(location)
+                  phase = ("dash-family" if target.path.startswith("/github-production-release-asset-") else
+                           "slash-family" if target.path.startswith("/github-production-release-asset/") else
+                           "other-path")
+                  current_app_accepts = (error.code in (301, 302, 303, 307, 308) and
+                                         len(location) <= 8192 and target.scheme == "https" and
+                                         target.netloc == "release-assets.githubusercontent.com" and
+                                         not target.fragment and phase == "dash-family")
+                  print(f"{kind}: initial HTTP {error.code}, "
+                        f"expected-host={target.netloc == 'release-assets.githubusercontent.com'}, "
+                        f"path={phase}, app-redirect-matches={current_app_accepts}")
+                  error.close()
+          PY
       - name: Verify both public feed offers against independent release pins
         env:
           BASELINE_SHA: ae78dd7073541697c60c9d620e3b93a113114e377c275d27ac057538e842b621
