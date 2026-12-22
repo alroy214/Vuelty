@@ -38,14 +38,21 @@ class ModernPreviewOnlineGuideAcceptanceTest {
                         0 -> OnlineTravelGuideCard("Kyoto, synthetic fixture", TravelGuideKind.Activities)
                         1 -> Unit // Caller dismissed the choice without authorizing a lookup.
                         2 -> OnlineTravelGuideCard("x", TravelGuideKind.Activities) // Ineligible city.
+                        else -> Unit
                     }
                 }
             }
         }
         compose.onNodeWithText(search).assertExists()
-        compose.runOnIdle { assertEquals(0, requests.size); phase.value = 1 }
+        compose.runOnIdle {
+            assertEquals(0, requests.size)
+            phase.value = 1
+        }
         compose.onNodeWithText(search).assertDoesNotExist()
-        compose.runOnIdle { assertEquals(0, requests.size); phase.value = 2 }
+        compose.runOnIdle {
+            assertEquals(0, requests.size)
+            phase.value = 2
+        }
         compose.onNodeWithText(search).assertDoesNotExist()
         compose.runOnIdle { assertEquals(0, requests.size) }
     }
