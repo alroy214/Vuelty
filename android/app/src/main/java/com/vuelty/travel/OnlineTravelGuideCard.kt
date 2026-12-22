@@ -32,6 +32,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
+import java.net.URLEncoder
 import java.time.Instant
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -51,6 +52,66 @@ internal fun canSearchOnlineTravelGuide(destination: String): Boolean {
     val lookup = destination.trim()
     return lookup.length in 2..100 && lookup.substringBefore(',').trim().length >= 2 &&
         lookup.none(Char::isISOControl)
+}
+
+internal data class GuideBrowserSearchLinks(val query: String, val google: String, val reddit: String)
+
+private val guideBrowserCity = Regex("""[\p{L}][\p{L}\p{M} .’'\-]*""")
+
+/** Only city text explicitly entered in the external search form is accepted. */
+internal fun guideBrowserSearchLinks(cityInput: String, kind: TravelGuideKind): GuideBrowserSearchLinks? {
+    if (cityInput.any(Char::isISOControl)) return null
+    val city = cityInput.trim().replace(Regex(" +"), " ")
+    if (city.length !in 2..80 || !guideBrowserCity.matches(city)) return null
+    val category = when (kind) {
+        TravelGuideKind.Activities -> "things to do"
+        TravelGuideKind.Lodging -> "places to stay"
+    }
+    val query = "$city $category"
+    val encoded = URLEncoder.encode(query, "UTF-8").replace("+", "%20")
+    return GuideBrowserSearchLinks(
+        query = query,
+        google = "https://www.google.com/search?q=$encoded",
+        reddit = "https://www.reddit.com/search/?q=$encoded",
+    )
+}
+
+@Composable
+private fun ExternalGuideSearch(kind: TravelGuideKind) {
+    var show by remember { mutableStateOf(false) }
+    TextButton(onClick = { show = !show }, modifier = Modifier.testTag("guide-browser-search-toggle")) {
+        Text(stringResource(if (show) R.string.guide_browser_search_hide else R.string.guide_browser_search_show))
+    }
+    if (!show) return
+    // Deliberately blank: do not carry any saved trip, calendar or guide data into this form.
+    var city by remember { mutableStateOf("") }
+    var unavailable by remember { mutableStateOf(false) }
+    val links = LocalUriHandler.current
+    val search = guideBrowserSearchLinks(city, kind)
+    OutlinedTextField(
+        value = city,
+        onValueChange = { if (it.length <= 80) { city = it; unavailable = false } },
+        label = { Text(stringResource(R.string.guide_browser_search_city)) },
+        supportingText = { Text(stringResource(R.string.guide_browser_search_note)) },
+        singleLine = true,
+        isError = city.isNotBlank() && search == null,
+        modifier = Modifier.testTag("guide-browser-search-city"),
+    )
+    if (search != null) {
+        Text(stringResource(R.string.guide_browser_search_query, search.query),
+            modifier = Modifier.testTag("guide-browser-search-query"))
+        fun open(url: String) {
+            unavailable = false
+            try { links.openUri(url) } catch (_: IllegalArgumentException) { unavailable = true }
+        }
+        TextButton(onClick = { open(search.google) }, modifier = Modifier.testTag("guide-browser-search-google")) {
+            Text(stringResource(R.string.guide_browser_search_google))
+        }
+        TextButton(onClick = { open(search.reddit) }, modifier = Modifier.testTag("guide-browser-search-reddit")) {
+            Text(stringResource(R.string.guide_browser_search_reddit))
+        }
+    }
+    if (unavailable) Text(stringResource(R.string.guide_browser_search_unavailable))
 }
 
 internal fun guideListingRevisionUri(revision: Long?): String? = revision?.takeIf { it > 0 }
@@ -182,6 +243,7 @@ internal fun OnlineTravelGuideCard(
             Text(stringResource(if (kind == TravelGuideKind.Activities)
                 R.string.travel_guide_find_activities else R.string.travel_guide_find_lodging))
         }
+        key(lookup, kind) { ExternalGuideSearch(kind) }
         if (!busy && places == null) savedGuide?.let { cached ->
             TextButton(onClick = { savedGuideOpen = !savedGuideOpen }) {
                 Text(stringResource(if (savedGuideOpen) R.string.travel_guide_saved_hide
