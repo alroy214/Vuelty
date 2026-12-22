@@ -30,6 +30,29 @@ import org.junit.runner.RunWith
 class VueltyPreviewCheckCardTest {
     @get:Rule val compose = createEmptyComposeRule()
 
+    @Test fun failedDownloadShowsFixedStageWithoutExceptionDetailOrInstaller() {
+        val asset = VueltyReleaseAsset("fixture", "https://example.invalid", 10)
+        val offer = VueltyPreviewOffer(400, "1.2.3", asset, asset)
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { activity -> activity.setContent { MaterialTheme {
+                VueltyPreviewCheckCard(supported = true, download = { _, _, _ ->
+                    throw VueltyUpdateFailure(VueltyUpdateStage.ChecksumRedirect, java.io.IOException("private URL"))
+                }, install = { error("Unverified APK must not reach installer") }) { offer }
+            } } }
+            compose.onNodeWithTag("preview-update-check").performClick()
+            compose.waitUntil(10_000) {
+                compose.onAllNodesWithTag("preview-update-download").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithTag("preview-update-download").performClick()
+            compose.waitUntil(10_000) {
+                compose.onAllNodesWithText("[CHECKSUM_REDIRECT]", substring = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText("[CHECKSUM_REDIRECT]", substring = true).assertIsDisplayed()
+            compose.onNodeWithText("private URL", substring = true).assertDoesNotExist()
+            compose.onNodeWithTag("preview-update-install").assertDoesNotExist()
+        }
+    }
+
     @Test fun installerHandoffCanBeRetriedWithTheSameVerifiedFileAfterCancel() {
         val requests = AtomicInteger()
         val installerOpens = AtomicInteger()
