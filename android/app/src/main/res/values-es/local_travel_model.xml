@@ -16,4 +16,6 @@
     <string name="local_model_search_error">No hay resultados en Internet. Se muestra una respuesta local.</string>
     <string name="local_model_note">%1$s\nFuente: %2$s</string>
     <string name="local_model_sources">Fuentes de Wikivoyage</string>
+    <string name="local_model_unavailable_build">Esta pregunta necesita el modelo de IA opcional, que no está disponible en esta versión. Los comandos del calendario funcionan.</string>
+    <string name="local_model_unavailable_download">No hay ningún modelo instalado. Abre el modelo en el dispositivo y elige descargarlo o importarlo.</string>
 </resources>
