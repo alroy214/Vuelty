@@ -70,9 +70,9 @@ class CalendarLocaleUiTest {
                 compose.onNodeWithTag("calendar-view-mode").performClick()
                 compose.onNodeWithTag("calendar-view-agenda").performClick()
                 compose.onNodeWithContentDescription("Next dates").performClick()
-                val finalWindowStart = end.minusDays(3)
+                val finalWindowStart = start.plusDays(4)
                 compose.onNodeWithTag("calendar-week-day-$finalWindowStart").assertIsSelected()
-                dateJump.assertTextContains("3 janv. – 6 janv. 2027")
+                dateJump.assertTextContains("4 janv. – 6 janv. 2027")
 
                 dateJump.performClick()
                 val first = "calendar-date-option-$start"
