@@ -30,8 +30,12 @@ internal class VueltyPreviewPackages(private val context: Context) {
         privateCache: File,
         checkActive: () -> Unit = {},
         onBytesWritten: (Long) -> Unit = {},
+        requestedRuntime: VueltyPreviewRuntime? = null,
     ): File {
-        if (installed().applicationId != "com.vuelty.travel.preview") {
+        val current = installed()
+        if (current.applicationId != "com.vuelty.travel.preview" ||
+            offer.runtime != (requestedRuntime ?: current.runtime)
+        ) {
             throw IOException("Updates are unavailable for this installation")
         }
         val apk = VueltyPreviewDownloads.stage(offer, privateCache, checkActive, onBytesWritten)
@@ -52,9 +56,9 @@ internal class VueltyPreviewPackages(private val context: Context) {
 
     @Suppress("DEPRECATION")
     private fun signingFlags(): Int = if (Build.VERSION.SDK_INT >= 28) {
-        PackageManager.GET_SIGNING_CERTIFICATES
+        PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_META_DATA
     } else {
-        PackageManager.GET_SIGNATURES
+        PackageManager.GET_SIGNATURES or PackageManager.GET_META_DATA
     }
 
     @Suppress("DEPRECATION")
@@ -72,6 +76,11 @@ internal class VueltyPreviewPackages(private val context: Context) {
                 "%02x".format(it.toInt() and 0xff)
             }
         }.toSet()
-        return VueltyApkIdentity(info.packageName, name, code, signerDigests)
+        val runtime = when (info.applicationInfo?.metaData?.get("com.vuelty.travel.LOCAL_TRAVEL_ENGINE")) {
+            null, "normal" -> VueltyPreviewRuntime.Normal
+            "ai" -> VueltyPreviewRuntime.Ai
+            else -> return null
+        }
+        return VueltyApkIdentity(info.packageName, name, code, signerDigests, runtime)
     }
 }
