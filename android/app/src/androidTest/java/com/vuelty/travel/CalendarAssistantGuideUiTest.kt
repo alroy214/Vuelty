@@ -46,6 +46,52 @@ import org.junit.runner.RunWith
 class CalendarAssistantGuideUiTest {
     @get:Rule val compose = createEmptyComposeRule()
 
+    @Test fun unsupportedSendShowsUnavailableInsteadOfSilentIdleAndCalendarCommandsStillWork() {
+        val target = InstrumentationRegistry.getInstrumentation().targetContext
+        val date = LocalDate.of(2026, 12, 15)
+        val trip = Trip(title = "Ask fixture", destinations = "Kyoto, Japan", start = date, end = date.plusDays(1))
+        val calls = AtomicInteger()
+        val guide = OnlineTravelGuide { calls.incrementAndGet(); error("Unexpected search") }
+        val clock = NantesPreviewRuntime({ java.time.Instant.parse("2026-12-15T07:00:00Z") }) { _, _, _ ->
+            error("Unexpected network")
+        }
+        val db = Room.inMemoryDatabaseBuilder(target, TravelDatabase::class.java).build()
+        try {
+            val dao = db.travelDao()
+            dao.create(TripRow(trip.id, trip.title, trip.destinations, trip.start.toString(),
+                trip.end.toString(), trip.travelers, trip.budget, trip.currency, trip.interests,
+                trip.pace, false), emptyList(), emptyList())
+            val repository = TripRepository(dao)
+            val scenario = ActivityScenario.launch(ComponentActivity::class.java)
+            try {
+                scenario.onActivity { activity -> activity.setContent { MaterialTheme {
+                    CompositionLocalProvider(LocalOnlineTravelGuide provides guide, LocalNantesPreviewRuntime provides clock) {
+                        TripCalendar(activity, repository, trip, onTrips = {})
+                    }
+                } } }
+                compose.waitUntil(10_000) {
+                    compose.onAllNodesWithTag("calendar-assistant-open").fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithTag("calendar-assistant-open").performClick()
+                compose.onNodeWithTag("calendar-assistant-input").performTextReplacement("hello how are you?")
+                compose.onNodeWithTag("calendar-assistant-send").performClick()
+                compose.waitUntil(10_000) {
+                    compose.onAllNodesWithTag("calendar-assistant-unavailable").fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithTag("calendar-assistant-unavailable").performScrollTo().assertIsDisplayed()
+                compose.onNodeWithTag("calendar-assistant-input").performScrollTo().performTextReplacement("Plan my day")
+                compose.onNodeWithTag("calendar-assistant-send").performClick()
+                val empty = target.getString(R.string.calendar_assistant_empty)
+                compose.waitUntil(10_000) {
+                    compose.onAllNodesWithText(empty).fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithText(empty).performScrollTo().assertIsDisplayed()
+                assertEquals(0, calls.get())
+                assertTrue(dao.events(trip.id).isEmpty())
+            } finally { scenario.close() }
+        } finally { db.close() }
+    }
+
     @Test fun naturalRouteQuestionShowsSelectedDayGapAndOverlapWithoutNetworkOrWrites() =
         exerciseSavedRoute("What's my route?")
 
