@@ -162,7 +162,8 @@ def make_fixture(width, height):
     edit("Title", EVENT)
     tap(search_scroll("Save event", width, height))
     visible(EVENT)
-    tap(visible("Your trips"))
+    reset_activity()
+    visible(TRIP)
     tap(visible(SETTINGS))
     visible("Language and appearance")
     tap(visible("English"))
@@ -181,8 +182,8 @@ def verify_fixture(date):
     tap(visible("Edit"))
     visible("Event editor")
     visible(date)
-    key("KEYCODE_BACK")
-    tap(visible("Your trips"))
+    reset_activity()
+    visible(TRIP)
 
 
 def updater(width, height):
