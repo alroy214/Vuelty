@@ -1,0 +1,82 @@
+name: Vuelty paired unsigned Preview APK size
+on:
+  pull_request:
+    branches: [fix/modern-preview-updater-219]
+    paths: ['.github/workflows/vuelty-paired-preview-size.yml']
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'dot/vuelty-paired-preview-size-221'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact app source
+        run: |
+          expected=fdcb9862574ec96ef3d802341e481e954781e8bf
+          changed="$(git diff --name-only "$expected" HEAD)"
+          test "$changed" = .github/workflows/vuelty-paired-preview-size.yml
+          git show -s --format='CI commit: %H'
+          printf 'App source: %s\n' "$expected"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+          cache-read-only: true
+      - name: Build the two unsigned release APKs
+        run: |
+          bash scripts/bootstrap-shared-preferences.sh
+          mkdir -p "$RUNNER_TEMP/vuelty-paired"
+          for mode in none lab; do
+            gradle --no-daemon -p android :app:clean :app:assembleRelease \
+              -PvueltyChannel=preview -PvueltyVersionCode=10004 -PvueltyModelRuntime="$mode"
+            mapfile -t apk < <(find android/app/build/outputs/apk/release -maxdepth 1 -type f -name '*.apk')
+            test "${#apk[@]}" -eq 1
+            cp "${apk[0]}" "$RUNNER_TEMP/vuelty-paired/$mode.apk"
+          done
+      - name: Check identity and report exact byte counts
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/vuelty-paired"
+          aapt="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -1)"
+          test -x "$aapt"
+          test -x "$(dirname "$aapt")/apksigner"
+          for name in none lab; do
+            badging="$("$aapt" dump badging "$name.apk")"
+            grep -F "package: name='com.vuelty.travel.preview' versionCode='10004' versionName='0.3.0-preview'" <<< "$badging"
+            if "$(dirname "$aapt")/apksigner" verify "$name.apk"; then
+              echo "Unexpected signed APK" >&2
+              exit 1
+            fi
+          done
+          python3 - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import hashlib, os, zipfile
+
+          counts = {}
+          print("| Preview Release configuration | APK bytes | SHA-256 |")
+          print("|---|---:|---|")
+          for mode in ("none", "lab"):
+              path = f"{mode}.apk"
+              with zipfile.ZipFile(path) as apk:
+                  entries = apk.namelist()
+                  engines = [entry for entry in entries if entry.startswith("lib/")
+                             and entry.endswith("/liblitertlm_jni.so")]
+                  assert bool(engines) == (mode == "lab"), (mode, engines)
+                  assert not any(entry.lower().endswith((".litertlm", ".tflite", ".gguf", ".safetensors")) for entry in entries)
+              counts[mode] = os.path.getsize(path)
+              with open(path, "rb") as binary:
+                  digest = hashlib.file_digest(binary, "sha256").hexdigest()
+              print(f"| {mode} | {counts[mode]:,} | {digest} |")
+          print(f"\nAPK delta for opt-in lab engine: {counts['lab'] - counts['none']:,} bytes.")
+          print("Neither APK includes model weights. The separate pinned Qwen payload tracked by #214 is 347,251,840 bytes, not present in either APK and not downloaded by this job.")
+          print("Unsigned packaging measurement only; no emulator, real inference, publishing, or updater acceptance.")
+          PY
