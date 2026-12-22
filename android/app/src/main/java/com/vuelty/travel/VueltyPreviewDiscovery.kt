@@ -13,7 +13,7 @@ internal object VueltyPreviewDiscovery {
     private const val maxBytes = 2 * 1024 * 1024
     private const val versionCodeOffset = 3L
 
-    fun find(installed: VueltyApkIdentity): VueltyPreviewOffer? {
+    fun find(installed: VueltyApkIdentity, runtime: VueltyPreviewRuntime = installed.runtime): VueltyPreviewOffer? {
         if (installed.applicationId != "com.vuelty.travel.preview" ||
             installed.versionCode <= versionCodeOffset || installed.signerDigests.isEmpty()
         ) return null
@@ -43,13 +43,15 @@ internal object VueltyPreviewDiscovery {
                     bytes.write(chunk, 0, count)
                 }
             }
-            return select(installed, bytes.toByteArray().decodeToString(throwOnInvalidSequence = true))
+            return select(installed, bytes.toByteArray().decodeToString(throwOnInvalidSequence = true), runtime)
         } finally {
             conn.disconnect()
         }
     }
 
-    internal fun select(installed: VueltyApkIdentity, payload: String): VueltyPreviewOffer? {
+    internal fun select(installed: VueltyApkIdentity, payload: String,
+        runtime: VueltyPreviewRuntime = installed.runtime,
+    ): VueltyPreviewOffer? {
         if (payload.length > maxBytes || installed.applicationId != "com.vuelty.travel.preview") return null
         val feedEntries = JSONArray(payload)
         if (feedEntries.length() > 20) return null
@@ -65,7 +67,7 @@ internal object VueltyPreviewDiscovery {
             }
             VueltyReleaseEntry(tag, draft, prerelease, parsed, notes(item.opt("body")))
         }
-        return VueltyPreviewFeed.next(entries, installed.versionCode - versionCodeOffset)
+        return VueltyPreviewFeed.next(entries, installed.versionCode - versionCodeOffset, runtime)
     }
 
     private fun notes(wire: Any?): String? {
