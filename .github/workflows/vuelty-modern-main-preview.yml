@@ -338,13 +338,40 @@ jobs:
             ' >/dev/null
           gh api --paginate --slurp "$repo/releases?per_page=100" |
             jq -e --arg tag "$tag" 'all(.[][]; .tag_name != $tag)' >/dev/null
-          gh release create "$tag" "signed/$apk" signed/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY"             --target "$SOURCE_SHA" --draft --prerelease --latest=false             --title "Vuelty Preview $SOURCE_VERSION ($RELEASE_BUILD)"             --notes 'Official modern Vuelty Preview. Stable is unchanged.'
+          # Atomically reserve this tag. A competing creator makes POST fail; never adopt a ref.
+          gh api --method POST "$repo/git/refs" -f ref="refs/tags/$tag" -f sha="$SOURCE_SHA" >/dev/null
+          assert_owned_tag() {
+            [[ $(gh api "$repo/git/ref/tags/$tag" --jq '.object.type + ":" + .object.sha') == "commit:$SOURCE_SHA" ]]
+          }
+          assert_owned_tag
+          release_id=$(gh api --method POST "$repo/releases" \
+            -f tag_name="$tag" -f target_commitish="$SOURCE_SHA" \
+            -f name="Vuelty Preview $SOURCE_VERSION ($RELEASE_BUILD)" \
+            -f body='Official modern Vuelty Preview. Stable is unchanged.' \
+            -F draft=true -F prerelease=true -f make_latest=false --jq .id)
+          [[ $release_id =~ ^[1-9][0-9]*$ ]]
+          upload="https://uploads.github.com/$repo/releases/$release_id/assets"
+          gh api --method POST "$upload?name=$apk" -H 'Content-Type: application/vnd.android.package-archive' \
+            --input "signed/$apk" >/dev/null
+          gh api --method POST "$upload?name=SHA256SUMS.txt" -H 'Content-Type: text/plain' \
+            --input signed/SHA256SUMS.txt >/dev/null
           sum_sha=$(sha256sum signed/SHA256SUMS.txt | cut -d ' ' -f1)
-          gh api --paginate --slurp "$repo/releases?per_page=100" | jq -e --arg tag "$tag" --arg apk "$apk" --arg src "$SOURCE_SHA"             --arg apk_digest "sha256:$APK_SHA" --arg sum_digest "sha256:$sum_sha" '
-              [.[][] | select(.tag_name == $tag)] | length == 1 and (.[0] |
-              .draft and .prerelease and .target_commitish == $src and (.assets | length) == 2
-              and any(.assets[]; .name == $apk and .digest == $apk_digest)
-              and any(.assets[]; .name == "SHA256SUMS.txt" and .digest == $sum_digest))
-            ' >/dev/null
-          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
-          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease,url,assets
+          verify_owned_release() {
+            local draft=$1
+            gh api "$repo/releases/$release_id" |
+              jq -e --argjson id "$release_id" --argjson draft "$draft" --arg tag "$tag" \
+                --arg apk "$apk" --arg src "$SOURCE_SHA" \
+                --arg apk_digest "sha256:$APK_SHA" --arg sum_digest "sha256:$sum_sha" '
+                .id == $id and .tag_name == $tag and .draft == $draft and .prerelease
+                and .target_commitish == $src and (.assets | length) == 2
+                and any(.assets[]; .name == $apk and .digest == $apk_digest)
+                and any(.assets[]; .name == "SHA256SUMS.txt" and .digest == $sum_digest)
+              ' >/dev/null
+          }
+          assert_owned_tag
+          verify_owned_release true
+          gh api --method PATCH "$repo/releases/$release_id" \
+            -F draft=false -F prerelease=true -f make_latest=false >/dev/null
+          assert_owned_tag
+          verify_owned_release false
+          gh api "$repo/releases/$release_id" --jq .html_url
