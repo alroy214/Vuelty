@@ -5,6 +5,7 @@ internal data class VueltyApkIdentity(
     val versionName: String,
     val versionCode: Long,
     val signerDigests: Set<String>,
+    val runtime: VueltyPreviewRuntime = VueltyPreviewRuntime.Normal,
 )
 
 /** Mirrors the publisher contract in #37; never installs or reads packages itself. */
@@ -28,6 +29,7 @@ internal object VueltyPreviewIntegrity {
     ): Boolean =
         installed.applicationId == applicationId &&
             candidate.applicationId == installed.applicationId &&
+            candidate.runtime == offer.runtime &&
             candidate.versionName == offer.version + "-preview" &&
             candidate.versionCode == offer.build + versionCodeOffset &&
             candidate.versionCode > installed.versionCode &&
