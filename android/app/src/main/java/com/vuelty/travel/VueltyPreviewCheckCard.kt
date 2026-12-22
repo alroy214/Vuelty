@@ -55,7 +55,8 @@ private fun VueltyUpdateStage.messageResource(): Int = when (this) {
     VueltyUpdateStage.ChecksumUrl, VueltyUpdateStage.ChecksumTransport, VueltyUpdateStage.ChecksumRedirect ->
         R.string.preview_update_checksum_fetch_failed
     VueltyUpdateStage.ChecksumManifest -> R.string.preview_update_checksum_invalid
-    VueltyUpdateStage.ApkUrl, VueltyUpdateStage.ApkTransport, VueltyUpdateStage.ApkRedirect, VueltyUpdateStage.ApkLength ->
+    VueltyUpdateStage.ApkUrl, VueltyUpdateStage.ApkTransport, VueltyUpdateStage.ApkRedirect, VueltyUpdateStage.ApkLength,
+    VueltyUpdateStage.Timeout ->
         R.string.preview_update_file_failed
     VueltyUpdateStage.ApkDigest -> R.string.preview_update_digest_failed
     VueltyUpdateStage.CacheWrite -> R.string.preview_update_cache_failed
