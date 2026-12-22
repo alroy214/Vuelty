@@ -17,6 +17,8 @@ class VueltyPreviewPackagesTest {
         val packages = VueltyPreviewPackages(context)
         val installed = packages.installed()
         assertEquals(context.packageName, installed.applicationId)
+        assertEquals(if (BuildConfig.LOCAL_TRAVEL_ENGINE_AVAILABLE) VueltyPreviewRuntime.Ai else VueltyPreviewRuntime.Normal,
+            installed.runtime)
         assertTrue(installed.signerDigests.isNotEmpty())
         assertEquals(installed, packages.archive(File(context.applicationInfo.sourceDir)))
         val invalid = File.createTempFile("not-an-apk-", ".apk", context.cacheDir)
