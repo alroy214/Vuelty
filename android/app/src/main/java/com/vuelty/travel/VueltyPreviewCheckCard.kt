@@ -46,7 +46,7 @@ private sealed interface PreviewCheckStatus {
     data object Unavailable : PreviewCheckStatus
     data class Downloading(val offer: VueltyPreviewOffer, val progress: MutableStateFlow<Int>) : PreviewCheckStatus
     data class Ready(val offer: VueltyPreviewOffer) : PreviewCheckStatus
-    data class DownloadFailed(val offer: VueltyPreviewOffer) : PreviewCheckStatus
+    data class DownloadFailed(val offer: VueltyPreviewOffer, val stage: VueltyUpdateStage? = null) : PreviewCheckStatus
     data class Available(val offer: VueltyPreviewOffer) : PreviewCheckStatus
 }
 
@@ -131,7 +131,8 @@ internal fun VueltyPreviewCheckCard(
                 PreviewCheckStatus.Unavailable -> stringResource(R.string.preview_update_error)
                 is PreviewCheckStatus.Downloading -> stringResource(R.string.preview_update_downloading)
                 is PreviewCheckStatus.Ready -> stringResource(R.string.preview_update_verified)
-                is PreviewCheckStatus.DownloadFailed -> stringResource(R.string.preview_update_download_error)
+                is PreviewCheckStatus.DownloadFailed -> stringResource(R.string.preview_update_download_error) +
+                    (current.stage?.let { " [${it.code}]" } ?: "")
                 is PreviewCheckStatus.Available -> stringResource(R.string.preview_update_found, current.offer.version)
             }
             if (result != null) {
@@ -166,9 +167,9 @@ internal fun VueltyPreviewCheckCard(
                                     status = PreviewCheckStatus.Ready(available)
                                 } catch (cancelled: CancellationException) {
                                     throw cancelled
-                                } catch (_: Exception) {
+                                } catch (error: Exception) {
                                     ensureActive()
-                                    status = PreviewCheckStatus.DownloadFailed(available)
+                                    status = PreviewCheckStatus.DownloadFailed(available, (error as? VueltyUpdateFailure)?.stage)
                                 } finally {
                                     pending?.delete()
                                 }
