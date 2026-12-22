@@ -21,4 +21,5 @@
     <string name="local_model_engine_title">Instalar motor de IA en el dispositivo</string>
     <string name="local_model_engine_hint">Esto instala la versión Preview firmada de mayor tamaño. Tus viajes permanecen en el dispositivo. El modelo se descarga por separado solo si lo eliges.</string>
     <string name="local_model_engine_size">Descarga aproximada de la app: %1$d MiB</string>
+    <string name="local_model_engine_no_offer">Todavía no hay una versión Preview más reciente con el motor de IA.</string>
 </resources>
