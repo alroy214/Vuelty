@@ -54,7 +54,7 @@ class VueltyPreviewCheckCardTest {
             compose.onNodeWithTag("preview-update-copy-details").performClick()
             scenario.onActivity { activity ->
                 val clipboard = activity.getSystemService(android.content.ClipboardManager::class.java)
-                assertEquals("CHECKSUM_REDIRECT", clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+                assertEquals("CHECKSUM_REDIRECT", clipboard?.primaryClip?.getItemAt(0)?.text?.toString())
             }
             compose.onNodeWithText("private URL", substring = true).assertDoesNotExist()
             compose.onNodeWithTag("preview-update-install").assertDoesNotExist()
