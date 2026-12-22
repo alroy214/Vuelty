@@ -1,0 +1,60 @@
+name: Vuelty modern online guide acceptance
+on:
+  pull_request:
+    branches: [fix/modern-preview-updater-219]
+    paths: ['.github/workflows/vuelty-modern-online-guide-acceptance.yml', 'android/app/src/androidTest/java/com/vuelty/travel/ModernPreviewOnlineGuideAcceptanceTest.kt']
+permissions:
+  contents: read
+jobs:
+  guide:
+    if: github.repository == 'alroy214/Vuelty' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'qa/vuelty-modern-online-guide-consent'
+    runs-on: ubuntu-latest
+    timeout-minutes: 24
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: temurin
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+          cache-read-only: true
+      - name: Compile exact Preview app and two targeted acceptance tests
+        run: |
+          bash scripts/bootstrap-shared-preferences.sh
+          gradle --no-daemon -p android -PvueltyChannel=preview -PvueltyVersionCode=10004 -PvueltyModelRuntime=none :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Configure isolated emulator and acceptance script
+        run: |
+          test -c /dev/kvm
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          cat > "$RUNNER_TEMP/vuelty-guide.sh" <<'VUELTY'
+          set -euo pipefail
+          adb -e install android/app/build/outputs/apk/debug/app-debug.apk
+          adb -e install android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          verify() {
+            local name="$1" result
+            result="$(adb -e shell am instrument -w -r -e class "com.vuelty.travel.ModernPreviewOnlineGuideAcceptanceTest#$name" -e vueltyModernLiveGuide true com.vuelty.travel.preview.test/androidx.test.runner.AndroidJUnitRunner | tr -d '\r')"
+            printf '%s\n' "$result"
+            grep -Fxq "INSTRUMENTATION_STATUS: test=$name" <<< "$result"
+            grep -Fxq 'INSTRUMENTATION_STATUS_CODE: 0' <<< "$result"
+            grep -Fxq 'INSTRUMENTATION_CODE: -1' <<< "$result"
+            grep -Fxq 'OK (1 test)' <<< "$result"
+          }
+          verify doesNotSearchWhenWithheldClosedOrDestinationRejected
+          echo 'Verified zero invocations of the app guide transport when consent is withheld, the panel is dismissed, or the destination is rejected (fixture transport).' >> "$GITHUB_STEP_SUMMARY"
+          verify explicitTapGetsOnePublicCitySearchFromTheRealProvider
+          echo 'Verified one explicit Kyoto title search through the installed app and live Wikivoyage results (emulator, no account).' >> "$GITHUB_STEP_SUMMARY"
+          VUELTY
+          bash -n "$RUNNER_TEMP/vuelty-guide.sh"
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: bash "$RUNNER_TEMP/vuelty-guide.sh"
