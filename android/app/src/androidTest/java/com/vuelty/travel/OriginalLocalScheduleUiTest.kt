@@ -36,6 +36,46 @@ import org.junit.runner.RunWith
 class OriginalLocalScheduleUiTest {
     @get:Rule val compose = createEmptyComposeRule()
 
+    @Test fun dateRangeAndPresentationAreIndependent() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "calendar-choices-${UUID.randomUUID()}.db"
+        val db = Room.databaseBuilder(context, TravelDatabase::class.java, name).build()
+        val start = LocalDate.of(2026, 12, 22)
+        val end = start.plusDays(9)
+        val trip = Trip(title = "Calendar view fixture", destinations = "Lima", start = start, end = end)
+        fun tap(tag: String) = compose.onNodeWithTag(tag).performClick()
+        try {
+            db.travelDao().create(TripRow(trip.id, trip.title, trip.destinations, start.toString(), end.toString(),
+                    trip.travelers, trip.budget, trip.currency, trip.interests, trip.pace, false), emptyList(), emptyList())
+            val repository = TripRepository(db.travelDao())
+            ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.setContent { MaterialTheme { TripCalendar(activity, repository, trip, onTrips = {}) } }
+                }
+                compose.waitUntil(10_000) { compose.onAllNodesWithTag("calendar-grid-dates").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithTag("calendar-grid-date-${start.plusDays(3)}").assertIsDisplayed()
+                compose.onNodeWithTag("calendar-grid-date-${start.plusDays(4)}").assertDoesNotExist()
+                tap("calendar-date-range")
+                tap("calendar-range-7")
+                compose.onNodeWithTag("calendar-grid-date-${start.plusDays(6)}").assertIsDisplayed()
+                tap("calendar-view-mode")
+                tap("calendar-view-agenda")
+                compose.onNodeWithTag("calendar-grid-dates").assertDoesNotExist()
+                tap("calendar-view-mode")
+                tap("calendar-view-grid")
+                compose.onNodeWithTag("calendar-grid-date-${start.plusDays(6)}").assertIsDisplayed()
+                tap("calendar-date-range")
+                tap("calendar-range-1")
+                compose.onNodeWithTag("calendar-grid-date-$start").assertIsDisplayed()
+                compose.onNodeWithTag("calendar-grid-date-${start.plusDays(1)}").assertDoesNotExist()
+                compose.onNodeWithTag("calendar-assistant-open").assertIsDisplayed()
+            }
+        } finally {
+            db.close()
+            context.deleteDatabase(name)
+        }
+    }
+
     @Test fun manualRescheduleSavesEarliestKnownClocksAndActualTimesStaySeparateOnOfflineReopen() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val name = "original-clock-${UUID.randomUUID()}.db"
@@ -56,7 +96,8 @@ class OriginalLocalScheduleUiTest {
                 scenario.onActivity { activity ->
                     activity.setContent { MaterialTheme { TripCalendar(activity, repository, trip, onTrips = {}) } }
                 }
-                click("4 days")
+                compose.waitUntil(10_000) { compose.onAllNodesWithTag("calendar-grid-date-$day").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithTag("calendar-grid-date-$day").performClick()
                 click(title)
                 val expand = SemanticsMatcher.keyIsDefined(SemanticsActions.Expand)
                 if (compose.onAllNodes(expand).fetchSemanticsNodes().isNotEmpty()) {
