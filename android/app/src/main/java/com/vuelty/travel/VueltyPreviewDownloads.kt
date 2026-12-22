@@ -99,8 +99,17 @@ internal object VueltyPreviewDownloads {
         val target = runCatching { URI(location) }.getOrNull() ?: return null
         return target.takeIf {
             it.scheme == "https" && it.rawAuthority == assetHost &&
-                it.rawFragment == null && it.rawPath.startsWith("/github-production-release-asset-")
+                it.rawFragment == null && releaseAssetPath(it.rawPath)
         }
+    }
+
+    private fun releaseAssetPath(path: String): Boolean {
+        if (path.startsWith("/github-production-release-asset-")) return true
+        val prefix = "/github-production-release-asset/"
+        return path.startsWith(prefix) && path.length > prefix.length &&
+            path.removePrefix(prefix).split('/').all { segment ->
+                segment.isNotEmpty() && segment != "." && segment != ".." && '%' !in segment
+            }
     }
 
     private fun <T> readAsset(start: URI, expectedSize: Long, checkpoint: () -> Unit,
