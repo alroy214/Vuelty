@@ -1,0 +1,10 @@
+<resources>
+    <string name="guide_browser_search_show">פתיחת חיפוש חיצוני</string>
+    <string name="guide_browser_search_hide">הסתרת חיפוש חיצוני</string>
+    <string name="guide_browser_search_city">עיר ציבורית בלבד</string>
+    <string name="guide_browser_search_note">יש להזין עיר בלבד, בלי כתובת או פרטי נסיעה. האתר שתבחר מקבל רק את השאילתה שמוצגת.</string>
+    <string name="guide_browser_search_query">שאילתה חיצונית: %1$s</string>
+    <string name="guide_browser_search_google">חיפוש בגוגל</string>
+    <string name="guide_browser_search_reddit">חיפוש ברדיט</string>
+    <string name="guide_browser_search_unavailable">לא נמצאה אפליקציה לפתיחת קישור החיפוש.</string>
+</resources>
