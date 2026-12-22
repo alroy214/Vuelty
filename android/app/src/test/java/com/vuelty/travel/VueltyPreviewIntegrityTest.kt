@@ -21,6 +21,13 @@ class VueltyPreviewIntegrityTest {
         assertFalse(VueltyPreviewIntegrity.matches(offer, installed, candidate.copy(signerDigests = setOf("b".repeat(64)))))
     }
 
+    @Test fun reportsFirstIdentityMismatchWithoutLeakingValues() {
+        assertNull(VueltyPreviewIntegrity.mismatch(offer, installed, candidate))
+        assertEquals(VueltyUpdateStage.PackageMismatch, VueltyPreviewIntegrity.mismatch(offer, installed, candidate.copy(applicationId = "other")))
+        assertEquals(VueltyUpdateStage.VersionMismatch, VueltyPreviewIntegrity.mismatch(offer, installed, candidate.copy(versionCode = 154)))
+        assertEquals(VueltyUpdateStage.SignerMismatch, VueltyPreviewIntegrity.mismatch(offer, installed, candidate.copy(signerDigests = setOf("b".repeat(64)))))
+    }
+
     @Test fun acceptsOnlyOneChecksumForTheSelectedApk() {
         val line = "$signer  ${apk.name}"
         assertEquals(signer, VueltyPreviewIntegrity.checksum(offer, "$line\n"))
