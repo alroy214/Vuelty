@@ -1,0 +1,251 @@
+"""Drive the installed, production Preview updater on a disposable Android emulator."""
+import argparse
+import hashlib
+import pathlib
+import re
+import subprocess
+import time
+import xml.etree.ElementTree as ET
+
+PACKAGE = "com.vuelty.travel.preview"
+BASE_SHA = "ae78dd7073541697c60c9d620e3b93a113114e377c275d27ac057538e842b621"
+TARGET_SHA = "113277a5579d67e012ae369d10d31cc32a4a6aa800366c9e55b99c55c7d3667f"
+TRIP = "VueltyUpgradeFixture"
+EVENT = "SignedUpgradeDatedPlan"
+SETTINGS = "Language and appearance settings"
+WINDOW = pathlib.Path("vuelty-signed-upgrade-last-window.xml")
+DEVICE_XML = "/sdcard/vuelty-signed-upgrade-window.xml"
+
+
+def adb(*args):
+    return subprocess.run(["adb", *args], check=True, capture_output=True, text=True, timeout=55).stdout
+
+
+def shell(*args):
+    return adb("shell", *args)
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def snapshot():
+    shell("rm", "-f", DEVICE_XML)
+    shell("uiautomator", "dump", DEVICE_XML)
+    xml = adb("exec-out", "cat", DEVICE_XML)
+    root = ET.fromstring(xml)
+    WINDOW.write_text(xml, encoding="utf-8")
+    return root
+
+
+def wait(label, predicate, timeout=40):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            root = snapshot()
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ET.ParseError):
+            time.sleep(1)
+            continue
+        result = predicate(root)
+        if result is not None:
+            return result
+        time.sleep(0.5)
+    raise AssertionError(f"Timed out: {label}")
+
+
+def unique(iterable):
+    candidates = list(iterable)
+    return candidates[0] if len(candidates) == 1 else None
+
+
+def find(root, name, package=PACKAGE):
+    nodes = [node for node in root.iter("node") if node.get("package") == package]
+    by_text = [node for node in nodes if node.get("text") == name]
+    if by_text:
+        return unique(by_text)
+    return unique(node for node in nodes if node.get("content-desc") == name)
+
+
+def visible(name, package=PACKAGE, timeout=40):
+    return wait(name, lambda root: find(root, name, package), timeout)
+
+
+def point(node):
+    x1, y1, x2, y2 = map(int, re.findall(r"-?\d+", node.attrib["bounds"]))
+    assert x2 > x1 and y2 > y1, node.attrib
+    return str((x1 + x2) // 2), str((y1 + y2) // 2)
+
+
+def tap(node):
+    shell("input", "tap", *point(node))
+
+
+def key(code):
+    shell("input", "keyevent", code)
+
+
+def hide_keyboard():
+    if "mInputShown=true" in shell("dumpsys", "input_method"):
+        key("KEYCODE_BACK")
+
+
+def edit(label, value):
+    def editable(root):
+        matches = []
+        for node in root.iter("node"):
+            if node.get("package") != PACKAGE or node.get("class") != "android.widget.EditText":
+                continue
+            if label in (node.get("text"), node.get("content-desc"), node.get("hint")) or any(
+                label in (child.get("text"), child.get("content-desc")) for child in node.iter("node")
+            ):
+                matches.append(node)
+        return unique(matches)
+
+    tap(wait(label, editable))
+    shell("input", "text", value)
+    hide_keyboard()
+    visible(value)
+
+
+def search_scroll(name, width, height):
+    for _ in range(8):
+        node = find(snapshot(), name)
+        if node is not None:
+            return node
+        # Scroll the visible app/dialog, never the install or permission confirmation surfaces.
+        x = str(width // 2)
+        shell("input", "swipe", x, str(height * 70 // 100), x, str(height * 40 // 100), "450")
+    raise AssertionError(f"Not found after scrolling: {name}")
+
+
+def installed_identity():
+    status = shell("dumpsys", "package", PACKAGE)
+    version = re.search(r"\bversionCode=(\d+)", status)
+    uid = re.search(r"\b(?:userId|appId)=(\d+)", status)
+    assert version and uid, "No installed package identity reported"
+    return int(version[1]), int(uid[1])
+
+
+def launch():
+    shell("am", "start", "-W", "-n", PACKAGE + "/com.vuelty.travel.MainActivity")
+
+
+def reset_activity():
+    shell("am", "force-stop", PACKAGE)
+    launch()
+
+
+def selected_english(root):
+    parents = {child: parent for parent in root.iter() for child in parent}
+    node = find(root, "English")
+    for _ in range(3):
+        if node is None:
+            return None
+        if node.get("selected") == "true" or node.get("checked") == "true":
+            return node
+        node = parents.get(node)
+    return None
+
+
+def make_fixture(width, height):
+    tap(visible("Create a trip"))
+    visible("Plan your trip")
+    edit("Destinations", "Kyoto")
+    edit("Trip name", TRIP)
+    tap(search_scroll("Open trip calendar", width, height))
+    visible(TRIP)
+    tap(visible("Add event"))
+    visible("Event editor")
+    date = shell("date", "+%Y-%m-%d").strip()
+    visible(date)
+    edit("Title", EVENT)
+    tap(search_scroll("Save event", width, height))
+    visible(EVENT)
+    tap(visible("Your trips"))
+    tap(visible(SETTINGS))
+    visible("Language and appearance")
+    tap(visible("English"))
+    wait("English explicitly selected", selected_english)
+    tap(visible("Done"))
+    return date
+
+
+def verify_fixture(date):
+    visible(TRIP)
+    tap(visible(SETTINGS))
+    wait("stored explicit English appearance preference", selected_english)
+    tap(visible("Done"))
+    tap(visible(TRIP))
+    tap(visible(EVENT))
+    tap(visible("Edit"))
+    visible("Event editor")
+    visible(date)
+    key("KEYCODE_BACK")
+    tap(visible("Your trips"))
+
+
+def updater(width, height):
+    tap(visible(SETTINGS))
+    tap(search_scroll("Check for updates", width, height))
+    wait("new eligible Preview offer", lambda root: unique(
+        node for node in root.iter("node") if node.get("package") == PACKAGE
+        and re.fullmatch(r"Preview .+ is available\.", node.get("text", ""))))
+    tap(search_scroll("Download and verify", width, height))
+    visible("The update was downloaded and verified.", timeout=180)
+    tap(search_scroll("Install update", width, height))
+    settings_pkg = "com.android.settings"
+    permission = visible("Allow from this source", settings_pkg)
+    tap(permission)
+    key("KEYCODE_BACK")
+    tap(search_scroll("Install update", width, height))
+    allowed = {"com.google.android.packageinstaller", "com.android.packageinstaller"}
+    prompt = wait("normal Android Package Installer Update confirmation", lambda root: unique(
+        node for node in root.iter("node") if node.get("package") in allowed
+        and node.get("text") == "Update" and node.get("enabled") == "true"))
+    tap(prompt)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--profile", choices=["phone", "tablet"], required=True)
+    parser.add_argument("--baseline", type=pathlib.Path, required=True)
+    args = parser.parse_args()
+    assert shell("getprop", "ro.kernel.qemu").strip() == "1", "Requires disposable emulator"
+    assert not shell("pm", "list", "packages", PACKAGE).strip(), "Expected clean emulator"
+    assert digest(args.baseline) == BASE_SHA, "Unexpected baseline APK bytes"
+    width, height, density = (1080, 1920, 420) if args.profile == "phone" else (1600, 2560, 240)
+    shell("wm", "size", f"{width}x{height}")
+    shell("wm", "density", str(density))
+    assert f"Override size: {width}x{height}" in shell("wm", "size")
+    assert f"Override density: {density}" in shell("wm", "density")
+    print(f"{args.profile}: {width}x{height} @ {density} dpi, Android {shell('getprop', 'ro.build.version.sdk').strip()}", flush=True)
+    assert "Success" in adb("install", str(args.baseline)), "Baseline only install failed"
+    version, uid = installed_identity()
+    assert version == 1212, version
+    launch()
+    date = make_fixture(width, height)
+    reset_activity()
+    verify_fixture(date)
+    updater(width, height)
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline and installed_identity()[0] != 1213:
+        time.sleep(1)
+    assert installed_identity() == (1213, uid), "Wrong version or changed installed UID"
+    path = shell("pm", "path", PACKAGE).strip()
+    assert re.fullmatch(r"package:/data/app/[^\n]+/base\.apk", path), path
+    installed = pathlib.Path("vuelty-installed-upgrade-target.apk")
+    try:
+        adb("pull", path.removeprefix("package:"), str(installed))
+        assert digest(installed) == TARGET_SHA, "Actually installed package differs from approved signed file"
+    finally:
+        installed.unlink(missing_ok=True)
+    reset_activity()
+    verify_fixture(date)
+    reset_activity()
+    verify_fixture(date)
+    print(f"PASS {args.profile}: native public 1209→1210, unchanged uid {uid}, exact installed bytes and retained fixture")
+
+
+if __name__ == "__main__":
+    main()
