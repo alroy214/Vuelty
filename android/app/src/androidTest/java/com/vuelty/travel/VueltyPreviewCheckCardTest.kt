@@ -44,10 +44,18 @@ class VueltyPreviewCheckCardTest {
                 compose.onAllNodesWithTag("preview-update-download").fetchSemanticsNodes().isNotEmpty()
             }
             compose.onNodeWithTag("preview-update-download").performClick()
+            lateinit var message: String
+            scenario.onActivity { message = it.getString(R.string.preview_update_checksum_fetch_failed) }
             compose.waitUntil(10_000) {
-                compose.onAllNodesWithText("[CHECKSUM_REDIRECT]", substring = true).fetchSemanticsNodes().isNotEmpty()
+                compose.onAllNodesWithText(message).fetchSemanticsNodes().isNotEmpty()
             }
-            compose.onNodeWithText("[CHECKSUM_REDIRECT]", substring = true).assertIsDisplayed()
+            compose.onNodeWithText(message).assertIsDisplayed()
+            compose.onNodeWithText("CHECKSUM_REDIRECT", substring = true).assertDoesNotExist()
+            compose.onNodeWithTag("preview-update-copy-details").performClick()
+            scenario.onActivity { activity ->
+                val clipboard = activity.getSystemService(android.content.ClipboardManager::class.java)
+                assertEquals("CHECKSUM_REDIRECT", clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+            }
             compose.onNodeWithText("private URL", substring = true).assertDoesNotExist()
             compose.onNodeWithTag("preview-update-install").assertDoesNotExist()
         }
