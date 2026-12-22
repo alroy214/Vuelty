@@ -6,7 +6,7 @@
   `c443a3ec65ca935c785d88a1730442d0c9fc7f5b`).
 - This lane runs only from reviewed current main and compiles **the exact
   pinned integrated main merge #229
-  `981bd39ef1e7cab07fa1dd4fca69b22b5c0657bd`**. It includes reviewed #221–#224
+  `2f597c09737982038e7482db84792f6ad1bb39a1`**. It includes reviewed #221–#224
   and #227 changes; the older standalone #221 pin is superseded. The
   `main-preview-N` tag format is required by the app discovery contract.
   Release notes must state the exact pinned source SHA. A newer source or
@@ -38,7 +38,7 @@
 - Review exact successful signed job and the resulting final APK + checksum.
   With separate public Preview release authorization, browser creates new
   non-latest GitHub prerelease tag `main-preview-N` targeting exact source
-  `981bd39ef1e7cab07fa1dd4fca69b22b5c0657bd` and uploads only `Vuelty-Preview-v0.3.0-build-N.apk` and
+  `2f597c09737982038e7482db84792f6ad1bb39a1` and uploads only `Vuelty-Preview-v0.3.0-build-N.apk` and
   `SHA256SUMS.txt`. No existing tag/asset overwrite. Recheck tag absent and
   N highest immediately before publish. Record precise source/workflow/run
   provenance and independent hash. Repeat for second strictly newer N and
