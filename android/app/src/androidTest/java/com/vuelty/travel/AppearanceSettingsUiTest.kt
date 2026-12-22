@@ -6,6 +6,7 @@ import android.os.LocaleList
 import android.view.View
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -113,13 +114,15 @@ class AppearanceSettingsUiTest {
             }
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 waitForTitle("הטיולים שלך")
-                chooseLanguage("es")
+                chooseLanguage("es", expectedCurrent = "he" to "עברית")
                 waitForTitle("Tus viajes")
                 scenario.onActivity { activity ->
                     assertEquals(View.LAYOUT_DIRECTION_LTR, activity.resources.configuration.layoutDirection)
                 }
-                chooseLanguage("en")
+                chooseLanguage("en", expectedCurrent = "es" to "Español")
                 waitForTitle("Your trips")
+                chooseLanguage("system", expectedCurrent = "en" to "English")
+                compose.waitUntil(10_000) { currentVueltyLanguage(context).isEmpty() }
             }
         } finally {
             if (Build.VERSION.SDK_INT >= 33) {
@@ -225,9 +228,17 @@ class AppearanceSettingsUiTest {
         compose.onNodeWithTag("theme-$name").performScrollTo().assertIsDisplayed().performClick()
     }
 
-    private fun chooseLanguage(tag: String) {
+    private fun chooseLanguage(tag: String, expectedCurrent: Pair<String, String>? = null) {
         compose.onNodeWithTag("appearance-open").performClick()
-        compose.onNodeWithTag("appearance-language-$tag").performScrollTo().performClick()
+        compose.onNodeWithTag("appearance-language-card").assertIsDisplayed()
+        compose.onNodeWithTag("appearance-language-$tag").assertDoesNotExist()
+        val picker = compose.onNodeWithTag("appearance-language-picker").performScrollTo()
+        expectedCurrent?.let { (_, label) -> picker.assertTextContains(label) }
+        picker.performClick()
+        expectedCurrent?.let { (selectedTag, _) ->
+            compose.onNodeWithTag("appearance-language-$selectedTag").assertIsSelected()
+        }
+        compose.onNodeWithTag("appearance-language-$tag").assertIsDisplayed().performClick()
     }
 
     private fun waitForTitle(title: String) {
