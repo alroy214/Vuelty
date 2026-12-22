@@ -1,0 +1,97 @@
+name: Vuelty unsigned Preview provenance review
+on:
+  pull_request:
+    branches: [fix/modern-preview-updater-219]
+    paths: ['.github/workflows/vuelty-preview-provenance-review.yml', 'docs/modern-preview-publisher-review.md']
+permissions:
+  contents: read
+jobs:
+  prove:
+    if: github.repository == 'alroy214/Vuelty' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'qa/vuelty-modern-preview-provenance-221'
+    runs-on: ubuntu-latest
+    timeout-minutes: 28
+    env:
+      INPUT_SOURCE: fdcb9862574ec96ef3d802341e481e954781e8bf
+      REVIEW_VERSION_CODE: '10004'
+      REVIEW_VERSION_NAME: 0.3.0-preview
+      REVIEW_PACKAGE: com.vuelty.travel.preview
+      REVIEW_BASE: ${{ github.event.pull_request.base.sha }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: fdcb9862574ec96ef3d802341e481e954781e8bf
+          persist-credentials: false
+      - name: Verify exact source, never substitute a moving branch
+        run: |
+          test "$REVIEW_BASE" = "$INPUT_SOURCE"
+          test "$(git rev-parse HEAD)" = "$INPUT_SOURCE"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+          cache-read-only: true
+      - name: Build the updater-enabled Preview with no signer or model engine
+        run: |
+          bash scripts/bootstrap-shared-preferences.sh
+          gradle --no-daemon -p android -PvueltyChannel=preview \
+            -PvueltyVersionCode="$REVIEW_VERSION_CODE" -PvueltyModelRuntime=none \
+            :app:testDebugUnitTest :app:lintRelease :app:assembleRelease
+      - name: Verify non-distributable candidate and record provenance
+        run: |
+          set -euo pipefail
+          mapfile -t apks < <(find android/app/build/outputs/apk/release -maxdepth 1 -name '*.apk' -type f)
+          test "${#apks[@]}" -eq 1
+          aapt="$ANDROID_HOME/build-tools/35.0.0/aapt"
+          if ! test -x "$aapt"; then sdkmanager 'build-tools;35.0.0'; fi
+          export APK_REVIEW_PATH="${apks[0]}"
+          export AAPT_REVIEW_PATH="$aapt"
+          python3 - <<'PY'
+          import hashlib, json, os, re, subprocess, zipfile
+          from pathlib import Path
+
+          apk = Path(os.environ["APK_REVIEW_PATH"])
+          aapt = Path(os.environ["AAPT_REVIEW_PATH"])
+          package = os.environ["REVIEW_PACKAGE"]
+          code = int(os.environ["REVIEW_VERSION_CODE"])
+          version = os.environ["REVIEW_VERSION_NAME"]
+          badging = subprocess.check_output([aapt, "dump", "badging", apk], text=True)
+          match = re.search(r"^package: name='([^']+)' versionCode='([^']+)' versionName='([^']+)'",
+                            badging, re.M)
+          if not match or match.groups() != (package, str(code), version):
+              raise SystemExit("Wrong Preview identity")
+          if "application-debuggable" in badging:
+              raise SystemExit("Release must not be debuggable")
+          if subprocess.run([aapt.with_name("apksigner"), "verify", apk], capture_output=True).returncode == 0:
+              raise SystemExit("Review candidate unexpectedly signed")
+          manifest = subprocess.check_output([aapt, "dump", "xmltree", apk, "AndroidManifest.xml"],
+                                             text=True)
+          for expected in (package + ".preview.updates", "android.permission.REQUEST_INSTALL_PACKAGES",
+                           "android.permission.INTERNET"):
+              if expected not in manifest:
+                  raise SystemExit("Preview updater manifest contract missing " + expected)
+          with zipfile.ZipFile(apk) as archive:
+              if any("litertlm" in item.lower() or item.endswith((".litertlm", ".gguf"))
+                     for item in archive.namelist()):
+                  raise SystemExit("Model engine/weights found in regular Preview")
+          with apk.open("rb") as stream:
+              digest = hashlib.file_digest(stream, "sha256").hexdigest()
+          evidence = {"purpose": "review-only; DO NOT SIGN OR PUBLISH",
+                      "source_commit": os.environ["INPUT_SOURCE"],
+                      "review_workflow_commit": os.environ["GITHUB_WORKFLOW_SHA"],
+                      "run_id": os.environ["GITHUB_RUN_ID"],
+                      "attempt": os.environ["GITHUB_RUN_ATTEMPT"],
+                      "application_id": package, "android_version_code": code,
+                      "android_version_name": version, "apk_bytes": apk.stat().st_size,
+                      "apk_sha256": digest, "signed": False, "uploaded_apk": False}
+          Path("vuelty-preview-provenance-review.json").write_text(json.dumps(evidence, indent=2) + "\n")
+          print(json.dumps(evidence, indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vuelty-preview-provenance-review
+          path: vuelty-preview-provenance-review.json
+          if-no-files-found: error
+          retention-days: 7
