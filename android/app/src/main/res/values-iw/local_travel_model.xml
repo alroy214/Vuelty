@@ -18,4 +18,7 @@
     <string name="local_model_sources">מקורות מוויקימסע</string>
     <string name="local_model_unavailable_build">השאלה הזו דורשת מודל בינה מלאכותית שאינו זמין בגרסה הזאת. פקודות היומן עדיין עובדות.</string>
     <string name="local_model_unavailable_download">לא מותקן מודל במכשיר. פתח את תפריט המודל במכשיר כדי לבחור הורדה או ייבוא.</string>
+    <string name="local_model_engine_title">התקנת מנוע בינה מלאכותית במכשיר</string>
+    <string name="local_model_engine_hint">פעולה זו מתקינה גרסת Preview חתומה וגדולה יותר. הטיולים נשארים במכשיר. המודל יורד בנפרד רק אם תבחר בכך.</string>
+    <string name="local_model_engine_size">גודל הורדת האפליקציה: כ־%1$d MiB</string>
 </resources>
