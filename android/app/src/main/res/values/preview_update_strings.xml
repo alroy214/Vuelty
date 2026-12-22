@@ -15,4 +15,13 @@
     <string name="preview_update_installer_opened">Finish the update in the Android installer. The update has not been installed yet.</string>
     <string name="preview_update_install_permission">Allow Vuelty to install updates in Android settings, then tap Install update again.</string>
     <string name="preview_update_install_error">Could not open the Android installer.</string>
+    <string name="preview_update_checksum_fetch_failed">Could not download the update checksum.</string>
+    <string name="preview_update_checksum_invalid">The update checksum is invalid.</string>
+    <string name="preview_update_file_failed">Could not download the update file.</string>
+    <string name="preview_update_digest_failed">The downloaded update did not match its checksum.</string>
+    <string name="preview_update_cache_failed">Could not save the update. Check available storage.</string>
+    <string name="preview_update_identity_failed">Could not verify the update package.</string>
+    <string name="preview_update_version_failed">This update version is not compatible.</string>
+    <string name="preview_update_signer_failed">The update signature does not match.</string>
+    <string name="preview_update_copy_details">Copy details</string>
 </resources>
