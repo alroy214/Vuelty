@@ -110,9 +110,10 @@ class PlannedOvernightReaderRoomTest {
                     activity.setContent { MaterialTheme { TripCalendar(activity, repository, trip, onTrips = {}) } }
                 }
                 compose.waitUntil(10_000) {
-                    compose.onAllNodesWithText("4 days").fetchSemanticsNodes().isNotEmpty()
+                    compose.onAllNodesWithTag("calendar-view-mode").fetchSemanticsNodes().size == 1
                 }
-                compose.onNodeWithText("4 days").performClick()
+                compose.onNodeWithTag("calendar-view-mode").performClick()
+                compose.onNodeWithTag("calendar-view-day").performClick()
                 compose.onNodeWithContentDescription("Next dates").performClick()
                 val continuation = "overnight-continuation-${row.id}"
                 compose.waitUntil(10_000) { compose.onAllNodesWithTag(continuation).fetchSemanticsNodes().isNotEmpty() }
@@ -228,9 +229,10 @@ class PlannedOvernightReaderRoomTest {
                     }
                 }
                 compose.waitUntil(10_000) {
-                    compose.onAllNodesWithText("4 days").fetchSemanticsNodes().isNotEmpty()
+                    compose.onAllNodesWithTag("calendar-view-mode").fetchSemanticsNodes().size == 1
                 }
-                compose.onNodeWithText("4 days").performClick()
+                compose.onNodeWithTag("calendar-view-mode").performClick()
+                compose.onNodeWithTag("calendar-view-day").performClick()
                 val tag = "overnight-continuation-${row.id}"
                 compose.onNodeWithTag(tag).assertDoesNotExist()
                 compose.onNodeWithContentDescription("Next dates").performClick()
@@ -266,7 +268,8 @@ class PlannedOvernightReaderRoomTest {
                 compose.onNodeWithTag("overnight-draft-discard").performClick()
                 compose.onNodeWithTag("planned-overnight-close").performClick()
 
-                compose.onNodeWithTag("calendar-week-toggle").performClick()
+                compose.onNodeWithTag("calendar-view-mode").performClick()
+                compose.onNodeWithTag("calendar-view-agenda").performClick()
                 val weekTag = "week-overnight-$next-${row.id}"
                 compose.onNodeWithTag("calendar-week-agenda").performScrollToNode(hasTestTag(weekTag))
                 compose.onNodeWithTag(weekTag).assertIsDisplayed()
