@@ -109,9 +109,11 @@ internal fun VueltyPreviewCheckCard(
     supported: Boolean,
     download: ((VueltyPreviewOffer, () -> Unit, (Long) -> Unit) -> File)? = null,
     install: ((File) -> Int)? = null,
+    explicitEngineInstall: Boolean = false,
     lookup: () -> VueltyPreviewOffer?,
 ) {
-    val session = LocalPreviewUpdateSession.current ?: rememberPreviewUpdateSession(supported)
+    val session = if (explicitEngineInstall) rememberPreviewUpdateSession("explicit-ai-engine:$supported")
+    else LocalPreviewUpdateSession.current ?: rememberPreviewUpdateSession(supported)
     val scope = session.scope
     var status by session.status
     var installerMessage by session.installerMessage
@@ -123,7 +125,8 @@ internal fun VueltyPreviewCheckCard(
     }
     OutlinedCard(Modifier.fillMaxWidth().testTag("preview-update-card")) {
         Column(Modifier.padding(12.dp)) {
-            Text(stringResource(R.string.preview_update_title), style = MaterialTheme.typography.titleSmall)
+            Text(stringResource(if (explicitEngineInstall) R.string.local_model_engine_title else R.string.preview_update_title),
+                style = MaterialTheme.typography.titleSmall)
             val result = when (val current = status) {
                 PreviewCheckStatus.Idle -> if (supported) null else stringResource(R.string.preview_update_unsupported)
                 PreviewCheckStatus.Checking -> stringResource(R.string.preview_update_checking)
@@ -136,6 +139,9 @@ internal fun VueltyPreviewCheckCard(
             }
             if (result != null) {
                 Text(result, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            }
+            if (explicitEngineInstall && available != null) {
+                Text(stringResource(R.string.local_model_engine_size, (available.apk.size + 1_048_575) / 1_048_576))
             }
             available?.notes?.let { notes ->
                 Text(
