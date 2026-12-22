@@ -1,0 +1,94 @@
+name: Publish reviewed Vuelty Preview 1210
+
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: vuelty-publish-preview-1210
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'alroy214/Vuelty' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: alroy214/Vuelty
+      SOURCE_SHA: 2f597c09737982038e7482db84792f6ad1bb39a1
+      SIGNER_WORKFLOW_SHA: c68334a4bc911b8c19eae862f8e7ab6f7536e96f
+      RUN_ID: '51075693340'
+      ARTIFACT_ID: '17553608879'
+      ARTIFACT_SHA: d5d9df6ac1ea42bed2f59b72337bd240b5010142dcad2b922ab5d94c369edab0
+      APK_SHA: 113277a5579d67e012ae369d10d31cc32a4a6aa800366c9e55b99c55c7d3667f
+      CERT_SHA: 5ed9ec9592fec30042bae9b576120d7052b0acdf487f5d33d40b97830fe440fa
+      APK: Vuelty-Preview-v0.3.0-build-1210.apk
+      TAG: main-preview-1210
+    steps:
+      - name: Verify immutable signer provenance and unused release tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ $(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha) == "$GITHUB_SHA" ]]
+          gh api "repos/$GH_REPO/actions/runs/$RUN_ID" | jq -e --arg sha "$SIGNER_WORKFLOW_SHA" '
+            .head_sha == $sha and .head_branch == "main" and .event == "workflow_dispatch"
+            and .conclusion == "success" and .run_attempt == 1
+            and .path == ".github/workflows/vuelty-modern-main-preview.yml"
+          ' >/dev/null
+          gh api "repos/$GH_REPO/actions/artifacts/$ARTIFACT_ID" | jq -e             --arg id "$RUN_ID" --arg digest "sha256:$ARTIFACT_SHA" '
+            .workflow_run.id == ($id | tonumber) and .name == "Vuelty-modern-Preview-1210-signed"
+            and .expired == false and .digest == $digest
+          ' >/dev/null
+          gh api "repos/$GH_REPO/compare/$SOURCE_SHA...$GITHUB_SHA" |
+            jq -e --arg sha "$SOURCE_SHA" '.merge_base_commit.sha == $sha' >/dev/null
+          gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" |
+            jq -e --arg tag "refs/tags/$TAG" 'all(.[]; .ref != $tag)' >/dev/null
+          gh api --paginate --slurp "repos/$GH_REPO/releases?per_page=100" |
+            jq -e --arg tag "$TAG" 'all(.[][]; .tag_name != $tag)' >/dev/null
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+        with:
+          cmdline-tools-version: '15859902'
+          packages: 'build-tools;35.0.0'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: '17553608879'
+          run-id: '51075693340'
+          github-token: ${{ github.token }}
+          path: signed
+      - name: Independently verify both signed release files
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd signed
+          [[ $(find . -mindepth 1 | wc -l) -eq 2 && -f "$APK" && ! -L "$APK" ]]
+          [[ -f SHA256SUMS.txt && ! -L SHA256SUMS.txt ]]
+          printf '%s  %s\n' "$APK_SHA" "$APK" | cmp - SHA256SUMS.txt
+          sha256sum --strict -c SHA256SUMS.txt
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          certs=$("$tools/apksigner" verify --verbose --print-certs "$APK")
+          grep -Fx 'Verified using v2 scheme (APK Signature Scheme v2): true' <<< "$certs"
+          mapfile -t pins < <(sed -n 's/^Signer #[0-9]\+ certificate SHA-256 digest: //p' <<< "$certs")
+          [[ ${#pins[@]} -eq 1 && ${pins[0],,} == "$CERT_SHA" ]]
+          badging=$("$tools/aapt" dump badging "$APK")
+          grep -F "package: name='com.vuelty.travel.preview' versionCode='1213' versionName='0.3.0-preview'" <<< "$badging"
+          ! grep -Fq 'application-debuggable' <<< "$badging"
+      - name: Publish only the verified non-latest baseline prerelease
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" "signed/$APK" signed/SHA256SUMS.txt --repo "$GH_REPO"             --target "$SOURCE_SHA" --draft --prerelease --latest=false             --title 'Vuelty Preview 0.3.0 (1210)'             --notes 'Official modern Preview upgrade from main-preview-1209. Stable is unchanged.'
+          gh release view "$TAG" --repo "$GH_REPO" --json isDraft,isPrerelease,targetCommitish,assets |
+            jq -e --arg apk "$APK" --arg source "$SOURCE_SHA" '
+            .isDraft and .isPrerelease and .targetCommitish == $source
+            and ([.assets[].name] | sort) == ([$apk, "SHA256SUMS.txt"] | sort)
+          ' >/dev/null
+          gh release edit "$TAG" --repo "$GH_REPO" --draft=false --prerelease --latest=false
+          gh release view "$TAG" --repo "$GH_REPO" --json tagName,isDraft,isPrerelease,url,assets
