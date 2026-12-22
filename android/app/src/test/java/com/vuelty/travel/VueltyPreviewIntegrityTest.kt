@@ -21,6 +21,16 @@ class VueltyPreviewIntegrityTest {
         assertFalse(VueltyPreviewIntegrity.matches(offer, installed, candidate.copy(signerDigests = setOf("b".repeat(64)))))
     }
 
+    @Test fun signedVariantMustMatchAndEngineInstallCannotDowngradeOrChangeSigner() {
+        val aiOffer = offer.copy(runtime = VueltyPreviewRuntime.Ai)
+        val aiCandidate = candidate.copy(runtime = VueltyPreviewRuntime.Ai)
+        assertTrue(VueltyPreviewIntegrity.matches(aiOffer, installed, aiCandidate))
+        assertFalse(VueltyPreviewIntegrity.matches(aiOffer, installed, candidate))
+        assertFalse(VueltyPreviewIntegrity.matches(offer, installed, aiCandidate))
+        assertFalse(VueltyPreviewIntegrity.matches(aiOffer, aiCandidate, aiCandidate))
+        assertFalse(VueltyPreviewIntegrity.matches(aiOffer, installed, aiCandidate.copy(signerDigests = setOf("c".repeat(64)))))
+    }
+
     @Test fun acceptsOnlyOneChecksumForTheSelectedApk() {
         val line = "$signer  ${apk.name}"
         assertEquals(signer, VueltyPreviewIntegrity.checksum(offer, "$line\n"))
