@@ -2320,7 +2320,7 @@ class SelectedDayReviewUiTest {
 
     private fun selectView(view: String) {
         compose.waitUntil(12_000) {
-            compose.onAllNodesWithTag("calendar-view-mode").fetchSemanticsNodes().size == 1
+            compose.onAllNodes(hasTestTag("calendar-view-mode")).fetchSemanticsNodes().size == 1
         }
         compose.onNodeWithTag("calendar-view-mode").performClick()
         compose.onNodeWithTag("calendar-view-$view").performClick()
