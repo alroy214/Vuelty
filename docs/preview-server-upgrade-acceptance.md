@@ -43,10 +43,10 @@ build 719/saved-trip migrations, and Stable do not qualify.
    report it). Create a distinctive synthetic trip with a local dated plan.
    Change a recognizable appearance preference. Relaunch and confirm both
    persisted before starting.
-2. In Settings, select the Preview update card, **Check for update**, and
-   verify the exact target version. Tap **Download**, wait for verification,
-   and tap **Install**. If Android requires explicit app-source permission,
-   grant it in Android Settings and return to retry Install from the same
+2. In Settings, select the Preview update card, **Check for updates**, and
+   verify the exact target version. Tap **Download and verify**, wait for verification,
+   and tap **Install update**. If Android requires explicit app-source permission,
+   grant it in Android Settings and return to retry Install update from the same
    verified download. Confirm the update in the normal Android installer.
    Do not use ADB, the browser, or a file manager to install the target.
 3. Reopen Preview, confirm the installed Android code and unchanged package,
