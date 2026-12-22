@@ -131,7 +131,7 @@ internal fun parseGuidePlaces(wiki: String, kind: TravelGuideKind): List<String>
 
 private fun guideEncode(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
-private fun readGuide(uri: URI): String {
+internal fun readGuide(uri: URI): String {
     require(uri.scheme == "https" && uri.rawAuthority == "en.wikivoyage.org")
     val c = uri.toURL().openConnection() as HttpURLConnection
     try {

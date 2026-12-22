@@ -12,6 +12,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import java.io.IOException
 import java.net.URI
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicReference
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
@@ -61,17 +63,44 @@ class ModernPreviewOnlineGuideAcceptanceTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         assumeTrue("Explicit CI consent for the fixed public city query required",
             InstrumentationRegistry.getArguments().getString("vueltyModernLiveGuide") == "true")
-        val search = instrumentation.targetContext.getString(R.string.travel_guide_find_activities)
-        compose.setContent {
-            MaterialTheme {
-                // Real default transport, fixed public destination; no user account or saved trip.
-                OnlineTravelGuideCard("Kyoto, synthetic fixture", TravelGuideKind.Activities)
+        val ctx = instrumentation.targetContext
+        val search = ctx.getString(R.string.travel_guide_find_activities)
+        val unavailable = ctx.getString(R.string.travel_guide_unavailable)
+        val noDestination = ctx.getString(R.string.travel_guide_no_destination, "Kyoto, synthetic fixture")
+        val requests = CopyOnWriteArrayList<URI>()
+        val result = AtomicReference("not reached")
+        val guide = OnlineTravelGuide { uri ->
+            requests += uri
+            result.set("request started")
+            try {
+                readGuide(uri).also { result.set("provider returned JSON") }
+            } catch (error: IOException) {
+                result.set(error.javaClass.simpleName)
+                throw error
             }
         }
-        compose.onNodeWithText("Kyoto").assertDoesNotExist()
+        fun hasText(value: String) =
+            compose.onAllNodesWithText(value, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        compose.setContent {
+            MaterialTheme {
+                CompositionLocalProvider(LocalOnlineTravelGuide provides guide) {
+                    // Observe the same production HTTPS transport; no mock or retry for this check.
+                    OnlineTravelGuideCard("Kyoto, synthetic fixture", TravelGuideKind.Activities)
+                }
+            }
+        }
+        compose.onNodeWithText("Kyoto", useUnmergedTree = true).assertDoesNotExist()
+        assertEquals(0, requests.size)
         compose.onNodeWithText(search).performClick()
-        compose.waitUntil(20_000) { compose.onAllNodesWithText("Kyoto").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Kyoto").assertExists()
+        try {
+            compose.waitUntil(22_000) { hasText("Kyoto") || hasText(unavailable) || hasText(noDestination) }
+        } catch (error: androidx.compose.ui.test.ComposeTimeoutException) {
+            throw AssertionError("Guide state did not settle; requests=${requests.size}; transport=${result.get()}", error)
+        }
+        assertEquals(listOf(URI.create("https://en.wikivoyage.org/w/rest.php/v1/search/title?q=Kyoto&limit=5")),
+            requests.toList())
+        assertTrue("No Kyoto result; transport=${result.get()}; unavailable=${hasText(unavailable)}; " +
+            "noDestination=${hasText(noDestination)}", hasText("Kyoto"))
         // Stop here: opening a guide article or venue would be a distinct user action/request.
     }
 }
