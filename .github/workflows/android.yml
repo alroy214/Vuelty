@@ -28,26 +28,3 @@ jobs:
           name: Vuelty-Preview
           path: android/dist/Vuelty-Preview.apk
           if-no-files-found: error
-  publish:
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: Vuelty-Preview
-          path: dist
-      - name: Publish standalone preview APK
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          TAG: preview-${{ github.run_number }}
-          SHA: ${{ github.sha }}
-        run: |
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/Vuelty-Preview.apk --clobber
-          else
-            gh release create "$TAG" dist/Vuelty-Preview.apk --target "$SHA" --prerelease --latest=false --title "Vuelty Preview #${GITHUB_RUN_NUMBER}" --notes "Debug-signed Android preview. Automated tests and lint passed. Direct APK download; no ZIP extraction needed."
-          fi
