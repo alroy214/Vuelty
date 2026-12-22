@@ -1285,22 +1285,23 @@ class SelectedDayReviewUiTest {
                         field.performScrollTo().performTextReplacement(text)
                         field.performImeAction()
                     }
+                    // awaitText already requires one exact match; avoid a second lookup on the live semantics tree.
                     question("What is planned today?")
                     awaitText(context.getString(R.string.itinerary_ask_today_elsewhere,
-                        bookingDate.toString(), "Europe/Paris")).assertExists()
+                        bookingDate.toString(), "Europe/Paris"))
                     question("Move everything to tomorrow")
-                    await(R.string.itinerary_ask_unsupported).assertExists()
+                    await(R.string.itinerary_ask_unsupported)
                     question("What is planned on this selected day?")
                     awaitText(context.getString(R.string.itinerary_ask_entry, "Booked ferry",
-                        context.getString(R.string.itinerary_ask_protected))).assertExists()
+                        context.getString(R.string.itinerary_ask_protected)))
                     awaitText(context.getString(R.string.itinerary_ask_entry, "Museum sketch",
-                        context.getString(R.string.itinerary_ask_planned))).assertExists()
-                    awaitText(context.getString(R.string.itinerary_ask_start_only, "09:30")).assertExists()
+                        context.getString(R.string.itinerary_ask_planned)))
+                    awaitText(context.getString(R.string.itinerary_ask_start_only, "09:30"))
                     compose.onAllNodesWithText("Other day only", substring = true).fetchSemanticsNodes().let {
                         assertTrue(it.isEmpty())
                     }
                     question("What is planned on $bookingDate?")
-                    await(R.string.itinerary_ask_outside_selected).assertExists()
+                    await(R.string.itinerary_ask_outside_selected)
                     assertEquals(before, dao.events(trip.id))
                     assertEquals(1L, dao.trip(trip.id)?.revision)
                 }
