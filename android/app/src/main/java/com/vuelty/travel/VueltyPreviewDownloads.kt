@@ -13,6 +13,7 @@ internal enum class VueltyUpdateStage(val code: String) {
     ChecksumRedirect("CHECKSUM_REDIRECT"), ChecksumManifest("CHECKSUM_MANIFEST"),
     ApkUrl("APK_URL"), ApkTransport("APK_TRANSPORT"), ApkRedirect("APK_REDIRECT"),
     ApkLength("APK_LENGTH"), ApkDigest("APK_DIGEST"), CacheWrite("CACHE_WRITE"),
+    Timeout("TIMEOUT"),
     InstalledIdentity("INSTALLED_IDENTITY"), ArchiveIdentity("ARCHIVE_IDENTITY"),
     PackageMismatch("APK_PACKAGE"), VersionMismatch("APK_VERSION"), SignerMismatch("APK_SIGNER"),
 }
@@ -46,7 +47,7 @@ internal object VueltyPreviewDownloads {
         val started = System.nanoTime()
         val checkpoint = {
             checkActive()
-            if (System.nanoTime() - started >= 600_000_000_000L) throw IOException("Preview download timed out")
+            if (System.nanoTime() - started >= 600_000_000_000L) throw VueltyUpdateFailure(VueltyUpdateStage.Timeout)
         }
         val checksumUri = updateStage(VueltyUpdateStage.ChecksumUrl) { startUri(offer, offer.checksums) }
         val apkUri = updateStage(VueltyUpdateStage.ApkUrl) { startUri(offer, offer.apk) }
