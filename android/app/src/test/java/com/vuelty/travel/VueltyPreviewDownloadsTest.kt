@@ -26,6 +26,23 @@ class VueltyPreviewDownloadsTest {
         }
     }
 
+    @Test fun aiAssetsCannotSubstituteNormalAssetsOrUseAnotherTag() {
+        val runtime = VueltyPreviewRuntime.Ai
+        val base = "https://github.com/alroy214/Vuelty/releases/download/" + runtime.tag(310) + "/"
+        val name = runtime.apkName("0.3.0", 310)
+        val asset = VueltyReleaseAsset(name, base + name, 4096)
+        val checksum = VueltyReleaseAsset("SHA256SUMS.txt", base + "SHA256SUMS.txt", 128)
+        val ai = VueltyPreviewOffer(310, "0.3.0", asset, checksum, runtime = runtime)
+        assertEquals(asset.downloadUrl, VueltyPreviewDownloads.startUri(ai, asset).toString())
+        assertEquals(checksum.downloadUrl, VueltyPreviewDownloads.startUri(ai, checksum).toString())
+        assertThrows(IllegalArgumentException::class.java) {
+            VueltyPreviewDownloads.startUri(ai.copy(runtime = VueltyPreviewRuntime.Normal), asset)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            VueltyPreviewDownloads.startUri(ai.copy(checksums = manifest), manifest)
+        }
+    }
+
     @Test fun permitsOnlyAReleaseAssetRedirectOnTheExactHttpsHost() {
         val host = "release-assets.githubusercontent.com"
         val path = "/github-production-release-asset-2e65be/123/example?opaque=example"

@@ -5,10 +5,10 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class VueltyPreviewFeedTest {
-    private fun release(build: Long): VueltyReleaseEntry {
-        val tag = "main-preview-$build"
+    private fun release(build: Long, runtime: VueltyPreviewRuntime = VueltyPreviewRuntime.Normal): VueltyReleaseEntry {
+        val tag = runtime.tag(build)
         val base = "https://github.com/alroy214/Vuelty/releases/download/$tag/"
-        val apk = "Vuelty-Preview-v0.3.0-build-$build.apk"
+        val apk = runtime.apkName("0.3.0", build)
         return VueltyReleaseEntry(
             tag, false, true,
             listOf(VueltyReleaseAsset(apk, base + apk, 19_500_000), VueltyReleaseAsset("SHA256SUMS.txt", base + "SHA256SUMS.txt", 120)),
@@ -23,6 +23,21 @@ class VueltyPreviewFeedTest {
         val pullRequest = release(145).copy(tag = "pr-209-preview-145")
         assertEquals(142L, VueltyPreviewFeed.next(listOf(draft, stable, old, current, pullRequest), 141)?.build)
         assertNull(VueltyPreviewFeed.next(listOf(old, current, draft, stable, pullRequest), 142))
+    }
+
+    @Test fun engineOffersAreExplicitAndNeverReplaceTheNormalFeed() {
+        val normal = release(151)
+        val ai = release(160, VueltyPreviewRuntime.Ai)
+        val both = listOf(normal, ai)
+        assertEquals(151L, VueltyPreviewFeed.next(both, 150)?.build)
+        assertNull(VueltyPreviewFeed.next(listOf(ai), 150))
+        assertEquals(VueltyPreviewRuntime.Ai, VueltyPreviewFeed.next(both, 150, VueltyPreviewRuntime.Ai)?.runtime)
+        assertNull(VueltyPreviewFeed.next(both, 160, VueltyPreviewRuntime.Ai))
+        assertNull(VueltyPreviewFeed.next(listOf(normal), 150, VueltyPreviewRuntime.Ai))
+        assertNull(VueltyPreviewFeed.next(listOf(ai.copy(assets = normal.assets)), 150, VueltyPreviewRuntime.Ai))
+        assertNull(VueltyPreviewFeed.next(listOf(ai.copy(draft = true)), 150, VueltyPreviewRuntime.Ai))
+        assertNull(VueltyPreviewFeed.next(listOf(ai, ai), 150, VueltyPreviewRuntime.Ai))
+        assertNull(VueltyPreviewFeed.next(listOf(normal.copy(assets = normal.assets + ai.assets[0])), 150))
     }
 
     @Test fun rejectsAnAmbiguousOrSubstitutedDownload() {

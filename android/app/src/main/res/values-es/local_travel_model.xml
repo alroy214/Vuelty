@@ -18,4 +18,8 @@
     <string name="local_model_sources">Fuentes de Wikivoyage</string>
     <string name="local_model_unavailable_build">Esta pregunta necesita el modelo de IA opcional, que no está disponible en esta versión. Los comandos del calendario funcionan.</string>
     <string name="local_model_unavailable_download">No hay ningún modelo instalado. Abre el modelo en el dispositivo y elige descargarlo o importarlo.</string>
+    <string name="local_model_engine_title">Instalar motor de IA en el dispositivo</string>
+    <string name="local_model_engine_hint">Esto instala la versión Preview firmada de mayor tamaño. Tus viajes permanecen en el dispositivo. El modelo se descarga por separado solo si lo eliges.</string>
+    <string name="local_model_engine_size">Descarga aproximada de la app: %1$d MiB</string>
+    <string name="local_model_engine_no_offer">Todavía no hay una versión Preview más reciente con el motor de IA.</string>
 </resources>

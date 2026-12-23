@@ -5,6 +5,7 @@ internal data class VueltyApkIdentity(
     val versionName: String,
     val versionCode: Long,
     val signerDigests: Set<String>,
+    val runtime: VueltyPreviewRuntime = VueltyPreviewRuntime.Normal,
 )
 
 /** Mirrors the publisher contract in #37; never installs or reads packages itself. */
@@ -31,6 +32,7 @@ internal object VueltyPreviewIntegrity {
     fun mismatch(offer: VueltyPreviewOffer, installed: VueltyApkIdentity, candidate: VueltyApkIdentity): VueltyUpdateStage? = when {
         installed.applicationId != applicationId || candidate.applicationId != installed.applicationId ->
             VueltyUpdateStage.PackageMismatch
+        candidate.runtime != offer.runtime -> VueltyUpdateStage.ArchiveIdentity
         candidate.versionName != offer.version + "-preview" ||
             candidate.versionCode != offer.build + versionCodeOffset || candidate.versionCode <= installed.versionCode ->
             VueltyUpdateStage.VersionMismatch

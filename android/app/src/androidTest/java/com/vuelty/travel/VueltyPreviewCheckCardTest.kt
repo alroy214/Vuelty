@@ -30,6 +30,33 @@ import org.junit.runner.RunWith
 class VueltyPreviewCheckCardTest {
     @get:Rule val compose = createEmptyComposeRule()
 
+    @Test fun explicitAiCardDoesNotCheckOrDownloadBeforeUserTaps() {
+        val checks = AtomicInteger()
+        val downloads = AtomicInteger()
+        val asset = VueltyReleaseAsset("fixture", "https://example.invalid", 8_000_000)
+        val offer = VueltyPreviewOffer(400, "1.2.3", asset, asset, runtime = VueltyPreviewRuntime.Ai)
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent { MaterialTheme {
+                    VueltyPreviewCheckCard(supported = true, explicitEngineInstall = true,
+                        download = { _, _, _ -> downloads.incrementAndGet(); error("Unexpected download") }) {
+                        checks.incrementAndGet()
+                        offer
+                    }
+                } }
+            }
+            compose.onNodeWithTag("preview-update-check").assertIsDisplayed()
+            assertEquals(0, checks.get())
+            assertEquals(0, downloads.get())
+            compose.onNodeWithTag("preview-update-check").performClick()
+            compose.waitUntil(10_000) {
+                compose.onAllNodesWithTag("preview-update-download").fetchSemanticsNodes().isNotEmpty()
+            }
+            assertEquals(1, checks.get())
+            assertEquals(0, downloads.get())
+        }
+    }
+
     @Test fun failedDownloadShowsFixedStageWithoutExceptionDetailOrInstaller() {
         val asset = VueltyReleaseAsset("fixture", "https://example.invalid", 10)
         val offer = VueltyPreviewOffer(400, "1.2.3", asset, asset)

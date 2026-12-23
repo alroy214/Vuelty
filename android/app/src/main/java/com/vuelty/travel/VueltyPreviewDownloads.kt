@@ -85,11 +85,11 @@ internal object VueltyPreviewDownloads {
             }
             offer.apk -> {
                 require(asset.size in 1L..(128L * 1024 * 1024))
-                "Vuelty-Preview-v${offer.version}-build-${offer.build}.apk"
+                offer.runtime.apkName(offer.version, offer.build)
             }
             else -> throw IllegalArgumentException("Unknown Preview asset")
         }
-        val expected = origin + "main-preview-${offer.build}/" + name
+        val expected = origin + offer.runtime.tag(offer.build) + "/" + name
         require(asset.name == name && asset.downloadUrl == expected)
         return URI(expected)
     }

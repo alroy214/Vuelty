@@ -78,8 +78,14 @@ android {
     buildFeatures { compose = true; buildConfig = true }
     buildTypes {
         getByName("debug") {
+            manifestPlaceholders["vueltyEngineRuntime"] = if (localModelInDebug) "ai" else "normal"
+            buildConfigField("boolean", "LOCAL_TRAVEL_ENGINE_AVAILABLE", localModelInDebug.toString())
             buildConfigField("boolean", "GOOGLE_CALENDAR_PREVIEW_ENABLED",
                 providers.gradleProperty("vueltyGoogleCalendarPreview").map { (it == "true").toString() }.getOrElse("false"))
+        }
+        getByName("release") {
+            manifestPlaceholders["vueltyEngineRuntime"] = if (localModelInRelease) "ai" else "normal"
+            buildConfigField("boolean", "LOCAL_TRAVEL_ENGINE_AVAILABLE", localModelInRelease.toString())
         }
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }

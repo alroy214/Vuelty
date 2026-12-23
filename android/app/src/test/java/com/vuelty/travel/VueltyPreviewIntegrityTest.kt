@@ -21,6 +21,17 @@ class VueltyPreviewIntegrityTest {
         assertFalse(VueltyPreviewIntegrity.matches(offer, installed, candidate.copy(signerDigests = setOf("b".repeat(64)))))
     }
 
+    @Test fun signedVariantMustMatchAndEngineInstallCannotDowngradeOrChangeSigner() {
+        val aiOffer = offer.copy(runtime = VueltyPreviewRuntime.Ai)
+        val aiCandidate = candidate.copy(runtime = VueltyPreviewRuntime.Ai)
+        assertTrue(VueltyPreviewIntegrity.matches(aiOffer, installed, aiCandidate))
+        assertFalse(VueltyPreviewIntegrity.matches(aiOffer, installed, candidate))
+        assertFalse(VueltyPreviewIntegrity.matches(offer, installed, aiCandidate))
+        assertFalse(VueltyPreviewIntegrity.matches(aiOffer, aiCandidate, aiCandidate))
+        assertFalse(VueltyPreviewIntegrity.matches(aiOffer, installed, aiCandidate.copy(signerDigests = setOf("c".repeat(64)))))
+        assertEquals(VueltyUpdateStage.ArchiveIdentity, VueltyPreviewIntegrity.mismatch(aiOffer, installed, candidate))
+    }
+
     @Test fun reportsFirstIdentityMismatchWithoutLeakingValues() {
         assertNull(VueltyPreviewIntegrity.mismatch(offer, installed, candidate))
         assertEquals(VueltyUpdateStage.PackageMismatch, VueltyPreviewIntegrity.mismatch(offer, installed, candidate.copy(applicationId = "other")))
