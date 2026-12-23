@@ -9,11 +9,11 @@ on:
         required: true
         default: false
       acceptance_scope:
-        description: Full dated-event retention or independent updater-only technical proof
+        description: Full dated retention, updater with language retention, or installation only
         type: choice
         required: true
         default: full_retention
-        options: [full_retention, updater_only]
+        options: [full_retention, updater_only, install_only]
       baseline_sha256:
         description: Independent SHA-256 from verified signed normal Preview 1211
         type: string

@@ -201,6 +201,8 @@ def make_fixture(width, height):
     visible("App language")
     tap(visible("Follow device"))
     tap(visible("English"))
+    # Locale selection recreates the activity and dismisses Settings.
+    home_settings()
     verify_english_menu()
     tap(visible("Done"))
     return date
@@ -287,6 +289,8 @@ def make_updater_fixture():
     visible("App language")
     tap(visible("Follow device"))
     tap(visible("English"))
+    # Both signed emulator artifacts returned to the trip home after selection.
+    open_empty_settings()
     verify_english_menu()
     tap(visible("Done"))
 
@@ -321,7 +325,7 @@ def assert_effective_display(kind, expected):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--profile", choices=["phone", "tablet"], required=True)
-    parser.add_argument("--scope", choices=["full_retention", "updater_only"], default="full_retention")
+    parser.add_argument("--scope", choices=["full_retention", "updater_only", "install_only"], default="full_retention")
     parser.add_argument("--baseline", type=pathlib.Path, required=True)
     parser.add_argument("--baseline-sha256", required=True)
     parser.add_argument("--target-sha256", required=True)
@@ -349,10 +353,13 @@ def main():
         reset_activity()
         verify_fixture(date)
         updater(width, height)
-    else:
+    elif args.scope == "updater_only":
         make_updater_fixture()
         reset_activity()
         verify_updater_fixture()
+        updater(width, height, open_empty_settings)
+    else:
+        print("INSTALL ONLY: no pre-upgrade language or calendar fixture", flush=True)
         updater(width, height, open_empty_settings)
     deadline = time.monotonic() + 90
     while time.monotonic() < deadline and installed_identity()[0] != TARGET_BUILD + 3:
@@ -366,12 +373,17 @@ def main():
         reset_activity()
         verify_fixture(date)
         print(f"PASS {args.profile}: native public 1211→1212, unchanged uid {uid}, exact installed bytes and retained fixture")
-    else:
+    elif args.scope == "updater_only":
         reset_activity()
         verify_updater_fixture()
         reset_activity()
         verify_updater_fixture()
         print(f"PASS {args.profile} UPDATER ONLY: native public 1211→1212, unchanged uid {uid} and install time, exact installed bytes, retained language; calendar retention not tested")
+    else:
+        reset_activity()
+        open_empty_settings()
+        tap(visible("Done"))
+        print(f"PASS {args.profile} INSTALL ONLY: native public 1211→1212, unchanged uid {uid} and install time, exact installed bytes, relaunched app; language and calendar retention not tested")
 
 
 if __name__ == "__main__":
