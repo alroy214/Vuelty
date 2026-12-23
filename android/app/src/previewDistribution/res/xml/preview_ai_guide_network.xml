@@ -1,0 +1,17 @@
+<network-security-config>
+    <!-- AI Preview only: preserve platform TLS and trust only the existing guide/update hosts plus the two pinned Qwen transport hosts. -->
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors />
+    </base-config>
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="false">en.wikivoyage.org</domain>
+        <domain includeSubdomains="false">api.github.com</domain>
+        <domain includeSubdomains="false">github.com</domain>
+        <domain includeSubdomains="false">release-assets.githubusercontent.com</domain>
+        <domain includeSubdomains="false">huggingface.co</domain>
+        <domain includeSubdomains="false">us.aws.cdn.hf.co</domain>
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </domain-config>
+</network-security-config>

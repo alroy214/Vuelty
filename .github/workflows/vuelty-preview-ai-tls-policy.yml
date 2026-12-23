@@ -1,0 +1,113 @@
+name: Vuelty Preview AI TLS policy candidate
+on:
+  pull_request:
+    paths:
+      - 'android/app/build.gradle.kts'
+      - 'android/app/src/previewDistribution/AndroidManifest.xml'
+      - 'android/app/src/previewDistribution/res/xml/preview*guide_network.xml'
+      - '.github/workflows/vuelty-preview-ai-tls-policy.yml'
+permissions:
+  contents: read
+jobs:
+  variant-policy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        runtime: [none, preview]
+    env:
+      RUNTIME: ${{ matrix.runtime }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+          cache-read-only: true
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+        with:
+          cmdline-tools-version: '15859902'
+          packages: 'build-tools;35.0.0'
+      - name: Verify source trust policy is fail-closed and scoped to exact hosts
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          normal = {"en.wikivoyage.org", "api.github.com", "github.com", "release-assets.githubusercontent.com"}
+          extra = {"huggingface.co", "us.aws.cdn.hf.co"}
+          folder = Path("android/app/src/previewDistribution/res/xml")
+          for name, expected in (("preview_guide_network", normal), ("preview_ai_guide_network", normal | extra)):
+              root = ET.parse(folder / (name + ".xml")).getroot()
+              assert root.tag == "network-security-config" and not root.attrib
+              assert [child.tag for child in root] == ["base-config", "domain-config"]
+              base, domain = root
+              assert base.attrib == domain.attrib == {"cleartextTrafficPermitted": "false"}
+              assert len(base) == 1 and base[0].tag == "trust-anchors" and len(base[0]) == 0 and not base[0].attrib
+              assert [child.tag for child in domain] == ["domain"] * len(expected) + ["trust-anchors"]
+              domains = list(domain)[:-1]
+              assert len(domains) == len(expected) and {child.text for child in domains} == expected
+              assert all(child.attrib == {"includeSubdomains": "false"} and len(child) == 0 for child in domains)
+              anchors = domain[-1]
+              assert not anchors.attrib and len(anchors) == 1 and anchors[0].tag == "certificates"
+              assert anchors[0].attrib == {"src": "system"} and len(anchors[0]) == 0
+          print("Strict normal and AI source policies passed; only AI adds the two exact Qwen hosts.")
+          PY
+      - name: Build unsigned exact release variant without model weights
+        run: |
+          set -euo pipefail
+          bash scripts/bootstrap-shared-preferences.sh
+          cd android
+          gradle --no-daemon -PvueltyChannel=preview -PvueltyVersionCode=900 -PvueltyModelRuntime="$RUNTIME" :app:assembleRelease
+      - name: Verify actual APK manifest chooses the correct compiled network resource
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/build-tools/35.0.0:$PATH"
+          python3 - <<'PY'
+          import os, re, subprocess
+          from pathlib import Path
+          runtime = os.environ["RUNTIME"]
+          apk = Path("android/app/build/outputs/apk/release/app-release-unsigned.apk")
+          assert apk.is_file(), "Expected unsigned release APK"
+          def dump(*args):
+              return subprocess.check_output(["aapt", "dump", *map(str, args)], text=True)
+          manifest = dump("xmltree", apk, "AndroidManifest.xml")
+          assert "application-debuggable" not in dump("badging", apk), "Debuggable release candidate"
+          resources = dump("resources", apk)
+          normal = {"en.wikivoyage.org", "api.github.com", "github.com", "release-assets.githubusercontent.com"}
+          expected = normal | {"huggingface.co", "us.aws.cdn.hf.co"} if runtime == "preview" else normal
+          policy = "preview_ai_guide_network" if runtime == "preview" else "preview_guide_network"
+          resource_ids = set(re.findall(r"(?m)^\s*(?:spec )?resource (0x[0-9a-fA-F]+)\s+\S+:xml/" + policy + r":", resources))
+          manifest_refs = re.findall(r"(?m)^\s*A: android:networkSecurityConfig(?:\([^)]+\))?=@(0x[0-9a-fA-F]+)\b", manifest)
+          assert len(resource_ids) == len(manifest_refs) == 1 and set(manifest_refs) == resource_ids, "Manifest selected wrong network resource"
+          # AAPT2 can optimize/rename archive paths; resolve the physical XML by the exact
+          # ID from the compiled manifest, not by the source resource filename.
+          table = subprocess.check_output(["aapt2", "dump", "resources", str(apk)], text=True)
+          selected_id = manifest_refs[0]
+          entry_pattern = r"(?m)^[ \t]*resource[ \t]+" + re.escape(selected_id) + r"[ \t]+xml/" + policy + r"(?:[ \t]+[^\r\n]*)?\r?$"
+          entries = list(re.finditer(entry_pattern, table))
+          assert len(entries) == 1, "Missing or ambiguous selected resource table entry"
+          remaining = table[entries[0].end():]
+          block = re.split(r"(?m)^[ \t]*(?:resource[ \t]+0x|type[ \t]+|Package name=)", remaining, maxsplit=1)[0]
+          candidates = re.findall(r"(?m)^[ \t]*\(\)[ \t]+\(file\)[ \t]+(res/[^\s]+\.xml)[ \t]+type=XML[ \t]*\r?$", block)
+          assert len(candidates) == 1 and block.count("(file)") == 1, "Expected one unambiguous default compiled XML resource"
+          import zipfile
+          with zipfile.ZipFile(apk) as archive:
+              assert archive.namelist().count(candidates[0]) == 1, "Selected XML is missing or duplicated inside APK"
+          print(f"Manifest-selected network resource {selected_id} resolves to {candidates[0]} in the unsigned APK.")
+          tree = dump("xmltree", apk, candidates[0])
+          elements = re.findall(r"(?m)^[ \t]*E: ([\w-]+)(?:[ \t]|$)", tree)
+          assert elements == ["network-security-config", "base-config", "trust-anchors", "domain-config"] + ["domain"] * len(expected) + ["trust-anchors", "certificates"], "Compiled trust-anchor structure differs"
+          assert len(re.findall(r'(?m)^[ \t]*A: src(?:\([^)]+\))?="system"(?: \(Raw: "system"\))?[ \t]*$', tree)) == 1, "Compiled trust anchors are not system-only"
+          hosts = re.findall(r'(?m)^\s*C: "([^"\r\n]+)"\s*$', tree)
+          assert len(hosts) == len(expected) and set(hosts) == expected, "Compiled network host policy differs"
+          assert len(re.findall(r"(?m)^\s*A: cleartextTrafficPermitted(?:\([^)]+\))?=\(type 0x12\)0x0\b", tree)) == 2, "Compiled policy permits cleartext"
+          assert len(re.findall(r"(?m)^\s*A: includeSubdomains(?:\([^)]+\))?=\(type 0x12\)0x0\b", tree)) == len(expected), "Compiled policy broadens subdomains"
+          subprocess.check_call(["python3", "scripts/verify_preview_model_payload.py", "--mode", runtime, str(apk)])
+          print(f"Unsigned {runtime} Preview manifest selects {policy}, exact host set/count, cleartext denied and no model weights.")
+          PY
