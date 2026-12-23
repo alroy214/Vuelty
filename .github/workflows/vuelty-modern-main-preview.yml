@@ -68,7 +68,7 @@ jobs:
           printf 'code=%s\n' "$((RELEASE_BUILD + 3))" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          ref: 7fd203d0b037bf7abe5e65aa798887e51e9bd613
+          ref: ${{ env.SOURCE_SHA }}
           persist-credentials: false
       - name: Verify exact reviewed app source
         run: test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
