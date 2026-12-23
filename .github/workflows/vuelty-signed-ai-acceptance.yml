@@ -1,0 +1,95 @@
+name: Vuelty signed optional AI acceptance 1212 to 1213
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_exact_pair:
+        description: Verify signed Normal 1212 and AI 1213, then run opt-in model and disconnected Ask on disposable emulators
+        type: boolean
+        required: true
+        default: false
+      normal_sha256:
+        description: Independently verified Normal 1212 signed APK SHA-256
+        type: string
+        required: true
+      ai_sha256:
+        description: Independently verified AI 1213 signed APK SHA-256
+        type: string
+        required: true
+  pull_request:
+    paths:
+      - '.github/workflows/vuelty-signed-ai-acceptance.yml'
+      - 'scripts/vuelty_signed_ai_acceptance.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vuelty-signed-ai-1213-acceptance
+  cancel-in-progress: false
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m py_compile scripts/vuelty_signed_ai_acceptance.py
+
+  signed-ai:
+    if: >-
+      github.repository == 'alroy214/Vuelty' && github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' && github.run_attempt == '1' && inputs.run_exact_pair
+    needs: syntax
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [phone, tablet]
+    env:
+      NORMAL_SHA: ${{ inputs.normal_sha256 }}
+      AI_SHA: ${{ inputs.ai_sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+        with:
+          cmdline-tools-version: '15859902'
+          packages: 'build-tools;35.0.0'
+      - name: Verify exact two public signed assets and separate APK sizes before boot
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/build-tools/35.0.0:$PATH"
+          python3 scripts/vuelty_signed_ai_acceptance.py --step preflight \
+            --assets "$RUNNER_TEMP/vuelty-ai-acceptance" --normal-sha256 "$NORMAL_SHA" --ai-sha256 "$AI_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Enable disposable emulator hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Select signed AI engine, verify installed exact bytes and run chosen offline Qwen via main Ask
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -memory 4608
+          script: python3 scripts/vuelty_signed_ai_acceptance.py --step ui --profile '${{ matrix.profile }}' --assets "$RUNNER_TEMP/vuelty-ai-acceptance" --normal-sha256 "$NORMAL_SHA" --ai-sha256 "$AI_SHA"
+      - name: Record acceptance boundaries
+        if: success()
+        run: echo 'Signed public assets and opt-in local model/main Ask on a disposable translated emulator only; physical phone/tablet and online-search opt-in acceptance remain separate.' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: failure()
+        with:
+          name: vuelty-ai-synthetic-window-${{ matrix.profile }}
+          path: vuelty-signed-upgrade-last-window.xml
+          if-no-files-found: ignore
+          retention-days: 3
