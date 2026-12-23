@@ -1,4 +1,4 @@
-"""Exact signed Normal 1212 -> optional AI 1213 production UI acceptance.
+"""Exact signed Normal 1212 -> optional AI 1213 or 1214 production UI acceptance.
 Run only on a disposable emulator after the owner-approved assets exist.
 """
 import argparse
@@ -14,7 +14,10 @@ import vuelty_signed_server_upgrade_ui as ui
 
 SIGNER = "5ed9ec9592fec30042bae9b576120d7052b0acdf487f5d33d40b97830fe440fa"
 NORMAL = (1212, "normal", "main-preview-1212", "Vuelty-Preview-v0.3.0-build-1212.apk")
-AI = (1213, "ai", "main-preview-ai-1213", "Vuelty-Preview-AI-v0.3.0-build-1213.apk")
+AI_TARGETS = {
+    1213: (1213, "ai", "main-preview-ai-1213", "Vuelty-Preview-AI-v0.3.0-build-1213.apk"),
+    1214: (1214, "ai", "main-preview-ai-1214", "Vuelty-Preview-AI-v0.3.0-build-1214.apk"),
+}
 PROMPT = "Reply with exactly this word and nothing else: VUELTY"
 
 
@@ -54,20 +57,21 @@ def packaging(path, variant):
 
 
 def preflight(args):
+    ai = AI_TARGETS[args.target_build]
     entries = json.loads(read(FEED, 2 * 1024 * 1024))
     require(isinstance(entries, list) and len(entries) <= 20, "Invalid public feed")
     for item in entries:
         if isinstance(item, dict) and item.get("draft") is False and item.get("prerelease") is True:
             match = re.fullmatch(r"main-preview-(ai-)?([1-9][0-9]{0,8})", str(item.get("tag_name", "")))
             if match:
-                require(int(match[2]) <= (1213 if match[1] else 1212), "A newer public offer exists")
+                require(int(match[2]) <= (ai[0] if match[1] else NORMAL[0]), "A newer public offer exists")
     args.assets.mkdir(parents=True, exist_ok=False)
     sizes = []
-    for variant, pin in ((NORMAL, args.normal_sha256), (AI, args.ai_sha256)):
+    for variant, pin in ((NORMAL, args.normal_sha256), (ai, args.ai_sha256)):
         validate_asset(exact_entry(entries, variant), pin, SIGNER, args.assets)
         sizes.append(packaging(args.assets / variant[3], variant[1]))
     require(sizes[1] > sizes[0], "Expected separate larger AI runtime APK")
-    print(f"Verified signed normal 1212: {sizes[0]} bytes; AI 1213: {sizes[1]} bytes; delta: {sizes[1]-sizes[0]} bytes. No bundled weights.", flush=True)
+    print(f"Verified signed normal 1212: {sizes[0]} bytes; AI {ai[0]}: {sizes[1]} bytes; delta: {sizes[1]-sizes[0]} bytes. No bundled weights.", flush=True)
 
 
 def open_ask():
@@ -179,12 +183,13 @@ def offline_prompt(width, height):
 
 
 def exercise(args):
+    ai = AI_TARGETS[args.target_build]
     require(ui.shell("getprop", "ro.kernel.qemu").strip() == "1", "Disposable emulator required")
     require("arm64-v8a" in ui.shell("getprop", "ro.product.cpu.abilist").strip().split(","), "ARM64 support required")
     require(not ui.shell("pm", "list", "packages", ui.PACKAGE).strip(), "Expected clean emulator")
     normal = args.assets / NORMAL[3]
     require(ui.digest(normal) == args.normal_sha256, "Baseline digest mismatch")
-    require(ui.digest(args.assets / AI[3]) == args.ai_sha256, "AI preflight asset digest mismatch")
+    require(ui.digest(args.assets / ai[3]) == args.ai_sha256, "AI preflight asset digest mismatch")
     width, height, density = ui.display_profile(args.profile)
     ui.shell("wm", "size", f"{width}x{height}")
     ui.shell("wm", "density", str(density))
@@ -206,9 +211,9 @@ def exercise(args):
     open_ask()
     engine_update(width, height)
     end = time.monotonic() + 120
-    while time.monotonic() < end and ui.installed_identity()[0] != AI[0] + 3:
+    while time.monotonic() < end and ui.installed_identity()[0] != ai[0] + 3:
         time.sleep(1)
-    require(ui.installed_identity() == (AI[0] + 3, uid), "Wrong AI version or changed UID")
+    require(ui.installed_identity() == (ai[0] + 3, uid), "Wrong AI version or changed UID")
     require(ui.first_install_time() == original_install, "Original install time changed")
     path = ui.shell("pm", "path", ui.PACKAGE).strip()
     require(re.fullmatch(r"package:/data/app/[^\n]+/base\.apk", path), "Unexpected installed APK path")
@@ -218,7 +223,7 @@ def exercise(args):
         require(ui.digest(local) == args.ai_sha256, "Installed AI APK digest mismatch")
     finally:
         local.unlink(missing_ok=True)
-    print(f"VERIFIED {args.profile}: actual 1213 AI installed, unchanged UID and firstInstallTime, exact APK bytes", flush=True)
+    print(f"VERIFIED {args.profile}: actual {ai[0]} AI installed, unchanged UID and firstInstallTime, exact APK bytes", flush=True)
     ui.open_install_success()
     ui.reset_activity()
     if args.scope == "full_retention":
@@ -247,6 +252,7 @@ def main():
     parser.add_argument("--step", choices=["preflight", "ui"], required=True)
     parser.add_argument("--profile", choices=["phone", "tablet"], default="phone")
     parser.add_argument("--scope", choices=["full_retention", "ai_only"], default="full_retention")
+    parser.add_argument("--target-build", type=int, choices=sorted(AI_TARGETS), required=True)
     parser.add_argument("--assets", type=Path, required=True)
     parser.add_argument("--normal-sha256", required=True)
     parser.add_argument("--ai-sha256", required=True)

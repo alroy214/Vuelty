@@ -1,13 +1,19 @@
-name: Vuelty signed optional AI acceptance 1212 to 1213
+name: Vuelty signed optional AI acceptance 1212 to selected AI
 
 on:
   workflow_dispatch:
     inputs:
       run_exact_pair:
-        description: Verify signed Normal 1212 and AI 1213, then run opt-in model and disconnected Ask on disposable emulators
+        description: Verify signed Normal 1212 and selected AI, then run opt-in model and disconnected Ask on disposable emulators
         type: boolean
         required: true
         default: false
+      target_build:
+        description: Exact approved public optional AI Preview
+        type: choice
+        required: true
+        default: '1213'
+        options: ['1213', '1214']
       acceptance_scope:
         description: Full dated-event retention or focused signed AI proof with minimal synthetic trip
         type: choice
@@ -25,7 +31,7 @@ on:
         type: string
         required: true
       ai_sha256:
-        description: Independently verified AI 1213 signed APK SHA-256
+        description: Independently verified selected AI signed APK SHA-256
         type: string
         required: true
   pull_request:
@@ -55,6 +61,7 @@ jobs:
     if: >-
       github.repository == 'alroy214/Vuelty' && github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/main' && github.run_attempt == '1' && inputs.run_exact_pair &&
+      (inputs.target_build == '1213' || inputs.target_build == '1214') &&
       (inputs.device_scope == 'both' || (inputs.device_scope == 'phone_only' && inputs.acceptance_scope == 'ai_only'))
     needs: syntax
     runs-on: ubuntu-latest
@@ -64,6 +71,7 @@ jobs:
       matrix:
         profile: ${{ fromJSON(inputs.device_scope == 'phone_only' && '["phone"]' || '["phone","tablet"]') }}
     env:
+      TARGET_BUILD: ${{ inputs.target_build }}
       NORMAL_SHA: ${{ inputs.normal_sha256 }}
       AI_SHA: ${{ inputs.ai_sha256 }}
       AI_SCOPE: ${{ inputs.acceptance_scope }}
@@ -87,7 +95,7 @@ jobs:
           set -euo pipefail
           export PATH="$ANDROID_HOME/build-tools/35.0.0:$PATH"
           python3 scripts/vuelty_signed_ai_acceptance.py --step preflight \
-            --assets "$RUNNER_TEMP/vuelty-ai-acceptance" --normal-sha256 "$NORMAL_SHA" --ai-sha256 "$AI_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+            --assets "$RUNNER_TEMP/vuelty-ai-acceptance" --target-build "$TARGET_BUILD" --normal-sha256 "$NORMAL_SHA" --ai-sha256 "$AI_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Enable disposable emulator hardware acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -101,7 +109,7 @@ jobs:
           target: google_apis
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -memory 4608
-          script: python3 scripts/vuelty_signed_ai_acceptance.py --step ui --profile '${{ matrix.profile }}' --scope "$AI_SCOPE" --assets "$RUNNER_TEMP/vuelty-ai-acceptance" --normal-sha256 "$NORMAL_SHA" --ai-sha256 "$AI_SHA"
+          script: python3 scripts/vuelty_signed_ai_acceptance.py --step ui --profile '${{ matrix.profile }}' --scope "$AI_SCOPE" --assets "$RUNNER_TEMP/vuelty-ai-acceptance" --target-build "$TARGET_BUILD" --normal-sha256 "$NORMAL_SHA" --ai-sha256 "$AI_SHA"
       - name: Record acceptance boundaries
         if: success()
         run: |
