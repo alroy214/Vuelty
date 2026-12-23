@@ -85,6 +85,10 @@ android {
         }
         getByName("release") {
             manifestPlaceholders["vueltyEngineRuntime"] = if (localModelInRelease) "ai" else "normal"
+            if (distributionChannel == "preview") {
+                manifestPlaceholders["vueltyPreviewNetworkPolicy"] =
+                    if (localModelInRelease) "@xml/preview_ai_guide_network" else "@xml/preview_guide_network"
+            }
             buildConfigField("boolean", "LOCAL_TRAVEL_ENGINE_AVAILABLE", localModelInRelease.toString())
         }
     }
