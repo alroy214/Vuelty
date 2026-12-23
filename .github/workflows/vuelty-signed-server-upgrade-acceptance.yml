@@ -1,13 +1,21 @@
-name: Vuelty signed server-upgrade acceptance 1209 to 1210
+name: Vuelty signed server-upgrade acceptance 1211 to 1212
 
 on:
   workflow_dispatch:
     inputs:
       run_exact_pair:
-        description: Install signed baseline 1209 and use Vuelty to upgrade both emulator profiles to 1210
+        description: Install signed baseline 1211 and use Vuelty to upgrade both emulator profiles to 1212
         type: boolean
         required: true
         default: false
+      baseline_sha256:
+        description: Independent SHA-256 from verified signed normal Preview 1211
+        type: string
+        required: true
+      target_sha256:
+        description: Independent SHA-256 from verified signed normal Preview 1212
+        type: string
+        required: true
   pull_request:
     paths:
       - '.github/workflows/vuelty-signed-server-upgrade-acceptance.yml'
@@ -17,7 +25,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: vuelty-signed-upgrade-1209-to-1210
+  group: vuelty-signed-upgrade-1211-to-1212
   cancel-in-progress: false
 
 jobs:
@@ -62,8 +70,8 @@ jobs:
 
           opener = build_opener(NoRedirect)
           for kind, filename in (("checksum", "SHA256SUMS.txt"),
-                                 ("apk", "Vuelty-Preview-v0.3.0-build-1210.apk")):
-              request = Request("https://github.com/alroy214/Vuelty/releases/download/main-preview-1210/" + filename,
+                                 ("apk", "Vuelty-Preview-v0.3.0-build-1212.apk")):
+              request = Request("https://github.com/alroy214/Vuelty/releases/download/main-preview-1212/" + filename,
                                 headers={"Accept-Encoding": "identity"})
               try:
                   with opener.open(request, timeout=15) as reply:
@@ -77,7 +85,7 @@ jobs:
                   current_app_accepts = (error.code in (301, 302, 303, 307, 308) and
                                          len(location) <= 8192 and target.scheme == "https" and
                                          target.netloc == "release-assets.githubusercontent.com" and
-                                         not target.fragment and phase == "dash-family")
+                                         not target.fragment and phase in ("dash-family", "slash-family"))
                   print(f"{kind}: initial HTTP {error.code}, "
                         f"expected-host={target.netloc == 'release-assets.githubusercontent.com'}, "
                         f"path={phase}, app-redirect-matches={current_app_accepts}")
@@ -85,14 +93,14 @@ jobs:
           PY
       - name: Verify both public feed offers against independent release pins
         env:
-          BASELINE_SHA: ae78dd7073541697c60c9d620e3b93a113114e377c275d27ac057538e842b621
-          TARGET_SHA: 113277a5579d67e012ae369d10d31cc32a4a6aa800366c9e55b99c55c7d3667f
+          BASELINE_SHA: ${{ inputs.baseline_sha256 }}
+          TARGET_SHA: ${{ inputs.target_sha256 }}
           SIGNER_SHA: 5ed9ec9592fec30042bae9b576120d7052b0acdf487f5d33d40b97830fe440fa
         run: |
           set -euo pipefail
           export PATH="$ANDROID_HOME/build-tools/35.0.0:$PATH"
           python3 scripts/vuelty_preview_server_upgrade_preflight.py \
-            --baseline 1209 --target 1210 --baseline-sha256 "$BASELINE_SHA" \
+            --baseline 1211 --target 1212 --baseline-sha256 "$BASELINE_SHA" \
             --target-sha256 "$TARGET_SHA" --signer-sha256 "$SIGNER_SHA"
 
   native-upgrade:
@@ -116,13 +124,15 @@ jobs:
           cmdline-tools-version: '15859902'
           packages: 'build-tools;35.0.0'
       - name: Fetch only the exact verified baseline for emulator installation
+        env:
+          BASELINE_SHA: ${{ inputs.baseline_sha256 }}
         run: |
           set -euo pipefail
           curl --fail --silent --show-error --proto '=https' --proto-redir '=https' --max-time 60 \
-            --location --max-redirs 1 --output "$RUNNER_TEMP/vuelty-1209.apk" \
-            https://github.com/alroy214/Vuelty/releases/download/main-preview-1209/Vuelty-Preview-v0.3.0-build-1209.apk
-          printf '%s  %s\n' ae78dd7073541697c60c9d620e3b93a113114e377c275d27ac057538e842b621 \
-            "$RUNNER_TEMP/vuelty-1209.apk" | sha256sum --strict -c -
+            --location --max-redirs 1 --output "$RUNNER_TEMP/vuelty-1211.apk" \
+            https://github.com/alroy214/Vuelty/releases/download/main-preview-1211/Vuelty-Preview-v0.3.0-build-1211.apk
+          printf '%s  %s\n' "$BASELINE_SHA" \
+            "$RUNNER_TEMP/vuelty-1211.apk" | sha256sum --strict -c -
       - name: Enable disposable emulator hardware acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -130,12 +140,15 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - name: Use only in-app updater and Android package confirmation for target
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          BASELINE_SHA: ${{ inputs.baseline_sha256 }}
+          TARGET_SHA: ${{ inputs.target_sha256 }}
         with:
           api-level: 35
           arch: x86_64
           target: google_apis
           disable-animations: true
-          script: python3 scripts/vuelty_signed_server_upgrade_ui.py --profile '${{ matrix.profile }}' --baseline "$RUNNER_TEMP/vuelty-1209.apk"
+          script: python3 scripts/vuelty_signed_server_upgrade_ui.py --profile '${{ matrix.profile }}' --baseline "$RUNNER_TEMP/vuelty-1211.apk" --baseline-sha256 "$BASELINE_SHA" --target-sha256 "$TARGET_SHA"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: failure()
         with:
