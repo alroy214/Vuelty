@@ -194,6 +194,34 @@ def offline_prompt(width, height):
     assert_disconnected("after-answer")
 
 
+def verify_model_and_offline(width, height):
+    ui.tap(ui.search_scroll("On-device model", width, height))
+    download = ui.search_scroll("Download Qwen", width, height)
+    require(download.get("enabled") == "true", "Optional weight download not available")
+    require(ui.find(ui.snapshot(), "Remove Qwen file") is None, "Unexpected preinstalled model")
+    ui.tap(download)
+    remove = ui.visible("Remove Qwen file", timeout=720)
+    require(remove.get("enabled") == "true", "Model download did not reach verified state")
+    offline_prompt(width, height)
+
+
+def clean_ai_tablet(args, ai, width, height):
+    require(args.profile == "tablet" and ai[0] == 1214, "Clean signed diagnostic is restricted to tablet 1214")
+    # Install verified target directly on a clean disposable emulator; this is not an updater test.
+    require("Success" in ui.adb("install", str(args.assets / ai[3])), "Clean AI installation failed")
+    require(ui.installed_identity()[0] == ai[0] + 3, "Unexpected clean AI version")
+    ui.assert_installed_bytes(args.ai_sha256)
+    print("VERIFIED tablet: clean signed 1214 AI installed; OTA not tested; exact APK bytes", flush=True)
+    ui.launch()
+    make_minimal_ask_trip(width, height)
+    ui.reset_activity()
+    open_ask()
+    verify_model_and_offline(width, height)
+    ui.reset_activity()
+    open_ask()
+    print("PASS tablet clean_ai_only: exact signed AI 1214 clean install, chosen Qwen download and one disconnected main Ask prompt passed; OTA, retention, physical device and online consent not tested.", flush=True)
+
+
 def exercise(args):
     ai = AI_TARGETS[args.target_build]
     require(ui.shell("getprop", "ro.kernel.qemu").strip() == "1", "Disposable emulator required")
@@ -207,6 +235,9 @@ def exercise(args):
     ui.shell("wm", "density", str(density))
     ui.assert_effective_display("size", f"{width}x{height}")
     ui.assert_effective_display("density", str(density))
+    if args.scope == "clean_ai_only":
+        clean_ai_tablet(args, ai, width, height)
+        return
     require("Success" in ui.adb("install", str(normal)), "Only normal baseline installation failed")
     version, uid = ui.installed_identity()
     require(version == NORMAL[0] + 3, "Unexpected baseline version")
@@ -241,14 +272,7 @@ def exercise(args):
     if args.scope == "full_retention":
         ui.verify_fixture(date)
     open_ask()
-    ui.tap(ui.search_scroll("On-device model", width, height))
-    download = ui.search_scroll("Download Qwen", width, height)
-    require(download.get("enabled") == "true", "Optional weight download not available")
-    require(ui.find(ui.snapshot(), "Remove Qwen file") is None, "Unexpected preinstalled model")
-    ui.tap(download)
-    remove = ui.visible("Remove Qwen file", timeout=720)
-    require(remove.get("enabled") == "true", "Model download did not reach verified state")
-    offline_prompt(width, height)
+    verify_model_and_offline(width, height)
     ui.reset_activity()
     if args.scope == "full_retention":
         ui.verify_fixture(date)
@@ -263,7 +287,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--step", choices=["preflight", "ui"], required=True)
     parser.add_argument("--profile", choices=["phone", "tablet"], default="phone")
-    parser.add_argument("--scope", choices=["full_retention", "ai_only"], default="full_retention")
+    parser.add_argument("--scope", choices=["full_retention", "ai_only", "clean_ai_only"], default="full_retention")
     parser.add_argument("--target-build", type=int, choices=sorted(AI_TARGETS), required=True)
     parser.add_argument("--assets", type=Path, required=True)
     parser.add_argument("--normal-sha256", required=True)
