@@ -43,6 +43,7 @@ jobs:
           <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.vuelty.feedprobe">
             <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
             <uses-permission android:name="android.permission.INTERNET" />
+            <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
             <application android:debuggable="false" android:usesCleartextTraffic="false" android:networkSecurityConfig="@xml/preview_guide_network" />
             <instrumentation android:name=".Probe" android:targetPackage="com.vuelty.feedprobe" android:functionalTest="true" />
           </manifest>
@@ -51,6 +52,11 @@ jobs:
           package com.vuelty.feedprobe;
           import android.app.Instrumentation;
           import android.os.Bundle;
+          import android.content.Context;
+          import android.content.pm.PackageManager;
+          import android.net.ConnectivityManager;
+          import android.net.Network;
+          import android.net.NetworkCapabilities;
           import java.io.ByteArrayOutputStream;
           import java.io.InputStream;
           import java.net.URI;
@@ -67,6 +73,13 @@ jobs:
             @Override public void onCreate(Bundle arguments) { super.onCreate(arguments); start(); }
             @Override public void onStart() {
               Bundle result = new Bundle();
+              Context context = getTargetContext();
+              result.putString("internet_permission", context.checkSelfPermission("android.permission.INTERNET") == PackageManager.PERMISSION_GRANTED ? "GRANTED" : "DENIED");
+              ConnectivityManager manager = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
+              Network active = manager == null ? null : manager.getActiveNetwork();
+              NetworkCapabilities capabilities = active == null ? null : manager.getNetworkCapabilities(active);
+              result.putString("network_present", active == null ? "ABSENT" : "PRESENT");
+              result.putString("network_validated", capabilities == null ? "UNKNOWN" : capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) ? "YES" : "NO");
               HttpsURLConnection connection = null;
               String stage = "connect";
               final int limit = 2 * 1024 * 1024;
@@ -147,10 +160,12 @@ jobs:
             adb shell wm density "$density"
             adb shell wm size | tr -d '\r' | tail -n 1 | grep -E "^(Override|Physical) size: $size$"
             adb shell wm density | tr -d '\r' | tail -n 1 | grep -E "^(Override|Physical) density: $density$"
+            if timeout 10s getent ahosts api.github.com >/dev/null 2>&1; then host_dns=RESOLVED; else host_dns=UNAVAILABLE; fi
+            printf 'Host DNS: %s\n' "$host_dns" | tee -a "$GITHUB_STEP_SUMMARY"
             output=$(timeout 55s adb shell am instrument -w com.vuelty.feedprobe/.Probe | tr -d '\r')
             printf '%s\n' "$output" | grep -Fx 'INSTRUMENTATION_CODE: -1'
             printf 'Profile: %s (%s @ %s)\n' "$profile" "$size" "$density" | tee -a "$GITHUB_STEP_SUMMARY"
-            printf '%s\n' "$output" | grep -E '^INSTRUMENTATION_RESULT: (http_status|rate_remaining|declared_length|read_bytes|release_count|target_tag_count|outcome)=[A-Za-z0-9_-]+$' | tee -a "$GITHUB_STEP_SUMMARY"
+            printf '%s\n' "$output" | grep -E '^INSTRUMENTATION_RESULT: (http_status|rate_remaining|declared_length|read_bytes|release_count|target_tag_count|internet_permission|network_present|network_validated|outcome)=[A-Za-z0-9_-]+$' | tee -a "$GITHUB_STEP_SUMMARY"
             printf '%s\n' "$output" | grep -Eq '^INSTRUMENTATION_RESULT: outcome=[A-Z_]+[a-z_]*$'
           done
           adb uninstall com.vuelty.feedprobe
