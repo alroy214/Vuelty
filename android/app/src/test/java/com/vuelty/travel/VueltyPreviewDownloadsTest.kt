@@ -30,7 +30,17 @@ class VueltyPreviewDownloadsTest {
         val host = "release-assets.githubusercontent.com"
         val path = "/github-production-release-asset-2e65be/123/example?opaque=example"
         assertEquals("https://$host$path", VueltyPreviewDownloads.assetRedirect("https://$host$path").toString())
+        val slashPath = "/github-production-release-asset/123/example?opaque=example"
+        assertEquals(
+            "https://$host$slashPath",
+            VueltyPreviewDownloads.assetRedirect("https://$host$slashPath").toString(),
+        )
         listOf(
+            "http://$host$slashPath", "https://$host.evil.example$slashPath", "https://evil.example@$host$slashPath",
+            "https://$host:443$slashPath", "https://$host$slashPath#fragment", "https://$host/github-production-release-asset/",
+            "https://$host/github-production-release-asset", "https://$host/github-production-release-assets/123/example",
+            "https://$host/github-production-release-asset%2F123/example", "https://$host/github-production-release-asset/../example",
+            "https://$host/github-production-release-asset/123/%2e%2e", "https://$host/github-production-release-asset//example",
             "http://$host$path", "https://$host.evil.example$path", "https://$host@evil.example$path",
             "https://evil.example@$host$path", "https://$host:8443$path", "//$host$path",
             "https://$host$path#fragment", "https://$host/not-a-release", "https://$host",

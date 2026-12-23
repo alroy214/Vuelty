@@ -25,13 +25,17 @@ internal object VueltyPreviewIntegrity {
         offer: VueltyPreviewOffer,
         installed: VueltyApkIdentity,
         candidate: VueltyApkIdentity,
-    ): Boolean =
-        installed.applicationId == applicationId &&
-            candidate.applicationId == installed.applicationId &&
-            candidate.versionName == offer.version + "-preview" &&
-            candidate.versionCode == offer.build + versionCodeOffset &&
-            candidate.versionCode > installed.versionCode &&
-            installed.signerDigests.isNotEmpty() &&
-            installed.signerDigests.all(digest::matches) &&
-            candidate.signerDigests == installed.signerDigests
+    ): Boolean = mismatch(offer, installed, candidate) == null
+
+    /** Same fail-closed checks in stable order, with no underlying identity values exposed. */
+    fun mismatch(offer: VueltyPreviewOffer, installed: VueltyApkIdentity, candidate: VueltyApkIdentity): VueltyUpdateStage? = when {
+        installed.applicationId != applicationId || candidate.applicationId != installed.applicationId ->
+            VueltyUpdateStage.PackageMismatch
+        candidate.versionName != offer.version + "-preview" ||
+            candidate.versionCode != offer.build + versionCodeOffset || candidate.versionCode <= installed.versionCode ->
+            VueltyUpdateStage.VersionMismatch
+        installed.signerDigests.isEmpty() || !installed.signerDigests.all(digest::matches) ||
+            candidate.signerDigests != installed.signerDigests -> VueltyUpdateStage.SignerMismatch
+        else -> null
+    }
 }

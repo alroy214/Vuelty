@@ -30,6 +30,37 @@ import org.junit.runner.RunWith
 class VueltyPreviewCheckCardTest {
     @get:Rule val compose = createEmptyComposeRule()
 
+    @Test fun failedDownloadShowsFixedStageWithoutExceptionDetailOrInstaller() {
+        val asset = VueltyReleaseAsset("fixture", "https://example.invalid", 10)
+        val offer = VueltyPreviewOffer(400, "1.2.3", asset, asset)
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { activity -> activity.setContent { MaterialTheme {
+                VueltyPreviewCheckCard(supported = true, download = { _, _, _ ->
+                    throw VueltyUpdateFailure(VueltyUpdateStage.ChecksumRedirect, java.io.IOException("private URL"))
+                }, install = { error("Unverified APK must not reach installer") }) { offer }
+            } } }
+            compose.onNodeWithTag("preview-update-check").performClick()
+            compose.waitUntil(10_000) {
+                compose.onAllNodesWithTag("preview-update-download").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithTag("preview-update-download").performClick()
+            lateinit var message: String
+            scenario.onActivity { message = it.getString(R.string.preview_update_checksum_fetch_failed) }
+            compose.waitUntil(10_000) {
+                compose.onAllNodesWithText(message).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText(message).assertIsDisplayed()
+            compose.onNodeWithText("CHECKSUM_REDIRECT", substring = true).assertDoesNotExist()
+            compose.onNodeWithTag("preview-update-copy-details").performClick()
+            scenario.onActivity { activity ->
+                val clipboard = activity.getSystemService(android.content.ClipboardManager::class.java)
+                assertEquals("CHECKSUM_REDIRECT", clipboard?.primaryClip?.getItemAt(0)?.text?.toString())
+            }
+            compose.onNodeWithText("private URL", substring = true).assertDoesNotExist()
+            compose.onNodeWithTag("preview-update-install").assertDoesNotExist()
+        }
+    }
+
     @Test fun installerHandoffCanBeRetriedWithTheSameVerifiedFileAfterCancel() {
         val requests = AtomicInteger()
         val installerOpens = AtomicInteger()

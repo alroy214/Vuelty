@@ -17,14 +17,14 @@ internal object VueltyPreviewInstaller {
     private val apkName = Regex("vuelty-preview-[0-9-]+\\.apk")
 
     /** Only the verified staging subdirectory can be shared, with a read-only URI grant. */
-    fun staging(context: Context): File {
-        if (context.packageName != previewId) throw IOException("Not a Preview installation")
+    fun staging(context: Context): File = updateStage(VueltyUpdateStage.CacheWrite) {
+        if (context.packageName != previewId) throw VueltyUpdateFailure(VueltyUpdateStage.PackageMismatch)
         val dir = File(context.cacheDir, directory)
         if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) throw IOException("Cache unavailable")
         val cutoff = System.currentTimeMillis() - 86_400_000L
         dir.listFiles()?.filter { it.isFile && apkName.matches(it.name) && it.lastModified() < cutoff }
             ?.forEach { it.delete() }
-        return dir
+        dir
     }
 
     fun open(context: Context, apk: File): Int {

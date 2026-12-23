@@ -15,4 +15,13 @@
     <string name="preview_update_installer_opened">השלם את העדכון במתקין של אנדרואיד. העדכון עוד לא הותקן.</string>
     <string name="preview_update_install_permission">אפשר לוולטי להתקין עדכונים בהגדרות אנדרואיד, ואז לחץ שוב על התקנת עדכון.</string>
     <string name="preview_update_install_error">לא ניתן לפתוח את המתקין של אנדרואיד.</string>
+    <string name="preview_update_checksum_fetch_failed">לא הצלחנו להוריד את סכום הביקורת של העדכון.</string>
+    <string name="preview_update_checksum_invalid">סכום הביקורת של העדכון אינו תקין.</string>
+    <string name="preview_update_file_failed">לא הצלחנו להוריד את קובץ העדכון.</string>
+    <string name="preview_update_digest_failed">קובץ העדכון שהורד אינו תואם לסכום הביקורת.</string>
+    <string name="preview_update_cache_failed">לא הצלחנו לשמור את העדכון. בדוק שיש שטח אחסון פנוי.</string>
+    <string name="preview_update_identity_failed">לא הצלחנו לאמת את חבילת העדכון.</string>
+    <string name="preview_update_version_failed">גרסת העדכון אינה תואמת.</string>
+    <string name="preview_update_signer_failed">חתימת העדכון אינה תואמת.</string>
+    <string name="preview_update_copy_details">העתקת פרטים</string>
 </resources>
