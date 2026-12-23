@@ -249,6 +249,23 @@ def updater(width, height, open_settings=home_settings):
     tap(prompt)
 
 
+def open_install_success():
+    # Both real signed installs showed this exact Android completion dialog.
+    # Never close or accept unrelated system dialogs or infer success from a tap.
+    def install_open(root):
+        for package in ("com.google.android.packageinstaller", "com.android.packageinstaller"):
+            if find(root, "Vuelty", package) is None or find(root, "App installed.", package) is None:
+                continue
+            button = find(root, "Open", package)
+            if button is not None and button.get("enabled") == "true":
+                return button
+        return None
+
+    tap(wait("Vuelty Android Package Installer success and enabled Open", install_open))
+    wait("actual Vuelty home or restored calendar after Android Open", lambda root: (
+        True if find(root, SETTINGS) is not None or find(root, "Add event") is not None else None))
+
+
 def first_install_time():
     status = shell("dumpsys", "package", PACKAGE)
     match = re.search(r"^\s*firstInstallTime=(.+)$", status, re.MULTILINE)
@@ -367,6 +384,8 @@ def main():
     assert installed_identity() == (TARGET_BUILD + 3, uid), "Wrong version or changed installed UID"
     assert first_install_time() == original_install, "Original install time changed"
     assert_installed_bytes(args.target_sha256)
+    print(f"VERIFIED {args.profile}: exact 1212 installed, unchanged UID and firstInstallTime", flush=True)
+    open_install_success()
     if args.scope == "full_retention":
         reset_activity()
         verify_fixture(date)
