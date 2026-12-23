@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -35,7 +36,15 @@ def read(url, size, asset=False, expected_size=None, sink=None):
     opener = build_opener(RejectRedirects())
     for hop in range(2):
         try:
-            with opener.open(Request(url, headers={"Accept-Encoding": "identity"}), timeout=15) as reply:
+            headers = {"Accept-Encoding": "identity"}
+            if not asset:
+                require(url == FEED, "Unexpected release metadata URL")
+                # Optional Actions contents:read credential is metadata-only; public asset requests stay anonymous.
+                token = os.environ.get("VUELTY_RELEASE_FEED_TOKEN")
+                if token:
+                    headers["Authorization"] = "Bearer " + token
+                    headers["Accept"] = "application/vnd.github+json"
+            with opener.open(Request(url, headers=headers), timeout=15) as reply:
                 require(reply.status == 200, "Expected HTTP 200")
                 if not asset:
                     require(reply.headers.get_content_type() in ("application/json", "application/vnd.github+json"),
