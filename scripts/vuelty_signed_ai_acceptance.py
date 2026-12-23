@@ -121,6 +121,8 @@ def exercise(args):
     width, height, density = (1080, 1920, 420) if args.profile == "phone" else (1600, 2560, 240)
     ui.shell("wm", "size", f"{width}x{height}")
     ui.shell("wm", "density", str(density))
+    ui.assert_effective_display("size", f"{width}x{height}")
+    ui.assert_effective_display("density", str(density))
     require("Success" in ui.adb("install", str(normal)), "Only normal baseline installation failed")
     version, uid = ui.installed_identity()
     require(version == NORMAL[0] + 3, "Unexpected baseline version")
