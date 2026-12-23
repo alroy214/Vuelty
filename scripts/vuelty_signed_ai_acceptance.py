@@ -108,12 +108,59 @@ def engine_update(width, height):
     ui.tap(ui.wait("Android Package Installer Update", lambda root: ui.unique(n for n in root.iter("node") if n.get("package") in allowed and n.get("text") == "Update" and n.get("enabled") == "true")))
 
 
+def default_network_state(output):
+    # Android ConnectivityService reports exactly one system default network line.
+    # A numeric network ID means present, and any missing/ambiguous format is unknown.
+    lines = re.findall(r"(?im)^[ \t]*Active default network:[ \t]*([^\r\n]*)", output)
+    if len(lines) != 1:
+        return "UNKNOWN"
+    value = lines[0].strip().lower()
+    if value in {"none", "null"}:
+        return "ABSENT"
+    if re.fullmatch(r"[0-9]+", value):
+        return "PRESENT"
+    return "UNKNOWN"
+
+
+def offline_state():
+    airplane = ui.shell("settings", "get", "global", "airplane_mode_on").strip()
+    airplane = {"1": "ON", "0": "OFF"}.get(airplane, "UNKNOWN")
+    return airplane, default_network_state(ui.shell("dumpsys", "connectivity"))
+
+
+def report_offline_state(stage, state):
+    # Never print raw dumps, network ID, IP, SSID, or account information.
+    print(f"Offline proof {stage}: airplane={state[0]} default={state[1]}", flush=True)
+
+
+def wait_disconnected(timeout=60):
+    # Radio/default-network callbacks are asynchronous; toggles alone are not proof.
+    deadline = time.monotonic() + timeout
+    previous = None
+    stable = 0
+    while time.monotonic() < deadline:
+        state = offline_state()
+        if state != previous:
+            report_offline_state("settling", state)
+        previous = state
+        stable = stable + 1 if state == ("ON", "ABSENT") else 0
+        if stable >= 2:
+            return
+        time.sleep(2)
+    require(False, "Cannot prove default network is disconnected within bounded wait")
+
+
+def assert_disconnected(stage):
+    state = offline_state()
+    report_offline_state(stage, state)
+    require(state == ("ON", "ABSENT"), "Connectivity changed or could not be proven disconnected")
+
+
 def offline_prompt(width, height):
     ui.shell("cmd", "connectivity", "airplane-mode", "enable")
     ui.shell("svc", "wifi", "disable")
     ui.shell("svc", "data", "disable")
-    require(ui.shell("settings", "get", "global", "airplane_mode_on").strip() == "1", "Airplane mode did not activate")
-    require(re.search(r"(?im)^\s*Active default network:\s*(?:none|null)\s*$", ui.shell("dumpsys", "connectivity")), "Cannot prove default network is disconnected")
+    wait_disconnected()
     ui.reset_activity()
     open_ask()
     entry = ui.wait("Ask editable field", lambda root: ui.unique(n for n in root.iter("node") if n.get("package") == ui.PACKAGE and n.get("class") == "android.widget.EditText"))
@@ -124,9 +171,11 @@ def offline_prompt(width, height):
     def answer(root):
         return ui.unique(n for n in root.iter("node") if n.get("package") == ui.PACKAGE and n.get("class") != "android.widget.EditText" and n.get("text", "").strip() == "VUELTY")
     require(answer(ui.snapshot()) is None, "Diagnostic output already present before Send")
-    ui.tap(ui.search_scroll("Send", width, height))
+    send = ui.search_scroll("Send", width, height)
+    assert_disconnected("before-send")
+    ui.tap(send)
     ui.wait("main Ask offline diagnostic response", answer, timeout=360)
-    require(ui.shell("settings", "get", "global", "airplane_mode_on").strip() == "1" and re.search(r"(?im)^\s*Active default network:\s*(?:none|null)\s*$", ui.shell("dumpsys", "connectivity")), "Connectivity changed during inference")
+    assert_disconnected("after-answer")
 
 
 def exercise(args):
