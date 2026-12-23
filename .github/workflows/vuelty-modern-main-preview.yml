@@ -90,9 +90,13 @@ jobs:
         run: |
           set -euo pipefail
           bash scripts/bootstrap-shared-preferences.sh
-          gradle --no-daemon -p android -PvueltyChannel=preview \
+          # Room KSP debug and release share one schema export directory. Build sequentially.
+          gradle --no-daemon --no-parallel --max-workers=1 -p android -PvueltyChannel=preview \
             -PvueltyVersionCode="$VERSION_CODE" -PvueltyModelRuntime="$MODEL_RUNTIME" \
-            :app:testDebugUnitTest :app:lintRelease :app:assembleRelease
+            :app:testDebugUnitTest
+          gradle --no-daemon --no-parallel --max-workers=1 -p android -PvueltyChannel=preview \
+            -PvueltyVersionCode="$VERSION_CODE" -PvueltyModelRuntime="$MODEL_RUNTIME" \
+            :app:lintRelease :app:assembleRelease
       - name: Verify and bind exact unsigned candidate
         id: proof
         env:
