@@ -71,9 +71,27 @@ def preflight(args):
 
 
 def open_ask():
-    ui.tap(ui.visible(ui.TRIP))
+    # A relaunch can restore the selected trip calendar rather than the list.
+    ui.visible(ui.TRIP)
+    where = ui.wait("saved trip home or active trip Ask", lambda root: (
+        "ask" if ui.find(root, "Ask Vuelty") is not None else
+        "home" if ui.find(root, ui.SETTINGS) is not None else None))
+    if where == "home":
+        ui.tap(ui.visible(ui.TRIP))
     ui.tap(ui.visible("Ask Vuelty"))
     ui.visible("What would you like to do?")
+
+
+def make_minimal_ask_trip(width, height):
+    # Only real synthetic trip context needed by main Ask; no dated event or language setup.
+    ui.open_empty_settings()
+    ui.tap(ui.visible("Done"))
+    ui.tap(ui.visible("Create a trip"))
+    ui.visible("Plan your trip")
+    ui.edit("Destinations", "Kyoto")
+    ui.edit("Trip name", ui.TRIP)
+    ui.tap(ui.search_scroll("Open trip calendar", width, height))
+    ui.visible(ui.TRIP)
 
 
 def engine_update(width, height):
@@ -126,16 +144,23 @@ def exercise(args):
     require("Success" in ui.adb("install", str(normal)), "Only normal baseline installation failed")
     version, uid = ui.installed_identity()
     require(version == NORMAL[0] + 3, "Unexpected baseline version")
+    original_install = ui.first_install_time()
+    ui.assert_installed_bytes(args.normal_sha256)
     ui.launch()
-    date = ui.make_fixture(width, height)
-    ui.reset_activity()
-    ui.verify_fixture(date)
+    if args.scope == "full_retention":
+        date = ui.make_fixture(width, height)
+        ui.reset_activity()
+        ui.verify_fixture(date)
+    else:
+        make_minimal_ask_trip(width, height)
+        ui.reset_activity()
     open_ask()
     engine_update(width, height)
     end = time.monotonic() + 120
     while time.monotonic() < end and ui.installed_identity()[0] != AI[0] + 3:
         time.sleep(1)
     require(ui.installed_identity() == (AI[0] + 3, uid), "Wrong AI version or changed UID")
+    require(ui.first_install_time() == original_install, "Original install time changed")
     path = ui.shell("pm", "path", ui.PACKAGE).strip()
     require(re.fullmatch(r"package:/data/app/[^\n]+/base\.apk", path), "Unexpected installed APK path")
     local = args.assets / "installed-ai.apk"
@@ -144,8 +169,11 @@ def exercise(args):
         require(ui.digest(local) == args.ai_sha256, "Installed AI APK digest mismatch")
     finally:
         local.unlink(missing_ok=True)
+    print(f"VERIFIED {args.profile}: actual 1213 AI installed, unchanged UID and firstInstallTime, exact APK bytes", flush=True)
+    ui.open_install_success()
     ui.reset_activity()
-    ui.verify_fixture(date)
+    if args.scope == "full_retention":
+        ui.verify_fixture(date)
     open_ask()
     ui.tap(ui.search_scroll("On-device model", width, height))
     download = ui.search_scroll("Download Qwen", width, height)
@@ -156,14 +184,20 @@ def exercise(args):
     require(remove.get("enabled") == "true", "Model download did not reach verified state")
     offline_prompt(width, height)
     ui.reset_activity()
-    ui.verify_fixture(date)
-    print(f"{args.profile}: exact signed Normal->AI via explicit in-app selection, retained fixture, chosen Qwen download and one disconnected main Ask prompt passed; physical-device and online consent acceptance remain separate.", flush=True)
+    if args.scope == "full_retention":
+        ui.verify_fixture(date)
+        retention = "full dated-event and language fixture retained"
+    else:
+        open_ask()
+        retention = "minimal synthetic trip/main Ask reopened; dated-event and language retention not tested"
+    print(f"PASS {args.profile} {args.scope}: exact signed Normal->AI via explicit in-app selection, {retention}, chosen Qwen download and one disconnected main Ask prompt passed; physical-device and online consent acceptance remain separate.", flush=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--step", choices=["preflight", "ui"], required=True)
     parser.add_argument("--profile", choices=["phone", "tablet"], default="phone")
+    parser.add_argument("--scope", choices=["full_retention", "ai_only"], default="full_retention")
     parser.add_argument("--assets", type=Path, required=True)
     parser.add_argument("--normal-sha256", required=True)
     parser.add_argument("--ai-sha256", required=True)
