@@ -14,6 +14,12 @@ on:
         required: true
         default: full_retention
         options: [full_retention, ai_only]
+      device_scope:
+        description: Both profiles (default) or one compact phone for focused AI diagnosis only
+        type: choice
+        required: true
+        default: both
+        options: [both, phone_only]
       normal_sha256:
         description: Independently verified Normal 1212 signed APK SHA-256
         type: string
@@ -26,6 +32,7 @@ on:
     paths:
       - '.github/workflows/vuelty-signed-ai-acceptance.yml'
       - 'scripts/vuelty_signed_ai_acceptance.py'
+      - 'scripts/test_vuelty_signed_ai_offline.py'
 
 permissions:
   contents: read
@@ -42,22 +49,25 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -m py_compile scripts/vuelty_signed_ai_acceptance.py
+      - run: python3 -m unittest discover -s scripts -p test_vuelty_signed_ai_offline.py
 
   signed-ai:
     if: >-
       github.repository == 'alroy214/Vuelty' && github.event_name == 'workflow_dispatch' &&
-      github.ref == 'refs/heads/main' && github.run_attempt == '1' && inputs.run_exact_pair
+      github.ref == 'refs/heads/main' && github.run_attempt == '1' && inputs.run_exact_pair &&
+      (inputs.device_scope == 'both' || (inputs.device_scope == 'phone_only' && inputs.acceptance_scope == 'ai_only'))
     needs: syntax
     runs-on: ubuntu-latest
     timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
-        profile: [phone, tablet]
+        profile: ${{ fromJSON(inputs.device_scope == 'phone_only' && '["phone"]' || '["phone","tablet"]') }}
     env:
       NORMAL_SHA: ${{ inputs.normal_sha256 }}
       AI_SHA: ${{ inputs.ai_sha256 }}
       AI_SCOPE: ${{ inputs.acceptance_scope }}
+      DEVICE_SCOPE: ${{ inputs.device_scope }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -95,7 +105,8 @@ jobs:
       - name: Record acceptance boundaries
         if: success()
         run: |
-          printf 'Acceptance scope: %s\n' "$AI_SCOPE" >> "$GITHUB_STEP_SUMMARY"
+          printf 'Acceptance scope: %s; device scope: %s; tested profile: %s\n' "$AI_SCOPE" "$DEVICE_SCOPE" '${{ matrix.profile }}' >> "$GITHUB_STEP_SUMMARY"
+          if [ "$DEVICE_SCOPE" = phone_only ]; then echo 'Single compact phone emulator diagnostic only; expanded tablet acceptance remains open.' >> "$GITHUB_STEP_SUMMARY"; fi
           echo 'Signed public assets and opt-in local model/main Ask on a disposable translated emulator only; physical phone/tablet and online-search opt-in acceptance remain separate.' >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: failure()
