@@ -1,27 +1,38 @@
 package com.vuelty.travel
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.alroy.foundation.appearance.AppearancePanel
 import com.alroy.foundation.appearance.AppearanceSettings
@@ -48,7 +59,7 @@ internal fun VueltyAppearanceDialog(bindings: VueltyAppearanceBindings, dismiss:
         title = { Text(stringResource(R.string.appearance_title)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                AppearanceOptions(R.string.appearance_language_title, "appearance-language", bindings.languageOptions, bindings.activeLanguage) {
+                AppearanceLanguageCard(bindings.languageOptions, bindings.activeLanguage) {
                     dismiss()
                     bindings.selectLanguage(it)
                 }
@@ -79,27 +90,55 @@ internal fun VueltyAppearanceDialog(bindings: VueltyAppearanceBindings, dismiss:
 }
 
 @Composable
-private fun AppearanceOptions(
-    title: Int,
-    tagPrefix: String,
+private fun AppearanceLanguageCard(
     options: List<VueltyAppearanceOption>,
     activeKey: String,
     select: (String) -> Unit,
 ) {
-    Text(stringResource(title), style = MaterialTheme.typography.titleSmall)
-    Column(Modifier.selectableGroup()) {
-        options.forEach { option ->
-            val selected = activeKey == option.key
-            Row(
-                modifier = Modifier.fillMaxWidth()
-                    .testTag("$tagPrefix-${option.key.ifEmpty { "system" }}")
-                    .selectable(selected = selected, role = Role.RadioButton, onClick = { select(option.key) })
-                    .padding(vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                RadioButton(selected = selected, onClick = null, modifier = Modifier.padding(end = 12.dp))
-                Text(stringResource(option.label))
+    val current = options.firstOrNull { it.key == activeKey }
+        ?: options.firstOrNull { it.key.isEmpty() }
+        ?: return
+    var expanded by remember { mutableStateOf(false) }
+    val selectedLabel = appearanceLanguageLabel(current)
+    OutlinedCard(Modifier.fillMaxWidth().testTag("appearance-language-card")) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(stringResource(R.string.appearance_language_title),
+                style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+            Box {
+                FilledTonalButton(onClick = { expanded = true },
+                    modifier = Modifier.testTag("appearance-language-picker")) {
+                    Text(selectedLabel)
+                    Icon(Icons.Default.ArrowDropDown, contentDescription = null)
+                }
+                DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false },
+                    modifier = Modifier.testTag("appearance-language-menu")) {
+                    options.forEach { option ->
+                        val chosen = option.key == current.key
+                        DropdownMenuItem(
+                            text = { Text(appearanceLanguageLabel(option)) },
+                            trailingIcon = if (chosen) ({ Icon(Icons.Default.Check, contentDescription = null) }) else null,
+                            onClick = {
+                                expanded = false
+                                select(option.key)
+                            },
+                            modifier = Modifier.testTag("appearance-language-${option.key.ifEmpty { "system" }}")
+                                .semantics { selected = chosen },
+                        )
+                    }
+                }
             }
         }
     }
+}
+
+@Composable
+private fun appearanceLanguageLabel(option: VueltyAppearanceOption) = when (option.key) {
+    "en" -> "English"
+    "he", "iw" -> "עברית"
+    "es" -> "Español"
+    else -> stringResource(option.label)
 }

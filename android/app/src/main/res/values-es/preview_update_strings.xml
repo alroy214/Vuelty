@@ -15,4 +15,13 @@
     <string name="preview_update_installer_opened">Termina la actualización en el instalador de Android. Todavía no se ha instalado.</string>
     <string name="preview_update_install_permission">Permite que Vuelty instale actualizaciones en los ajustes y vuelve a tocar Instalar actualización.</string>
     <string name="preview_update_install_error">No se pudo abrir el instalador de Android.</string>
+    <string name="preview_update_checksum_fetch_failed">No se pudo descargar la suma de verificación.</string>
+    <string name="preview_update_checksum_invalid">La suma de verificación no es válida.</string>
+    <string name="preview_update_file_failed">No se pudo descargar el archivo de actualización.</string>
+    <string name="preview_update_digest_failed">El archivo descargado no coincide con su suma de verificación.</string>
+    <string name="preview_update_cache_failed">No se pudo guardar la actualización. Comprueba el espacio disponible.</string>
+    <string name="preview_update_identity_failed">No se pudo verificar el paquete de actualización.</string>
+    <string name="preview_update_version_failed">Esta versión de la actualización no es compatible.</string>
+    <string name="preview_update_signer_failed">La firma de la actualización no coincide.</string>
+    <string name="preview_update_copy_details">Copiar detalles</string>
 </resources>

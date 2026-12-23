@@ -5,6 +5,31 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.URI
 import javax.net.ssl.HttpsURLConnection
+import kotlinx.coroutines.CancellationException
+
+/** Fixed, non-secret diagnostic codes; never display exception bodies or redirect URLs. */
+internal enum class VueltyUpdateStage(val code: String) {
+    ChecksumUrl("CHECKSUM_URL"), ChecksumTransport("CHECKSUM_TRANSPORT"),
+    ChecksumRedirect("CHECKSUM_REDIRECT"), ChecksumManifest("CHECKSUM_MANIFEST"),
+    ApkUrl("APK_URL"), ApkTransport("APK_TRANSPORT"), ApkRedirect("APK_REDIRECT"),
+    ApkLength("APK_LENGTH"), ApkDigest("APK_DIGEST"), CacheWrite("CACHE_WRITE"),
+    Timeout("TIMEOUT"),
+    InstalledIdentity("INSTALLED_IDENTITY"), ArchiveIdentity("ARCHIVE_IDENTITY"),
+    PackageMismatch("APK_PACKAGE"), VersionMismatch("APK_VERSION"), SignerMismatch("APK_SIGNER"),
+}
+
+internal class VueltyUpdateFailure(val stage: VueltyUpdateStage, cause: Throwable? = null) :
+    IOException(stage.code, cause)
+
+internal inline fun <T> updateStage(stage: VueltyUpdateStage, action: () -> T): T = try {
+    action()
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (known: VueltyUpdateFailure) {
+    throw known
+} catch (failure: Exception) {
+    throw VueltyUpdateFailure(stage, failure)
+}
 
 /** Blocking transport for an explicit Preview download. Call off the main thread. */
 internal object VueltyPreviewDownloads {
@@ -22,26 +47,32 @@ internal object VueltyPreviewDownloads {
         val started = System.nanoTime()
         val checkpoint = {
             checkActive()
-            if (System.nanoTime() - started >= 600_000_000_000L) throw IOException("Preview download timed out")
+            if (System.nanoTime() - started >= 600_000_000_000L) throw VueltyUpdateFailure(VueltyUpdateStage.Timeout)
         }
-        val checksumUri = startUri(offer, offer.checksums)
-        val apkUri = startUri(offer, offer.apk)
-        val checksum = readAsset(checksumUri, offer.checksums.size, checkpoint) { body ->
-            val bytes = ByteArray(offer.checksums.size.toInt())
-            var offset = 0
-            while (offset < bytes.size) {
+        val checksumUri = updateStage(VueltyUpdateStage.ChecksumUrl) { startUri(offer, offer.checksums) }
+        val apkUri = updateStage(VueltyUpdateStage.ApkUrl) { startUri(offer, offer.apk) }
+        val checksum = updateStage(VueltyUpdateStage.ChecksumTransport) {
+            readAsset(checksumUri, offer.checksums.size, checkpoint, VueltyUpdateStage.ChecksumRedirect) { body ->
+                val bytes = ByteArray(offer.checksums.size.toInt())
+                var offset = 0
+                while (offset < bytes.size) {
+                    checkpoint()
+                    val count = body.read(bytes, offset, bytes.size - offset)
+                    if (count <= 0) throw IOException("Incomplete checksum manifest")
+                    offset += count
+                }
                 checkpoint()
-                val count = body.read(bytes, offset, bytes.size - offset)
-                if (count <= 0) throw IOException("Incomplete checksum manifest")
-                offset += count
+                if (body.read() != -1) throw IOException("Unexpected checksum manifest size")
+                updateStage(VueltyUpdateStage.ChecksumManifest) {
+                    VueltyPreviewIntegrity.checksum(offer, bytes.toString(Charsets.US_ASCII))
+                        ?: throw IOException("Invalid checksum manifest")
+                }
             }
-            checkpoint()
-            if (body.read() != -1) throw IOException("Unexpected checksum manifest size")
-            VueltyPreviewIntegrity.checksum(offer, bytes.toString(Charsets.US_ASCII))
-                ?: throw IOException("Invalid checksum manifest")
         }
-        return readAsset(apkUri, offer.apk.size, checkpoint) { body ->
-            VueltyStagedPreview.stage(body, privateCache, offer.apk.size, checksum, checkpoint, onBytesWritten)
+        return updateStage(VueltyUpdateStage.ApkTransport) {
+            readAsset(apkUri, offer.apk.size, checkpoint, VueltyUpdateStage.ApkRedirect) { body ->
+                VueltyStagedPreview.stage(body, privateCache, offer.apk.size, checksum, checkpoint, onBytesWritten)
+            }
         }
     }
 
@@ -68,11 +99,22 @@ internal object VueltyPreviewDownloads {
         val target = runCatching { URI(location) }.getOrNull() ?: return null
         return target.takeIf {
             it.scheme == "https" && it.rawAuthority == assetHost &&
-                it.rawFragment == null && it.rawPath.startsWith("/github-production-release-asset-")
+                it.rawFragment == null && releaseAssetPath(it.rawPath)
         }
     }
 
-    private fun <T> readAsset(start: URI, expectedSize: Long, checkpoint: () -> Unit, consume: (InputStream) -> T): T {
+    private fun releaseAssetPath(path: String): Boolean {
+        if (path.startsWith("/github-production-release-asset-")) return true
+        val prefix = "/github-production-release-asset/"
+        return path.startsWith(prefix) && path.length > prefix.length &&
+            path.removePrefix(prefix).split('/').all { segment ->
+                segment.isNotEmpty() && segment != "." && segment != ".." && '%' !in segment
+            }
+    }
+
+    private fun <T> readAsset(start: URI, expectedSize: Long, checkpoint: () -> Unit,
+        redirectStage: VueltyUpdateStage, consume: (InputStream) -> T,
+    ): T {
         var target = start
         repeat(2) { hop ->
             checkpoint()
@@ -98,9 +140,9 @@ internal object VueltyPreviewDownloads {
                         return connection.inputStream.use(consume)
                     }
                     301, 302, 303, 307, 308 -> {
-                        if (hop != 0) throw IOException("Unexpected Preview redirect chain")
+                        if (hop != 0) throw VueltyUpdateFailure(redirectStage)
                         target = assetRedirect(connection.getHeaderField("Location"))
-                            ?: throw IOException("Unexpected Preview download host")
+                            ?: throw VueltyUpdateFailure(redirectStage)
                     }
                     else -> throw IOException("Preview asset not available")
                 }

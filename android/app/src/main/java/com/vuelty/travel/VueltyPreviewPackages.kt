@@ -32,20 +32,25 @@ internal class VueltyPreviewPackages(private val context: Context) {
         onBytesWritten: (Long) -> Unit = {},
         requestedRuntime: VueltyPreviewRuntime? = null,
     ): File {
-        val current = installed()
-        if (current.applicationId != "com.vuelty.travel.preview" ||
-            offer.runtime != (requestedRuntime ?: current.runtime)
-        ) {
-            throw IOException("Updates are unavailable for this installation")
+        val current = updateStage(VueltyUpdateStage.InstalledIdentity) { installed() }
+        if (current.applicationId != "com.vuelty.travel.preview") {
+            throw VueltyUpdateFailure(VueltyUpdateStage.PackageMismatch)
+        }
+        if (offer.runtime != (requestedRuntime ?: current.runtime)) {
+            throw VueltyUpdateFailure(VueltyUpdateStage.ArchiveIdentity)
         }
         val apk = VueltyPreviewDownloads.stage(offer, privateCache, checkActive, onBytesWritten)
         var verified = false
         try {
             checkActive()
-            val candidate = archive(apk)
-            if (candidate == null || !VueltyPreviewIntegrity.matches(offer, installed(), candidate)) {
-                throw IOException("Preview package, version or signer did not match")
+            val candidate = updateStage(VueltyUpdateStage.ArchiveIdentity) {
+                archive(apk) ?: throw IOException("Preview archive unavailable")
             }
+            val latest = updateStage(VueltyUpdateStage.InstalledIdentity) { installed() }
+            if (offer.runtime != (requestedRuntime ?: latest.runtime)) {
+                throw VueltyUpdateFailure(VueltyUpdateStage.ArchiveIdentity)
+            }
+            VueltyPreviewIntegrity.mismatch(offer, latest, candidate)?.let { throw VueltyUpdateFailure(it) }
             checkActive()
             verified = true
             return apk

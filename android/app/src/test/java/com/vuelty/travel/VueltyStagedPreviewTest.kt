@@ -20,12 +20,29 @@ class VueltyStagedPreviewTest {
         assertArrayEquals(payload, staged.readBytes())
     }
 
+    @Test fun transportFailuresRetainTheirCodeAndRemovePartialFiles() {
+        val stream = object : java.io.InputStream() {
+            override fun read(): Int = throw IOException("synthetic private transport detail")
+        }
+        val failure = runCatching {
+            VueltyStagedPreview.stage(stream, temporary.root, 3, hash)
+        }.exceptionOrNull() as VueltyUpdateFailure
+        assertEquals(VueltyUpdateStage.ApkTransport, failure.stage)
+        assertEquals("APK_TRANSPORT", failure.message)
+        assertTrue(temporary.root.listFiles()?.isEmpty() == true)
+    }
+
     @Test fun removesFilesForShortLongOrWrongPayloads() {
-        for (bad in listOf("ab", "abcd", "abd")) {
+        for ((bad, expected) in listOf(
+            "ab" to VueltyUpdateStage.ApkLength,
+            "abcd" to VueltyUpdateStage.ApkLength,
+            "abd" to VueltyUpdateStage.ApkDigest,
+        )) {
             val failure = runCatching {
                 VueltyStagedPreview.stage(bad.byteInputStream(), temporary.root, 3, hash)
             }.exceptionOrNull()
             assertTrue(failure is IOException)
+            assertEquals(expected, (failure as VueltyUpdateFailure).stage)
             assertTrue(temporary.root.listFiles()?.isEmpty() == true)
         }
     }

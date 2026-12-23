@@ -1,0 +1,145 @@
+name: Vuelty signed server-upgrade acceptance 1209 to 1210
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_exact_pair:
+        description: Install signed baseline 1209 and use Vuelty to upgrade both emulator profiles to 1210
+        type: boolean
+        required: true
+        default: false
+  pull_request:
+    paths:
+      - '.github/workflows/vuelty-signed-server-upgrade-acceptance.yml'
+      - 'scripts/vuelty_signed_server_upgrade_ui.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vuelty-signed-upgrade-1209-to-1210
+  cancel-in-progress: false
+
+jobs:
+  harness-syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m py_compile scripts/vuelty_signed_server_upgrade_ui.py
+
+  preflight:
+    if: >-
+      github.repository == 'alroy214/Vuelty' && github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' && github.run_attempt == '1' && inputs.run_exact_pair
+    needs: harness-syntax
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 7b6c38929833e6cb664a2b807de3ca2333f66089
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+        with:
+          cmdline-tools-version: '15859902'
+          packages: 'build-tools;35.0.0'
+      - name: Classify exact public release redirects without exposing signed URLs
+        run: |
+          python3 - <<'PY'
+          from urllib.error import HTTPError
+          from urllib.parse import urlsplit
+          from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self, request, fp, code, msg, headers, newurl):
+                  return None
+
+          opener = build_opener(NoRedirect)
+          for kind, filename in (("checksum", "SHA256SUMS.txt"),
+                                 ("apk", "Vuelty-Preview-v0.3.0-build-1210.apk")):
+              request = Request("https://github.com/alroy214/Vuelty/releases/download/main-preview-1210/" + filename,
+                                headers={"Accept-Encoding": "identity"})
+              try:
+                  with opener.open(request, timeout=15) as reply:
+                      print(f"{kind}: initial HTTP {reply.status}, no redirect")
+              except HTTPError as error:
+                  location = error.headers.get("Location", "")
+                  target = urlsplit(location)
+                  phase = ("dash-family" if target.path.startswith("/github-production-release-asset-") else
+                           "slash-family" if target.path.startswith("/github-production-release-asset/") else
+                           "other-path")
+                  current_app_accepts = (error.code in (301, 302, 303, 307, 308) and
+                                         len(location) <= 8192 and target.scheme == "https" and
+                                         target.netloc == "release-assets.githubusercontent.com" and
+                                         not target.fragment and phase == "dash-family")
+                  print(f"{kind}: initial HTTP {error.code}, "
+                        f"expected-host={target.netloc == 'release-assets.githubusercontent.com'}, "
+                        f"path={phase}, app-redirect-matches={current_app_accepts}")
+                  error.close()
+          PY
+      - name: Verify both public feed offers against independent release pins
+        env:
+          BASELINE_SHA: ae78dd7073541697c60c9d620e3b93a113114e377c275d27ac057538e842b621
+          TARGET_SHA: 113277a5579d67e012ae369d10d31cc32a4a6aa800366c9e55b99c55c7d3667f
+          SIGNER_SHA: 5ed9ec9592fec30042bae9b576120d7052b0acdf487f5d33d40b97830fe440fa
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/build-tools/35.0.0:$PATH"
+          python3 scripts/vuelty_preview_server_upgrade_preflight.py \
+            --baseline 1209 --target 1210 --baseline-sha256 "$BASELINE_SHA" \
+            --target-sha256 "$TARGET_SHA" --signer-sha256 "$SIGNER_SHA"
+
+  native-upgrade:
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [phone, tablet]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+        with:
+          cmdline-tools-version: '15859902'
+          packages: 'build-tools;35.0.0'
+      - name: Fetch only the exact verified baseline for emulator installation
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --proto '=https' --proto-redir '=https' --max-time 60 \
+            --location --max-redirs 1 --output "$RUNNER_TEMP/vuelty-1209.apk" \
+            https://github.com/alroy214/Vuelty/releases/download/main-preview-1209/Vuelty-Preview-v0.3.0-build-1209.apk
+          printf '%s  %s\n' ae78dd7073541697c60c9d620e3b93a113114e377c275d27ac057538e842b621 \
+            "$RUNNER_TEMP/vuelty-1209.apk" | sha256sum --strict -c -
+      - name: Enable disposable emulator hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Use only in-app updater and Android package confirmation for target
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: python3 scripts/vuelty_signed_server_upgrade_ui.py --profile '${{ matrix.profile }}' --baseline "$RUNNER_TEMP/vuelty-1209.apk"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: failure()
+        with:
+          name: vuelty-signed-upgrade-synthetic-window-${{ matrix.profile }}
+          path: vuelty-signed-upgrade-last-window.xml
+          if-no-files-found: ignore
+          retention-days: 3

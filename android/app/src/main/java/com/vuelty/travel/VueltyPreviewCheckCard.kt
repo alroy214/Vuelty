@@ -19,6 +19,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -46,8 +47,23 @@ private sealed interface PreviewCheckStatus {
     data object Unavailable : PreviewCheckStatus
     data class Downloading(val offer: VueltyPreviewOffer, val progress: MutableStateFlow<Int>) : PreviewCheckStatus
     data class Ready(val offer: VueltyPreviewOffer) : PreviewCheckStatus
-    data class DownloadFailed(val offer: VueltyPreviewOffer) : PreviewCheckStatus
+    data class DownloadFailed(val offer: VueltyPreviewOffer, val stage: VueltyUpdateStage? = null) : PreviewCheckStatus
     data class Available(val offer: VueltyPreviewOffer) : PreviewCheckStatus
+}
+
+private fun VueltyUpdateStage.messageResource(): Int = when (this) {
+    VueltyUpdateStage.ChecksumUrl, VueltyUpdateStage.ChecksumTransport, VueltyUpdateStage.ChecksumRedirect ->
+        R.string.preview_update_checksum_fetch_failed
+    VueltyUpdateStage.ChecksumManifest -> R.string.preview_update_checksum_invalid
+    VueltyUpdateStage.ApkUrl, VueltyUpdateStage.ApkTransport, VueltyUpdateStage.ApkRedirect, VueltyUpdateStage.ApkLength,
+    VueltyUpdateStage.Timeout ->
+        R.string.preview_update_file_failed
+    VueltyUpdateStage.ApkDigest -> R.string.preview_update_digest_failed
+    VueltyUpdateStage.CacheWrite -> R.string.preview_update_cache_failed
+    VueltyUpdateStage.InstalledIdentity, VueltyUpdateStage.ArchiveIdentity, VueltyUpdateStage.PackageMismatch ->
+        R.string.preview_update_identity_failed
+    VueltyUpdateStage.VersionMismatch -> R.string.preview_update_version_failed
+    VueltyUpdateStage.SignerMismatch -> R.string.preview_update_signer_failed
 }
 
 private class PreviewUpdateSession(val scope: CoroutineScope) {
@@ -112,6 +128,7 @@ internal fun VueltyPreviewCheckCard(
     explicitEngineInstall: Boolean = false,
     lookup: () -> VueltyPreviewOffer?,
 ) {
+    val context = LocalContext.current
     val session = if (explicitEngineInstall) rememberPreviewUpdateSession("explicit-ai-engine:$supported")
     else LocalPreviewUpdateSession.current ?: rememberPreviewUpdateSession(supported)
     val scope = session.scope
@@ -134,7 +151,7 @@ internal fun VueltyPreviewCheckCard(
                 PreviewCheckStatus.Unavailable -> stringResource(R.string.preview_update_error)
                 is PreviewCheckStatus.Downloading -> stringResource(R.string.preview_update_downloading)
                 is PreviewCheckStatus.Ready -> stringResource(R.string.preview_update_verified)
-                is PreviewCheckStatus.DownloadFailed -> stringResource(R.string.preview_update_download_error)
+                is PreviewCheckStatus.DownloadFailed -> stringResource(current.stage?.messageResource() ?: R.string.preview_update_download_error)
                 is PreviewCheckStatus.Available -> stringResource(R.string.preview_update_found, current.offer.version)
             }
             if (result != null) {
@@ -142,6 +159,13 @@ internal fun VueltyPreviewCheckCard(
             }
             if (explicitEngineInstall && available != null) {
                 Text(stringResource(R.string.local_model_engine_size, (available.apk.size + 1_048_575) / 1_048_576))
+            }
+            (status as? PreviewCheckStatus.DownloadFailed)?.stage?.let { stage ->
+                TextButton(modifier = Modifier.testTag("preview-update-copy-details"), onClick = {
+                    context.getSystemService(android.content.ClipboardManager::class.java)?.setPrimaryClip(
+                        android.content.ClipData.newPlainText("Vuelty update", stage.code)
+                    )
+                }) { Text(stringResource(R.string.preview_update_copy_details)) }
             }
             available?.notes?.let { notes ->
                 Text(
@@ -172,9 +196,9 @@ internal fun VueltyPreviewCheckCard(
                                     status = PreviewCheckStatus.Ready(available)
                                 } catch (cancelled: CancellationException) {
                                     throw cancelled
-                                } catch (_: Exception) {
+                                } catch (error: Exception) {
                                     ensureActive()
-                                    status = PreviewCheckStatus.DownloadFailed(available)
+                                    status = PreviewCheckStatus.DownloadFailed(available, (error as? VueltyUpdateFailure)?.stage)
                                 } finally {
                                     pending?.delete()
                                 }
