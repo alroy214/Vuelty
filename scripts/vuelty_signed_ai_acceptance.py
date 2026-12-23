@@ -118,7 +118,7 @@ def exercise(args):
     normal = args.assets / NORMAL[3]
     require(ui.digest(normal) == args.normal_sha256, "Baseline digest mismatch")
     require(ui.digest(args.assets / AI[3]) == args.ai_sha256, "AI preflight asset digest mismatch")
-    width, height, density = (1080, 1920, 420) if args.profile == "phone" else (1600, 2560, 240)
+    width, height, density = ui.display_profile(args.profile)
     ui.shell("wm", "size", f"{width}x{height}")
     ui.shell("wm", "density", str(density))
     ui.assert_effective_display("size", f"{width}x{height}")
