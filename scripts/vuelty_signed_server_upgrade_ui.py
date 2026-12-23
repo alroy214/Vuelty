@@ -8,8 +8,8 @@ import time
 import xml.etree.ElementTree as ET
 
 PACKAGE = "com.vuelty.travel.preview"
-BASE_SHA = "ae78dd7073541697c60c9d620e3b93a113114e377c275d27ac057538e842b621"
-TARGET_SHA = "113277a5579d67e012ae369d10d31cc32a4a6aa800366c9e55b99c55c7d3667f"
+BASE_BUILD = 1211
+TARGET_BUILD = 1212
 TRIP = "VueltyUpgradeFixture"
 EVENT = "SignedUpgradeDatedPlan"
 SETTINGS = "Language and appearance settings"
@@ -211,10 +211,15 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--profile", choices=["phone", "tablet"], required=True)
     parser.add_argument("--baseline", type=pathlib.Path, required=True)
+    parser.add_argument("--baseline-sha256", required=True)
+    parser.add_argument("--target-sha256", required=True)
     args = parser.parse_args()
+    assert all(re.fullmatch(r"[0-9a-f]{64}", value) for value in
+               (args.baseline_sha256, args.target_sha256)), "Expected independent SHA-256 pins"
+    assert args.baseline_sha256 != args.target_sha256, "Expected distinct signed APK bytes"
     assert shell("getprop", "ro.kernel.qemu").strip() == "1", "Requires disposable emulator"
     assert not shell("pm", "list", "packages", PACKAGE).strip(), "Expected clean emulator"
-    assert digest(args.baseline) == BASE_SHA, "Unexpected baseline APK bytes"
+    assert digest(args.baseline) == args.baseline_sha256, "Unexpected baseline APK bytes"
     width, height, density = (1080, 1920, 420) if args.profile == "phone" else (1600, 2560, 240)
     shell("wm", "size", f"{width}x{height}")
     shell("wm", "density", str(density))
@@ -223,29 +228,29 @@ def main():
     print(f"{args.profile}: {width}x{height} @ {density} dpi, Android {shell('getprop', 'ro.build.version.sdk').strip()}", flush=True)
     assert "Success" in adb("install", str(args.baseline)), "Baseline only install failed"
     version, uid = installed_identity()
-    assert version == 1212, version
+    assert version == BASE_BUILD + 3, version
     launch()
     date = make_fixture(width, height)
     reset_activity()
     verify_fixture(date)
     updater(width, height)
     deadline = time.monotonic() + 90
-    while time.monotonic() < deadline and installed_identity()[0] != 1213:
+    while time.monotonic() < deadline and installed_identity()[0] != TARGET_BUILD + 3:
         time.sleep(1)
-    assert installed_identity() == (1213, uid), "Wrong version or changed installed UID"
+    assert installed_identity() == (TARGET_BUILD + 3, uid), "Wrong version or changed installed UID"
     path = shell("pm", "path", PACKAGE).strip()
     assert re.fullmatch(r"package:/data/app/[^\n]+/base\.apk", path), path
     installed = pathlib.Path("vuelty-installed-upgrade-target.apk")
     try:
         adb("pull", path.removeprefix("package:"), str(installed))
-        assert digest(installed) == TARGET_SHA, "Actually installed package differs from approved signed file"
+        assert digest(installed) == args.target_sha256, "Actually installed package differs from approved signed file"
     finally:
         installed.unlink(missing_ok=True)
     reset_activity()
     verify_fixture(date)
     reset_activity()
     verify_fixture(date)
-    print(f"PASS {args.profile}: native public 1209→1210, unchanged uid {uid}, exact installed bytes and retained fixture")
+    print(f"PASS {args.profile}: native public 1211→1212, unchanged uid {uid}, exact installed bytes and retained fixture")
 
 
 if __name__ == "__main__":
