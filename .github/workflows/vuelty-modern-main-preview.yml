@@ -17,7 +17,7 @@ concurrency:
   group: vuelty-signed-preview-global
   cancel-in-progress: false
 env:
-  SOURCE_SHA: 2f597c09737982038e7482db84792f6ad1bb39a1
+  SOURCE_SHA: 7fd203d0b037bf7abe5e65aa798887e51e9bd613
   SOURCE_VERSION: '0.3.0'
   RETIRED_ANDROID_WORKFLOW_BLOB: c443a3ec65ca935c785d88a1730442d0c9fc7f5b
 
@@ -57,7 +57,7 @@ jobs:
           printf 'code=%s\n' "$((RELEASE_BUILD + 3))" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          ref: 2f597c09737982038e7482db84792f6ad1bb39a1
+          ref: 7fd203d0b037bf7abe5e65aa798887e51e9bd613
           persist-credentials: false
       - name: Verify exact reviewed app source
         run: test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
