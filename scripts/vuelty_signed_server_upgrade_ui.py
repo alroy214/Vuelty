@@ -138,14 +138,41 @@ def reset_activity():
 
 def selected_english(root):
     parents = {child: parent for parent in root.iter() for child in parent}
-    node = find(root, "English")
-    for _ in range(3):
-        if node is None:
-            return None
-        if node.get("selected") == "true" or node.get("checked") == "true":
-            return node
-        node = parents.get(node)
-    return None
+    selected = set()
+    for label in root.iter("node"):
+        if label.get("package") != PACKAGE or "English" not in (label.get("text"), label.get("content-desc")):
+            continue
+        node = label
+        for _ in range(3):
+            if node is None:
+                break
+            if node.get("selected") == "true" or node.get("checked") == "true":
+                selected.add(node)
+                break
+            node = parents.get(node)
+    return unique(selected)
+
+
+def home_settings():
+    # The active trip is persisted. Relaunch can restore its calendar, not the trip list.
+    visible(TRIP)
+    where = wait("saved trip list or restored calendar", lambda root: (
+        "home" if find(root, SETTINGS) is not None else
+        "calendar" if find(root, "Add event") is not None else None))
+    if where == "calendar":
+        key("KEYCODE_BACK")
+    visible(TRIP)
+    tap(visible(SETTINGS))
+    visible("Language and appearance")
+
+
+def verify_english_menu():
+    # The selected language is now a popup picker, not an always-visible radio list.
+    visible("App language")
+    tap(visible("English"))
+    wait("English selected in current language menu", selected_english)
+    key("KEYCODE_BACK")
+    visible("Language and appearance")
 
 
 def make_fixture(width, height):
@@ -163,19 +190,18 @@ def make_fixture(width, height):
     tap(search_scroll("Save event", width, height))
     visible(EVENT)
     reset_activity()
-    visible(TRIP)
-    tap(visible(SETTINGS))
-    visible("Language and appearance")
+    home_settings()
+    visible("App language")
+    tap(visible("Follow device"))
     tap(visible("English"))
-    wait("English explicitly selected", selected_english)
+    verify_english_menu()
     tap(visible("Done"))
     return date
 
 
 def verify_fixture(date):
-    visible(TRIP)
-    tap(visible(SETTINGS))
-    wait("stored explicit English appearance preference", selected_english)
+    home_settings()
+    verify_english_menu()
     tap(visible("Done"))
     tap(visible(TRIP))
     tap(visible(EVENT))
@@ -187,7 +213,7 @@ def verify_fixture(date):
 
 
 def updater(width, height):
-    tap(visible(SETTINGS))
+    home_settings()
     tap(search_scroll("Check for updates", width, height))
     wait("new eligible Preview offer", lambda root: unique(
         node for node in root.iter("node") if node.get("package") == PACKAGE
@@ -207,6 +233,21 @@ def updater(width, height):
     tap(prompt)
 
 
+def assert_effective_display(kind, expected):
+    # Android omits the override line when the effective value is already physical.
+    deadline = time.monotonic() + 10
+    report = ""
+    while time.monotonic() < deadline:
+        report = shell("wm", kind)
+        override = re.search(rf"^Override {kind}:\s*(\S+)\s*$", report, re.MULTILINE)
+        physical = re.search(rf"^Physical {kind}:\s*(\S+)\s*$", report, re.MULTILINE)
+        effective = override or physical
+        if effective is not None and effective.group(1) == expected:
+            return
+        time.sleep(0.5)
+    raise AssertionError(f"Expected effective {kind} {expected}; reported {report!r}")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--profile", choices=["phone", "tablet"], required=True)
@@ -223,8 +264,8 @@ def main():
     width, height, density = (1080, 1920, 420) if args.profile == "phone" else (1600, 2560, 240)
     shell("wm", "size", f"{width}x{height}")
     shell("wm", "density", str(density))
-    assert f"Override size: {width}x{height}" in shell("wm", "size")
-    assert f"Override density: {density}" in shell("wm", "density")
+    assert_effective_display("size", f"{width}x{height}")
+    assert_effective_display("density", str(density))
     print(f"{args.profile}: {width}x{height} @ {density} dpi, Android {shell('getprop', 'ro.build.version.sdk').strip()}", flush=True)
     assert "Success" in adb("install", str(args.baseline)), "Baseline only install failed"
     version, uid = installed_identity()
