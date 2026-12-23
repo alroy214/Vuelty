@@ -101,7 +101,19 @@ def make_minimal_ask_trip(width, height):
 def engine_update(width, height):
     ui.tap(ui.search_scroll("Install on-device AI engine", width, height))
     ui.tap(ui.search_scroll("Check for updates", width, height))
-    ui.wait("explicit AI Preview offer", lambda root: ui.unique(n for n in root.iter("node") if n.get("package") == ui.PACKAGE and re.fullmatch(r"Preview .+ is available\.", n.get("text", ""))))
+    def check_result(root):
+        offer = ui.unique(n for n in root.iter("node") if n.get("package") == ui.PACKAGE and re.fullmatch(r"Preview .+ is available\.", n.get("text", "")))
+        if offer is not None:
+            return "offer"
+        if ui.find(root, "Could not check for updates. Try again.") is not None:
+            return "unavailable"
+        return None
+
+    result = ui.wait("explicit AI Preview offer or check error", check_result)
+    if result == "unavailable":
+        print("Explicit update check reported Unavailable; retrying once via the app", flush=True)
+        ui.tap(ui.visible("Check for updates"))
+        ui.wait("explicit AI Preview offer after one retry", lambda root: check_result(root) == "offer" or None)
     ui.tap(ui.search_scroll("Download and verify", width, height))
     ui.visible("The update was downloaded and verified.", timeout=240)
     ui.tap(ui.search_scroll("Install update", width, height))
