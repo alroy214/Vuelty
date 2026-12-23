@@ -1,6 +1,6 @@
 <resources>
     <string name="local_model_qwen_size">Qwen3 0.6B · 347,251,840 bytes</string>
-    <string name="local_model_qwen_staged">Qwen file verified and saved. Running Qwen in this app is not enabled yet.</string>
+    <string name="local_model_qwen_staged">Qwen verified. Available in Ask Vuelty.</string>
     <string name="local_model_qwen_error">Qwen could not be saved or removed. Check free space and the connection, then try again.</string>
     <string name="local_model_qwen_progress">Downloading Qwen: %1$d%%</string>
     <string name="local_model_qwen_cancel">Cancel download</string>
