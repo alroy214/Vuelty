@@ -12,6 +12,8 @@ BASE_BUILD = 1211
 TARGET_BUILD = 1212
 TRIP = "VueltyUpgradeFixture"
 EVENT = "SignedUpgradeDatedPlan"
+EVENT_START = "02:00"
+EVENT_END = "03:00"
 SETTINGS = "Language and appearance settings"
 WINDOW = pathlib.Path("vuelty-signed-upgrade-last-window.xml")
 DEVICE_XML = "/sdcard/vuelty-signed-upgrade-window.xml"
@@ -182,13 +184,17 @@ def make_fixture(width, height):
     edit("Trip name", TRIP)
     tap(search_scroll("Open trip calendar", width, height))
     visible(TRIP)
-    tap(visible("Add event"))
-    visible("Event editor")
     date = shell("date", "+%Y-%m-%d").strip()
+    # Toolbar Add event defaults to noon, outside the verified 00:00–06:30 viewport.
+    tap(visible(f"Add event at {date} {EVENT_START}"))
+    visible("Event editor")
     visible(date)
+    visible(EVENT_START)
+    visible(EVENT_END)
     edit("Title", EVENT)
     tap(search_scroll("Save event", width, height))
     visible(EVENT)
+    verify_event_details(date)
     reset_activity()
     home_settings()
     visible("App language")
@@ -199,15 +205,22 @@ def make_fixture(width, height):
     return date
 
 
+def verify_event_details(date):
+    tap(visible(EVENT))
+    tap(visible("Edit"))
+    visible("Event editor")
+    visible(EVENT)
+    visible(date)
+    visible(EVENT_START)
+    visible(EVENT_END)
+
+
 def verify_fixture(date):
     home_settings()
     verify_english_menu()
     tap(visible("Done"))
     tap(visible(TRIP))
-    tap(visible(EVENT))
-    tap(visible("Edit"))
-    visible("Event editor")
-    visible(date)
+    verify_event_details(date)
     reset_activity()
     visible(TRIP)
 
@@ -231,6 +244,12 @@ def updater(width, height):
         node for node in root.iter("node") if node.get("package") in allowed
         and node.get("text") == "Update" and node.get("enabled") == "true"))
     tap(prompt)
+
+
+def display_profile(profile):
+    # Runner physical screen 320x640 clamps overrides above 1920px height.
+    # 1440x1920 @240dpi is 960dp wide (expanded tablet); compact stays 1080x1920 @420dpi.
+    return (1080, 1920, 420) if profile == "phone" else (1440, 1920, 240)
 
 
 def assert_effective_display(kind, expected):
@@ -261,7 +280,7 @@ def main():
     assert shell("getprop", "ro.kernel.qemu").strip() == "1", "Requires disposable emulator"
     assert not shell("pm", "list", "packages", PACKAGE).strip(), "Expected clean emulator"
     assert digest(args.baseline) == args.baseline_sha256, "Unexpected baseline APK bytes"
-    width, height, density = (1080, 1920, 420) if args.profile == "phone" else (1600, 2560, 240)
+    width, height, density = display_profile(args.profile)
     shell("wm", "size", f"{width}x{height}")
     shell("wm", "density", str(density))
     assert_effective_display("size", f"{width}x{height}")
