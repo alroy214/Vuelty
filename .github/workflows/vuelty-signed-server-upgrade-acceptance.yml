@@ -96,6 +96,7 @@ jobs:
           BASELINE_SHA: ${{ inputs.baseline_sha256 }}
           TARGET_SHA: ${{ inputs.target_sha256 }}
           SIGNER_SHA: 5ed9ec9592fec30042bae9b576120d7052b0acdf487f5d33d40b97830fe440fa
+          VUELTY_RELEASE_FEED_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           export PATH="$ANDROID_HOME/build-tools/35.0.0:$PATH"
