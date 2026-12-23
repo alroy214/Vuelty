@@ -17,6 +17,7 @@ EVENT_END = "03:00"
 SETTINGS = "Language and appearance settings"
 WINDOW = pathlib.Path("vuelty-signed-upgrade-last-window.xml")
 DEVICE_XML = "/sdcard/vuelty-signed-upgrade-window.xml"
+LAUNCHER_ANR_RECOVERED = False
 
 
 def adb(*args):
@@ -225,8 +226,8 @@ def verify_fixture(date):
     visible(TRIP)
 
 
-def updater(width, height):
-    home_settings()
+def updater(width, height, open_settings=home_settings):
+    open_settings()
     tap(search_scroll("Check for updates", width, height))
     wait("new eligible Preview offer", lambda root: unique(
         node for node in root.iter("node") if node.get("package") == PACKAGE
@@ -244,6 +245,56 @@ def updater(width, height):
         node for node in root.iter("node") if node.get("package") in allowed
         and node.get("text") == "Update" and node.get("enabled") == "true"))
     tap(prompt)
+
+
+def first_install_time():
+    status = shell("dumpsys", "package", PACKAGE)
+    match = re.search(r"^\s*firstInstallTime=(.+)$", status, re.MULTILINE)
+    assert match, "No original firstInstallTime reported"
+    return match[1].strip()
+
+
+def assert_installed_bytes(expected_sha):
+    path = shell("pm", "path", PACKAGE).strip()
+    assert re.fullmatch(r"package:/data/app/[^\n]+/base\.apk", path), path
+    installed = pathlib.Path("vuelty-installed-upgrade-target.apk")
+    try:
+        adb("pull", path.removeprefix("package:"), str(installed))
+        assert digest(installed) == expected_sha, "Actually installed package differs from approved signed file"
+    finally:
+        installed.unlink(missing_ok=True)
+
+
+def open_empty_settings():
+    global LAUNCHER_ANR_RECOVERED
+    # A focused updater acceptance does not depend on calendar or trip creation.
+    # The previous phone run found an Android-only Pixel Launcher ANR, not Vuelty.
+    where = wait("empty trip home or known emulator launcher ANR", lambda root: (
+        "home" if find(root, SETTINGS) is not None else
+        "launcher-anr" if find(root, "Pixel Launcher isn't responding", "android") is not None else None))
+    if where == "launcher-anr":
+        assert not LAUNCHER_ANR_RECOVERED, "Repeated Android Pixel Launcher ANR"
+        LAUNCHER_ANR_RECOVERED = True
+        print("Recover once from Android Pixel Launcher ANR", flush=True)
+        tap(visible("Wait", "android"))
+        launch()
+    tap(visible(SETTINGS))
+    visible("Language and appearance")
+
+
+def make_updater_fixture():
+    open_empty_settings()
+    visible("App language")
+    tap(visible("Follow device"))
+    tap(visible("English"))
+    verify_english_menu()
+    tap(visible("Done"))
+
+
+def verify_updater_fixture():
+    open_empty_settings()
+    verify_english_menu()
+    tap(visible("Done"))
 
 
 def display_profile(profile):
@@ -270,6 +321,7 @@ def assert_effective_display(kind, expected):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--profile", choices=["phone", "tablet"], required=True)
+    parser.add_argument("--scope", choices=["full_retention", "updater_only"], default="full_retention")
     parser.add_argument("--baseline", type=pathlib.Path, required=True)
     parser.add_argument("--baseline-sha256", required=True)
     parser.add_argument("--target-sha256", required=True)
@@ -289,28 +341,37 @@ def main():
     assert "Success" in adb("install", str(args.baseline)), "Baseline only install failed"
     version, uid = installed_identity()
     assert version == BASE_BUILD + 3, version
+    original_install = first_install_time()
+    assert_installed_bytes(args.baseline_sha256)
     launch()
-    date = make_fixture(width, height)
-    reset_activity()
-    verify_fixture(date)
-    updater(width, height)
+    if args.scope == "full_retention":
+        date = make_fixture(width, height)
+        reset_activity()
+        verify_fixture(date)
+        updater(width, height)
+    else:
+        make_updater_fixture()
+        reset_activity()
+        verify_updater_fixture()
+        updater(width, height, open_empty_settings)
     deadline = time.monotonic() + 90
     while time.monotonic() < deadline and installed_identity()[0] != TARGET_BUILD + 3:
         time.sleep(1)
     assert installed_identity() == (TARGET_BUILD + 3, uid), "Wrong version or changed installed UID"
-    path = shell("pm", "path", PACKAGE).strip()
-    assert re.fullmatch(r"package:/data/app/[^\n]+/base\.apk", path), path
-    installed = pathlib.Path("vuelty-installed-upgrade-target.apk")
-    try:
-        adb("pull", path.removeprefix("package:"), str(installed))
-        assert digest(installed) == args.target_sha256, "Actually installed package differs from approved signed file"
-    finally:
-        installed.unlink(missing_ok=True)
-    reset_activity()
-    verify_fixture(date)
-    reset_activity()
-    verify_fixture(date)
-    print(f"PASS {args.profile}: native public 1211→1212, unchanged uid {uid}, exact installed bytes and retained fixture")
+    assert first_install_time() == original_install, "Original install time changed"
+    assert_installed_bytes(args.target_sha256)
+    if args.scope == "full_retention":
+        reset_activity()
+        verify_fixture(date)
+        reset_activity()
+        verify_fixture(date)
+        print(f"PASS {args.profile}: native public 1211→1212, unchanged uid {uid}, exact installed bytes and retained fixture")
+    else:
+        reset_activity()
+        verify_updater_fixture()
+        reset_activity()
+        verify_updater_fixture()
+        print(f"PASS {args.profile} UPDATER ONLY: native public 1211→1212, unchanged uid {uid} and install time, exact installed bytes, retained language; calendar retention not tested")
 
 
 if __name__ == "__main__":
