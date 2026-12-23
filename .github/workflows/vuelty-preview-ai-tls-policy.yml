@@ -85,7 +85,25 @@ jobs:
           resource_ids = set(re.findall(r"(?m)^\s*(?:spec )?resource (0x[0-9a-fA-F]+)\s+\S+:xml/" + policy + r":", resources))
           manifest_refs = re.findall(r"(?m)^\s*A: android:networkSecurityConfig(?:\([^)]+\))?=@(0x[0-9a-fA-F]+)\b", manifest)
           assert len(resource_ids) == len(manifest_refs) == 1 and set(manifest_refs) == resource_ids, "Manifest selected wrong network resource"
-          tree = dump("xmltree", apk, "res/xml/" + policy + ".xml")
+          # AAPT2 can optimize/rename archive paths; resolve the physical XML by the exact
+          # ID from the compiled manifest, not by the source resource filename.
+          table = subprocess.check_output(["aapt2", "dump", "resources", str(apk)], text=True)
+          selected_id = manifest_refs[0]
+          entry_pattern = r"(?m)^[ \t]*resource[ \t]+" + re.escape(selected_id) + r"[ \t]+xml/" + policy + r"(?:[ \t]+[^\r\n]*)?\r?$"
+          entries = list(re.finditer(entry_pattern, table))
+          assert len(entries) == 1, "Missing or ambiguous selected resource table entry"
+          remaining = table[entries[0].end():]
+          block = re.split(r"(?m)^[ \t]*(?:resource[ \t]+0x|type[ \t]+|Package name=)", remaining, maxsplit=1)[0]
+          candidates = re.findall(r"(?m)^[ \t]*\(\)[ \t]+\(file\)[ \t]+(res/[^\s]+\.xml)[ \t]+type=XML[ \t]*\r?$", block)
+          assert len(candidates) == 1 and block.count("(file)") == 1, "Expected one unambiguous default compiled XML resource"
+          import zipfile
+          with zipfile.ZipFile(apk) as archive:
+              assert archive.namelist().count(candidates[0]) == 1, "Selected XML is missing or duplicated inside APK"
+          print(f"Manifest-selected network resource {selected_id} resolves to {candidates[0]} in the unsigned APK.")
+          tree = dump("xmltree", apk, candidates[0])
+          elements = re.findall(r"(?m)^[ \t]*E: ([\w-]+)(?:[ \t]|$)", tree)
+          assert elements == ["network-security-config", "base-config", "trust-anchors", "domain-config"] + ["domain"] * len(expected) + ["trust-anchors", "certificates"], "Compiled trust-anchor structure differs"
+          assert len(re.findall(r'(?m)^[ \t]*A: src(?:\([^)]+\))?="system"(?: \(Raw: "system"\))?[ \t]*$', tree)) == 1, "Compiled trust anchors are not system-only"
           hosts = re.findall(r'(?m)^\s*C: "([^"\r\n]+)"\s*$', tree)
           assert len(hosts) == len(expected) and set(hosts) == expected, "Compiled network host policy differs"
           assert len(re.findall(r"(?m)^\s*A: cleartextTrafficPermitted(?:\([^)]+\))?=\(type 0x12\)0x0\b", tree)) == 2, "Compiled policy permits cleartext"
