@@ -15,11 +15,11 @@ on:
         default: '1213'
         options: ['1213', '1214']
       acceptance_scope:
-        description: Full dated-event retention or focused signed AI proof with minimal synthetic trip
+        description: Full retention, focused OTA AI, or clean tablet 1214 model-only (not OTA)
         type: choice
         required: true
         default: full_retention
-        options: [full_retention, ai_only]
+        options: [full_retention, ai_only, clean_ai_only]
       device_scope:
         description: Both profiles (default) or one phone/tablet for focused AI diagnosis only
         type: choice
@@ -62,7 +62,8 @@ jobs:
       github.repository == 'alroy214/Vuelty' && github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/main' && github.run_attempt == '1' && inputs.run_exact_pair &&
       (inputs.target_build == '1213' || inputs.target_build == '1214') &&
-      (inputs.device_scope == 'both' || ((inputs.device_scope == 'phone_only' || inputs.device_scope == 'tablet_only') && inputs.acceptance_scope == 'ai_only'))
+      ((inputs.acceptance_scope == 'clean_ai_only' && inputs.target_build == '1214' && inputs.device_scope == 'tablet_only') ||
+      (inputs.acceptance_scope != 'clean_ai_only' && (inputs.device_scope == 'both' || ((inputs.device_scope == 'phone_only' || inputs.device_scope == 'tablet_only') && inputs.acceptance_scope == 'ai_only'))))
     needs: syntax
     runs-on: ubuntu-latest
     timeout-minutes: 75
@@ -116,6 +117,7 @@ jobs:
           printf 'Acceptance scope: %s; device scope: %s; tested profile: %s\n' "$AI_SCOPE" "$DEVICE_SCOPE" '${{ matrix.profile }}' >> "$GITHUB_STEP_SUMMARY"
           if [ "$DEVICE_SCOPE" = phone_only ]; then echo 'Single compact phone emulator diagnostic only; expanded tablet acceptance remains open.' >> "$GITHUB_STEP_SUMMARY"; fi
           if [ "$DEVICE_SCOPE" = tablet_only ]; then echo 'Single expanded tablet emulator diagnostic only; phone acceptance is not part of this run.' >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ "$AI_SCOPE" = clean_ai_only ]; then echo 'CLEAN signed AI tablet install only: OTA and retention NOT tested.' >> "$GITHUB_STEP_SUMMARY"; fi
           echo 'Signed public assets and opt-in local model/main Ask on a disposable translated emulator only; physical phone/tablet and online-search opt-in acceptance remain separate.' >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: failure()
