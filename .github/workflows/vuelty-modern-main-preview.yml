@@ -6,6 +6,12 @@ on:
         description: "Owner-allocated main-preview-N number (never reuse)"
         required: true
         type: string
+      preview_variant:
+        description: "APK runtime (normal is slim; ai includes engine only)"
+        required: true
+        type: choice
+        default: normal
+        options: [normal, ai]
       publish_preview:
         description: "Publish the verified signed artifact as a non-latest Preview"
         required: true
@@ -19,6 +25,10 @@ concurrency:
 env:
   SOURCE_SHA: 7fd203d0b037bf7abe5e65aa798887e51e9bd613
   SOURCE_VERSION: '0.3.0'
+  PREVIEW_VARIANT: ${{ inputs.preview_variant }}
+  APK_PREFIX: ${{ inputs.preview_variant == 'ai' && 'Vuelty-Preview-AI' || 'Vuelty-Preview' }}
+  TAG_PREFIX: ${{ inputs.preview_variant == 'ai' && 'main-preview-ai' || 'main-preview' }}
+  MODEL_RUNTIME: ${{ inputs.preview_variant == 'ai' && 'preview' || 'none' }}
   RETIRED_ANDROID_WORKFLOW_BLOB: c443a3ec65ca935c785d88a1730442d0c9fc7f5b
 
 jobs:
@@ -45,6 +55,7 @@ jobs:
           [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "$GITHUB_SHA" ]]
           [[ "$(gh api "repos/$GITHUB_REPOSITORY/contents/.github/workflows/android.yml?ref=$GITHUB_SHA" --jq .sha)" == "$RETIRED_ANDROID_WORKFLOW_BLOB" ]] ||
             { echo "::error::Review and retire the legacy debug publisher first (#226)."; exit 1; }
+          [[ "$PREVIEW_VARIANT" == normal || "$PREVIEW_VARIANT" == ai ]]
           [[ "$RELEASE_BUILD" =~ ^[1-9][0-9]{0,8}$ ]]
           (( RELEASE_BUILD <= 999999999 ))
           # All canonical tags, even unreleased ones, reserve their numbers.
@@ -80,7 +91,7 @@ jobs:
           set -euo pipefail
           bash scripts/bootstrap-shared-preferences.sh
           gradle --no-daemon -p android -PvueltyChannel=preview \
-            -PvueltyVersionCode="$VERSION_CODE" -PvueltyModelRuntime=none \
+            -PvueltyVersionCode="$VERSION_CODE" -PvueltyModelRuntime="$MODEL_RUNTIME" \
             :app:testDebugUnitTest :app:lintRelease :app:assembleRelease
       - name: Verify and bind exact unsigned candidate
         id: proof
@@ -104,12 +115,24 @@ jobs:
           for expected in com.vuelty.travel.preview.preview.updates android.permission.REQUEST_INSTALL_PACKAGES android.permission.INTERNET; do
             grep -Fq "$expected" <<< "$manifest"
           done
-          python3 - "$apk" <<'PY'
-          import sys, zipfile
-          with zipfile.ZipFile(sys.argv[1]) as archive:
-              if any("litertlm" in n.lower() or n.endswith((".litertlm", ".gguf"))
-                     for n in archive.namelist()):
-                  raise SystemExit("Unexpected model engine/weights")
+          python3 - "$apk" "$PREVIEW_VARIANT" "$tools/aapt" <<'PY'
+          import re, subprocess, sys, zipfile
+          apk, variant, aapt = sys.argv[1:]
+          if variant not in ("normal", "ai"):
+              raise SystemExit("Unexpected runtime variant")
+          tree = subprocess.check_output([aapt, "dump", "xmltree", apk, "AndroidManifest.xml"], text=True)
+          marker_blocks = [block for block in re.findall(r"(?m)^ *E: meta-data[^\n]*\n((?:[ \t]*A:[^\n]*\n)*)", tree)
+                           if re.search(r'android:name(?:\([^)]*\))?="com\.vuelty\.travel\.LOCAL_TRAVEL_ENGINE"', block)]
+          if len(marker_blocks) != 1 or not re.search(r'android:value(?:\([^)]*\))?="' + variant + r'"', marker_blocks[0]):
+              raise SystemExit("Unexpected manifest runtime marker")
+          with zipfile.ZipFile(apk) as archive:
+              entries = archive.namelist()
+              if any(n.lower().endswith((".litertlm", ".tflite", ".gguf", ".safetensors")) for n in entries):
+                  raise SystemExit("Unexpected bundled model weights")
+              if variant == "normal" and any("litertlm" in n.lower() for n in entries):
+                  raise SystemExit("Normal APK contains engine")
+              if variant == "ai" and "lib/arm64-v8a/liblitertlm_jni.so" not in entries:
+                  raise SystemExit("AI APK missing ARM64 engine")
           PY
           mkdir unsigned
           cp -- "$apk" unsigned/Vuelty-unsigned.apk
@@ -155,9 +178,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REVIEWED_SOURCE: ${{ vars.VUELTY_REVIEWED_PREVIEW_SOURCE_SHA }}
           REVIEWED_BUILD: ${{ vars.VUELTY_REVIEWED_PREVIEW_BUILD }}
+          REVIEWED_VARIANT: ${{ vars.VUELTY_REVIEWED_PREVIEW_VARIANT }}
         run: |
           set -euo pipefail
           [[ "$REVIEWED_SOURCE" == "$SOURCE_SHA" && "$REVIEWED_BUILD" == "$RELEASE_BUILD" ]]
+          [[ "${REVIEWED_VARIANT:-normal}" == "$PREVIEW_VARIANT" ]]
+          [[ "$PREVIEW_VARIANT" == normal || "$PREVIEW_VARIANT" == ai ]]
           [[ "$RELEASE_BUILD" =~ ^[1-9][0-9]{0,8}$ ]]
           (( RELEASE_BUILD <= 999999999 ))
           [[ "$VERSION_CODE" == "$((RELEASE_BUILD + 3))" && "$UNSIGNED_SHA256" =~ ^[a-f0-9]{64}$ ]]
@@ -199,6 +225,25 @@ jobs:
           if "$tools/apksigner" verify "$apk" >/dev/null 2>&1; then
             echo "::error::Expected unsigned candidate."; exit 1
           fi
+          python3 - "$apk" "$PREVIEW_VARIANT" "$tools/aapt" <<'PY'
+          import re, subprocess, sys, zipfile
+          apk, variant, aapt = sys.argv[1:]
+          if variant not in ("normal", "ai"):
+              raise SystemExit("Unexpected runtime variant")
+          tree = subprocess.check_output([aapt, "dump", "xmltree", apk, "AndroidManifest.xml"], text=True)
+          marker_blocks = [block for block in re.findall(r"(?m)^ *E: meta-data[^\n]*\n((?:[ \t]*A:[^\n]*\n)*)", tree)
+                           if re.search(r'android:name(?:\([^)]*\))?="com\.vuelty\.travel\.LOCAL_TRAVEL_ENGINE"', block)]
+          if len(marker_blocks) != 1 or not re.search(r'android:value(?:\([^)]*\))?="' + variant + r'"', marker_blocks[0]):
+              raise SystemExit("Unexpected manifest runtime marker")
+          with zipfile.ZipFile(apk) as archive:
+              entries = archive.namelist()
+              if any(n.lower().endswith((".litertlm", ".tflite", ".gguf", ".safetensors")) for n in entries):
+                  raise SystemExit("Unexpected bundled model weights")
+              if variant == "normal" and any("litertlm" in n.lower() for n in entries):
+                  raise SystemExit("Normal APK contains engine")
+              if variant == "ai" and "lib/arm64-v8a/liblitertlm_jni.so" not in entries:
+                  raise SystemExit("AI APK missing ARM64 engine")
+          PY
       - name: Sign exact candidate with protected existing official key
         env:
           SIGNING_KEY: ${{ secrets.VUELTY_KEYSTORE_BASE64 }}
@@ -216,7 +261,7 @@ jobs:
           actual=$(sha256sum "$key_dir/cert.der" | cut -d ' ' -f1)
           [[ "$actual" == "${CERT_PIN,,}" ]]
           mkdir signed
-          name="Vuelty-Preview-v${SOURCE_VERSION}-build-${RELEASE_BUILD}.apk"
+          name="${APK_PREFIX}-v${SOURCE_VERSION}-build-${RELEASE_BUILD}.apk"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign \
             --ks "$key_dir/key.p12" --ks-type PKCS12 --ks-key-alias "$SIGNING_ALIAS" \
             --ks-pass env:SIGNING_PASSWORD --key-pass env:SIGNING_PASSWORD --v4-signing-enabled false \
@@ -225,7 +270,7 @@ jobs:
         id: signed-proof
         run: |
           set -euo pipefail
-          name="Vuelty-Preview-v${SOURCE_VERSION}-build-${RELEASE_BUILD}.apk"
+          name="${APK_PREFIX}-v${SOURCE_VERSION}-build-${RELEASE_BUILD}.apk"
           apk="signed/$name"
           tools="$ANDROID_HOME/build-tools/35.0.0"
           verification=$("$tools/apksigner" verify --verbose --print-certs "$apk")
@@ -237,11 +282,30 @@ jobs:
           if grep -Fq 'application-debuggable' <<< "$badging"; then
             echo "::error::Unexpected debuggable APK."; exit 1
           fi
+          python3 - "$apk" "$PREVIEW_VARIANT" "$tools/aapt" <<'PY'
+          import re, subprocess, sys, zipfile
+          apk, variant, aapt = sys.argv[1:]
+          if variant not in ("normal", "ai"):
+              raise SystemExit("Unexpected runtime variant")
+          tree = subprocess.check_output([aapt, "dump", "xmltree", apk, "AndroidManifest.xml"], text=True)
+          marker_blocks = [block for block in re.findall(r"(?m)^ *E: meta-data[^\n]*\n((?:[ \t]*A:[^\n]*\n)*)", tree)
+                           if re.search(r'android:name(?:\([^)]*\))?="com\.vuelty\.travel\.LOCAL_TRAVEL_ENGINE"', block)]
+          if len(marker_blocks) != 1 or not re.search(r'android:value(?:\([^)]*\))?="' + variant + r'"', marker_blocks[0]):
+              raise SystemExit("Unexpected manifest runtime marker")
+          with zipfile.ZipFile(apk) as archive:
+              entries = archive.namelist()
+              if any(n.lower().endswith((".litertlm", ".tflite", ".gguf", ".safetensors")) for n in entries):
+                  raise SystemExit("Unexpected bundled model weights")
+              if variant == "normal" and any("litertlm" in n.lower() for n in entries):
+                  raise SystemExit("Normal APK contains engine")
+              if variant == "ai" and "lib/arm64-v8a/liblitertlm_jni.so" not in entries:
+                  raise SystemExit("AI APK missing ARM64 engine")
+          PY
           (cd signed && sha256sum "$name" > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
           printf 'apk-sha=%s\ncert-sha=%s\n' "$(cut -d ' ' -f1 signed/SHA256SUMS.txt)" "${CERT_PIN,,}" >> "$GITHUB_OUTPUT"
           {
             printf 'Signed artifact review only (not a GitHub Release).\n\n'
-            printf 'Tag reserved for subsequent owner-approved release: main-preview-%s\n\n' "$RELEASE_BUILD"
+            printf 'Tag reserved for subsequent owner-approved release: %s-%s\n\n' "$TAG_PREFIX" "$RELEASE_BUILD"
             printf 'Source %s; workflow %s; run %s / attempt %s\n\n' "$SOURCE_SHA" "$GITHUB_WORKFLOW_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
             printf 'Unsigned digest %s; signer %s\n\n' "$UNSIGNED_SHA256" "${CERT_PIN,,}"
             cat signed/SHA256SUMS.txt
@@ -249,7 +313,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         id: signed-upload
         with:
-          name: Vuelty-modern-Preview-${{ inputs.preview_build }}-signed
+          name: Vuelty-modern-Preview-${{ inputs.preview_variant }}-${{ inputs.preview_build }}-signed
           path: signed/
           if-no-files-found: error
           retention-days: 30
@@ -280,12 +344,13 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$GITHUB_SHA" == "$GITHUB_WORKFLOW_SHA" ]]
+          [[ "$PREVIEW_VARIANT" == normal || "$PREVIEW_VARIANT" == ai ]]
           [[ "$RELEASE_BUILD" =~ ^[1-9][0-9]{0,8}$ ]]
           (( RELEASE_BUILD <= 999999999 ))
           [[ "$VERSION_CODE" == "$((RELEASE_BUILD + 3))" ]]
           [[ "$APK_SHA" =~ ^[a-f0-9]{64}$ && "$CERT_SHA" =~ ^[a-f0-9]{64}$ ]]
           [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" | jq -e             --arg run "$GITHUB_RUN_ID" --arg sha "$GITHUB_SHA"             --arg name "Vuelty-modern-Preview-$RELEASE_BUILD-signed" '
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" | jq -e             --arg run "$GITHUB_RUN_ID" --arg sha "$GITHUB_SHA"             --arg name "Vuelty-modern-Preview-$PREVIEW_VARIANT-$RELEASE_BUILD-signed" '
             .workflow_run.id == ($run | tonumber) and .workflow_run.head_sha == $sha
             and .name == $name and .expired == false
           ' >/dev/null
@@ -306,7 +371,7 @@ jobs:
         run: |
           set -euo pipefail
           cd signed
-          apk="Vuelty-Preview-v${SOURCE_VERSION}-build-${RELEASE_BUILD}.apk"
+          apk="${APK_PREFIX}-v${SOURCE_VERSION}-build-${RELEASE_BUILD}.apk"
           [[ $(find . -mindepth 1 | wc -l) -eq 2 && -f "$apk" && ! -L "$apk" ]]
           [[ -f SHA256SUMS.txt && ! -L SHA256SUMS.txt ]]
           printf '%s  %s\n' "$APK_SHA" "$apk" | cmp - SHA256SUMS.txt
@@ -319,13 +384,32 @@ jobs:
           badging=$("$tools/aapt" dump badging "$apk")
           [[ "$(sed -n '/^package: /p' <<< "$badging")" == "package: name='com.vuelty.travel.preview' versionCode='$VERSION_CODE' versionName='$SOURCE_VERSION-preview'"* ]]
           ! grep -Fq 'application-debuggable' <<< "$badging"
+          python3 - "$apk" "$PREVIEW_VARIANT" "$tools/aapt" <<'PY'
+          import re, subprocess, sys, zipfile
+          apk, variant, aapt = sys.argv[1:]
+          if variant not in ("normal", "ai"):
+              raise SystemExit("Unexpected runtime variant")
+          tree = subprocess.check_output([aapt, "dump", "xmltree", apk, "AndroidManifest.xml"], text=True)
+          marker_blocks = [block for block in re.findall(r"(?m)^ *E: meta-data[^\n]*\n((?:[ \t]*A:[^\n]*\n)*)", tree)
+                           if re.search(r'android:name(?:\([^)]*\))?="com\.vuelty\.travel\.LOCAL_TRAVEL_ENGINE"', block)]
+          if len(marker_blocks) != 1 or not re.search(r'android:value(?:\([^)]*\))?="' + variant + r'"', marker_blocks[0]):
+              raise SystemExit("Unexpected manifest runtime marker")
+          with zipfile.ZipFile(apk) as archive:
+              entries = archive.namelist()
+              if any(n.lower().endswith((".litertlm", ".tflite", ".gguf", ".safetensors")) for n in entries):
+                  raise SystemExit("Unexpected bundled model weights")
+              if variant == "normal" and any("litertlm" in n.lower() for n in entries):
+                  raise SystemExit("Normal APK contains engine")
+              if variant == "ai" and "lib/arm64-v8a/liblitertlm_jni.so" not in entries:
+                  raise SystemExit("AI APK missing ARM64 engine")
+          PY
       - name: Publish verified non-latest Preview with no overwrite
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag="main-preview-$RELEASE_BUILD"
-          apk="Vuelty-Preview-v${SOURCE_VERSION}-build-${RELEASE_BUILD}.apk"
+          tag="$TAG_PREFIX-$RELEASE_BUILD"
+          apk="${APK_PREFIX}-v${SOURCE_VERSION}-build-${RELEASE_BUILD}.apk"
           repo="repos/$GITHUB_REPOSITORY"
           [[ $(gh api "$repo/git/ref/heads/main" --jq .object.sha) == "$GITHUB_SHA" ]]
           [[ $(gh api "$repo/contents/.github/workflows/android.yml?ref=$GITHUB_SHA" --jq .sha) == "$RETIRED_ANDROID_WORKFLOW_BLOB" ]]
@@ -351,7 +435,7 @@ jobs:
           assert_owned_tag
           release_id=$(gh api --method POST "$repo/releases" \
             -f tag_name="$tag" -f target_commitish="$SOURCE_SHA" \
-            -f name="Vuelty Preview $SOURCE_VERSION ($RELEASE_BUILD)" \
+            -f name="Vuelty Preview $SOURCE_VERSION ($RELEASE_BUILD, $PREVIEW_VARIANT)" \
             -f body='Official modern Vuelty Preview. Stable is unchanged.' \
             -F draft=true -F prerelease=true -f make_latest=false --jq .id)
           [[ $release_id =~ ^[1-9][0-9]*$ ]]
