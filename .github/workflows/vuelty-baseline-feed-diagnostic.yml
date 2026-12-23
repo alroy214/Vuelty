@@ -1,0 +1,174 @@
+name: Vuelty baseline anonymous feed diagnostic
+on:
+  workflow_dispatch:
+    inputs:
+      run_probe:
+        description: Measure anonymous baseline feed from disposable Android 35 only
+        type: boolean
+        required: true
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: vuelty-baseline-feed-diagnostic
+  cancel-in-progress: false
+jobs:
+  probe:
+    if: github.repository == 'alroy214/Vuelty' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && inputs.run_probe
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 7fd203d0b037bf7abe5e65aa798887e51e9bd613
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+        with:
+          cmdline-tools-version: '15859902'
+          packages: 'platforms;android-35 build-tools;35.0.0'
+      - name: Build isolated metadata-only instrument with exact baseline TLS policy
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 7fd203d0b037bf7abe5e65aa798887e51e9bd613
+          P="$RUNNER_TEMP/vuelty-feed-probe"
+          B="$ANDROID_HOME/build-tools/35.0.0"
+          J="$ANDROID_HOME/platforms/android-35/android.jar"
+          mkdir -p "$P/res/xml" "$P/classes" "$P/dex"
+          cp android/app/src/previewDistribution/res/xml/preview_guide_network.xml "$P/res/xml/preview_guide_network.xml"
+          cat > "$P/AndroidManifest.xml" <<'XML'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.vuelty.feedprobe">
+            <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
+            <uses-permission android:name="android.permission.INTERNET" />
+            <application android:debuggable="false" android:usesCleartextTraffic="false" android:networkSecurityConfig="@xml/preview_guide_network" />
+            <instrumentation android:name=".Probe" android:targetPackage="com.vuelty.feedprobe" android:functionalTest="true" />
+          </manifest>
+          XML
+          cat > "$P/Probe.java" <<'JAVA'
+          package com.vuelty.feedprobe;
+          import android.app.Instrumentation;
+          import android.os.Bundle;
+          import java.io.ByteArrayOutputStream;
+          import java.io.InputStream;
+          import java.net.URI;
+          import java.net.SocketTimeoutException;
+          import java.net.UnknownHostException;
+          import java.nio.ByteBuffer;
+          import java.nio.charset.StandardCharsets;
+          import javax.net.ssl.HttpsURLConnection;
+          import javax.net.ssl.SSLException;
+          import org.json.JSONArray;
+          import org.json.JSONObject;
+
+          public final class Probe extends Instrumentation {
+            @Override public void onCreate(Bundle arguments) { super.onCreate(arguments); start(); }
+            @Override public void onStart() {
+              Bundle result = new Bundle();
+              HttpsURLConnection connection = null;
+              String stage = "connect";
+              final int limit = 2 * 1024 * 1024;
+              final long started = System.nanoTime();
+              try {
+                connection = (HttpsURLConnection) URI.create("https://api.github.com/repos/alroy214/Vuelty/releases?per_page=20").toURL().openConnection();
+                connection.setRequestMethod("GET");
+                connection.setInstanceFollowRedirects(false);
+                connection.setUseCaches(false);
+                connection.setConnectTimeout(10000);
+                connection.setReadTimeout(10000);
+                connection.setRequestProperty("Accept", "application/vnd.github+json");
+                connection.setRequestProperty("Accept-Encoding", "identity");
+                int status = connection.getResponseCode();
+                result.putInt("http_status", status);
+                String remaining = connection.getHeaderField("X-RateLimit-Remaining");
+                result.putString("rate_remaining", remaining != null && remaining.matches("[0-9]{1,9}") ? remaining : "unknown");
+                result.putLong("declared_length", connection.getContentLengthLong());
+                if (status != 200) { finishProbe(result, "HTTP_NON_200"); return; }
+                stage = "mime";
+                String mime = connection.getContentType();
+                if (mime != null) mime = mime.split(";", 2)[0].trim();
+                if (!("application/json".equals(mime) || "application/vnd.github+json".equals(mime))) { finishProbe(result, "MIME_REJECTED"); return; }
+                stage = "read";
+                ByteArrayOutputStream payload = new ByteArrayOutputStream();
+                try (InputStream stream = connection.getInputStream()) {
+                  byte[] chunk = new byte[8192];
+                  while (true) {
+                    if (System.nanoTime() - started > 25000000000L) { finishProbe(result, "TOTAL_TIMEOUT"); return; }
+                    int count = stream.read(chunk);
+                    if (count < 0) break;
+                    if (count == 0 || payload.size() + count > limit) { finishProbe(result, "SIZE_REJECTED"); return; }
+                    payload.write(chunk, 0, count);
+                  }
+                }
+                result.putInt("read_bytes", payload.size());
+                stage = "decode";
+                String decoded = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(payload.toByteArray())).toString();
+                stage = "parse";
+                JSONArray entries = new JSONArray(decoded);
+                result.putInt("release_count", entries.length());
+                int target = 0;
+                if (entries.length() <= 20) for (int i = 0; i < entries.length(); i++) {
+                  JSONObject row = entries.optJSONObject(i);
+                  if (row != null && Boolean.FALSE.equals(row.opt("draft")) && Boolean.TRUE.equals(row.opt("prerelease")) && "main-preview-ai-1214".equals(row.opt("tag_name"))) target++;
+                }
+                result.putInt("target_tag_count", target);
+                finishProbe(result, entries.length() <= 20 ? "PARSED" : "ENTRY_BOUND_REJECTED");
+              } catch (UnknownHostException e) { finishProbe(result, "DNS_ERROR"); }
+                catch (SSLException e) { finishProbe(result, "TLS_ERROR"); }
+                catch (SocketTimeoutException e) { finishProbe(result, "SOCKET_TIMEOUT_" + stage); }
+                catch (Exception e) { finishProbe(result, "OTHER_ERROR_" + stage); }
+              finally { if (connection != null) connection.disconnect(); }
+            }
+            private void finishProbe(Bundle result, String outcome) {
+              result.putString("outcome", outcome);
+              finish(-1, result);
+            }
+          }
+          JAVA
+          javac -source 8 -target 8 -classpath "$J" -d "$P/classes" "$P/Probe.java"
+          "$B/d8" --min-api 26 --lib "$J" --output "$P/dex" "$P/classes/com/vuelty/feedprobe/Probe.class"
+          "$B/aapt2" compile --dir "$P/res" -o "$P/res.zip"
+          "$B/aapt2" link -I "$J" --manifest "$P/AndroidManifest.xml" -o "$P/unsigned.apk" "$P/res.zip"
+          zip -j -q "$P/unsigned.apk" "$P/dex/classes.dex"
+          "$B/zipalign" -f 4 "$P/unsigned.apk" "$P/aligned.apk"
+          keytool -genkeypair -keystore "$P/ephemeral.jks" -storepass android -keypass android -alias probe -dname "CN=Disposable Feed Probe" -keyalg RSA -keysize 2048 -validity 1
+          "$B/apksigner" sign --ks "$P/ephemeral.jks" --ks-pass pass:android --key-pass pass:android --out "$P/probe.apk" "$P/aligned.apk"
+          "$B/apksigner" verify "$P/probe.apk"
+          cat > "$P/probe.sh" <<'SH'
+          set -euo pipefail
+          P="$RUNNER_TEMP/vuelty-feed-probe"
+          test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1
+          adb install "$P/probe.apk"
+          for profile in tablet phone; do
+            if [ "$profile" = tablet ]; then size=1440x1920; density=240; else size=1080x1920; density=420; fi
+            adb shell wm size "$size"
+            adb shell wm density "$density"
+            adb shell wm size | tr -d '\r' | tail -n 1 | grep -E "^(Override|Physical) size: $size$"
+            adb shell wm density | tr -d '\r' | tail -n 1 | grep -E "^(Override|Physical) density: $density$"
+            output=$(timeout 55s adb shell am instrument -w com.vuelty.feedprobe/.Probe | tr -d '\r')
+            printf '%s\n' "$output" | grep -Fx 'INSTRUMENTATION_CODE: -1'
+            printf 'Profile: %s (%s @ %s)\n' "$profile" "$size" "$density" | tee -a "$GITHUB_STEP_SUMMARY"
+            printf '%s\n' "$output" | grep -E '^INSTRUMENTATION_RESULT: (http_status|rate_remaining|declared_length|read_bytes|release_count|target_tag_count|outcome)=[A-Za-z0-9_-]+$' | tee -a "$GITHUB_STEP_SUMMARY"
+            printf '%s\n' "$output" | grep -Eq '^INSTRUMENTATION_RESULT: outcome=[A-Z_]+[a-z_]*$'
+          done
+          adb uninstall com.vuelty.feedprobe
+          SH
+      - name: Enable disposable emulator hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Anonymous public metadata probe in both effective layouts
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -memory 4608
+          script: bash "$RUNNER_TEMP/vuelty-feed-probe/probe.sh"
+      - name: Bound evidence
+        if: always()
+        run: echo 'Metadata diagnostic only; isolated test package and baseline TLS policy, no signed Vuelty app installation, model, publication, or proof of production acceptance.' >> "$GITHUB_STEP_SUMMARY"
