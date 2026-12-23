@@ -248,8 +248,8 @@ def updater(width, height):
 
 def display_profile(profile):
     # Runner physical screen 320x640 clamps overrides above 1920px height.
-    # 1200x1920 @240dpi is 800dp wide (expanded tablet); compact stays 1080x1920 @420dpi.
-    return (1080, 1920, 420) if profile == "phone" else (1200, 1920, 240)
+    # 1440x1920 @240dpi is 960dp wide (expanded tablet); compact stays 1080x1920 @420dpi.
+    return (1080, 1920, 420) if profile == "phone" else (1440, 1920, 240)
 
 
 def assert_effective_display(kind, expected):
