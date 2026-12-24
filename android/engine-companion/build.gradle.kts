@@ -26,7 +26,7 @@ dependencies {
 // No signing configuration or publish task. This project is not part of :app.
 
 // CI-only input inventory for exact merged native payload verification.
-val releaseRuntimeInputs = configurations.named("releaseRuntimeClasspath")
+val releaseRuntimeInputs = providers.provider { configurations.getByName("releaseRuntimeClasspath").files }
 tasks.register("recordReleaseRuntimeInputs") {
     val destination = layout.buildDirectory.file("engine-runtime-inputs.txt")
     outputs.file(destination)
@@ -34,6 +34,6 @@ tasks.register("recordReleaseRuntimeInputs") {
     doLast {
         val file = destination.get().asFile
         file.parentFile.mkdirs()
-        file.writeText(releaseRuntimeInputs.get().files.map { it.absolutePath }.sorted().joinToString("\n", postfix = "\n"))
+        file.writeText(releaseRuntimeInputs.get().map { it.absolutePath }.sorted().joinToString("\n", postfix = "\n"))
     }
 }
