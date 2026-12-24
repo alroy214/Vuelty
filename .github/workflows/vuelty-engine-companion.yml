@@ -39,6 +39,23 @@ jobs:
         with:
           gradle-version: '8.13'
           cache-read-only: true
+      - name: Parse gated release workflow and syntax-check scripts without executing them
+        run: |
+          ruby -ryaml -e '
+            document=YAML.safe_load(File.read(ARGV[0]), aliases:false)
+            jobs=document.fetch("jobs")
+            abort "Unexpected jobs" unless jobs.keys.sort == %w[publish qualify sign]
+            abort "Unexpected signer environment" unless jobs.fetch("sign").fetch("environment") == "vuelty-preview-signing"
+            abort "Signing gate missing" unless jobs.fetch("sign").fetch("if").include?("VUELTY_ENGINE_SIGNING_ENABLED")
+            abort "Publication gate missing" unless jobs.fetch("publish").fetch("if").include?("VUELTY_ENGINE_PUBLICATION_ENABLED")
+            jobs.each do |name, job|
+              job.fetch("steps").each do |step|
+                next unless step.key?("run")
+                IO.popen(["bash","-n"],"w") { |io| io.write(step.fetch("run")) }
+                abort "Invalid Bash syntax in #{name}" unless $?.success?
+              end
+            end
+          ' ../../.github/workflows/vuelty-engine-signed-release.yml
       - name: Compile, test and lint the standalone companion
         run: gradle --no-daemon testDebugUnitTest lintDebug assembleRelease recordReleaseRuntimeInputs
       - name: Verify unsigned runtime APK and manifest
