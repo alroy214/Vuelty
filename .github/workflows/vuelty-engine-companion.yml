@@ -98,3 +98,61 @@ jobs:
           assert not any(int(x.get('failures', 0)) or int(x.get('errors', 0)) or int(x.get('skipped', 0)) for x in tests)
           print(f'Unsigned runtime companion: {apk.stat().st_size} bytes; verified caller, model contract, validation, private staging, internal adapter, inference worker, v3 wire and dormant service policy tests: {sum(int(x.get("tests", 0)) for x in tests)}')
           PY
+
+      - name: Stage unsigned engine review evidence (never a release)
+        shell: bash
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          export EXPECTED_HEAD
+          mapfile -t apk_paths < <(find build/outputs/apk/release -maxdepth 1 -type f -name '*-unsigned.apk')
+          test "${#apk_paths[@]}" -eq 1
+          apk="${apk_paths[0]}"
+          tools=$(dirname "$(find "${ANDROID_HOME:?}/build-tools" -name aapt -type f | sort -V | tail -1)")
+          test -x "$tools/apksigner"
+          if "$tools/apksigner" verify "$apk"; then
+            echo 'Unexpected signed APK, refusing review artifact'; exit 1
+          fi
+          badging="$RUNNER_TEMP/vuelty-engine-badging.txt"
+          grep -F "package: name='com.vuelty.travel.engine.preview' versionCode='2' versionName='0.2.0-runtime-preview'" "$badging"
+          stage="$RUNNER_TEMP/vuelty-engine-unsigned-review"
+          mkdir -p "$stage"
+          install -m 0600 "$apk" "$stage/engine-companion-UNSIGNED-REVIEW.apk"
+          python3 - "$apk" "$stage" <<'PY'
+          import hashlib, json, os, pathlib, re, sys
+          source = pathlib.Path(sys.argv[1])
+          stage = pathlib.Path(sys.argv[2])
+          artifact = stage / 'engine-companion-UNSIGNED-REVIEW.apk'
+          head = os.environ['EXPECTED_HEAD']
+          assert re.fullmatch('[0-9a-f]{40}', head)
+          def digest(path):
+              with path.open('rb') as f:
+                  return hashlib.file_digest(f, 'sha256').hexdigest()
+          sha = digest(artifact)
+          assert sha == digest(source)
+          size = artifact.stat().st_size
+          assert 0 < size == source.stat().st_size <= 128 * 1024 * 1024
+          metadata = {
+              'schema': 1, 'purpose': 'unsigned-ci-review-only',
+              'installable': False, 'officialRelease': False,
+              'packageName': 'com.vuelty.travel.engine.preview',
+              'versionCode': 2, 'versionName': '0.2.0-runtime-preview',
+              'runtime': 'litertlm-android:0.16.1',
+              'sourceCommit': head, 'apk': artifact.name,
+              'bytes': size, 'sha256': sha,
+              'noBundledModelWeights': True, 'noRequestedPermissions': True,
+          }
+          (stage / 'review-manifest.json').write_text(json.dumps(metadata, indent=2) + '\n')
+          (stage / 'SHA256SUMS').write_text(f'{sha}  {artifact.name}\n')
+          print(json.dumps(metadata, sort_keys=True))
+          PY
+      - name: Retain exact unsigned engine CI evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: engine-UNSIGNED-REVIEW-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/vuelty-engine-unsigned-review/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
