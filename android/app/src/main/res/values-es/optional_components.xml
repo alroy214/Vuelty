@@ -1,0 +1,8 @@
+<resources>
+    <string name="optional_engine_card_title">Motor en el dispositivo</string>
+    <string name="optional_engine_not_released">El motor independiente firmado aún no está disponible. Puedes descargar el modelo.</string>
+    <string name="optional_model_checking">Comprobando el modelo…</string>
+    <string name="optional_model_saved">El archivo del modelo está guardado en este dispositivo. El motor es independiente.</string>
+    <string name="optional_model_invalid">No se puede usar el archivo del modelo.</string>
+    <string name="optional_model_remove_confirm">Solo se elimina el archivo de Qwen descargado. La aplicación y el motor no cambian.</string>
+</resources>
