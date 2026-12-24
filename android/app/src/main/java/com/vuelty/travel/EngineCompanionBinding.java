@@ -10,7 +10,6 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.os.RemoteException;
-import android.os.SystemClock;
 import android.system.Os;
 import android.system.OsConstants;
 import android.system.ErrnoException;
@@ -69,7 +68,7 @@ final class EngineCompanionBinding {
             @Override public void onBindingDied(ComponentName name) { markDead.run(); }
             @Override public void onNullBinding(ComponentName name) { markDead.run(); }
         };
-        boolean bound = false, linked = false, accepted = false, confirmed = false;
+        boolean bound = false, linked = false, submitted = false, accepted = false, confirmed = false;
         IBinder endpoint = null; IVueltyEngine remote = null; String requestId = null;
         try {
             if (cancellation.isCanceled()) return Result.CANCELLED;
@@ -105,6 +104,7 @@ final class EngineCompanionBinding {
             // DUP is client-owned; borrowed remains caller-owned. AIDL transfers the remote duplicate.
             try (ParcelFileDescriptor sending = ParcelFileDescriptor.dup(borrowed.getFileDescriptor())) {
                 if (cancellation.isCanceled()) return Result.CANCELLED;
+                submitted = true;
                 accepted = remote.submitModelValidation(requestId,model.id,model.bytes,model.sha256,sending,cb)==0;
             }
             if (!accepted) return Result.REJECTED;
@@ -122,7 +122,7 @@ final class EngineCompanionBinding {
         } catch (RemoteException | ErrnoException | IOException | RuntimeException e) {
             return Result.REJECTED;
         } finally {
-            if (accepted && !confirmed && remote != null && requestId != null) {
+            if (submitted && !confirmed && remote != null && requestId != null) {
                 session.cancel(token);
                 try { remote.cancelModelValidation(requestId); } catch (RemoteException | RuntimeException ignored) {}
             }
@@ -138,8 +138,8 @@ final class EngineCompanionBinding {
         long deadline = System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(remaining);
         while (!cancelled.getAsBoolean()) {
             long nanos = deadline-System.nanoTime();
-            if (signal.getCount()==0) return !cancelled.getAsBoolean();
             if (nanos<=0) return false;
+            if (signal.getCount()==0) return !cancelled.getAsBoolean();
             signal.await(Math.min(nanos,TimeUnit.MILLISECONDS.toNanos(100)),TimeUnit.NANOSECONDS);
         }
         return false;
