@@ -12,6 +12,10 @@ import android.system.StructStat;
 import java.io.File;
 import java.io.FileDescriptor;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 
@@ -32,9 +36,30 @@ final class EngineSelectedModelCaller {
         File root = privateDirectory.getCanonicalFile();
         File directory = new File(root,"travel-assistant-models");
         File model = new File(directory,selected.id);
-        if (!directory.equals(directory.getCanonicalFile()) || !model.equals(model.getCanonicalFile()))
+        if (Files.isSymbolicLink(directory.toPath()) || Files.isSymbolicLink(model.toPath())
+                || !directory.equals(directory.getCanonicalFile()) || !model.equals(model.getCanonicalFile()))
             throw new IOException("Unexpected model location");
         return model;
+    }
+    /** Presence is size-only; caller still hashes bytes before any inference. */
+    enum Presence { CHECKING, MISSING, SAVED, INVALID_REGULAR, UNSAFE;
+        boolean canRemove() { return this == SAVED || this == INVALID_REGULAR; }
+    }
+    static Presence presence(File privateDirectory, EngineCompanionBinding.Model selected) {
+        try {
+            File path = selectedPath(privateDirectory,selected);
+            BasicFileAttributes attrs = Files.readAttributes(path.toPath(),BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS);
+            if (!attrs.isRegularFile()) return Presence.UNSAFE;
+            return attrs.size() == selected.bytes ? Presence.SAVED : Presence.INVALID_REGULAR;
+        } catch (NoSuchFileException e) { return Presence.MISSING; }
+        catch (IOException | RuntimeException e) { return Presence.UNSAFE; }
+    }
+    /** Explicit user-confirmed removal of only the selected canonical regular slot. No download. */
+    static void removeConfirmed(File privateDirectory,EngineCompanionBinding.Model selected,boolean confirmed) throws IOException {
+        if (!confirmed || !presence(privateDirectory,selected).canRemove()) throw new IOException("Model removal unavailable");
+        File path = selectedPath(privateDirectory,selected);
+        if (!Files.isRegularFile(path.toPath(),LinkOption.NOFOLLOW_LINKS)) throw new IOException("Unexpected model file");
+        Files.delete(path.toPath());
     }
     static Result ask(Context caller, boolean explicitEngine, boolean explicitModel,
             EngineCompanionBinding.Model selected, String prompt, CancellationSignal cancellation) {
