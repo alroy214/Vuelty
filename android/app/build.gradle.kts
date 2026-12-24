@@ -47,6 +47,8 @@ kotlin.sourceSets.getByName("main").kotlin.srcDir(appearanceSource)
 
 android {
     sourceSets.getByName("main").java.srcDir(preferencesSource)
+    // Compile the same validation-only IPC contract as the independent engine, not its runtime.
+    sourceSets.getByName("main").aidl.srcDir(rootProject.file("engine-companion/src/main/aidl"))
     // Keep the opt-in distribution APK online without widening Stable or local release builds.
     if (distributionChannel == "preview") {
         sourceSets.getByName("release") {
@@ -75,7 +77,7 @@ android {
     sourceSets.getByName("release").java.srcDir(
         if (localModelInRelease) "src/localTravelModel/java" else "src/withoutTravelModel/java",
     )
-    buildFeatures { compose = true; buildConfig = true }
+    buildFeatures { compose = true; buildConfig = true; aidl = true }
     buildTypes {
         getByName("debug") {
             manifestPlaceholders["vueltyEngineRuntime"] = if (localModelInDebug) "ai" else "normal"
