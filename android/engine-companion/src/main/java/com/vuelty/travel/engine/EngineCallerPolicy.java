@@ -8,7 +8,7 @@ public final class EngineCallerPolicy {
     public static final String BASE_PACKAGE = "com.vuelty.travel.preview";
     public static final String ENGINE_PACKAGE = "com.vuelty.travel.engine.preview";
     public static final String BIND_PERMISSION = ENGINE_PACKAGE + ".permission.BIND_ENGINE";
-    public static final int PROTOCOL_VERSION = 1;
+    public static final int PROTOCOL_VERSION = 2;
     // Public official Preview cert pin, independently used by scripts/vuelty_signed_ai_acceptance.py and #275.
     static final String OFFICIAL_SIGNER = "5ed9ec9592fec30042bae9b576120d7052b0acdf487f5d33d40b97830fe440fa";
 
