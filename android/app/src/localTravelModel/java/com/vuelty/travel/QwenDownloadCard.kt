@@ -6,6 +6,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -30,11 +31,13 @@ internal fun QwenDownloadCard(
     available: () -> Boolean,
     fetch: (() -> Unit, (Long) -> Unit) -> Unit,
     remove: () -> Unit,
+    onBusyChanged: (Boolean) -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     var staged by remember { mutableStateOf(available()) }
     var busy by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
+    SideEffect { onBusyChanged(busy) }
     var downloadJob by remember { mutableStateOf<Job?>(null) }
     val bytes = remember { MutableStateFlow(0L) }
     val copied by bytes.collectAsState()
