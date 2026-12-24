@@ -93,6 +93,7 @@ jobs:
           assert by_suite.get('com.vuelty.travel.engine.EngineModelTemporaryStageTest') == 6, 'six private staging tests must run'
           assert by_suite.get('com.vuelty.travel.engine.EngineInternalLiteRtAdapterTest') == 6, 'six internal adapter tests must run'
           assert by_suite.get('com.vuelty.travel.engine.EngineInferenceWorkTest') == 6, 'six internal inference worker tests must run'
+          assert by_suite.get('com.vuelty.travel.engine.EngineInferenceWireContractTest') == 7, 'seven v3 wire and callback lifetime tests must run'
           assert not any(int(x.get('failures', 0)) or int(x.get('errors', 0)) or int(x.get('skipped', 0)) for x in tests)
-          print(f'Unsigned runtime companion: {apk.stat().st_size} bytes; verified caller, model contract, validation, private staging, internal adapter and inference worker tests: {sum(int(x.get("tests", 0)) for x in tests)}')
+          print(f'Unsigned runtime companion: {apk.stat().st_size} bytes; verified caller, model contract, validation, private staging, internal adapter, inference worker and v3 wire tests: {sum(int(x.get("tests", 0)) for x in tests)}')
           PY
