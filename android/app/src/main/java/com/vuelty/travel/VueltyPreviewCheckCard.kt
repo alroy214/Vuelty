@@ -1,6 +1,17 @@
 package com.vuelty.travel
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Alignment
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.LinearProgressIndicator
@@ -23,6 +34,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -104,6 +116,24 @@ internal class VueltyPreviewUpdateViewModel : ViewModel() {
 
     @Composable
     fun Provide(content: @Composable () -> Unit) {
+        val context = LocalContext.current
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        LaunchedEffect(context, lifecycle) {
+            VueltyAutomaticUpdates.observe(context, lifecycle) { offer ->
+                // Never replace an explicit check, download, failure or verified installer handoff.
+                when (val current = session.status.value) {
+                    PreviewCheckStatus.Idle, PreviewCheckStatus.NoOffer, PreviewCheckStatus.Unavailable ->
+                        session.status.value = PreviewCheckStatus.Available(offer)
+                    is PreviewCheckStatus.Available -> {
+                        if (current.offer.runtime == offer.runtime && offer.build > current.offer.build) {
+                            session.status.value = PreviewCheckStatus.Available(offer)
+                        }
+                        Unit
+                    }
+                    else -> Unit
+                }
+            }
+        }
         CompositionLocalProvider(LocalPreviewUpdateSession provides session, content = content)
     }
 
@@ -144,6 +174,9 @@ internal fun VueltyPreviewCheckCard(
         Column(Modifier.padding(12.dp)) {
             Text(stringResource(if (explicitEngineInstall) R.string.local_model_engine_title else R.string.preview_update_title),
                 style = MaterialTheme.typography.titleSmall)
+            if (supported && !explicitEngineInstall && VueltyAutomaticUpdates.supported(context)) {
+                AutomaticUpdateCheckbox()
+            }
             val result = when (val current = status) {
                 PreviewCheckStatus.Idle -> if (supported) null else stringResource(R.string.preview_update_unsupported)
                 PreviewCheckStatus.Checking -> stringResource(R.string.preview_update_checking)
@@ -267,4 +300,63 @@ internal fun VueltyPreviewCheckCard(
             }
         }
     }
+}
+@Composable
+private fun AutomaticUpdateCheckbox() {
+    val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var checked by remember(context) { mutableStateOf(VueltyAutomaticUpdates.enabled(context)) }
+    var canNotify by remember(context) { mutableStateOf(VueltyAutomaticUpdates.canNotify(context)) }
+    DisposableEffect(lifecycle, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                checked = VueltyAutomaticUpdates.enabled(context)
+                canNotify = VueltyAutomaticUpdates.canNotify(context)
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth().testTag("automatic-update-check").toggleable(
+            value = checked, role = Role.Checkbox, onValueChange = { next ->
+                VueltyAutomaticUpdates.setEnabled(context, next)
+                checked = next
+                canNotify = VueltyAutomaticUpdates.canNotify(context)
+            },
+        ),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(checked, onCheckedChange = null)
+        Text(stringResource(R.string.automatic_update_check))
+    }
+    if (checked && !canNotify) {
+        TextButton(onClick = {
+            try { context.startActivity(VueltyAutomaticUpdates.notificationSettings(context)) }
+            catch (_: RuntimeException) { }
+        }) { Text(stringResource(R.string.automatic_update_settings)) }
+    }
+}
+
+/** Only shown after the user taps the system notification, never as a foreground popup. */
+@Composable
+internal fun VueltySystemUpdateDialog(dismiss: () -> Unit) {
+    val context = LocalContext.current
+    val appContext = context.applicationContext
+    val packages = remember(appContext) { VueltyPreviewPackages(appContext) }
+    AlertDialog(
+        onDismissRequest = dismiss,
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                VueltyPreviewCheckCard(
+                    supported = context.packageName == "com.vuelty.travel.preview",
+                    download = { offer, checkActive, progress ->
+                        packages.verifyDownloaded(offer, VueltyPreviewInstaller.staging(appContext), checkActive, progress)
+                    },
+                    install = { VueltyPreviewInstaller.open(context, it) },
+                ) { VueltyPreviewDiscovery.find(packages.installed()) }
+            }
+        },
+        confirmButton = { TextButton(onClick = dismiss) { Text(stringResource(R.string.appearance_done)) } },
+    )
 }
