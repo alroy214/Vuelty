@@ -1,0 +1,8 @@
+<resources>
+    <string name="optional_engine_card_title">מנוע מקומי</string>
+    <string name="optional_engine_not_released">המנוע הנפרד עדיין לא זמין. אפשר להוריד את המודל בינתיים.</string>
+    <string name="optional_model_checking">בודק את המודל…</string>
+    <string name="optional_model_saved">קובץ המודל שמור במכשיר. המנוע נפרד.</string>
+    <string name="optional_model_invalid">לא ניתן להשתמש בקובץ המודל.</string>
+    <string name="optional_model_remove_confirm">רק קובץ המודל של Qwen יוסר. האפליקציה והמנוע יישארו ללא שינוי.</string>
+</resources>
