@@ -6,6 +6,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -23,6 +24,7 @@ class QwenDownloadCardTest {
         val spec = ModelSpec(3, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
         val store = ModelStore(folder.root, spec, QwenModelDownload.fileName)
         val calls = AtomicInteger(0)
+        val working = AtomicBoolean(false)
         compose.setContent {
             MaterialTheme {
                 QwenDownloadCard(available = store::available, fetch = { cancelled, progress ->
@@ -37,7 +39,7 @@ class QwenDownloadCardTest {
                         2 -> store.install(byteArrayOf(0, 0, 0).inputStream(), progress, cancelled)
                         else -> store.install(file.inputStream(), progress, cancelled)
                     }
-                }, remove = { check(store.installed.delete()) })
+                }, remove = { check(store.installed.delete()) }, onBusyChanged = working::set)
             }
         }
         fun await(tag: String) = compose.waitUntil(10_000) {
@@ -49,8 +51,10 @@ class QwenDownloadCardTest {
         await("qwen-cancel")
         compose.waitUntil(10_000) { calls.get() == 1 }
         await("qwen-progress")
+        compose.waitUntil(10_000) { working.get() }
         compose.onNodeWithTag("qwen-cancel").performClick()
         await("qwen-download")
+        compose.waitUntil(10_000) { !working.get() }
         compose.onNodeWithTag("qwen-error").assertDoesNotExist()
         assertEquals(false, store.available())
 
@@ -68,5 +72,15 @@ class QwenDownloadCardTest {
         await("qwen-download")
         assertEquals(false, store.available())
         assertEquals(emptyList<String>(), folder.root.list()?.toList())
+    }
+    @Test fun modelManagementStartsClosedAndReopensExplicitly() {
+        compose.setContent { MaterialTheme { LocalTravelModelEntry() } }
+        compose.onNodeWithTag("local-travel-model-panel").assertDoesNotExist()
+        compose.onNodeWithTag("ask-model-management").assertDoesNotExist()
+        compose.onNodeWithTag("local-travel-model-open").performClick()
+        compose.onNodeWithTag("local-travel-model-panel").assertExists()
+        compose.onNodeWithTag("ask-model-management").assertExists()
+        compose.onNodeWithTag("local-travel-model-open").performClick()
+        compose.onNodeWithTag("ask-model-management").assertDoesNotExist()
     }
 }
