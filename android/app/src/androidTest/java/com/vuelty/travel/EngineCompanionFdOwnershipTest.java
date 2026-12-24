@@ -14,9 +14,10 @@ public class EngineCompanionFdOwnershipTest {
         ParcelFileDescriptor[] pipe = ParcelFileDescriptor.createPipe();
         try (ParcelFileDescriptor borrowed = pipe[0]; ParcelFileDescriptor writer = pipe[1]) {
             ParcelFileDescriptor sending = EngineCompanionBinding.duplicateForTransfer(borrowed);
-            assertTrue(sending.getFileDescriptor().valid());
+            java.io.FileDescriptor sent = sending.getFileDescriptor();
+            assertTrue(sent.valid());
             sending.close();
-            assertFalse(sending.getFileDescriptor().valid());
+            assertFalse(sent.valid());
             assertTrue(borrowed.getFileDescriptor().valid());
             assertTrue(writer.getFileDescriptor().valid());
         }
@@ -25,9 +26,10 @@ public class EngineCompanionFdOwnershipTest {
         ParcelFileDescriptor[] pipe = ParcelFileDescriptor.createPipe();
         try (ParcelFileDescriptor borrowed = pipe[0]; ParcelFileDescriptor writer = pipe[1]) {
             ParcelFileDescriptor sending = EngineCompanionBinding.duplicateForTransfer(borrowed);
+            java.io.FileDescriptor sent = sending.getFileDescriptor();
             try (ParcelFileDescriptor owned = sending) { throw new IOException("synthetic submission failure"); }
             catch (IOException expected) { assertEquals("synthetic submission failure",expected.getMessage()); }
-            assertFalse(sending.getFileDescriptor().valid());
+            assertFalse(sent.valid());
             assertTrue(borrowed.getFileDescriptor().valid());
             assertTrue(writer.getFileDescriptor().valid());
         }
