@@ -66,8 +66,33 @@ final class EngineCompanionDistribution {
                 || !directory.equals(directory.getCanonicalFile()) || !target.equals(target.getCanonicalFile())) throw new IOException("Unexpected engine stage");
         return target;
     }
+    /** Exact installed base and engine preflight; no file or network operation. */
+    static boolean baseCanStage(Context caller,boolean explicitUserAction) {
+        Record record=officialRecord(); EngineCompanionTrust.ReleasePin approved=EngineCompanionTrust.officialRelease();
+        if (!explicitUserAction || !samePin(record,approved) || caller==null || Build.VERSION.SDK_INT<30
+                || Looper.myLooper()==Looper.getMainLooper()) return false;
+        try {
+            PackageManager pm=caller.getPackageManager();
+            PackageInfo base=pm.getPackageInfo(caller.getPackageName(),PackageManager.GET_SIGNING_CERTIFICATES);
+            return base.applicationInfo!=null && (base.applicationInfo.flags & ApplicationInfo.FLAG_DEBUGGABLE)==0
+                    && mayStage(true,base.packageName,signers(base),record,approved)
+                    && installedAllowsUpdate(pm,record);
+        } catch (PackageManager.NameNotFoundException | NoSuchAlgorithmException | RuntimeException e) { return false; }
+    }
+    static boolean isFreshTemporary(File exactFinal,File candidate) throws IOException {
+        return exactFinal!=null && candidate!=null && exactFinal.getParentFile().equals(candidate.getParentFile())
+                && candidate.getName().matches("engine-stage-[0-9a-f]{32}\\.apk")
+                && !Files.isSymbolicLink(candidate.toPath()) && candidate.equals(candidate.getCanonicalFile());
+    }
     /** Verify the exact already-staged APK for a later explicit install action. No installer is opened. */
     static boolean verifyStaged(Context caller,boolean explicitUserAction) {
+        return verifyCandidate(caller,explicitUserAction,null);
+    }
+    /** Reuse the exact archive qualifier before atomic create-only publication of our fresh private inode. */
+    static boolean verifyFreshTemporary(Context caller,boolean explicitUserAction,File candidate) {
+        return candidate!=null && verifyCandidate(caller,explicitUserAction,candidate);
+    }
+    private static boolean verifyCandidate(Context caller,boolean explicitUserAction,File temporary) {
         Record record=officialRecord(); EngineCompanionTrust.ReleasePin approved=EngineCompanionTrust.officialRelease();
         if (!explicitUserAction || !samePin(record,approved) || caller==null || Build.VERSION.SDK_INT<30
                 || Looper.myLooper()==Looper.getMainLooper()) return false;
@@ -77,7 +102,9 @@ final class EngineCompanionDistribution {
             Set<String> baseSigners=signers(base);
             if (base.applicationInfo==null || (base.applicationInfo.flags & ApplicationInfo.FLAG_DEBUGGABLE)!=0
                     || !mayStage(explicitUserAction,base.packageName,baseSigners,record,approved)) return false;
-            File expected=expectedStagedPath(caller.getCacheDir(),record);
+            File target=expectedStagedPath(caller.getCacheDir(),record);
+            if (temporary!=null && !isFreshTemporary(target,temporary)) return false;
+            File expected=temporary==null?target:temporary;
             if (!Files.isRegularFile(expected.toPath(),LinkOption.NOFOLLOW_LINKS) || expected.length()!=record.bytes) return false;
             String digest=digest(expected,record.bytes);
             PackageInfo archive=pm.getPackageArchiveInfo(expected.getAbsolutePath(),PackageManager.GET_SIGNING_CERTIFICATES|PackageManager.GET_SERVICES|PackageManager.GET_PERMISSIONS|PackageManager.GET_ACTIVITIES|PackageManager.GET_RECEIVERS|PackageManager.GET_PROVIDERS);
@@ -93,13 +120,19 @@ final class EngineCompanionDistribution {
             EngineCompanionTrust.ApkEvidence candidate=new EngineCompanionTrust.ApkEvidence(archive.packageName,archive.getLongVersionCode(),archive.versionName,digest,signers(archive),(app.flags & ApplicationInfo.FLAG_DEBUGGABLE)!=0,archive.splitNames==null || archive.splitNames.length==0);
             EngineCompanionTrust.ServiceEvidence svc=new EngineCompanionTrust.ServiceEvidence(service.packageName,service.name,service.permission,service.exported,service.enabled);
             if (!matchesArchive(explicitUserAction,base.packageName,baseSigners,record,approved,expected.length(),candidate,svc,isolated)) return false;
-            // Refuse an existing same/newer engine or foreign current signer; Android still owns final install consent.
-            try {
-                PackageInfo installed=pm.getPackageInfo(EngineCompanionTrust.ENGINE_PACKAGE,PackageManager.GET_SIGNING_CERTIFICATES);
-                if (!signers(installed).equals(Collections.singleton(EngineCompanionTrust.OFFICIAL_SIGNER)) || installed.getLongVersionCode()>=record.pin.versionCode) return false;
-            } catch (PackageManager.NameNotFoundException notInstalled) { /* exact package visibility declared */ }
-            return expected.equals(expectedStagedPath(caller.getCacheDir(),record)) && digest(expected,record.bytes).equals(record.pin.apkSha256);
+            if (!installedAllowsUpdate(pm,record) || !target.equals(expectedStagedPath(caller.getCacheDir(),record))
+                    || (temporary!=null && !isFreshTemporary(target,temporary))) return false;
+            return Files.isRegularFile(expected.toPath(),LinkOption.NOFOLLOW_LINKS)
+                    && digest(expected,record.bytes).equals(record.pin.apkSha256);
         } catch (PackageManager.NameNotFoundException | IOException | NoSuchAlgorithmException | RuntimeException e) { return false; }
+    }
+    @android.annotation.TargetApi(28)
+    private static boolean installedAllowsUpdate(PackageManager pm,Record record) throws NoSuchAlgorithmException {
+        try {
+            PackageInfo installed=pm.getPackageInfo(EngineCompanionTrust.ENGINE_PACKAGE,PackageManager.GET_SIGNING_CERTIFICATES);
+            return signers(installed).equals(Collections.singleton(EngineCompanionTrust.OFFICIAL_SIGNER))
+                    && installed.getLongVersionCode()<record.pin.versionCode;
+        } catch (PackageManager.NameNotFoundException notInstalled) { return true; }
     }
     @android.annotation.TargetApi(28)
     private static Set<String> signers(PackageInfo info) throws NoSuchAlgorithmException {
