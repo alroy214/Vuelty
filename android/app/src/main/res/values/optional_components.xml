@@ -1,0 +1,8 @@
+<resources>
+    <string name="optional_engine_card_title">On-device engine</string>
+    <string name="optional_engine_not_released">A separate signed engine is not available yet. You can still download the model below.</string>
+    <string name="optional_model_checking">Checking model…</string>
+    <string name="optional_model_saved">Model file stored on this device. The engine is separate.</string>
+    <string name="optional_model_invalid">The model file cannot be used.</string>
+    <string name="optional_model_remove_confirm">Only the downloaded Qwen model file is removed. The app and engine are not changed.</string>
+</resources>
