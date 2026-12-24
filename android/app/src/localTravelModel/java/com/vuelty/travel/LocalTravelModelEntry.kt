@@ -128,6 +128,8 @@ private fun LocalTravelModelPanel(onWorkingChanged: (Boolean) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.testTag("local-travel-model-panel")) {
         OutlinedTextField(query, { if (it.length <= 600) query = it }, enabled = !busy,
             label = { Text(stringResource(R.string.local_model_question)) }, modifier = Modifier.fillMaxWidth())
+        Text(stringResource(R.string.local_model_privacy), style = MaterialTheme.typography.bodySmall)
+        if (!supportsModel) Text(stringResource(R.string.local_model_device))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Switch(checked = online, onCheckedChange = { online = it }, enabled = !busy,
                 modifier = Modifier.testTag("local-travel-model-online"))
@@ -180,8 +182,6 @@ private fun LocalTravelModelPanel(onWorkingChanged: (Boolean) -> Unit) {
             }
         }
         AskModelManagementSection {
-            Text(stringResource(R.string.local_model_privacy), style = MaterialTheme.typography.bodySmall)
-            if (!supportsModel) Text(stringResource(R.string.local_model_device))
             if (supportsModel) {
                 val qwenDir = remember(context) { File(context.noBackupFilesDir, "travel-assistant-models") }
                 val qwen = remember(qwenDir) { QwenModelDownload.storeIn(qwenDir) }
