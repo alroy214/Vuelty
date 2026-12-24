@@ -41,6 +41,27 @@ class TripHomeLayoutTest {
     private val trip = Trip("trip-home-fixture", "Nantes weekend fixture", "Nantes, France", day, day.plusDays(2))
 
     @Test
+    fun conciseHomeShowsOneTitleAndOneCreationActionWithNaturalTravelerLabels() {
+        val repeated = trip.copy(title = "Peru", destinations = "Peru", travelers = 1, pace = "Balanced")
+        withHome(DpSize(360.dp, 640.dp), repeated) { dao, original ->
+            assertEquals(1, compose.onAllNodes(hasText("Peru"), useUnmergedTree = true).fetchSemanticsNodes().size)
+            compose.onNodeWithText("1 traveler").assertIsDisplayed()
+            compose.onNodeWithText("Balanced", substring = true).assertDoesNotExist()
+            compose.onNodeWithContentDescription("Create a trip").assertDoesNotExist()
+            compose.onNodeWithTag("trip-home-create").assertIsDisplayed().performTouchInput { click() }
+            awaitText("Plan your trip")
+            assertEquals(original, dao.trip(repeated.id))
+        }
+        withHome(DpSize(1000.dp, 650.dp), trip.copy(travelers = 2)) { dao, original ->
+            compose.onNodeWithText(trip.title).assertIsDisplayed()
+            compose.onNodeWithText(trip.destinations).assertIsDisplayed()
+            compose.onNodeWithText("2 travelers").assertIsDisplayed()
+            compose.onNodeWithTag("trip-home-create").assertIsDisplayed()
+            assertEquals(original, dao.trip(trip.id))
+        }
+    }
+
+    @Test
     fun compactHomeOneOverflowOpensEditAndDeleteConfirmationWithoutChangingTheTrip() {
         withHome(DpSize(360.dp, 640.dp)) { dao, original ->
             val viewport = compose.onNodeWithTag("trip-home-viewport").fetchSemanticsNode().boundsInRoot
@@ -110,13 +131,13 @@ class TripHomeLayoutTest {
         compose.onNodeWithText(text).assertIsDisplayed()
     }
 
-    private fun withHome(size: DpSize?, block: (TravelDao, TripRow) -> Unit) {
+    private fun withHome(size: DpSize?, fixture: Trip = trip, block: (TravelDao, TripRow) -> Unit) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val database = Room.inMemoryDatabaseBuilder(context, TravelDatabase::class.java).build()
         try {
             val dao = database.travelDao()
-            val row = TripRow(trip.id, trip.title, trip.destinations, trip.start.toString(), trip.end.toString(),
-                trip.travelers, trip.budget, trip.currency, trip.interests, trip.pace, false)
+            val row = TripRow(fixture.id, fixture.title, fixture.destinations, fixture.start.toString(), fixture.end.toString(),
+                fixture.travelers, fixture.budget, fixture.currency, fixture.interests, fixture.pace, false)
             dao.create(row, emptyList(), emptyList())
             val repository = TripRepository(dao)
             ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
@@ -150,7 +171,7 @@ class TripHomeLayoutTest {
                         }
                     }
                 }
-                awaitText(trip.title)
+                awaitText(fixture.title)
                 block(dao, row)
             }
         } finally {
