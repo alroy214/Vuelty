@@ -1,5 +1,6 @@
 package com.vuelty.travel.engine;
 
+import android.os.Build;
 import android.os.ParcelFileDescriptor;
 import android.system.ErrnoException;
 import android.system.Os;
@@ -23,6 +24,9 @@ final class EngineModelFdVerifier {
             String declaredSha256, BooleanSupplier cancelled) {
         if (descriptor == null) return false;
         try (ParcelFileDescriptor owned = descriptor) {
+            // Public fcntlInt/F_GETFL access-mode verification is available from API 30.
+            // On earlier APIs fail closed rather than skip the O_RDONLY check.
+            if (Build.VERSION.SDK_INT < 30) return false;
             EngineModelContract.Spec spec = EngineModelContract.resolve(modelId, declaredBytes, declaredSha256);
             if (spec == null || cancelled == null || cancelled.getAsBoolean()) return false;
             FileDescriptor fd = owned.getFileDescriptor();
