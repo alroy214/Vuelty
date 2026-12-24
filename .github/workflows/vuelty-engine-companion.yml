@@ -1,0 +1,61 @@
+name: Vuelty independent engine handshake
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - 'android/engine-companion/**'
+      - '.github/workflows/vuelty-engine-companion.yml'
+permissions:
+  contents: read
+jobs:
+  companion:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: android/engine-companion
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+          cache-read-only: true
+      - name: Compile, test and lint the standalone companion
+        run: gradle --no-daemon testDebugUnitTest lintDebug assembleRelease
+      - name: Verify handshake-only unsigned APK and manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t apk_paths < <(find build/outputs/apk/release -maxdepth 1 -type f -name '*-unsigned.apk')
+          test "${#apk_paths[@]}" -eq 1
+          apk="${apk_paths[0]}"
+          detector=$(find "${ANDROID_HOME:?}/build-tools" -name aapt -type f | sort -V | tail -1)
+          test -x "$detector"
+          "$detector" dump badging "$apk" > "$RUNNER_TEMP/vuelty-engine-badging.txt"
+          grep -F "package: name='com.vuelty.travel.engine.preview' versionCode='1'" "$RUNNER_TEMP/vuelty-engine-badging.txt"
+          if grep -F 'launchable-activity:' "$RUNNER_TEMP/vuelty-engine-badging.txt"; then exit 1; fi
+          "$detector" dump permissions "$apk" > "$RUNNER_TEMP/vuelty-engine-permissions.txt"
+          if grep -F 'uses-permission' "$RUNNER_TEMP/vuelty-engine-permissions.txt"; then exit 1; fi
+          python3 - "$apk" <<'PY'
+          import pathlib
+          import sys
+          import xml.etree.ElementTree as ET
+          from zipfile import ZipFile
+          apk = pathlib.Path(sys.argv[1])
+          with ZipFile(apk) as packaged:
+              names = packaged.namelist()
+              assert not any(n.startswith(('assets/', 'lib/')) for n in names), 'handshake-only APK must contain neither weights nor runtime binaries'
+          reports = list(pathlib.Path('build/test-results/testDebugUnitTest').glob('TEST-*.xml'))
+          tests = [ET.parse(file).getroot() for file in reports]
+          assert sum(int(x.get('tests', 0)) for x in tests) >= 4, 'four caller-policy cases must run'
+          assert not any(int(x.get('failures', 0)) or int(x.get('errors', 0)) or int(x.get('skipped', 0)) for x in tests)
+          print(f'Unsigned handshake companion: {apk.stat().st_size} bytes; verified caller policy tests: {sum(int(x.get("tests", 0)) for x in tests)}')
+          PY
