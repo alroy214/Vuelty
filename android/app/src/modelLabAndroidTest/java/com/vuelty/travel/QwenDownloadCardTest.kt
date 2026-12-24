@@ -1,6 +1,13 @@
 package com.vuelty.travel
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -74,13 +81,21 @@ class QwenDownloadCardTest {
         assertEquals(emptyList<String>(), folder.root.list()?.toList())
     }
     @Test fun modelManagementStartsClosedAndReopensExplicitly() {
-        compose.setContent { MaterialTheme { LocalTravelModelEntry() } }
+        compose.setContent {
+            MaterialTheme {
+                // The entry emits a button and expanded content as siblings, as in the Ask column.
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                    LocalTravelModelEntry()
+                }
+            }
+        }
         compose.onNodeWithTag("local-travel-model-panel").assertDoesNotExist()
         compose.onNodeWithTag("ask-model-management").assertDoesNotExist()
-        compose.onNodeWithTag("local-travel-model-open").performClick()
+        compose.onNodeWithTag("local-travel-model-open").assertIsDisplayed().assertIsEnabled().performClick()
         compose.onNodeWithTag("local-travel-model-panel").assertExists()
         compose.onNodeWithTag("ask-model-management").assertExists()
-        compose.onNodeWithTag("local-travel-model-open").performClick()
+        compose.onNodeWithTag("local-travel-model-open").assertIsDisplayed().assertIsEnabled().performClick()
+        compose.onNodeWithTag("local-travel-model-panel").assertDoesNotExist()
         compose.onNodeWithTag("ask-model-management").assertDoesNotExist()
     }
 }
