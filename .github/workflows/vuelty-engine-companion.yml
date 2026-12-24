@@ -90,6 +90,7 @@ jobs:
           assert by_suite.get('com.vuelty.travel.engine.EngineCallerPolicyTest') == 4, 'four caller tests must run'
           assert by_suite.get('com.vuelty.travel.engine.EngineModelContractTest') == 5, 'five model contract tests must run'
           assert by_suite.get('com.vuelty.travel.engine.EngineModelValidationGateTest') == 5, 'five validation lifecycle tests must run'
+          assert by_suite.get('com.vuelty.travel.engine.EngineModelTemporaryStageTest') == 6, 'six private staging tests must run'
           assert not any(int(x.get('failures', 0)) or int(x.get('errors', 0)) or int(x.get('skipped', 0)) for x in tests)
-          print(f'Unsigned runtime companion: {apk.stat().st_size} bytes; verified caller, model contract and validation lifecycle tests: {sum(int(x.get("tests", 0)) for x in tests)}')
+          print(f'Unsigned runtime companion: {apk.stat().st_size} bytes; verified caller, model contract, validation and private staging tests: {sum(int(x.get("tests", 0)) for x in tests)}')
           PY
