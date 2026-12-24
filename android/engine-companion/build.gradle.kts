@@ -7,8 +7,8 @@ android {
         applicationId = "com.vuelty.travel.engine.preview"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0-handshake-preview"
+        versionCode = 2
+        versionName = "0.2.0-runtime-preview"
     }
     buildFeatures { aidl = true }
     compileOptions {
@@ -17,6 +17,10 @@ android {
     }
 }
 
-dependencies { testImplementation("junit:junit:4.13.2") }
-// Deliberately no model or runtime dependency: protocol 1 is handshake only.
+dependencies {
+    // Same runtime already used by the AI Preview. Model weights are not dependencies.
+    implementation("com.google.ai.edge.litertlm:litertlm-android:0.16.1")
+    testImplementation("junit:junit:4.13.2")
+}
+// The service remains handshake-only; no inference or model access is exposed yet.
 // No signing configuration or publish task. This project is not part of :app.
