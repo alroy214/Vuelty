@@ -1,4 +1,4 @@
-name: Vuelty independent engine handshake
+name: Vuelty independent engine runtime
 on:
   pull_request:
     types: [opened, synchronize, reopened]
@@ -29,8 +29,8 @@ jobs:
           gradle-version: '8.13'
           cache-read-only: true
       - name: Compile, test and lint the standalone companion
-        run: gradle --no-daemon testDebugUnitTest lintDebug assembleRelease
-      - name: Verify handshake-only unsigned APK and manifest
+        run: gradle --no-daemon testDebugUnitTest lintDebug assembleRelease recordReleaseRuntimeInputs
+      - name: Verify unsigned runtime APK and manifest
         shell: bash
         run: |
           set -euo pipefail
@@ -40,22 +40,53 @@ jobs:
           detector=$(find "${ANDROID_HOME:?}/build-tools" -name aapt -type f | sort -V | tail -1)
           test -x "$detector"
           "$detector" dump badging "$apk" > "$RUNNER_TEMP/vuelty-engine-badging.txt"
-          grep -F "package: name='com.vuelty.travel.engine.preview' versionCode='1'" "$RUNNER_TEMP/vuelty-engine-badging.txt"
+          grep -F "package: name='com.vuelty.travel.engine.preview' versionCode='2'" "$RUNNER_TEMP/vuelty-engine-badging.txt"
           if grep -F 'launchable-activity:' "$RUNNER_TEMP/vuelty-engine-badging.txt"; then exit 1; fi
           "$detector" dump permissions "$apk" > "$RUNNER_TEMP/vuelty-engine-permissions.txt"
           if grep -F 'uses-permission' "$RUNNER_TEMP/vuelty-engine-permissions.txt"; then exit 1; fi
           python3 - "$apk" <<'PY'
+          import io
           import pathlib
           import sys
           import xml.etree.ElementTree as ET
           from zipfile import ZipFile
           apk = pathlib.Path(sys.argv[1])
+          artifacts = [pathlib.Path(p) for p in pathlib.Path('build/engine-runtime-inputs.txt').read_text().splitlines() if p]
+          assert any(p.name == 'litertlm-android-0.16.1.aar' for p in artifacts), 'pinned runtime archive missing'
+          expected_native = set()
+          dependency_metadata = set()
+          def collect_metadata(z):
+              dependency_metadata.update(n for n in z.namelist() if n.startswith('META-INF/') and not n.endswith('/'))
+          for artifact in artifacts:
+              if artifact.suffix not in {'.aar', '.jar'}:
+                  continue
+              with ZipFile(artifact) as archive:
+                  collect_metadata(archive)
+                  for member in archive.namelist():
+                      if member.startswith('jni/') and member.endswith('.so'):
+                          expected_native.add('lib/' + member.removeprefix('jni/'))
+                      if artifact.suffix == '.aar' and member.endswith('.jar'):
+                          with ZipFile(io.BytesIO(archive.read(member))) as nested:
+                              collect_metadata(nested)
           with ZipFile(apk) as packaged:
-              names = packaged.namelist()
-              assert not any(n.startswith(('assets/', 'lib/')) for n in names), 'handshake-only APK must contain neither weights nor runtime binaries'
+              entries = [entry for entry in packaged.infolist() if not entry.is_dir()]
+              names = {entry.filename for entry in entries}
+              native = {name for name in names if name.startswith('lib/')}
+              print('Exact dependency native paths:', sorted(expected_native))
+              print('APK native paths:', sorted(native))
+              assert expected_native and native == expected_native, 'runtime native payload differs from resolved dependency archives'
+              assert not any(name.startswith('assets/') for name in names), 'APK must contain no model assets'
+              weight_suffixes = ('.litertlm', '.gguf', '.tflite', '.safetensors', '.onnx', '.pt', '.pth', '.ckpt', '.weights')
+              assert not any(name.lower().endswith(weight_suffixes) for name in names), 'APK contains model weights'
+              assert all(entry.file_size <= 16 * 1024 * 1024 for entry in entries if entry.filename not in native), 'unexpected oversized non-runtime payload'
+              metadata = {name for name in names if name.startswith('META-INF/')}
+              generated = {'META-INF/com/android/build/gradle/app-metadata.properties', 'META-INF/version-control-info.textproto'}
+              unexpected = metadata - dependency_metadata - generated
+              print('APK metadata paths:', sorted(metadata))
+              assert not unexpected, f'unexpected metadata paths: {sorted(unexpected)}'
           reports = list(pathlib.Path('build/test-results/testDebugUnitTest').glob('TEST-*.xml'))
           tests = [ET.parse(file).getroot() for file in reports]
           assert sum(int(x.get('tests', 0)) for x in tests) >= 4, 'four caller-policy cases must run'
           assert not any(int(x.get('failures', 0)) or int(x.get('errors', 0)) or int(x.get('skipped', 0)) for x in tests)
-          print(f'Unsigned handshake companion: {apk.stat().st_size} bytes; verified caller policy tests: {sum(int(x.get("tests", 0)) for x in tests)}')
+          print(f'Unsigned runtime companion: {apk.stat().st_size} bytes; verified caller policy tests: {sum(int(x.get("tests", 0)) for x in tests)}')
           PY
