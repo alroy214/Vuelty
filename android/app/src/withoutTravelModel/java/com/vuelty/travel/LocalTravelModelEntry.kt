@@ -26,8 +26,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import java.io.File
-import java.nio.file.Files
-import java.nio.file.LinkOption
+import com.vuelty.travel.EngineSelectedModelCaller.Presence
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -65,7 +64,7 @@ internal fun LocalTravelModelEntry() {
 private fun IndependentQwenCard(privateRoot: File) {
     val scope = rememberCoroutineScope()
     val directory = remember(privateRoot) { File(privateRoot,"travel-assistant-models") }
-    var state by remember(directory) { mutableStateOf<ModelFileState>(ModelFileState.Checking) }
+    var state by remember(directory) { mutableStateOf(Presence.CHECKING) }
     var busy by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf(false) }
@@ -73,18 +72,15 @@ private fun IndependentQwenCard(privateRoot: File) {
     val transferred = remember { MutableStateFlow(0L) }
     val bytes by transferred.collectAsState()
     suspend fun refresh() = withContext(Dispatchers.IO) {
-        val path = EngineSelectedModelCaller.selectedPath(privateRoot,EngineCompanionBinding.Model.QWEN)
-        if (!Files.exists(path.toPath(),LinkOption.NOFOLLOW_LINKS)) ModelFileState.Missing
-        else if (!Files.isRegularFile(path.toPath(),LinkOption.NOFOLLOW_LINKS) || path.length() != QwenModelDownload.modelBytes) ModelFileState.Invalid
-        else ModelFileState.Saved
+        EngineSelectedModelCaller.presence(privateRoot,EngineCompanionBinding.Model.QWEN)
     }
-    LaunchedEffect(directory) { state = try { refresh() } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { ModelFileState.Invalid } }
+    LaunchedEffect(directory) { state = try { refresh() } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { Presence.UNSAFE } }
     Card(Modifier.fillMaxWidth().testTag("independent-qwen-model")) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(R.string.local_model_qwen_size), style = MaterialTheme.typography.titleMedium)
-            if (state == ModelFileState.Checking) Text(stringResource(R.string.optional_model_checking))
-            if (state == ModelFileState.Saved && !busy) Text(stringResource(R.string.optional_model_saved), Modifier.testTag("qwen-staged"))
-            if (state == ModelFileState.Invalid) Text(stringResource(R.string.optional_model_invalid))
+            if (state == Presence.CHECKING) Text(stringResource(R.string.optional_model_checking))
+            if (state == Presence.SAVED && !busy) Text(stringResource(R.string.optional_model_saved), Modifier.testTag("qwen-staged"))
+            if (state == Presence.INVALID_REGULAR || state == Presence.UNSAFE) Text(stringResource(R.string.optional_model_invalid))
             if (failed) Text(stringResource(R.string.local_model_qwen_error), Modifier.testTag("qwen-error"))
             if (busy && downloadJob != null) {
                 val percent = (100 * bytes.coerceIn(0,QwenModelDownload.modelBytes) / QwenModelDownload.modelBytes).toInt().coerceAtMost(99)
@@ -92,13 +88,13 @@ private fun IndependentQwenCard(privateRoot: File) {
                 Text(stringResource(R.string.local_model_qwen_progress,percent))
                 TextButton(onClick = { downloadJob?.cancel() }, modifier = Modifier.testTag("qwen-cancel")) { Text(stringResource(R.string.local_model_qwen_cancel)) }
             }
-            if (!busy && state == ModelFileState.Missing) Button(onClick = {
+            if (!busy && state == Presence.MISSING) Button(onClick = {
                 busy = true; failed = false; transferred.value = 0L
                 downloadJob = scope.launch {
                     try {
                         withContext(Dispatchers.IO) {
                             // Same canonical app-private target used by the existing ModelStore.
-                            EngineSelectedModelCaller.selectedPath(privateRoot,EngineCompanionBinding.Model.QWEN)
+                            check(EngineSelectedModelCaller.presence(privateRoot,EngineCompanionBinding.Model.QWEN) == Presence.MISSING)
                             val running = currentCoroutineContext()
                             QwenModelDownload.download(directory,{ running.ensureActive() }) { transferred.value = it }
                         }
@@ -106,12 +102,12 @@ private fun IndependentQwenCard(privateRoot: File) {
                     catch (_: Exception) { failed = true }
                     finally {
                         // A successful download was verified by ModelStore before its atomic move.
-                        state = withContext(NonCancellable) { try { refresh() } catch (_: Exception) { ModelFileState.Invalid } }
+                        state = withContext(NonCancellable) { try { refresh() } catch (_: Exception) { Presence.UNSAFE } }
                         downloadJob = null; busy = false
                     }
                 }
             }, modifier = Modifier.testTag("qwen-download")) { Text(stringResource(R.string.local_model_qwen_download)) }
-            if (!busy && state == ModelFileState.Saved) TextButton(onClick = { confirmRemove = true }, modifier = Modifier.testTag("qwen-remove")) {
+            if (!busy && state.canRemove()) TextButton(onClick = { confirmRemove = true }, modifier = Modifier.testTag("qwen-remove")) {
                 Text(stringResource(R.string.local_model_qwen_remove))
             }
         }
@@ -125,11 +121,9 @@ private fun IndependentQwenCard(privateRoot: File) {
             scope.launch {
                 try {
                     withContext(Dispatchers.IO) {
-                        val path = EngineSelectedModelCaller.selectedPath(privateRoot,EngineCompanionBinding.Model.QWEN)
-                        check(Files.isRegularFile(path.toPath(),LinkOption.NOFOLLOW_LINKS))
-                        Files.delete(path.toPath())
+                        EngineSelectedModelCaller.removeConfirmed(privateRoot,EngineCompanionBinding.Model.QWEN,true)
                     }
-                    state = ModelFileState.Missing
+                    state = refresh()
                 } catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) { failed = true }
                 finally { busy = false }
@@ -139,7 +133,6 @@ private fun IndependentQwenCard(privateRoot: File) {
     )
 }
 
-private enum class ModelFileState { Checking, Missing, Saved, Invalid }
 
 @Composable
 internal fun rememberLocalTravelAsk(): suspend (String) -> LocalAskResult = {
