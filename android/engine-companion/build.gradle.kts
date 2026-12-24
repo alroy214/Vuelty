@@ -24,3 +24,16 @@ dependencies {
 }
 // The service remains handshake-only; no inference or model access is exposed yet.
 // No signing configuration or publish task. This project is not part of :app.
+
+// CI-only input inventory for exact merged native payload verification.
+val releaseRuntimeInputs = configurations.named("releaseRuntimeClasspath")
+tasks.register("recordReleaseRuntimeInputs") {
+    val destination = layout.buildDirectory.file("engine-runtime-inputs.txt")
+    outputs.file(destination)
+    inputs.files(releaseRuntimeInputs)
+    doLast {
+        val file = destination.get().asFile
+        file.parentFile.mkdirs()
+        file.writeText(releaseRuntimeInputs.get().files.map { it.absolutePath }.sorted().joinToString("\n", postfix = "\n"))
+    }
+}
