@@ -94,7 +94,10 @@ internal fun IndependentEngineManagerCard() {
 
     DisposableEffect(lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) refreshTick++
+            if (event == Lifecycle.Event.ON_RESUME) {
+                if (!busy) state = EngineCardState.CHECKING
+                refreshTick++
+            }
         }
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer); signal?.cancel() }
@@ -140,7 +143,7 @@ internal fun IndependentEngineManagerCard() {
                         error = result == EngineCompanionDownload.Result.FAILED || result == EngineCompanionDownload.Result.UNAVAILABLE
                     } catch (cancelled: CancellationException) { own.cancel(); throw cancelled }
                     catch (_: Exception) { error = true }
-                    finally { signal = null; busy = false }
+                    finally { signal = null; state = EngineCardState.CHECKING; busy = false }
                 }
             }, modifier = Modifier.testTag("engine-download")) {
                 Text(stringResource(R.string.optional_engine_download,Formatter.formatShortFileSize(context,total)))
@@ -158,7 +161,7 @@ internal fun IndependentEngineManagerCard() {
                             }
                         } catch (cancelled: CancellationException) { throw cancelled }
                         catch (_: Exception) { error = true }
-                        finally { busy = false }
+                        finally { state = EngineCardState.CHECKING; busy = false }
                     }
                 }, modifier = Modifier.testTag("engine-install")) { Text(stringResource(R.string.optional_engine_install)) }
                 if (permissionNeeded) TextButton(onClick = {
