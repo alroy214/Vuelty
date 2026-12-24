@@ -19,7 +19,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 
-/** Authorized validation only; no model storage, native load, prompts, or inference. */
+/** Validation v2 is unchanged; review-only inference v3 remains hard-disabled. */
 public final class EngineHandshakeService extends Service {
     private final EngineModelValidationGate gate = new EngineModelValidationGate(System::nanoTime);
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -37,7 +37,32 @@ public final class EngineHandshakeService extends Service {
         }
     };
 
-    @Override public IBinder onBind(Intent intent) { return binder; }
+    private EngineInferenceBinder inferenceBinder;
+    @Override public IBinder onBind(Intent intent) {
+        EngineInferenceServicePolicy.Route route = EngineInferenceServicePolicy.route(intent == null ? null : intent.getAction());
+        if (route == EngineInferenceServicePolicy.Route.UNAVAILABLE) return null;
+        if (route == EngineInferenceServicePolicy.Route.INFERENCE) {
+            if (inferenceBinder == null) inferenceBinder = new EngineInferenceBinder(this, gate, worker,
+                    this::enforceTrustedCaller, this::trustedInferenceUid);
+            return inferenceBinder;
+        }
+        return binder;
+    }
+
+    /** Recheck the original UID and both current pinned signers on the worker, without Binder thread identity. */
+    private boolean trustedInferenceUid(int uid) {
+        if (uid <= 0 || !EngineCallerPolicy.ENGINE_PACKAGE.equals(getPackageName())) return false;
+        PackageManager pm = getPackageManager();
+        try {
+            String[] names = pm.getPackagesForUid(uid);
+            return names != null && pm.getApplicationInfo(EngineCallerPolicy.BASE_PACKAGE, 0).uid == uid
+                    && pm.checkPermission(EngineCallerPolicy.BIND_PERMISSION, EngineCallerPolicy.BASE_PACKAGE) == PackageManager.PERMISSION_GRANTED
+                    && EngineCallerPolicy.allowsCaller(new HashSet<>(Arrays.asList(names)),
+                       signerDigest(pm, EngineCallerPolicy.BASE_PACKAGE), signerDigest(pm, getPackageName()));
+        } catch (PackageManager.NameNotFoundException | NoSuchAlgorithmException | RuntimeException ex) {
+            return false;
+        }
+    }
 
     @Override public void onDestroy() {
         gate.shutdown();
