@@ -31,6 +31,20 @@ class AppearanceSettingsUiTest {
     @get:Rule val compose = createEmptyComposeRule()
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
 
+    @Test fun settingsUsesFullScreenWithPersistentHeaderAndScrollableContent() {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            compose.onNodeWithTag("appearance-open").performClick()
+            compose.onNodeWithTag("appearance-settings-screen").assertIsDisplayed()
+            compose.onNodeWithTag("appearance-settings-content").assertIsDisplayed()
+            compose.onNodeWithTag("appearance-language-card").assertIsDisplayed()
+            compose.onNodeWithTag("appearance-settings-done").assertIsDisplayed()
+            compose.onNodeWithTag("suggested-themes-strip").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithTag("appearance-settings-done").assertIsDisplayed().performClick()
+            compose.onNodeWithTag("appearance-settings-screen").assertDoesNotExist()
+            compose.onNodeWithTag("appearance-open").assertIsDisplayed()
+        }
+    }
+
     @Test fun legacyAppearanceAndChangesSurviveActivityRelaunch() {
         val state = context.getSharedPreferences("vuelty_appearance", 0)
         val original = state.all
@@ -230,6 +244,8 @@ class AppearanceSettingsUiTest {
 
     private fun chooseLanguage(tag: String, expectedCurrent: Pair<String, String>? = null) {
         compose.onNodeWithTag("appearance-open").performClick()
+        compose.onNodeWithTag("appearance-settings-screen").assertIsDisplayed()
+        compose.onNodeWithTag("appearance-settings-done").assertIsDisplayed()
         compose.onNodeWithTag("appearance-language-card").assertIsDisplayed()
         compose.onNodeWithTag("appearance-language-$tag").assertDoesNotExist()
         val picker = compose.onNodeWithTag("appearance-language-picker").performScrollTo()
