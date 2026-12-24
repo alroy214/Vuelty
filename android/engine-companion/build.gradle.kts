@@ -1,5 +1,7 @@
-plugins { id("com.android.application") version "8.11.1" }
-
+plugins {
+    id("com.android.application") version "8.11.1"
+    id("org.jetbrains.kotlin.android") version "2.2.21"
+}
 android {
     namespace = "com.vuelty.travel.engine"
     compileSdk = 36
@@ -16,15 +18,14 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 }
-
+kotlin { jvmToolchain(17) }
 dependencies {
     // Same runtime already used by the AI Preview. Model weights are not dependencies.
     implementation("com.google.ai.edge.litertlm:litertlm-android:0.16.1")
     testImplementation("junit:junit:4.13.2")
 }
-// The service remains handshake-only; no inference or model access is exposed yet.
+// No Binder inference or prompt access is exposed; internal adapter only.
 // No signing configuration or publish task. This project is not part of :app.
-
 // CI-only input inventory for exact merged native payload verification.
 val releaseRuntimeInputs = providers.provider { configurations.getByName("releaseRuntimeClasspath").files }
 tasks.register("recordReleaseRuntimeInputs") {
