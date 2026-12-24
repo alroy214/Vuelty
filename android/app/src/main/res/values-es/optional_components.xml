@@ -5,4 +5,15 @@
     <string name="optional_model_saved">El archivo del modelo está guardado en este dispositivo. El motor es independiente.</string>
     <string name="optional_model_invalid">No se puede usar el archivo del modelo.</string>
     <string name="optional_model_remove_confirm">Solo se elimina el archivo de Qwen descargado. La aplicación y el motor no cambian.</string>
+    <string name="optional_engine_checking">Comprobando el motor…</string>
+    <string name="optional_engine_available">Motor disponible.</string>
+    <string name="optional_engine_ready">Motor verificado. Listo para instalar.</string>
+    <string name="optional_engine_installed">Motor verificado instalado.</string>
+    <string name="optional_engine_invalid">El archivo del motor no es válido.</string>
+    <string name="optional_engine_blocked">No se puede instalar el motor en este dispositivo.</string>
+    <string name="optional_engine_error">No se pudo completar la acción. Inténtalo de nuevo.</string>
+    <string name="optional_engine_progress">Descargando el motor… %1$d%%</string>
+    <string name="optional_engine_download">Descargar motor (%1$s)</string>
+    <string name="optional_engine_install">Instalar motor</string>
+    <string name="optional_engine_permission">Permitir instalación</string>
 </resources>
