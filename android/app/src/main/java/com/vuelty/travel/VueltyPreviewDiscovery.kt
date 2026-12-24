@@ -3,20 +3,47 @@ package com.vuelty.travel
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.URI
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 import javax.net.ssl.HttpsURLConnection
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Fixed public Vuelty release feed for an explicit manual check. No auth, downloads, or install. */
+/** Fixed public Vuelty release feed. No auth, downloads, or install. */
 internal object VueltyPreviewDiscovery {
     private const val feed = "https://api.github.com/repos/alroy214/Vuelty/releases?per_page=20"
     private const val maxBytes = 2 * 1024 * 1024
     private const val versionCodeOffset = 3L
 
-    fun find(installed: VueltyApkIdentity, runtime: VueltyPreviewRuntime = installed.runtime): VueltyPreviewOffer? {
+    private val checkLock = ReentrantLock()
+
+    fun find(installed: VueltyApkIdentity, runtime: VueltyPreviewRuntime = installed.runtime): VueltyPreviewOffer? =
+        checkLock.withLock { findUnlocked(installed, runtime) }
+
+    /** Automatic discovery uses only the installed runtime and never starts a duplicate check. */
+    fun findAutomatically(
+        installed: VueltyApkIdentity,
+        eligibility: () -> VueltyAutomaticPreviewEligibility,
+    ): VueltyPreviewOffer? {
+        if (!eligibility().permitsCheck() || !checkLock.tryLock()) return null
+        try {
+            return automaticPreviewOffer(eligibility) {
+                findUnlocked(installed, installed.runtime) { eligibility().permitsCheck() }
+            }
+        } finally {
+            checkLock.unlock()
+        }
+    }
+
+    private fun findUnlocked(
+        installed: VueltyApkIdentity,
+        runtime: VueltyPreviewRuntime,
+        stillEligible: () -> Boolean = { true },
+    ): VueltyPreviewOffer? {
         if (installed.applicationId != "com.vuelty.travel.preview" ||
             installed.versionCode <= versionCodeOffset || installed.signerDigests.isEmpty()
         ) return null
+        if (!stillEligible()) return null
         val conn = URI.create(feed).toURL().openConnection() as HttpsURLConnection
         val start = System.nanoTime()
         try {
@@ -27,6 +54,7 @@ internal object VueltyPreviewDiscovery {
             conn.readTimeout = 10_000
             conn.setRequestProperty("Accept", "application/vnd.github+json")
             conn.setRequestProperty("Accept-Encoding", "identity")
+            if (!stillEligible()) return null
             if (conn.responseCode != 200) throw IOException("Preview release feed unavailable")
             val mime = conn.contentType?.substringBefore(';')?.trim()
             if (mime != "application/json" && mime != "application/vnd.github+json") {
@@ -36,6 +64,7 @@ internal object VueltyPreviewDiscovery {
             conn.inputStream.use { stream ->
                 val chunk = ByteArray(8192)
                 while (true) {
+                    if (!stillEligible()) return null
                     if (System.nanoTime() - start > 25_000_000_000L) throw IOException("Preview check timed out")
                     val count = stream.read(chunk)
                     if (count < 0) break
@@ -43,6 +72,7 @@ internal object VueltyPreviewDiscovery {
                     bytes.write(chunk, 0, count)
                 }
             }
+            if (!stillEligible()) return null
             return select(installed, bytes.toByteArray().decodeToString(throwOnInvalidSequence = true), runtime)
         } finally {
             conn.disconnect()

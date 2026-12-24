@@ -86,12 +86,34 @@ private val vueltyLanguageOptions = listOf(
 )
 
 class MainActivity:ComponentActivity(){
+    private var showSystemUpdate by mutableStateOf(false)
+
+    private fun consumeUpdateNotice(intent: Intent): Boolean {
+        if (packageName != "com.vuelty.travel.preview" || intent.action != VueltyAutomaticUpdates.openAction) {
+            return false
+        }
+        setIntent(Intent(intent).setAction(null))
+        return true
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (consumeUpdateNotice(intent)) showSystemUpdate = true
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean("vuelty.systemUpdateOpen", showSystemUpdate)
+    }
+
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(localizedVueltyContext(newBase))
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val fromNotification = consumeUpdateNotice(intent)
+        showSystemUpdate = fromNotification || savedInstanceState?.getBoolean("vuelty.systemUpdateOpen") == true
         val appearance = AppearancePreferences(this)
         setContent {
             var settings by remember { mutableStateOf(appearance.settings) }
@@ -139,6 +161,7 @@ class MainActivity:ComponentActivity(){
                             selectLanguage = { setVueltyLanguage(this, it) },
                         ),
                     )
+                    if (showSystemUpdate) VueltySystemUpdateDialog { showSystemUpdate = false }
                 }
             }
         }

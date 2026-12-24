@@ -12,6 +12,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -70,27 +71,31 @@ internal fun TripHome(
                             Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.appearance_open))
                         }
                     }
-                    FilledTonalIconButton(onClick={model.newTrip()},enabled=trips!=null&&!busy){Icon(Icons.Default.Add,stringResource(R.string.trip_home_create))}
                 }
                 if(error.isNotBlank()){Text(error,color=MaterialTheme.colorScheme.error);TextButton(onClick={model.refresh()},enabled=!busy){Text(stringResource(R.string.trip_home_retry))}}
                 if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
                 if(trips!=null){
-                    if(!busy)Button(onClick={model.newTrip()},modifier=Modifier.fillMaxWidth()){Text(stringResource(R.string.trip_home_create))}
-                    // Keep restore feedback mounted while its trip-list refresh is running.
-                    TripBackupEntry(null, repository, onRestored = model::refresh, enabled = !busy)
+                    Button(onClick={model.newTrip()}, enabled=!busy, modifier=Modifier.fillMaxWidth().testTag("trip-home-create")) {
+                        Icon(Icons.Default.Add, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.trip_home_create))
+                    }
                 }
                 if(!busy&&trips!=null) {
                     if(trips.orEmpty().isEmpty())Text(stringResource(R.string.trip_home_empty),Modifier.padding(vertical=18.dp))
-                    LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(vertical=12.dp)){
+                    LazyColumn(Modifier.weight(1f, fill = false),verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(vertical=12.dp)){
                         items(trips.orEmpty(),key={it.id}){trip->
                             var optionsOpen by remember(trip.id) { mutableStateOf(false) }
                             ElevatedCard(onClick={model.select(trip)},modifier=Modifier.fillMaxWidth()){
                                 Row(Modifier.padding(14.dp),verticalAlignment=Alignment.CenterVertically){
                                     Column(Modifier.weight(1f)){
                                         Text(trip.title,fontSize=19.sp,fontWeight=FontWeight.SemiBold)
-                                        Text(trip.destinations)
+                                        if (!trip.title.trim().equals(trip.destinations.trim(), ignoreCase = true)) {
+                                            Text(trip.destinations, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
                                         Text(labels.range(trip.start, trip.end, showYear = true), style = MaterialTheme.typography.bodySmall)
-                                        Text(if(trip.demo)"Sample / recovered preview" else trip.travelers.toString()+" traveler(s) · "+trip.pace,style=MaterialTheme.typography.labelSmall)
+                                        Text(pluralStringResource(R.plurals.trip_home_travelers, trip.travelers, trip.travelers), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        if (trip.demo) Text(stringResource(R.string.trip_home_sample_label), style = MaterialTheme.typography.labelSmall)
                                     }
                                     Box {
                                         IconButton(onClick = { optionsOpen = true }) {
@@ -113,7 +118,11 @@ internal fun TripHome(
                             }
                         }
                     }
-                    TextButton(onClick={model.createSample()},enabled=!busy){Text(stringResource(R.string.trip_home_optional_sample))}
+                }
+                // Keep restoration feedback mounted while refreshing the list.
+                if (trips != null) {
+                    TripBackupEntry(null, repository, onRestored = model::refresh, enabled = !busy)
+                    TextButton(onClick={model.createSample()}, enabled=!busy){Text(stringResource(R.string.trip_home_optional_sample))}
                 }
             }
         }

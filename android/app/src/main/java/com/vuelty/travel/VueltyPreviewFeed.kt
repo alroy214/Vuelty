@@ -59,3 +59,24 @@ internal object VueltyPreviewFeed {
         return VueltyPreviewOffer(build, version, app, checksums, entry.notes, runtime)
     }
 }
+
+/** A passive foreground check never requests network or notification permissions. */
+internal data class VueltyAutomaticPreviewEligibility(
+    val enabled: Boolean,
+    val foreground: Boolean,
+    val validatedNetwork: Boolean,
+    val notificationsAllowed: Boolean,
+    val updateCategoryAllowed: Boolean,
+) {
+    fun permitsCheck() = enabled && foreground && validatedNetwork &&
+        notificationsAllowed && updateCategoryAllowed
+}
+
+/** Recheck eligibility after discovery so a revoked permission cannot yield a stale offer. */
+internal fun <T : Any> automaticPreviewOffer(
+    eligibility: () -> VueltyAutomaticPreviewEligibility,
+    discover: () -> T?,
+): T? {
+    if (!eligibility().permitsCheck()) return null
+    return discover()?.takeIf { eligibility().permitsCheck() }
+}
