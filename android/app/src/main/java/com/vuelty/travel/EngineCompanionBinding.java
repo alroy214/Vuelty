@@ -102,7 +102,7 @@ final class EngineCompanionBinding {
                 }
             };
             // DUP is client-owned; borrowed remains caller-owned. AIDL transfers the remote duplicate.
-            try (ParcelFileDescriptor sending = ParcelFileDescriptor.dup(borrowed.getFileDescriptor())) {
+            try (ParcelFileDescriptor sending = duplicateForTransfer(borrowed)) {
                 if (cancellation.isCanceled()) return Result.CANCELLED;
                 submitted = true;
                 accepted = remote.submitModelValidation(requestId,model.id,model.bytes,model.sha256,sending,cb)==0;
@@ -130,6 +130,11 @@ final class EngineCompanionBinding {
             if (linked && endpoint != null) { try { endpoint.unlinkToDeath(death,0); } catch (RuntimeException ignored) {} }
             if (bound) { try { context.unbindService(connection); } catch (RuntimeException ignored) {} }
         }
+    }
+
+    /** Produces exactly one client-owned copy, never closes the borrowed original. */
+    static ParcelFileDescriptor duplicateForTransfer(ParcelFileDescriptor borrowed) throws IOException {
+        return ParcelFileDescriptor.dup(borrowed.getFileDescriptor());
     }
 
     /** Cooperative bounded waiting. Cancel never turns a simultaneously signalled result into success. */
