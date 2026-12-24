@@ -302,7 +302,7 @@ internal fun VueltyPreviewCheckCard(
     }
 }
 @Composable
-private fun AutomaticUpdateCheckbox() {
+internal fun AutomaticUpdateCheckbox() {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var checked by remember(context) { mutableStateOf(VueltyAutomaticUpdates.enabled(context)) }
