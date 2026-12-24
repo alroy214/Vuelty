@@ -86,7 +86,9 @@ jobs:
               assert not unexpected, f'unexpected metadata paths: {sorted(unexpected)}'
           reports = list(pathlib.Path('build/test-results/testDebugUnitTest').glob('TEST-*.xml'))
           tests = [ET.parse(file).getroot() for file in reports]
-          assert sum(int(x.get('tests', 0)) for x in tests) >= 4, 'four caller-policy cases must run'
+          by_suite = {x.get('name'): int(x.get('tests', 0)) for x in tests}
+          assert by_suite.get('com.vuelty.travel.engine.EngineCallerPolicyTest') == 4, 'four caller tests must run'
+          assert by_suite.get('com.vuelty.travel.engine.EngineModelContractTest') == 5, 'five model contract tests must run'
           assert not any(int(x.get('failures', 0)) or int(x.get('errors', 0)) or int(x.get('skipped', 0)) for x in tests)
-          print(f'Unsigned runtime companion: {apk.stat().st_size} bytes; verified caller policy tests: {sum(int(x.get("tests", 0)) for x in tests)}')
+          print(f'Unsigned runtime companion: {apk.stat().st_size} bytes; verified caller and model contract tests: {sum(int(x.get("tests", 0)) for x in tests)}')
           PY
