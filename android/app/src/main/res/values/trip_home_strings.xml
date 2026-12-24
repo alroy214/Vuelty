@@ -3,4 +3,9 @@
     <string name="trip_home_options">Options for %1$s</string>
     <string name="trip_home_edit">Edit trip</string>
     <string name="trip_home_delete">Delete trip</string>
+    <plurals name="trip_home_travelers">
+        <item quantity="one">%d traveler</item>
+        <item quantity="other">%d travelers</item>
+    </plurals>
+    <string name="trip_home_sample_label">Sample or restored trip</string>
 </resources>

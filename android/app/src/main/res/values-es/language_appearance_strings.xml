@@ -15,4 +15,9 @@
     <string name="trip_home_options">Opciones para %1$s</string>
     <string name="trip_home_edit">Editar viaje</string>
     <string name="trip_home_delete">Eliminar viaje</string>
+    <plurals name="trip_home_travelers">
+        <item quantity="one">%d viajero</item>
+        <item quantity="other">%d viajeros</item>
+    </plurals>
+    <string name="trip_home_sample_label">Viaje de ejemplo o recuperado</string>
 </resources>
