@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <permission android:name="com.vuelty.travel.engine.preview.permission.BIND_ENGINE"
+        android:protectionLevel="signature" />
+    <queries>
+        <package android:name="com.vuelty.travel.preview" />
+    </queries>
+    <application android:label="Vuelty Engine (Preview)" android:allowBackup="false"
+        android:supportsRtl="true" android:usesCleartextTraffic="false">
+        <service android:name="com.vuelty.travel.engine.EngineHandshakeService"
+            android:exported="true"
+            android:permission="com.vuelty.travel.engine.preview.permission.BIND_ENGINE" />
+    </application>
+</manifest>
