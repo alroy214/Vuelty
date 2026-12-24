@@ -7,8 +7,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -62,14 +64,16 @@ internal fun rememberLocalTravelAsk(): suspend (String) -> LocalAskResult {
 @Composable
 internal fun LocalTravelModelEntry() {
     var expanded by remember { mutableStateOf(false) }
-    TextButton(onClick = { expanded = !expanded }, modifier = Modifier.testTag("local-travel-model-open")) {
-        Text(stringResource(if (expanded) R.string.local_model_close else R.string.local_model_open))
-    }
-    if (expanded) LocalTravelModelPanel()
+    var working by remember { mutableStateOf(false) }
+    TextButton(
+        onClick = { expanded = !expanded }, enabled = !working,
+        modifier = Modifier.testTag("local-travel-model-open"),
+    ) { Text(stringResource(if (expanded) R.string.local_model_close else R.string.local_model_open)) }
+    if (expanded) LocalTravelModelPanel { working = it }
 }
 
 @Composable
-private fun LocalTravelModelPanel() {
+private fun LocalTravelModelPanel(onWorkingChanged: (Boolean) -> Unit) {
     val context = LocalContext.current.applicationContext
     val uriHandler = LocalUriHandler.current
     val scope = rememberCoroutineScope()
@@ -79,6 +83,7 @@ private fun LocalTravelModelPanel() {
     val supportsModel = remember { "arm64-v8a" in Build.SUPPORTED_ABIS }
     var installed by remember(store) { mutableStateOf(store.available()) }
     var busy by remember { mutableStateOf(false) }
+    var qwenBusy by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var publicDestination by remember { mutableStateOf("") }
@@ -86,6 +91,8 @@ private fun LocalTravelModelPanel() {
     var answer by remember { mutableStateOf<String?>(null) }
     var grounded by remember { mutableStateOf<GroundedTravelResult?>(null) }
     var searchFailure by remember { mutableStateOf(false) }
+
+    androidx.compose.runtime.SideEffect { onWorkingChanged(busy || qwenBusy) }
 
     fun task(action: suspend () -> Unit) {
         if (busy) return
@@ -119,43 +126,6 @@ private fun LocalTravelModelPanel() {
     }
     val approvedDestination = approvedOnlineDestination(online, publicDestination)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.testTag("local-travel-model-panel")) {
-        Text(stringResource(R.string.local_model_privacy), style = MaterialTheme.typography.bodySmall)
-        if (!supportsModel) Text(stringResource(R.string.local_model_device))
-        if (supportsModel) {
-            val qwenDir = remember(context) { File(context.noBackupFilesDir, "travel-assistant-models") }
-            val qwen = remember(qwenDir) { QwenModelDownload.storeIn(qwenDir) }
-            QwenDownloadCard(
-                available = qwen::available,
-                fetch = { check, progress -> QwenModelDownload.download(qwenDir, check, progress) },
-                remove = { check(!qwen.installed.exists() || qwen.installed.delete()) },
-            )
-        }
-        if (!installed && supportsModel) {
-            Text(stringResource(R.string.local_model_import_hint))
-            TextButton(
-                enabled = !busy,
-                modifier = Modifier.testTag("local-travel-model-official-source"),
-                onClick = {
-                    try {
-                        uriHandler.openUri("https://huggingface.co/litert-community/Gemma3-1B-IT")
-                    } catch (_: IllegalArgumentException) {
-                        failed = true
-                    }
-                },
-            ) { Text(stringResource(R.string.local_model_official_source)) }
-        }
-        Button(enabled = supportsModel && !busy, onClick = { picker.launch(arrayOf("*/*")) }) {
-            Text(stringResource(R.string.local_model_import))
-        }
-        if (installed) TextButton(enabled = !busy, onClick = { task {
-            withContext(Dispatchers.IO) {
-                check(!store.installed.exists() || store.installed.delete())
-                check(cache.deleteRecursively())
-            }
-            installed = store.available()
-            answer = null
-            grounded = null
-        } }) { Text(stringResource(R.string.local_model_remove)) }
         OutlinedTextField(query, { if (it.length <= 600) query = it }, enabled = !busy,
             label = { Text(stringResource(R.string.local_model_question)) }, modifier = Modifier.fillMaxWidth())
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -208,6 +178,56 @@ private fun LocalTravelModelPanel() {
                 }) { Text(source.title) }
                 Text(source.excerpt, style = MaterialTheme.typography.bodySmall)
             }
+        }
+        AskModelManagementSection {
+            Text(stringResource(R.string.local_model_privacy), style = MaterialTheme.typography.bodySmall)
+            if (!supportsModel) Text(stringResource(R.string.local_model_device))
+            if (supportsModel) {
+                val qwenDir = remember(context) { File(context.noBackupFilesDir, "travel-assistant-models") }
+                val qwen = remember(qwenDir) { QwenModelDownload.storeIn(qwenDir) }
+                QwenDownloadCard(
+                    available = qwen::available,
+                    fetch = { check, progress -> QwenModelDownload.download(qwenDir, check, progress) },
+                    remove = { check(!qwen.installed.exists() || qwen.installed.delete()) },
+                    onBusyChanged = { qwenBusy = it },
+                )
+            }
+            if (!installed && supportsModel) {
+                Text(stringResource(R.string.local_model_import_hint))
+                TextButton(
+                    enabled = !busy,
+                    modifier = Modifier.testTag("local-travel-model-official-source"),
+                    onClick = {
+                        try {
+                            uriHandler.openUri("https://huggingface.co/litert-community/Gemma3-1B-IT")
+                        } catch (_: IllegalArgumentException) {
+                            failed = true
+                        }
+                    },
+                ) { Text(stringResource(R.string.local_model_official_source)) }
+            }
+            Button(enabled = supportsModel && !busy, onClick = { picker.launch(arrayOf("*/*")) }) {
+                Text(stringResource(R.string.local_model_import))
+            }
+            if (installed) TextButton(enabled = !busy, onClick = { task {
+                withContext(Dispatchers.IO) {
+                    check(!store.installed.exists() || store.installed.delete())
+                    check(cache.deleteRecursively())
+                }
+                installed = store.available()
+                answer = null
+                grounded = null
+            } }) { Text(stringResource(R.string.local_model_remove)) }
+        }
+    }
+}
+/** Presentation only: the existing model operations remain in their original owner. */
+@Composable
+internal fun AskModelManagementSection(content: @Composable () -> Unit) {
+    OutlinedCard(Modifier.fillMaxWidth().testTag("ask-model-management")) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(R.string.local_model_open), style = MaterialTheme.typography.titleMedium)
+            content()
         }
     }
 }
