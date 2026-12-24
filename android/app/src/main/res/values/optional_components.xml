@@ -5,4 +5,15 @@
     <string name="optional_model_saved">Model file stored on this device. The engine is separate.</string>
     <string name="optional_model_invalid">The model file cannot be used.</string>
     <string name="optional_model_remove_confirm">Only the downloaded Qwen model file is removed. The app and engine are not changed.</string>
+    <string name="optional_engine_checking">Checking engine…</string>
+    <string name="optional_engine_available">Engine available.</string>
+    <string name="optional_engine_ready">Engine verified. Ready to install.</string>
+    <string name="optional_engine_installed">Verified engine installed.</string>
+    <string name="optional_engine_invalid">The saved engine file is invalid.</string>
+    <string name="optional_engine_blocked">The engine cannot be installed on this device.</string>
+    <string name="optional_engine_error">Could not complete the engine action. Try again.</string>
+    <string name="optional_engine_progress">Downloading engine… %1$d%%</string>
+    <string name="optional_engine_download">Download engine (%1$s)</string>
+    <string name="optional_engine_install">Install engine</string>
+    <string name="optional_engine_permission">Allow installation</string>
 </resources>
