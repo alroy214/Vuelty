@@ -1,0 +1,80 @@
+package com.vuelty.travel
+
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.attribute.BasicFileAttributes
+import java.security.MessageDigest
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class EngineCompanionDownloadTest {
+    @get:Rule val temporary = TemporaryFolder()
+    private val bytes = byteArrayOf(1,2,3,4,5)
+    private fun record(data: ByteArray = bytes): EngineCompanionDistribution.Record {
+        val sha=MessageDigest.getInstance("SHA-256").digest(data).joinToString("") { "%02x".format(it.toInt() and 255) }
+        return EngineCompanionDistribution.Record(EngineCompanionTrust.ReleasePin(2,"synthetic",sha),data.size.toLong(),"a".repeat(40))
+    }
+    private fun target(r: EngineCompanionDistribution.Record) = File(temporary.newFolder(),r.assetName)
+    private fun stage(target: File,r: EngineCompanionDistribution.Record,data: ByteArray=bytes,
+                      active: ()->Unit={},qualify: (File)->Boolean={true}) =
+        EngineCompanionDownload.stageVerified(ByteArrayInputStream(data),target,r,active,{},qualify)
+    private fun clean(target: File) = assertFalse(target.parentFile!!.listFiles()!!.any { it.name.startsWith("engine-stage-") })
+
+    @Test fun exactNoClobberPublicationUsesTheQualifiedInode() {
+        val r=record(); val final=target(r); var key:Any?=null
+        stage(final,r) { candidate ->
+            assertFalse(final.exists()); assertArrayEquals(bytes,candidate.readBytes())
+            assertTrue(EngineCompanionDistribution.isFreshTemporary(final,candidate))
+            key=Files.readAttributes(candidate.toPath(),BasicFileAttributes::class.java).fileKey()
+            assertNotNull(key); true
+        }
+        assertArrayEquals(bytes,final.readBytes()); clean(final)
+        assertEquals(key,Files.readAttributes(final.toPath(),BasicFileAttributes::class.java).fileKey())
+    }
+    @Test fun digestLengthAndArchiveFailuresNeverPublishAndCleanOwnTemp() {
+        val r=record()
+        for (data in listOf(byteArrayOf(9,2,3,4,5),bytes.copyOf(4),bytes+6.toByte())) {
+            val final=target(r)
+            assertThrows(IOException::class.java) { stage(final,r,data) }
+            assertFalse(final.exists()); clean(final)
+        }
+        val final=target(r)
+        assertThrows(IOException::class.java) { stage(final,r,qualify={false}) }
+        assertFalse(final.exists()); clean(final)
+    }
+    @Test fun cancellationDeletesOnlyTheFreshTemporary() {
+        val r=record(); val final=target(r); val unrelated=File(final.parentFile,"unrelated").apply { writeText("keep") }
+        var calls=0
+        assertThrows(IOException::class.java) { stage(final,r,active={ if (++calls>=3) throw IOException("cancel") }) }
+        assertFalse(final.exists()); clean(final); assertEquals("keep",unrelated.readText())
+    }
+    @Test fun existingAndConcurrentFinalAreNeverChanged() {
+        val r=record(); val final=target(r); val old=byteArrayOf(7,8,9)
+        final.writeBytes(old); val key=Files.readAttributes(final.toPath(),BasicFileAttributes::class.java).fileKey()
+        assertThrows(IOException::class.java) { stage(final,r) }
+        assertArrayEquals(old,final.readBytes()); assertEquals(key,Files.readAttributes(final.toPath(),BasicFileAttributes::class.java).fileKey()); clean(final)
+        val raced=target(r)
+        assertThrows(IOException::class.java) { stage(raced,r,qualify={ raced.writeBytes(old); true }) }
+        assertArrayEquals(old,raced.readBytes()); clean(raced)
+    }
+    @Test fun foreignStageAndSymlinkAreRejected() {
+        val r=record(); val final=target(r); val wrong=File(final.parentFile,"other.apk")
+        assertThrows(IOException::class.java) { stage(wrong,r) }; assertFalse(wrong.exists())
+        val external=File(temporary.newFolder(),"other").apply { writeText("keep") }
+        Files.createSymbolicLink(final.toPath(),external.toPath())
+        assertThrows(IOException::class.java) { stage(final,r) }; assertEquals("keep",external.readText()); clean(final)
+    }
+    @Test fun exactCdnFamiliesOnlyAndNoTrickyPath() {
+        val a="https://release-assets.githubusercontent.com/github-production-release-asset/123/abc?signature=abc"
+        val b="https://release-assets.githubusercontent.com/github-production-release-asset-123/abc?signature=abc"
+        assertNotNull(EngineCompanionDownload.redirect(a)); assertNotNull(EngineCompanionDownload.redirect(b))
+        for (bad in listOf(a.replace("https:","http:"),a.replace("githubusercontent.com","githubusercontent.com.evil.test"),
+            a+"#x",a.replace("/abc?","/../abc?"),a.replace("/abc?","/%2e%2e/abc?"),a.replace("/abc?","//abc?"),
+            "https://release-assets.githubusercontent.com:443/github-production-release-asset/123/abc")) assertNull(EngineCompanionDownload.redirect(bad))
+        assertNull(EngineCompanionDistribution.officialRecord()); assertNull(EngineCompanionTrust.officialRelease())
+    }
+}
