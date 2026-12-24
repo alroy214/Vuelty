@@ -39,6 +39,17 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
           import xml.etree.ElementTree as ET
+          android = "{http://schemas.android.com/apk/res/android}"
+          engine = "com.vuelty.travel.engine.preview"
+          manifests = Path("android/app/src")
+          common = ET.parse(manifests / "main/AndroidManifest.xml").getroot()
+          preview = ET.parse(manifests / "previewDistribution/AndroidManifest.xml").getroot()
+          assert common.find("queries") is None, "Common/Stable unexpectedly declares package visibility"
+          queries = preview.findall("queries")
+          assert len(queries) == 1 and len(queries[0]) == 1
+          assert queries[0][0].tag == "package" and queries[0][0].attrib == {android + "name": engine}
+          for tree in (common, preview):
+              assert not any(n.get(android + "name") == "android.permission.QUERY_ALL_PACKAGES" for n in tree.findall("uses-permission"))
           normal = {"en.wikivoyage.org", "api.github.com", "github.com", "release-assets.githubusercontent.com"}
           extra = {"huggingface.co", "us.aws.cdn.hf.co"}
           folder = Path("android/app/src/previewDistribution/res/xml")
@@ -78,6 +89,11 @@ jobs:
               return subprocess.check_output(["aapt", "dump", *map(str, args)], text=True)
           manifest = dump("xmltree", apk, "AndroidManifest.xml")
           assert "application-debuggable" not in dump("badging", apk), "Debuggable release candidate"
+          permissions = dump("permissions", apk)
+          assert "android.permission.QUERY_ALL_PACKAGES" not in permissions
+          package_queries = re.findall(r'(?m)^[ \t]*E: package(?:[ \t][^\r\n]*)?\r?\n[ \t]*A: android:name(?:\([^)]+\))?="([^"\r\n]+)"', manifest)
+          assert package_queries.count("com.vuelty.travel.engine.preview") == 1, "Compiled Preview missing exact engine package visibility"
+          assert not any(p.startswith("com.vuelty.travel.engine.") and p != "com.vuelty.travel.engine.preview" for p in package_queries)
           resources = dump("resources", apk)
           normal = {"en.wikivoyage.org", "api.github.com", "github.com", "release-assets.githubusercontent.com"}
           expected = normal | {"huggingface.co", "us.aws.cdn.hf.co"} if runtime == "preview" else normal
@@ -110,4 +126,23 @@ jobs:
           assert len(re.findall(r"(?m)^\s*A: includeSubdomains(?:\([^)]+\))?=\(type 0x12\)0x0\b", tree)) == len(expected), "Compiled policy broadens subdomains"
           subprocess.check_call(["python3", "scripts/verify_preview_model_payload.py", "--mode", runtime, str(apk)])
           print(f"Unsigned {runtime} Preview manifest selects {policy}, exact host set/count, cleartext denied and no model weights.")
+          PY
+
+      - name: Verify actual Stable packaged manifest does not include engine visibility
+        if: matrix.runtime == 'none'
+        run: |
+          set -euo pipefail
+          cd android
+          gradle --no-daemon -PvueltyChannel=stable -PvueltyVersionCode=900 -PvueltyModelRuntime=none :app:processReleaseManifestForPackage
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          android = "{http://schemas.android.com/apk/res/android}"
+          files = list(Path("app/build/intermediates/packaged_manifests").rglob("AndroidManifest.xml"))
+          assert len(files) == 1, f"Expected exactly one packaged Stable manifest: {files}"
+          root = ET.parse(files[0]).getroot()
+          assert root.get("package") == "com.vuelty.travel"
+          assert all(not (n.get(android + "name") or "").startswith("com.vuelty.travel.engine.") for n in root.findall("queries/package"))
+          assert not any(n.get(android + "name") == "android.permission.QUERY_ALL_PACKAGES" for n in root.findall("uses-permission"))
+          print("Packaged Stable manifest has no engine or broad package visibility.")
           PY
