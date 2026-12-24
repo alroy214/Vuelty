@@ -1,6 +1,5 @@
 package com.vuelty.travel
 
-import android.os.Build
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -37,7 +36,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Default APK: separate model file management; standalone engine is not released yet. */
+/** Default APK: separate engine and model component management. */
 @Composable
 internal fun LocalTravelModelEntry() {
     val context = LocalContext.current
@@ -48,14 +47,7 @@ internal fun LocalTravelModelEntry() {
     }
     if (!expanded) return
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Card(Modifier.fillMaxWidth().testTag("independent-engine-state")) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.optional_engine_card_title), style = MaterialTheme.typography.titleMedium)
-                Text(stringResource(if ("arm64-v8a" !in Build.SUPPORTED_ABIS) R.string.local_model_device else R.string.optional_engine_not_released))
-                // Never offer the old monolithic AI APK as an independent engine.
-                // A real separate signed release is required before adding an install action.
-            }
-        }
+        IndependentEngineManagerCard()
         IndependentQwenCard(context.noBackupFilesDir)
     }
 }
