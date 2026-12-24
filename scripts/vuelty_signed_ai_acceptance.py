@@ -3,6 +3,7 @@ Run only on a disposable emulator after the owner-approved assets exist.
 """
 import argparse
 import json
+import os
 import re
 import subprocess
 import time
@@ -205,7 +206,7 @@ def verify_model_and_offline(width, height):
     offline_prompt(width, height)
 
 
-def wait_clean_network_ready(timeout=60):
+def wait_online_network_ready(timeout=60):
     # Android boot completion is not proof that an active default network exists.
     # Observe only: never enable a radio, rewrite DNS, or print raw connectivity.
     deadline = time.monotonic() + timeout
@@ -214,18 +215,18 @@ def wait_clean_network_ready(timeout=60):
     while time.monotonic() < deadline:
         state = offline_state()
         if state != previous:
-            print(f"Clean preflight network: airplane={state[0]} default={state[1]}", flush=True)
+            print(f"Online preflight network: airplane={state[0]} default={state[1]}", flush=True)
         previous = state
         stable = stable + 1 if state == ("OFF", "PRESENT") else 0
         if stable >= 2:
             return
         time.sleep(2)
-    require(False, "Clean tablet requires an active default network; emulator network readiness not proven")
+    require(False, "Active default network required; emulator network readiness not proven")
 
 
 def clean_ai_tablet(args, ai, width, height):
     require(args.profile == "tablet" and ai[0] == 1214, "Clean signed diagnostic is restricted to tablet 1214")
-    wait_clean_network_ready()
+    wait_online_network_ready()
     # Install verified target directly on a clean disposable emulator; this is not an updater test.
     require("Success" in ui.adb("install", str(args.assets / ai[3])), "Clean AI installation failed")
     require(ui.installed_identity()[0] == ai[0] + 3, "Unexpected clean AI version")
@@ -257,6 +258,8 @@ def exercise(args):
     if args.scope == "clean_ai_only":
         clean_ai_tablet(args, ai, width, height)
         return
+    if args.scope == "ai_only" and args.profile == "tablet" and ai[0] == 1214 and os.environ.get("DEVICE_SCOPE") == "tablet_only":
+        wait_online_network_ready()
     require("Success" in ui.adb("install", str(normal)), "Only normal baseline installation failed")
     version, uid = ui.installed_identity()
     require(version == NORMAL[0] + 3, "Unexpected baseline version")
