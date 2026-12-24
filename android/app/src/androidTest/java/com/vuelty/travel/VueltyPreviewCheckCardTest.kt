@@ -170,10 +170,12 @@ class VueltyPreviewCheckCardTest {
         val resumeDownload = CountDownLatch(1)
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
             lateinit var verified: String
+            lateinit var permissionMessage: String
             val asset = VueltyReleaseAsset("test", "https://example.invalid", 10)
             val offer = VueltyPreviewOffer(400, "1.2.3", asset, asset, "Notes <b>plain</b>")
             scenario.onActivity { activity ->
                 verified = activity.getString(R.string.preview_update_verified)
+                permissionMessage = activity.getString(R.string.preview_update_install_permission)
                 file = File(activity.cacheDir, "update-card-proof.apk")
                 activity.setContent {
                     MaterialTheme {
@@ -219,6 +221,8 @@ class VueltyPreviewCheckCardTest {
             assertEquals(true, file?.isFile)
             assertEquals(0, installations.get())
             compose.onNodeWithTag("preview-update-install").performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithText(permissionMessage).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(permissionMessage).assertIsDisplayed()
             compose.runOnIdle { assertEquals(1, installations.get()) }
             assertEquals(true, file?.isFile)
         }
