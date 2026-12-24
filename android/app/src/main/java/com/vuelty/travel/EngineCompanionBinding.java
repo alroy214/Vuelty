@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.ServiceConnection;
 import android.os.Binder;
+import android.os.Build;
 import android.os.CancellationSignal;
 import android.os.IBinder;
 import android.os.Looper;
@@ -43,6 +44,8 @@ final class EngineCompanionBinding {
     /** Caller retains ownership of an already selected ModelStore read-only FD; never accept a path or URI. */
     static Result validate(Context caller, boolean explicitUserAction, Model model,
             ParcelFileDescriptor borrowed, CancellationSignal cancellation) {
+        // Android exposes the read-only descriptor access-mode check from API 30.
+        if (Build.VERSION.SDK_INT < 30) return Result.UNAVAILABLE;
         if (!explicitUserAction || caller == null || model == null || borrowed == null || cancellation == null
                 || Looper.myLooper() == Looper.getMainLooper() || EngineCompanionTrust.officialRelease() == null)
             return Result.UNAVAILABLE;
