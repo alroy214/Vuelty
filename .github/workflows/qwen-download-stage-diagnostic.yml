@@ -1,0 +1,66 @@
+name: Vuelty Qwen download stage diagnostic
+on:
+  pull_request:
+    branches: [main]
+    types: [ready_for_review]
+permissions:
+  contents: read
+concurrency:
+  group: vuelty-qwen-download-diagnostic-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+jobs:
+  diagnostic:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'diagnose/qwen-download-stage'
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+          cache-read-only: true
+      - name: Build exact debug lab and run synthetic diagnostic tests
+        run: |
+          bash scripts/bootstrap-shared-preferences.sh
+          cd android
+          gradle --no-daemon -PvueltyChannel=preview -PvueltyVersionCode=900 -PvueltyModelRuntime=lab :app:testDebugUnitTest --tests com.vuelty.travel.QwenModelDownloadTest
+          gradle --no-daemon -PvueltyChannel=preview -PvueltyVersionCode=900 -PvueltyModelRuntime=lab :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Enable isolated CI emulator acceleration
+        run: |
+          test -c /dev/kvm
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+      - name: Prepare bounded model download reproduction
+        run: |
+          cat > "$RUNNER_TEMP/vuelty-qwen-diagnostic.sh" <<'VUELTY_QWEN_DIAGNOSTIC'
+          set -euo pipefail
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then adb -e logcat -d -v raw -s VueltyQwenDownload:W "*:S" | grep -E "^stage=[A-Z_]+ status=([1-5][0-9]{2}|NONE) kind=(TIMEOUT|IO|INVALID|STATE|OTHER)$" || true; fi; exit "$rc"' EXIT
+          abi="$(adb -e shell getprop ro.product.cpu.abilist64 | tr -d '\r')"
+          case ",$abi," in *,arm64-v8a,*) ;; *) echo 'No ARM64 translation; diagnostic not attempted.'; exit 1;; esac
+          echo 'Disposable emulator storage before explicit download:'
+          adb -e shell df -k /data
+          adb -e install android/app/build/outputs/apk/debug/app-debug.apk
+          adb -e install android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          # No personal account, trip, external search or signed release. Explicit model button only.
+          record="$(adb -e shell am instrument -w -r -e class com.vuelty.travel.QwenRealAndroidDownloadTest -e vueltyQwenRealDownload true com.vuelty.travel.preview.test/androidx.test.runner.AndroidJUnitRunner | tr -d '\r')"
+          grep -Fxq 'INSTRUMENTATION_CODE: -1' <<< "$record"
+          grep -Fxq 'INSTRUMENTATION_STATUS_CODE: 0' <<< "$record"
+          grep -Fxq 'OK (1 test)' <<< "$record"
+          echo 'Debug lab verified an explicit model download and exact on-device digest. Signed production APK and offline inference are not proven by this diagnostic.'
+          VUELTY_QWEN_DIAGNOSTIC
+          bash -n "$RUNNER_TEMP/vuelty-qwen-diagnostic.sh"
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -memory 4608
+          script: bash "$RUNNER_TEMP/vuelty-qwen-diagnostic.sh"

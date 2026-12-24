@@ -45,4 +45,33 @@ class QwenModelDownloadTest {
         assertEquals(false, qwen.available())
         assertEquals(listOf(gemma.installed.name), privateDir.list()?.toList())
     }
+
+    @Test fun diagnosticsReportFixedStageAndStatusButNeverExceptionText() {
+        val reports = mutableListOf<String>()
+        val diagnostic = QwenDownloadDiagnostic().apply {
+            stage = QwenDownloadStage.CDN_RESPONSE
+            status = 503
+        }
+        val original = java.net.SocketTimeoutException("opaque synthetic URL or path")
+        val thrown = assertThrows(java.net.SocketTimeoutException::class.java) {
+            diagnostic.run({ reports.add(it) }) { throw original }
+        }
+        assertEquals(original, thrown)
+        assertEquals(listOf("stage=CDN_RESPONSE status=503 kind=TIMEOUT"), reports)
+    }
+
+    @Test fun diagnosticsPreserveCancellationAndSuccessWithoutFailureLog() {
+        val reports = mutableListOf<String>()
+        val diagnostic = QwenDownloadDiagnostic()
+        diagnostic.run({ reports.add(it) }) { }
+        assertThrows(java.util.concurrent.CancellationException::class.java) {
+            diagnostic.run({ reports.add(it) }) { throw java.util.concurrent.CancellationException() }
+        }
+        assertEquals(emptyList<String>(), reports)
+        diagnostic.status = -1
+        assertThrows(IOException::class.java) {
+            diagnostic.run({ reports.add(it) }) { throw IOException("synthetic private detail") }
+        }
+        assertEquals(listOf("stage=STORAGE status=NONE kind=IO"), reports)
+    }
 }
