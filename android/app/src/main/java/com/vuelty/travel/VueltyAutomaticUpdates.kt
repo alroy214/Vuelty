@@ -83,16 +83,21 @@ internal object VueltyAutomaticUpdates {
                 .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
         }
 
-    private fun validatedNetwork(context: Context): Boolean = try {
-        val connectivity = context.getSystemService(ConnectivityManager::class.java)
-        val current = connectivity?.activeNetwork
-        val capabilities = current?.let { connectivity?.getNetworkCapabilities(it) }
-        capabilities?.let {
-            it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                it.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-        } == true
-    } catch (_: SecurityException) {
-        false
+    private fun validatedNetwork(context: Context): Boolean {
+        if (context.checkSelfPermission(Manifest.permission.ACCESS_NETWORK_STATE) != PackageManager.PERMISSION_GRANTED) {
+            return false
+        }
+        return try {
+            val connectivity = context.getSystemService(ConnectivityManager::class.java)
+            val current = connectivity?.activeNetwork
+            val capabilities = current?.let { connectivity?.getNetworkCapabilities(it) }
+            capabilities?.let {
+                it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    it.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            } == true
+        } catch (_: SecurityException) {
+            false
+        }
     }
 
     private fun eligibility(context: Context, foreground: Boolean) = VueltyAutomaticPreviewEligibility(
@@ -105,7 +110,8 @@ internal object VueltyAutomaticUpdates {
 
     private fun changes(context: Context) = callbackFlow {
         val connectivity = context.getSystemService(ConnectivityManager::class.java)
-        if (connectivity == null || !supported(context)) {
+        if (connectivity == null || !supported(context) ||
+            context.checkSelfPermission(Manifest.permission.ACCESS_NETWORK_STATE) != PackageManager.PERMISSION_GRANTED) {
             close()
             return@callbackFlow
         }
