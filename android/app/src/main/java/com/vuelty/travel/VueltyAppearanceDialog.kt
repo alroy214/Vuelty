@@ -4,14 +4,18 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
@@ -19,6 +23,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -34,6 +39,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.alroy.foundation.appearance.AppearancePanel
 import com.alroy.foundation.appearance.AppearanceSettings
 import com.alroy.foundation.appearance.PersonalPalette
@@ -54,39 +61,60 @@ internal data class VueltyAppearanceBindings(
 internal fun VueltyAppearanceDialog(bindings: VueltyAppearanceBindings, dismiss: () -> Unit) {
     val context = LocalContext.current
     val appContext = context.applicationContext
-    AlertDialog(
+    Dialog(
         onDismissRequest = dismiss,
-        title = { Text(stringResource(R.string.appearance_title)) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                AppearanceLanguageCard(bindings.languageOptions, bindings.activeLanguage) {
-                    dismiss()
-                    bindings.selectLanguage(it)
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Column(
+                Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)
+                    .testTag("appearance-settings-screen"),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(stringResource(R.string.appearance_title),
+                        style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+                    TextButton(onClick = dismiss, modifier = Modifier.testTag("appearance-settings-done")) {
+                        Text(stringResource(R.string.appearance_done))
+                    }
                 }
-                HorizontalDivider(Modifier.padding(vertical = 8.dp))
-                AppearancePanel(
-                    state = bindings.settings,
-                    strings = vueltyAppearanceStrings(),
-                    change = bindings.change,
-                    palette = bindings.personalPalette,
-                )
-                if (context.packageName == "com.vuelty.travel.preview") {
-                    val packages = remember(appContext) { VueltyPreviewPackages(appContext) }
-                    HorizontalDivider(Modifier.padding(vertical = 8.dp))
-                    VueltyPreviewCheckCard(
-                        supported = true,
-                        download = { offer, checkActive, progress ->
-                            packages.verifyDownloaded(offer, VueltyPreviewInstaller.staging(appContext), checkActive, progress)
-                        },
-                        install = { VueltyPreviewInstaller.open(context, it) },
+                HorizontalDivider()
+                Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.TopCenter) {
+                    Column(
+                        Modifier.widthIn(max = 760.dp).fillMaxWidth().verticalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 16.dp).testTag("appearance-settings-content"),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
-                        VueltyPreviewDiscovery.find(packages.installed())
+                        AppearanceLanguageCard(bindings.languageOptions, bindings.activeLanguage) {
+                            dismiss()
+                            bindings.selectLanguage(it)
+                        }
+                        AppearancePanel(
+                            state = bindings.settings,
+                            strings = vueltyAppearanceStrings(),
+                            change = bindings.change,
+                            palette = bindings.personalPalette,
+                        )
+                        if (context.packageName == "com.vuelty.travel.preview") {
+                            val packages = remember(appContext) { VueltyPreviewPackages(appContext) }
+                            VueltyPreviewCheckCard(
+                                supported = true,
+                                download = { offer, checkActive, progress ->
+                                    packages.verifyDownloaded(offer, VueltyPreviewInstaller.staging(appContext), checkActive, progress)
+                                },
+                                install = { VueltyPreviewInstaller.open(context, it) },
+                            ) {
+                                VueltyPreviewDiscovery.find(packages.installed())
+                            }
+                        }
                     }
                 }
             }
-        },
-        confirmButton = { TextButton(onClick = dismiss) { Text(stringResource(R.string.appearance_done)) } },
-    )
+        }
+    }
 }
 
 @Composable
