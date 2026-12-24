@@ -5,6 +5,10 @@
         <package android:name="com.vuelty.travel.engine.preview" />
     </queries>
     <application android:networkSecurityConfig="${vueltyPreviewNetworkPolicy}">
+        <provider android:name=".EngineCompanionInstallProvider" android:authorities="${applicationId}.engine.install"
+            android:exported="false" android:grantUriPermissions="false">
+            <grant-uri-permission android:pathPrefix="/v1/" />
+        </provider>
         <provider android:name=".VueltyPreviewUpdateProvider" android:authorities="${applicationId}.preview.updates"
             android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/preview_update_paths" />

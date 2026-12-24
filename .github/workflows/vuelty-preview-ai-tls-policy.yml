@@ -48,6 +48,13 @@ jobs:
           queries = preview.findall("queries")
           assert len(queries) == 1 and len(queries[0]) == 1
           assert queries[0][0].tag == "package" and queries[0][0].attrib == {android + "name": engine}
+          providers = [n for n in preview.findall("application/provider") if n.get(android + "name") == ".EngineCompanionInstallProvider"]
+          assert len(providers) == 1 and providers[0].attrib == {
+              android + "name": ".EngineCompanionInstallProvider", android + "authorities": "${applicationId}.engine.install",
+              android + "exported": "false", android + "grantUriPermissions": "false"}
+          assert len(providers[0]) == 1 and providers[0][0].tag == "grant-uri-permission"
+          assert providers[0][0].attrib == {android + "pathPrefix": "/v1/"}
+          assert not any((n.get(android + "name") or "").endswith("EngineCompanionInstallProvider") for n in common.findall("application/provider"))
           for tree in (common, preview):
               assert not any(n.get(android + "name") == "android.permission.QUERY_ALL_PACKAGES" for n in tree.findall("uses-permission"))
           normal = {"en.wikivoyage.org", "api.github.com", "github.com", "release-assets.githubusercontent.com"}
@@ -94,6 +101,8 @@ jobs:
           package_queries = re.findall(r'(?m)^[ \t]*E: package(?:[ \t][^\r\n]*)?\r?\n[ \t]*A: android:name(?:\([^)]+\))?="([^"\r\n]+)"', manifest)
           assert package_queries.count("com.vuelty.travel.engine.preview") == 1, "Compiled Preview missing exact engine package visibility"
           assert not any(p.startswith("com.vuelty.travel.engine.") and p != "com.vuelty.travel.engine.preview" for p in package_queries)
+          assert manifest.count('"com.vuelty.travel.preview.engine.install"') >= 1, "Compiled exact engine authority missing"
+          assert "EngineCompanionInstallProvider" in manifest, "Compiled engine provider missing"
           resources = dump("resources", apk)
           normal = {"en.wikivoyage.org", "api.github.com", "github.com", "release-assets.githubusercontent.com"}
           expected = normal | {"huggingface.co", "us.aws.cdn.hf.co"} if runtime == "preview" else normal
@@ -144,5 +153,6 @@ jobs:
           assert root.get("package") == "com.vuelty.travel"
           assert all(not (n.get(android + "name") or "").startswith("com.vuelty.travel.engine.") for n in root.findall("queries/package"))
           assert not any(n.get(android + "name") == "android.permission.QUERY_ALL_PACKAGES" for n in root.findall("uses-permission"))
-          print("Packaged Stable manifest has no engine or broad package visibility.")
+          assert not any((n.get(android + "name") or "").endswith("EngineCompanionInstallProvider") or (n.get(android + "authorities") or "").endswith(".engine.install") for n in root.findall("application/provider"))
+          print("Packaged Stable manifest has no engine provider or broad package visibility.")
           PY
