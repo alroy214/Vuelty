@@ -63,7 +63,7 @@ internal fun engineDownloadPercent(bytes: Long, total: Long): Int =
 
 /** Read-only inspection; does not trigger a download, install or inference. Worker only. */
 private fun inspectEngine(context: Context): EngineCardState {
-    val supported = Build.VERSION.SDK_INT >= 30 && "arm64-v8a" in Build.SUPPORTED_ABIS
+    val supported = Build.VERSION.SDK_INT >= 30 && EngineCompanionTrust.supportsAbi(Build.SUPPORTED_ABIS)
     if (!supported) return EngineCardState.UNSUPPORTED
     val record = EngineCompanionDistribution.officialRecord()
     if (!EngineCompanionDistribution.samePin(record, EngineCompanionTrust.officialRelease()) || record == null)
