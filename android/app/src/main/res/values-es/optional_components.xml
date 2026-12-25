@@ -16,4 +16,5 @@
     <string name="optional_engine_download">Descargar motor (%1$s)</string>
     <string name="optional_engine_install">Instalar motor</string>
     <string name="optional_engine_permission">Permitir instalación</string>
+    <string name="optional_engine_ask_qwen">Usar el motor instalado en el dispositivo y Qwen para preguntas generales</string>
 </resources>
