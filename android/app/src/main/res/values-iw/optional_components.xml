@@ -16,4 +16,5 @@
     <string name="optional_engine_download">הורדת מנוע (%1$s)</string>
     <string name="optional_engine_install">התקנת מנוע</string>
     <string name="optional_engine_permission">מתן הרשאת התקנה</string>
+    <string name="optional_engine_ask_qwen">להשתמש במנוע המותקן במכשיר ובמודל Qwen לשאלות כלליות</string>
 </resources>
