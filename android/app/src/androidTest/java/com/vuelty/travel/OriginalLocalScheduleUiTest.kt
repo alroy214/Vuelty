@@ -7,6 +7,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -15,6 +16,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.AnnotatedString
 import androidx.room.Room
@@ -74,6 +76,68 @@ class OriginalLocalScheduleUiTest {
             db.close()
             context.deleteDatabase(name)
         }
+    }
+
+    @Test fun shortTripStillShowsExactSelectedRangeAndLongRangeCanUseManualHourlyPages() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(context, TravelDatabase::class.java).build()
+        val start = LocalDate.of(2026, 6, 5)
+        val end = start.plusDays(3)
+        val trip = Trip(title = "Short trip range fixture", destinations = "Prague", start = start, end = end)
+        val dao = db.travelDao()
+        val original = TripRow(trip.id, trip.title, trip.destinations, start.toString(), end.toString(),
+            trip.travelers, trip.budget, trip.currency, trip.interests, trip.pace, false)
+        fun tap(tag: String) = compose.onNodeWithTag(tag).performClick()
+        fun choose(count: Int) {
+            tap("calendar-date-range")
+            compose.onNodeWithTag("calendar-range-$count").performScrollTo().performClick()
+        }
+        try {
+            dao.create(original, emptyList(), emptyList())
+            val repository = TripRepository(dao)
+            ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.setContent { MaterialTheme { TripCalendar(activity, repository, trip, onTrips = {}) } }
+                }
+                compose.waitUntil(10_000) { compose.onAllNodesWithTag("calendar-grid-dates").fetchSemanticsNodes().isNotEmpty() }
+                choose(7)
+                val container = compose.onNodeWithTag("calendar-grid-dates").fetchSemanticsNode().boundsInRoot
+                val columns = (0L..6L).map { offset ->
+                    val node = compose.onNodeWithTag("calendar-grid-date-${start.plusDays(offset)}").assertIsDisplayed()
+                    if (offset <= 3L) node.assertIsEnabled() else node.assertIsNotEnabled()
+                    node.fetchSemanticsNode().boundsInRoot
+                }
+                assertTrue(columns.all { it.width > 0 && it.left >= container.left && it.right <= container.right })
+                assertTrue(columns.map { it.center.x }.distinct().size == 7)
+                compose.onNodeWithTag("calendar-grid-date-${start.plusDays(7)}").assertDoesNotExist()
+                val locale = context.resources.configuration.locales[0]
+                val display = CalendarDisplayDates(locale,
+                    android.text.format.DateFormat.getBestDateTimePattern(locale, "MMMd"),
+                    android.text.format.DateFormat.getBestDateTimePattern(locale, "yMMMd"),
+                    android.text.format.DateFormat.getBestDateTimePattern(locale, "EEEMMMd"),
+                    android.text.format.DateFormat.getBestDateTimePattern(locale, "EEEEMMMMd"))
+                compose.onNodeWithTag("calendar-date-jump").assertTextContains(display.range(start, start.plusDays(6)))
+                choose(14)
+                compose.onNodeWithTag("calendar-range-compact").assertIsDisplayed()
+                compose.onNodeWithTag("calendar-month-day-${start.plusDays(4)}").assertIsNotEnabled()
+                choose(180)
+                compose.onNodeWithTag("calendar-range-long").assertIsDisplayed()
+                compose.onNodeWithTag("calendar-range-month-$start").assertIsDisplayed()
+                tap("calendar-date-range")
+                compose.onNodeWithTag("calendar-range-custom").performScrollTo().performClick()
+                compose.onNodeWithTag("calendar-custom-range-input").performTextReplacement("200")
+                tap("calendar-custom-range-apply")
+                compose.onNodeWithTag("calendar-range-long").assertIsDisplayed()
+                compose.onNodeWithTag("calendar-date-jump").assertTextContains(display.range(start, start.plusDays(199), showYear = true))
+                tap("calendar-view-mode")
+                tap("calendar-view-grid")
+                compose.onNodeWithTag("calendar-grid-date-${start.plusDays(6)}").assertIsDisplayed()
+                compose.onNodeWithTag("calendar-grid-date-${start.plusDays(7)}").assertDoesNotExist()
+                compose.onNodeWithTag("calendar-date-jump").assertTextContains(display.range(start, start.plusDays(6)))
+                assertEquals(original, dao.trip(trip.id))
+                assertTrue(dao.events(trip.id).isEmpty())
+            }
+        } finally { db.close() }
     }
 
     @Test fun manualRescheduleSavesEarliestKnownClocksAndActualTimesStaySeparateOnOfflineReopen() {
