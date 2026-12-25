@@ -30,6 +30,11 @@ on:
         description: Reviewed independent engine version code
         required: true
         type: string
+      inference_v3:
+        description: Explicitly sign an exact reviewed V3-enabled companion (never dormant)
+        required: true
+        type: boolean
+        default: false
       publish_engine:
         description: Publish independently verified non-latest engine Preview
         required: true
@@ -41,6 +46,7 @@ concurrency:
   group: vuelty-signed-preview-global
   cancel-in-progress: false
 env:
+  INFERENCE_V3: ${{ inputs.inference_v3 }}
   SOURCE_SHA: ${{ inputs.source_sha }}
   UNSIGNED_RUN: ${{ inputs.unsigned_run_id }}
   UNSIGNED_ARTIFACT: ${{ inputs.unsigned_artifact_id }}
@@ -76,16 +82,16 @@ jobs:
           [[ "$UNSIGNED_APK_BYTES" =~ ^[1-9][0-9]{0,8}$ ]]
           (( UNSIGNED_APK_BYTES <= 134217728 ))
           # This draft signs only the exact reviewed module version 2. New versions need source review.
-          [[ "$ENGINE_CODE" == 2 ]]
+          [[ "$ENGINE_CODE" == 2 && "$INFERENCE_V3" == true ]]
           gh api "$repo/actions/runs/$UNSIGNED_RUN" | jq -e --arg sha "$SOURCE_SHA" --arg repo "$GITHUB_REPOSITORY" '
             .head_sha == $sha and .head_branch == "main" and .status == "completed" and .conclusion == "success"
-            and (.event == "push" or .event == "workflow_dispatch") and .run_attempt == 1
+            and .event == "workflow_dispatch" and .run_attempt == 1
             and .path == ".github/workflows/vuelty-engine-companion.yml" and .repository.full_name == $repo
             and .head_repository.full_name == $repo' >/dev/null
           gh api "$repo/actions/artifacts/$UNSIGNED_ARTIFACT" | jq -e --arg run "$UNSIGNED_RUN" --arg sha "$SOURCE_SHA" --arg digest "sha256:$UNSIGNED_ARCHIVE_SHA" '
             .expired == false and .workflow_run.id == ($run|tonumber) and .workflow_run.head_sha == $sha
             and .workflow_run.head_branch == "main" and .digest == $digest
-            and .name == ("engine-UNSIGNED-REVIEW-" + $sha)' >/dev/null
+            and .name == ("engine-UNSIGNED-REVIEW-" + $sha + "-v3")' >/dev/null
           gh api --paginate --slurp "$repo/git/matching-refs/tags/engine-preview-?per_page=100" | jq -e --argjson n "$ENGINE_CODE" '
             type == "array" and all(.[]; type == "array") and
             all(.[][] | .ref | select(test("^refs/tags/engine-preview-[1-9][0-9]{0,8}$")); (split("-")[-1]|tonumber) < $n)' >/dev/null
@@ -132,7 +138,7 @@ jobs:
           [[ $(gh api "$repo/git/ref/heads/main" --jq .object.sha) == "$SOURCE_SHA" ]]
           gh api "$repo/actions/artifacts/$UNSIGNED_ARTIFACT" | jq -e --arg run "$UNSIGNED_RUN" --arg sha "$SOURCE_SHA" --arg digest "sha256:$UNSIGNED_ARCHIVE_SHA" '
             .expired == false and .workflow_run.id == ($run|tonumber) and .workflow_run.head_sha == $sha
-            and .digest == $digest and .name == ("engine-UNSIGNED-REVIEW-" + $sha)' >/dev/null
+            and .digest == $digest and .name == ("engine-UNSIGNED-REVIEW-" + $sha + "-v3")' >/dev/null
           gh api --paginate --slurp "$repo/git/matching-refs/tags/engine-preview-?per_page=100" | jq -e --argjson n "$ENGINE_CODE" '
             all(.[][] | .ref | select(test("^refs/tags/engine-preview-[1-9][0-9]{0,8}$")); (split("-")[-1]|tonumber) < $n)' >/dev/null
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
@@ -163,7 +169,7 @@ jobs:
             .schema == 1 and .purpose == "unsigned-ci-review-only" and .installable == false and .officialRelease == false
             and .sourceCommit == $sha and .sha256 == $digest and .bytes == $bytes and .versionCode == $code
             and .versionName == $version and .packageName == $pkg and .apk == $name
-            and .runtime == "litertlm-android:0.16.1" and .noBundledModelWeights and .noRequestedPermissions' unsigned/review-manifest.json >/dev/null
+            and .inferenceV3Enabled == true and .runtime == "litertlm-android:0.16.1" and .noBundledModelWeights and .noRequestedPermissions' unsigned/review-manifest.json >/dev/null
           tools="$ANDROID_HOME/build-tools/35.0.0"
           if "$tools/apksigner" verify "$apk" >/dev/null 2>&1; then exit 1; fi
           badging=$("$tools/aapt" dump badging "$apk")
@@ -173,6 +179,9 @@ jobs:
           tree=$("$tools/aapt" dump xmltree "$apk" AndroidManifest.xml)
           [[ $(grep -c 'E: service ' <<< "$tree") == 1 && $(grep -c 'E: permission ' <<< "$tree") == 1 ]]
           if grep -Eq 'E: (activity|activity-alias|receiver|provider) ' <<< "$tree"; then exit 1; fi
+          [[ $(grep -Fc '="com.vuelty.travel.engine.INFERENCE_MODE"' <<< "$tree") == 1 ]]
+          [[ $(grep -Fc '="v3-enabled"' <<< "$tree") == 1 ]]
+          grep -A1 -F '="com.vuelty.travel.engine.INFERENCE_MODE"' <<< "$tree" | grep -Fq '="v3-enabled"'
           grep -Fq 'com.vuelty.travel.engine.EngineHandshakeService' <<< "$tree"
           grep -Fq 'com.vuelty.travel.engine.preview.permission.BIND_ENGINE' <<< "$tree"
           python3 - "$apk" <<'PY'
@@ -227,7 +236,7 @@ jobs:
           jq -n --arg source "$SOURCE_SHA" --arg tag "engine-preview-$ENGINE_CODE" --arg apk "$name" --arg pkg "$ENGINE_PACKAGE" --arg version "$ENGINE_VERSION" \
             --argjson code "$ENGINE_CODE" --arg sha "$digest" --argjson bytes "$size" --arg cert "$ENGINE_CERT" --arg unsignedSha "$UNSIGNED_APK_SHA" \
             --arg unsignedArchive "$UNSIGNED_ARCHIVE_SHA" --arg run "$UNSIGNED_RUN" --arg artifact "$UNSIGNED_ARTIFACT" \
-            '{schema:1,purpose:"signed-engine-review",sourceCommit:$source,tag:$tag,apk:$apk,packageName:$pkg,versionName:$version,versionCode:$code,sha256:$sha,bytes:$bytes,certificateSha256:$cert,unsignedApkSha256:$unsignedSha,unsignedArchiveSha256:$unsignedArchive,unsignedRunId:$run,unsignedArtifactId:$artifact,noBundledModelWeights:true,noRequestedPermissions:true}' > signed/engine-release-manifest.json
+            '{schema:1,purpose:"signed-engine-review",sourceCommit:$source,tag:$tag,apk:$apk,packageName:$pkg,versionName:$version,versionCode:$code,sha256:$sha,bytes:$bytes,certificateSha256:$cert,unsignedApkSha256:$unsignedSha,unsignedArchiveSha256:$unsignedArchive,unsignedRunId:$run,unsignedArtifactId:$artifact,inferenceV3Enabled:true,noBundledModelWeights:true,noRequestedPermissions:true}' > signed/engine-release-manifest.json
           printf 'apk_sha=%s\napk_bytes=%s\nmanifest_sha=%s\n' "$digest" "$size" "$(sha256sum signed/engine-release-manifest.json | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
           echo 'Independent signed engine review only, no base-app update.' >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -292,7 +301,7 @@ jobs:
           printf '%s  %s\n' "$MANIFEST_SHA" signed/engine-release-manifest.json | sha256sum -c -
           jq -e --arg source "$SOURCE_SHA" --arg tag "$tag" --arg apk "$apk" --arg sha "$SIGNED_SHA" --argjson bytes "$SIGNED_BYTES" --arg cert "$ENGINE_CERT" --arg pkg "$ENGINE_PACKAGE" --arg version "$ENGINE_VERSION" --argjson code "$ENGINE_CODE" '
             .sourceCommit==$source and .tag==$tag and .apk==$apk and .sha256==$sha and .bytes==$bytes and .certificateSha256==$cert
-            and .packageName==$pkg and .versionName==$version and .versionCode==$code and .noBundledModelWeights and .noRequestedPermissions' signed/engine-release-manifest.json >/dev/null
+            and .packageName==$pkg and .versionName==$version and .versionCode==$code and .inferenceV3Enabled==true and .noBundledModelWeights and .noRequestedPermissions' signed/engine-release-manifest.json >/dev/null
           tools="$ANDROID_HOME/build-tools/35.0.0"
           certs=$("$tools/apksigner" verify --verbose --print-certs "signed/$apk")
           grep -Fqx 'Verified using v2 scheme (APK Signature Scheme v2): true' <<< "$certs"
@@ -301,6 +310,10 @@ jobs:
           badging=$("$tools/aapt" dump badging "signed/$apk")
           [[ $(sed -n '/^package: /p' <<< "$badging") == "package: name='$ENGINE_PACKAGE' versionCode='$ENGINE_CODE' versionName='$ENGINE_VERSION'"* ]]
           if grep -Eq 'application-debuggable|launchable-activity:' <<< "$badging"; then exit 1; fi
+          tree=$("$tools/aapt" dump xmltree "signed/$apk" AndroidManifest.xml)
+          [[ $(grep -Fc '="com.vuelty.travel.engine.INFERENCE_MODE"' <<< "$tree") == 1 ]]
+          [[ $(grep -Fc '="v3-enabled"' <<< "$tree") == 1 ]]
+          grep -A1 -F '="com.vuelty.travel.engine.INFERENCE_MODE"' <<< "$tree" | grep -Fq '="v3-enabled"'
           perms=$("$tools/aapt" dump permissions "signed/$apk"); if grep -F 'uses-permission' <<< "$perms"; then exit 1; fi
           python3 - "signed/$apk" <<'PY'
           import sys,zipfile

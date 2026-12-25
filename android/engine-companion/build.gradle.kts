@@ -16,6 +16,7 @@ android {
         versionCode = 2
         versionName = "0.2.0-runtime-preview"
         buildConfigField("boolean", "ENGINE_INFERENCE_ACCEPTANCE", inferenceAcceptance)
+        manifestPlaceholders["engineInferenceMode"] = if (inferenceAcceptance == "true") "v3-enabled" else "v3-disabled"
     }
     buildFeatures { aidl = true; buildConfig = true }
     testOptions {
