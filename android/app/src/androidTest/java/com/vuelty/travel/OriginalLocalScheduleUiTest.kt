@@ -88,6 +88,11 @@ class OriginalLocalScheduleUiTest {
         val original = TripRow(trip.id, trip.title, trip.destinations, start.toString(), end.toString(),
             trip.travelers, trip.budget, trip.currency, trip.interests, trip.pace, false)
         fun tap(tag: String) = compose.onNodeWithTag(tag).performClick()
+        fun visible(tag: String) = try {
+            compose.onNodeWithTag(tag).assertIsDisplayed()
+        } catch (failure: AssertionError) {
+            throw AssertionError("Selected range expected displayed node: $tag", failure)
+        }
         fun choose(count: Int) {
             tap("calendar-date-range")
             compose.onNodeWithTag("calendar-range-$count").performScrollTo().performClick()
@@ -103,7 +108,7 @@ class OriginalLocalScheduleUiTest {
                 choose(7)
                 val container = compose.onNodeWithTag("calendar-grid-dates").fetchSemanticsNode().boundsInRoot
                 val columns = (0L..6L).map { offset ->
-                    val node = compose.onNodeWithTag("calendar-grid-date-${start.plusDays(offset)}").assertIsDisplayed()
+                    val node = visible("calendar-grid-date-${start.plusDays(offset)}")
                     if (offset <= 3L) node.assertIsEnabled() else node.assertIsNotEnabled()
                     node.fetchSemanticsNode().boundsInRoot
                 }
@@ -118,20 +123,20 @@ class OriginalLocalScheduleUiTest {
                     android.text.format.DateFormat.getBestDateTimePattern(locale, "EEEEMMMMd"))
                 compose.onNodeWithTag("calendar-date-jump").assertTextContains(display.range(start, start.plusDays(6)))
                 choose(14)
-                compose.onNodeWithTag("calendar-range-compact").assertIsDisplayed()
+                visible("calendar-range-compact")
                 compose.onNodeWithTag("calendar-month-day-${start.plusDays(4)}").assertIsNotEnabled()
                 choose(180)
-                compose.onNodeWithTag("calendar-range-long").assertIsDisplayed()
-                compose.onNodeWithTag("calendar-range-month-$start").assertIsDisplayed()
+                visible("calendar-range-long")
+                visible("calendar-range-month-$start")
                 tap("calendar-date-range")
                 compose.onNodeWithTag("calendar-range-custom").performScrollTo().performClick()
                 compose.onNodeWithTag("calendar-custom-range-input").performTextReplacement("200")
                 tap("calendar-custom-range-apply")
-                compose.onNodeWithTag("calendar-range-long").assertIsDisplayed()
+                visible("calendar-range-long")
                 compose.onNodeWithTag("calendar-date-jump").assertTextContains(display.range(start, start.plusDays(199), showYear = true))
                 tap("calendar-view-mode")
                 tap("calendar-view-grid")
-                compose.onNodeWithTag("calendar-grid-date-${start.plusDays(6)}").assertIsDisplayed()
+                visible("calendar-grid-date-${start.plusDays(6)}")
                 compose.onNodeWithTag("calendar-grid-date-${start.plusDays(7)}").assertDoesNotExist()
                 compose.onNodeWithTag("calendar-date-jump").assertTextContains(display.range(start, start.plusDays(6)))
                 assertEquals(original, dao.trip(trip.id))
