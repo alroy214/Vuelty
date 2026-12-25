@@ -2,6 +2,10 @@ plugins {
     id("com.android.application") version "8.11.1"
     id("org.jetbrains.kotlin.android") version "2.2.21"
 }
+// Explicit source-review candidate only; ordinary builds remain fixed OFF.
+val inferenceAcceptance = providers.gradleProperty("vueltyEngineInferenceAcceptance").orElse("false").get()
+require(inferenceAcceptance in setOf("false", "true")) { "Invalid engine inference acceptance gate" }
+
 android {
     namespace = "com.vuelty.travel.engine"
     compileSdk = 36
@@ -11,8 +15,13 @@ android {
         targetSdk = 35
         versionCode = 2
         versionName = "0.2.0-runtime-preview"
+        buildConfigField("boolean", "ENGINE_INFERENCE_ACCEPTANCE", inferenceAcceptance)
+        manifestPlaceholders["engineInferenceMode"] = if (inferenceAcceptance == "true") "v3-enabled" else "v3-disabled"
     }
-    buildFeatures { aidl = true }
+    buildFeatures { aidl = true; buildConfig = true }
+    testOptions {
+        unitTests.all { it.systemProperty("vuelty.engine.acceptance.expected", inferenceAcceptance) }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -24,7 +33,7 @@ dependencies {
     implementation("com.google.ai.edge.litertlm:litertlm-android:0.16.1")
     testImplementation("junit:junit:4.13.2")
 }
-// No Binder inference or prompt access is exposed; internal adapter only.
+// The isolated V3 Binder is available only in explicit reviewed acceptance builds.
 // No signing configuration or publish task. This project is not part of :app.
 // CI-only input inventory for exact merged native payload verification.
 val releaseRuntimeInputs = providers.provider { configurations.getByName("releaseRuntimeClasspath").files }
