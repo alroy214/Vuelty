@@ -11,7 +11,7 @@ from pathlib import Path
 
 import vuelty_signed_server_upgrade_ui as ui
 from vuelty_signed_ai_acceptance import (PROMPT, SIGNER, assert_disconnected, exact_entry,
-    open_ask, packaging, wait_disconnected, wait_online_network_ready)
+    offline_state, open_ask, packaging, wait_disconnected, wait_online_network_ready)
 from vuelty_preview_server_upgrade_preflight import DIGEST, FEED, ORIGIN, read, require, validate_asset
 
 ENGINE_PACKAGE = "com.vuelty.travel.engine.preview"
@@ -104,13 +104,72 @@ def component_manager(width, height):
     ui.search_scroll("On-device engine", width, height)
 
 
+def engine_download_state(root):
+    # Match only exact English labels from the reviewed signed engine card;
+    # never emit raw UI text, IDs, URLs, logcat, or network dumps.
+    for state, label in (
+        ("ERROR", "Could not complete the engine action. Try again."),
+        ("INVALID_STAGED", "The saved engine file is invalid."),
+        ("BLOCKED", "The engine cannot be installed on this device."),
+        ("NOT_RELEASED", "A separate signed engine is not available yet. You can still download the model below."),
+    ):
+        if ui.find(root, label) is not None:
+            return state
+    if ui.find(root, "Engine verified. Ready to install.") is not None:
+        return "READY"
+    if any(n.get("package") == ui.PACKAGE and re.fullmatch(r"Downloading engine… [0-9]{1,2}%", n.get("text", ""))
+           for n in root.iter("node")):
+        return "DOWNLOADING"
+    if ui.find(root, "Checking engine…") is not None:
+        return "CHECKING"
+    if ui.find(root, "Engine available.") is not None:
+        return "AVAILABLE"
+    if ui.find(root, "AI & offline") is None:
+        return "MANAGER_NOT_VISIBLE"
+    return "UNCLASSIFIED"
+
+
+def report_engine_state(state):
+    try:
+        airplane, default = offline_state()
+    except Exception:
+        airplane, default = "UNKNOWN", "UNKNOWN"
+    print(f"Engine download stage: {state}; airplane={airplane} default={default}", flush=True)
+
+
+def wait_engine_ready():
+    last = "TAP_SENT"
+    observed_progress = False
+    report_engine_state(last)
+
+    def observed(root):
+        nonlocal last, observed_progress
+        state = engine_download_state(root)
+        if state != last:
+            last = state
+            report_engine_state(state)
+        if state == "DOWNLOADING":
+            observed_progress = True
+        if state in {"ERROR", "INVALID_STAGED", "BLOCKED", "NOT_RELEASED"}:
+            raise AssertionError(f"Engine download terminal UI state: {state}")
+        return True if state == "READY" else None
+
+    try:
+        ui.wait("Engine verified. Ready to install.", observed, timeout=360)
+    except AssertionError:
+        report_engine_state(last)
+        print(f"Engine download failure: progress_observed={observed_progress}", flush=True)
+        raise
+    print(f"Engine download verified-ready UI: progress_observed={observed_progress}", flush=True)
+
+
 def choose_engine(width, height):
     component_manager(width, height)
     ui.search_scroll("Engine available.", width, height)
     no_engine()
     action = ui.wait("explicit engine download button", lambda root: ui.unique(n for n in root.iter("node") if n.get("package") == ui.PACKAGE and n.get("enabled") == "true" and re.fullmatch(r"Download engine \(.*\)", n.get("text", ""))))
     ui.tap(action)
-    ui.visible("Engine verified. Ready to install.", timeout=360)
+    wait_engine_ready()
     no_engine()  # Download must not install the separate package.
     ui.tap(ui.search_scroll("Install engine", width, height))
     # Baseline updater already granted Vuelty unknown-source consent. If not, preserve explicit action.
@@ -228,6 +287,7 @@ def exercise(args):
     ui.open_install_success()
     ui.reset_activity()
     ui.verify_fixture(date)
+    print("Verified native signed OTA, exact installed base, original UID/install time, and retained calendar/language", flush=True)
     no_engine()
     choose_engine(width, height)
     offline_ask(width, height)
