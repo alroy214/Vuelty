@@ -5,6 +5,7 @@ on:
     paths:
       - 'android/shared-preferences.rev'
       - 'scripts/bootstrap-shared-preferences.sh'
+      - 'scripts/vuelty_persistence_instrumentation.sh'
       - 'android/app/src/androidTest/**'
       - 'android/app/src/main/java/com/vuelty/travel/TripRepository.kt'
       - 'android/app/src/main/java/com/vuelty/travel/CalendarWorkspaceRepository.kt'
@@ -35,21 +36,31 @@ jobs:
       - name: Assemble app and instrumentation APKs
         working-directory: android
         run: gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Check instrumentation command syntax
+        run: bash -n scripts/vuelty_persistence_instrumentation.sh
       - name: Enable hardware acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2
+        env:
+          VUELTY_PROVE_EMBEDDED_ASK: ${{ github.event_name == 'pull_request' && (github.head_ref == 'review/unified-ask-offline-settings' || github.head_ref == 'fix/schedule-seven-day-arbitrary-range') }}
         with:
           api-level: 35
           arch: x86_64
           target: google_apis
           disable-animations: true
-          script: cd android && gradle --no-daemon connectedDebugAndroidTest
+          script: bash scripts/vuelty_persistence_instrumentation.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: persistence-test-results
           path: android/app/build/outputs/androidTest-results/
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: embedded-ask-test-results
+          path: ${{ runner.temp }}/vuelty-embedded-ask-results/
           if-no-files-found: ignore

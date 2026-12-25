@@ -19,6 +19,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.printToString
@@ -73,7 +74,20 @@ class CalendarAssistantGuideUiTest {
                     compose.onAllNodesWithTag("calendar-assistant-open").fetchSemanticsNodes().isNotEmpty()
                 }
                 compose.onNodeWithTag("calendar-assistant-open").performClick()
-                compose.onNodeWithTag("calendar-assistant-input").performTextReplacement("hello how are you?")
+                compose.onAllNodesWithTag("calendar-assistant-input").assertCountEquals(1)
+                compose.onAllNodesWithTag("calendar-assistant-send").assertCountEquals(1)
+                compose.onNodeWithTag("local-travel-model-panel").assertDoesNotExist()
+                compose.onNodeWithTag("independent-engine-state").assertDoesNotExist()
+                compose.onNodeWithTag("independent-qwen-model").assertDoesNotExist()
+                if (target.packageName == "com.vuelty.travel.preview" || BuildConfig.LOCAL_TRAVEL_ENGINE_AVAILABLE) {
+                    compose.onNodeWithTag("assistant-ai-settings").performScrollTo().performClick()
+                    compose.onNodeWithTag("ai-offline-settings").assertIsDisplayed()
+                    compose.onAllNodes(hasAnyAncestor(hasTestTag("ai-offline-settings")) and
+                        hasTestTag("calendar-assistant-input")).assertCountEquals(0)
+                    compose.onNodeWithTag("ai-offline-settings-done").performClick()
+                    compose.onNodeWithTag("ai-offline-settings").assertDoesNotExist()
+                }
+                compose.onNodeWithTag("calendar-assistant-input").performScrollTo().performTextReplacement("hello how are you?")
                 compose.onNodeWithTag("calendar-assistant-send").performClick()
                 compose.waitUntil(10_000) {
                     compose.onAllNodesWithTag("calendar-assistant-unavailable").fetchSemanticsNodes().isNotEmpty()

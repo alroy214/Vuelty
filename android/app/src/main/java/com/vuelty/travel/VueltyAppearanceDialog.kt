@@ -61,6 +61,7 @@ internal data class VueltyAppearanceBindings(
 internal fun VueltyAppearanceDialog(bindings: VueltyAppearanceBindings, dismiss: () -> Unit) {
     val context = LocalContext.current
     val appContext = context.applicationContext
+    var aiSettingsOpen by remember { mutableStateOf(false) }
     Dialog(
         onDismissRequest = dismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
@@ -98,6 +99,19 @@ internal fun VueltyAppearanceDialog(bindings: VueltyAppearanceBindings, dismiss:
                             change = bindings.change,
                             palette = bindings.personalPalette,
                         )
+                        if (context.packageName == "com.vuelty.travel.preview" || BuildConfig.LOCAL_TRAVEL_ENGINE_AVAILABLE) {
+                            OutlinedCard(Modifier.fillMaxWidth().testTag("appearance-ai-settings-card")) {
+                                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    Text(stringResource(R.string.assistant_ai_settings), Modifier.weight(1f),
+                                        style = MaterialTheme.typography.titleSmall)
+                                    TextButton(onClick = { aiSettingsOpen = true },
+                                        modifier = Modifier.testTag("appearance-ai-settings-open")) {
+                                        Text(stringResource(R.string.local_model_open))
+                                    }
+                                }
+                            }
+                        }
                         if (context.packageName == "com.vuelty.travel.preview") {
                             val packages = remember(appContext) { VueltyPreviewPackages(appContext) }
                             VueltyPreviewCheckCard(
@@ -115,6 +129,7 @@ internal fun VueltyAppearanceDialog(bindings: VueltyAppearanceBindings, dismiss:
             }
         }
     }
+    if (aiSettingsOpen) AiOfflineSettingsDialog { aiSettingsOpen = false }
 }
 
 @Composable

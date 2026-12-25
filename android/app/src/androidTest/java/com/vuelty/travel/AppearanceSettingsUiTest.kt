@@ -39,6 +39,14 @@ class AppearanceSettingsUiTest {
             compose.onNodeWithTag("appearance-language-card").assertIsDisplayed()
             compose.onNodeWithTag("appearance-settings-done").assertIsDisplayed()
             compose.onNodeWithTag("suggested-themes-strip").performScrollTo().assertIsDisplayed()
+            if (context.packageName == "com.vuelty.travel.preview" || BuildConfig.LOCAL_TRAVEL_ENGINE_AVAILABLE) {
+                compose.onNodeWithTag("appearance-ai-settings-open").performScrollTo().performClick()
+                compose.onNodeWithTag("ai-offline-settings").assertIsDisplayed()
+                compose.onNodeWithTag("calendar-assistant-input").assertDoesNotExist()
+                compose.onNodeWithTag("calendar-assistant-send").assertDoesNotExist()
+                compose.onNodeWithTag("ai-offline-settings-done").performClick()
+                compose.onNodeWithTag("ai-offline-settings").assertDoesNotExist()
+            }
             compose.onNodeWithTag("appearance-settings-done").assertIsDisplayed().performClick()
             compose.onNodeWithTag("appearance-settings-screen").assertDoesNotExist()
             compose.onNodeWithTag("appearance-open").assertIsDisplayed()

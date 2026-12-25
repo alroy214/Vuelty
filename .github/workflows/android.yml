@@ -26,7 +26,11 @@ jobs:
                 !(github.event_name == 'push' && github.ref == 'refs/heads/integration/148-150-preview') }}
       - run: gradle --no-daemon testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest
       - name: Compile opt-in model source and import panel
-        if: github.event_name == 'pull_request' && github.head_ref == 'fix/opt-in-gemma-source-import'
+        if: >-
+          github.event_name == 'pull_request' &&
+          (github.head_ref == 'fix/opt-in-gemma-source-import' ||
+           github.head_ref == 'review/unified-ask-offline-settings' ||
+           github.head_ref == 'fix/schedule-seven-day-arbitrary-range')
         run: gradle --no-daemon -PvueltyModelRuntime=lab :app:compileDebugKotlin
       - name: Prepare standalone APK
         id: package

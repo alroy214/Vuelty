@@ -17,4 +17,10 @@
     <string name="optional_engine_install">Instalar motor</string>
     <string name="optional_engine_permission">Permitir instalación</string>
     <string name="optional_engine_ask_qwen">Usar el motor instalado en el dispositivo y Qwen para preguntas generales</string>
+    <string name="assistant_ai_settings">IA y sin conexión</string>
+    <string name="assistant_ai_local_short">Usar IA sin conexión</string>
+    <string name="assistant_online_sources">Fuentes en línea</string>
+    <string name="assistant_online_city_selected">En línea: %1$s</string>
+    <string name="assistant_online_stop">Desactivar fuentes en línea</string>
+    <string name="assistant_online_city_prompt">Introduce una ciudad pública</string>
 </resources>
