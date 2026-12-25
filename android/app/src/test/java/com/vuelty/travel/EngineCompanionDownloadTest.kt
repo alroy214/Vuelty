@@ -68,6 +68,45 @@ class EngineCompanionDownloadTest {
         Files.createSymbolicLink(final.toPath(),external.toPath())
         assertThrows(IOException::class.java) { stage(final,r) }; assertEquals("keep",external.readText()); clean(final)
     }
+    @Test fun failureClassificationUsesOnlyFiniteExceptionCategories() {
+        with(EngineCompanionDownload) {
+            assertEquals(EngineCompanionDownload.FailureKind.DNS, failureKind(java.net.UnknownHostException("not logged")))
+            assertEquals(EngineCompanionDownload.FailureKind.CONNECTION, failureKind(java.net.ConnectException("not logged")))
+            assertEquals(EngineCompanionDownload.FailureKind.SOCKET_TIMEOUT, failureKind(java.net.SocketTimeoutException("not logged")))
+            assertEquals(EngineCompanionDownload.FailureKind.TLS, failureKind(javax.net.ssl.SSLException("not logged")))
+            assertEquals(EngineCompanionDownload.FailureKind.HTTP_PROTOCOL, failureKind(java.net.ProtocolException("not logged")))
+            assertEquals(EngineCompanionDownload.FailureKind.FILESYSTEM, failureKind(java.nio.file.FileSystemException("not logged")))
+            assertEquals(EngineCompanionDownload.FailureKind.SECURITY, failureKind(SecurityException("not logged")))
+            assertEquals(EngineCompanionDownload.FailureKind.IO, failureKind(IOException("not logged")))
+            assertEquals(EngineCompanionDownload.FailureKind.OTHER, failureKind(IllegalStateException("not logged")))
+        }
+    }
+
+    @Test fun fixedStageWitnessIsExactAndFailureNeverPublishes() {
+        val r = record()
+        fun run(data: ByteArray, expected: EngineCompanionDownload.Phase, qualify: (File)->Boolean) {
+            val final = target(r)
+            val phases = mutableListOf<EngineCompanionDownload.Phase>()
+            assertThrows(IOException::class.java) {
+                EngineCompanionDownload.stageVerified(ByteArrayInputStream(data), final, r, {}, {}, qualify, { phases.add(it) })
+            }
+            assertEquals(expected, phases.last())
+            assertFalse(final.exists()); clean(final)
+        }
+        run(bytes.copyOf(4), EngineCompanionDownload.Phase.BODY_READ) { true }
+        run(byteArrayOf(9,2,3,4,5), EngineCompanionDownload.Phase.BODY_LENGTH_DIGEST) { true }
+        run(bytes, EngineCompanionDownload.Phase.ARCHIVE_QUALIFICATION) { false }
+        val final = target(r)
+        val phases = mutableListOf<EngineCompanionDownload.Phase>()
+        EngineCompanionDownload.stageVerified(ByteArrayInputStream(bytes), final, r, {}, {}, { true }, { phases.add(it) })
+        assertEquals(listOf(EngineCompanionDownload.Phase.TEMP_PATH, EngineCompanionDownload.Phase.TEMP_CREATE,
+            EngineCompanionDownload.Phase.BODY_READ, EngineCompanionDownload.Phase.BODY_WRITE,
+            EngineCompanionDownload.Phase.BODY_LENGTH_DIGEST, EngineCompanionDownload.Phase.FSYNC,
+            EngineCompanionDownload.Phase.READ_ONLY, EngineCompanionDownload.Phase.ARCHIVE_QUALIFICATION,
+            EngineCompanionDownload.Phase.PUBLISH_LINK, EngineCompanionDownload.Phase.CLEANUP), phases)
+        assertArrayEquals(bytes, final.readBytes()); clean(final)
+    }
+
     @Test fun exactCdnFamiliesOnlyAndNoTrickyPath() {
         val a="https://release-assets.githubusercontent.com/github-production-release-asset/123/abc?signature=abc"
         val b="https://release-assets.githubusercontent.com/github-production-release-asset-123/abc?signature=abc"
