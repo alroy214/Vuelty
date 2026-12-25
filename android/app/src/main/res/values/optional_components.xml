@@ -16,4 +16,5 @@
     <string name="optional_engine_download">Download engine (%1$s)</string>
     <string name="optional_engine_install">Install engine</string>
     <string name="optional_engine_permission">Allow installation</string>
+    <string name="optional_engine_ask_qwen">Use the installed on-device engine with Qwen for general questions</string>
 </resources>
