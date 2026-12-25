@@ -5,11 +5,22 @@ on:
     paths:
       - 'android/engine-companion/**'
       - '.github/workflows/vuelty-engine-companion.yml'
+      - '.github/workflows/vuelty-engine-signed-release.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'android/engine-companion/**'
+      - '.github/workflows/vuelty-engine-companion.yml'
+      - '.github/workflows/vuelty-engine-signed-release.yml'
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
   companion:
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    if: >-
+      github.repository == 'alroy214/Vuelty' &&
+      ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
+       ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -18,7 +29,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - uses: actions/setup-java@v4
         with:
@@ -28,6 +39,23 @@ jobs:
         with:
           gradle-version: '8.13'
           cache-read-only: true
+      - name: Parse gated release workflow and syntax-check scripts without executing them
+        run: |
+          ruby -ryaml -e '
+            document=YAML.safe_load(File.read(ARGV[0]), aliases:false)
+            jobs=document.fetch("jobs")
+            abort "Unexpected jobs" unless jobs.keys.sort == %w[publish qualify sign]
+            abort "Unexpected signer environment" unless jobs.fetch("sign").fetch("environment") == "vuelty-preview-signing"
+            abort "Signing gate missing" unless jobs.fetch("sign").fetch("if").include?("VUELTY_ENGINE_SIGNING_ENABLED")
+            abort "Publication gate missing" unless jobs.fetch("publish").fetch("if").include?("VUELTY_ENGINE_PUBLICATION_ENABLED")
+            jobs.each do |name, job|
+              job.fetch("steps").each do |step|
+                next unless step.key?("run")
+                IO.popen(["bash","-n"],"w") { |io| io.write(step.fetch("run")) }
+                abort "Invalid Bash syntax in #{name}" unless $?.success?
+              end
+            end
+          ' ../../.github/workflows/vuelty-engine-signed-release.yml
       - name: Compile, test and lint the standalone companion
         run: gradle --no-daemon testDebugUnitTest lintDebug assembleRelease recordReleaseRuntimeInputs
       - name: Verify unsigned runtime APK and manifest
@@ -41,6 +69,7 @@ jobs:
           test -x "$detector"
           "$detector" dump badging "$apk" > "$RUNNER_TEMP/vuelty-engine-badging.txt"
           grep -F "package: name='com.vuelty.travel.engine.preview' versionCode='2'" "$RUNNER_TEMP/vuelty-engine-badging.txt"
+          if grep -F 'application-debuggable' "$RUNNER_TEMP/vuelty-engine-badging.txt"; then exit 1; fi
           if grep -F 'launchable-activity:' "$RUNNER_TEMP/vuelty-engine-badging.txt"; then exit 1; fi
           "$detector" dump permissions "$apk" > "$RUNNER_TEMP/vuelty-engine-permissions.txt"
           if grep -F 'uses-permission' "$RUNNER_TEMP/vuelty-engine-permissions.txt"; then exit 1; fi
@@ -102,7 +131,7 @@ jobs:
       - name: Stage unsigned engine review evidence (never a release)
         shell: bash
         env:
-          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          EXPECTED_HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
@@ -151,7 +180,7 @@ jobs:
       - name: Retain exact unsigned engine CI evidence
         uses: actions/upload-artifact@v4
         with:
-          name: engine-UNSIGNED-REVIEW-${{ github.event.pull_request.head.sha }}
+          name: engine-UNSIGNED-REVIEW-${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
           path: ${{ runner.temp }}/vuelty-engine-unsigned-review/
           if-no-files-found: error
           retention-days: 7

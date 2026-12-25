@@ -1,0 +1,339 @@
+name: Vuelty independently signed engine Preview
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Exact reviewed protected main commit
+        required: true
+        type: string
+      unsigned_run_id:
+        description: Exact main companion CI run ID
+        required: true
+        type: string
+      unsigned_artifact_id:
+        description: Exact reviewed unsigned artifact ID
+        required: true
+        type: string
+      archive_sha256:
+        description: Exact unsigned artifact archive SHA256
+        required: true
+        type: string
+      apk_sha256:
+        description: Exact unsigned APK SHA256
+        required: true
+        type: string
+      apk_bytes:
+        description: Exact unsigned APK bytes
+        required: true
+        type: string
+      engine_code:
+        description: Reviewed independent engine version code
+        required: true
+        type: string
+      publish_engine:
+        description: Publish independently verified non-latest engine Preview
+        required: true
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: vuelty-signed-preview-global
+  cancel-in-progress: false
+env:
+  SOURCE_SHA: ${{ inputs.source_sha }}
+  UNSIGNED_RUN: ${{ inputs.unsigned_run_id }}
+  UNSIGNED_ARTIFACT: ${{ inputs.unsigned_artifact_id }}
+  UNSIGNED_ARCHIVE_SHA: ${{ inputs.archive_sha256 }}
+  UNSIGNED_APK_SHA: ${{ inputs.apk_sha256 }}
+  UNSIGNED_APK_BYTES: ${{ inputs.apk_bytes }}
+  ENGINE_CODE: ${{ inputs.engine_code }}
+  ENGINE_PACKAGE: com.vuelty.travel.engine.preview
+  ENGINE_VERSION: '0.2.0-runtime-preview'
+  ENGINE_CERT: '5ed9ec9592fec30042bae9b576120d7052b0acdf487f5d33d40b97830fe440fa'
+  UNSIGNED_NAME: engine-companion-UNSIGNED-REVIEW.apk
+jobs:
+  qualify:
+    if: >-
+      github.repository == 'alroy214/Vuelty' && github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' && github.run_attempt == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Qualify exact immutable main companion CI artifact and unused version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ && "$SOURCE_SHA" == "$GITHUB_SHA" && "$GITHUB_SHA" == "$GITHUB_WORKFLOW_SHA" ]]
+          repo="repos/$GITHUB_REPOSITORY"
+          [[ $(gh api "$repo/git/ref/heads/main" --jq .object.sha) == "$SOURCE_SHA" ]]
+          [[ "$UNSIGNED_RUN" =~ ^[1-9][0-9]{0,15}$ && "$UNSIGNED_ARTIFACT" =~ ^[1-9][0-9]{0,15}$ ]]
+          [[ "$UNSIGNED_ARCHIVE_SHA" =~ ^[0-9a-f]{64}$ && "$UNSIGNED_APK_SHA" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$UNSIGNED_APK_BYTES" =~ ^[1-9][0-9]{0,8}$ ]]
+          (( UNSIGNED_APK_BYTES <= 134217728 ))
+          # This draft signs only the exact reviewed module version 2. New versions need source review.
+          [[ "$ENGINE_CODE" == 2 ]]
+          gh api "$repo/actions/runs/$UNSIGNED_RUN" | jq -e --arg sha "$SOURCE_SHA" --arg repo "$GITHUB_REPOSITORY" '
+            .head_sha == $sha and .head_branch == "main" and .status == "completed" and .conclusion == "success"
+            and (.event == "push" or .event == "workflow_dispatch") and .run_attempt == 1
+            and .path == ".github/workflows/vuelty-engine-companion.yml" and .repository.full_name == $repo
+            and .head_repository.full_name == $repo' >/dev/null
+          gh api "$repo/actions/artifacts/$UNSIGNED_ARTIFACT" | jq -e --arg run "$UNSIGNED_RUN" --arg sha "$SOURCE_SHA" --arg digest "sha256:$UNSIGNED_ARCHIVE_SHA" '
+            .expired == false and .workflow_run.id == ($run|tonumber) and .workflow_run.head_sha == $sha
+            and .workflow_run.head_branch == "main" and .digest == $digest
+            and .name == ("engine-UNSIGNED-REVIEW-" + $sha)' >/dev/null
+          gh api --paginate --slurp "$repo/git/matching-refs/tags/engine-preview-?per_page=100" | jq -e --argjson n "$ENGINE_CODE" '
+            type == "array" and all(.[]; type == "array") and
+            all(.[][] | .ref | select(test("^refs/tags/engine-preview-[1-9][0-9]{0,8}$")); (split("-")[-1]|tonumber) < $n)' >/dev/null
+          gh api --paginate --slurp "$repo/releases?per_page=100" | jq -e --arg tag "engine-preview-$ENGINE_CODE" 'all(.[][]; .tag_name != $tag)' >/dev/null
+          echo 'Unsigned candidate qualified; no signing or publication.'
+  sign:
+    if: >-
+      github.repository == 'alroy214/Vuelty' && github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' && github.run_attempt == '1' && vars.VUELTY_ENGINE_SIGNING_ENABLED == 'true'
+    needs: qualify
+    environment: vuelty-preview-signing
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+    env:
+      CERT_PIN: ${{ vars.VUELTY_OFFICIAL_CERT_SHA256 }}
+      SIGNING_ALIAS: ${{ vars.VUELTY_OFFICIAL_KEY_ALIAS }}
+    outputs:
+      apk_sha: ${{ steps.signed.outputs.apk_sha }}
+      apk_bytes: ${{ steps.signed.outputs.apk_bytes }}
+      manifest_sha: ${{ steps.signed.outputs.manifest_sha }}
+      signed_artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      # Existing protected signer environment. No checkout, source build or repository scripts in this job.
+      - name: Recheck separately approved engine-only signing scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEWED_SOURCE: ${{ vars.VUELTY_REVIEWED_ENGINE_SOURCE_SHA }}
+          REVIEWED_CODE: ${{ vars.VUELTY_REVIEWED_ENGINE_VERSION_CODE }}
+          REVIEWED_RUN: ${{ vars.VUELTY_REVIEWED_ENGINE_UNSIGNED_RUN_ID }}
+          REVIEWED_ARTIFACT: ${{ vars.VUELTY_REVIEWED_ENGINE_UNSIGNED_ARTIFACT_ID }}
+          REVIEWED_ARCHIVE: ${{ vars.VUELTY_REVIEWED_ENGINE_UNSIGNED_ARCHIVE_SHA256 }}
+          REVIEWED_APK: ${{ vars.VUELTY_REVIEWED_ENGINE_UNSIGNED_APK_SHA256 }}
+          REVIEWED_BYTES: ${{ vars.VUELTY_REVIEWED_ENGINE_UNSIGNED_APK_BYTES }}
+        run: |
+          set -euo pipefail
+          [[ "$REVIEWED_SOURCE" == "$SOURCE_SHA" && "$REVIEWED_CODE" == "$ENGINE_CODE" && "$REVIEWED_RUN" == "$UNSIGNED_RUN" ]]
+          [[ "$REVIEWED_ARTIFACT" == "$UNSIGNED_ARTIFACT" && "$REVIEWED_ARCHIVE" == "$UNSIGNED_ARCHIVE_SHA" && "$REVIEWED_APK" == "$UNSIGNED_APK_SHA" && "$REVIEWED_BYTES" == "$UNSIGNED_APK_BYTES" ]]
+          [[ "${CERT_PIN,,}" == "$ENGINE_CERT" && "$SIGNING_ALIAS" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$ ]]
+          [[ "$SOURCE_SHA" == "$GITHUB_SHA" && "$GITHUB_SHA" == "$GITHUB_WORKFLOW_SHA" ]]
+          repo="repos/$GITHUB_REPOSITORY"
+          [[ $(gh api "$repo/git/ref/heads/main" --jq .object.sha) == "$SOURCE_SHA" ]]
+          gh api "$repo/actions/artifacts/$UNSIGNED_ARTIFACT" | jq -e --arg run "$UNSIGNED_RUN" --arg sha "$SOURCE_SHA" --arg digest "sha256:$UNSIGNED_ARCHIVE_SHA" '
+            .expired == false and .workflow_run.id == ($run|tonumber) and .workflow_run.head_sha == $sha
+            and .digest == $digest and .name == ("engine-UNSIGNED-REVIEW-" + $sha)' >/dev/null
+          gh api --paginate --slurp "$repo/git/matching-refs/tags/engine-preview-?per_page=100" | jq -e --argjson n "$ENGINE_CODE" '
+            all(.[][] | .ref | select(test("^refs/tags/engine-preview-[1-9][0-9]{0,8}$")); (split("-")[-1]|tonumber) < $n)' >/dev/null
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+        with:
+          cmdline-tools-version: '15859902'
+          packages: 'build-tools;35.0.0'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ inputs.unsigned_artifact_id }}
+          run-id: ${{ inputs.unsigned_run_id }}
+          github-token: ${{ github.token }}
+          path: unsigned/
+          digest-mismatch: error
+      - name: Verify exact unsigned APK and isolated manifest without credentials
+        run: |
+          set -euo pipefail
+          apk="unsigned/$UNSIGNED_NAME"
+          [[ $(find unsigned -mindepth 1 | wc -l) == 3 ]]
+          for p in "$apk" unsigned/review-manifest.json unsigned/SHA256SUMS; do [[ -f "$p" && ! -L "$p" ]]; done
+          [[ $(stat -c '%s' "$apk") == "$UNSIGNED_APK_BYTES" ]]
+          printf '%s  %s\n' "$UNSIGNED_APK_SHA" "$UNSIGNED_NAME" | cmp - unsigned/SHA256SUMS
+          (cd unsigned && sha256sum --strict -c SHA256SUMS)
+          jq -e --arg sha "$SOURCE_SHA" --arg digest "$UNSIGNED_APK_SHA" --argjson bytes "$UNSIGNED_APK_BYTES" --argjson code "$ENGINE_CODE" --arg version "$ENGINE_VERSION" --arg pkg "$ENGINE_PACKAGE" --arg name "$UNSIGNED_NAME" '
+            .schema == 1 and .purpose == "unsigned-ci-review-only" and .installable == false and .officialRelease == false
+            and .sourceCommit == $sha and .sha256 == $digest and .bytes == $bytes and .versionCode == $code
+            and .versionName == $version and .packageName == $pkg and .apk == $name
+            and .runtime == "litertlm-android:0.16.1" and .noBundledModelWeights and .noRequestedPermissions' unsigned/review-manifest.json >/dev/null
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          if "$tools/apksigner" verify "$apk" >/dev/null 2>&1; then exit 1; fi
+          badging=$("$tools/aapt" dump badging "$apk")
+          [[ $(sed -n '/^package: /p' <<< "$badging") == "package: name='$ENGINE_PACKAGE' versionCode='$ENGINE_CODE' versionName='$ENGINE_VERSION'"* ]]
+          if grep -Eq 'application-debuggable|launchable-activity:' <<< "$badging"; then exit 1; fi
+          perms=$("$tools/aapt" dump permissions "$apk"); if grep -F 'uses-permission' <<< "$perms"; then exit 1; fi
+          tree=$("$tools/aapt" dump xmltree "$apk" AndroidManifest.xml)
+          [[ $(grep -c 'E: service ' <<< "$tree") == 1 && $(grep -c 'E: permission ' <<< "$tree") == 1 ]]
+          if grep -Eq 'E: (activity|activity-alias|receiver|provider) ' <<< "$tree"; then exit 1; fi
+          grep -Fq 'com.vuelty.travel.engine.EngineHandshakeService' <<< "$tree"
+          grep -Fq 'com.vuelty.travel.engine.preview.permission.BIND_ENGINE' <<< "$tree"
+          python3 - "$apk" <<'PY'
+          import sys,zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              names=z.namelist()
+              assert len(names)==len(set(names))
+              assert not any(n.startswith('assets/') or n.lower().endswith(('.litertlm','.gguf','.tflite','.safetensors','.onnx','.pt','.pth','.ckpt','.weights')) for n in names)
+              assert 'lib/arm64-v8a/liblitertlm_jni.so' in names and 'lib/x86_64/liblitertlm_jni.so' in names
+          PY
+      - name: Sign exact verified independent engine with existing protected official key
+        env:
+          SIGNING_KEY: ${{ secrets.VUELTY_KEYSTORE_BASE64 }}
+          SIGNING_PASSWORD: ${{ secrets.VUELTY_STORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          [[ -n "$SIGNING_KEY" && -n "$SIGNING_PASSWORD" ]]
+          umask 077
+          key_dir=$(mktemp -d "$RUNNER_TEMP/vuelty-engine-sign.XXXXXXXX")
+          trap 'rm -rf -- "$key_dir"' EXIT
+          printf '%s' "$SIGNING_KEY" | base64 --decode > "$key_dir/key.p12"
+          unset SIGNING_KEY
+          keytool -exportcert -alias "$SIGNING_ALIAS" -storetype PKCS12 -keystore "$key_dir/key.p12" -storepass:env SIGNING_PASSWORD -file "$key_dir/cert.der"
+          [[ $(sha256sum "$key_dir/cert.der" | cut -d ' ' -f1) == "$ENGINE_CERT" ]]
+          mkdir signed
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign --ks "$key_dir/key.p12" --ks-type PKCS12 --ks-key-alias "$SIGNING_ALIAS" \
+            --ks-pass env:SIGNING_PASSWORD --key-pass env:SIGNING_PASSWORD --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled false --v4-signing-enabled false \
+            --out "signed/vuelty-engine-preview-$ENGINE_CODE.apk" "unsigned/$UNSIGNED_NAME"
+      - name: Verify single official signer, unchanged payload and signed provenance
+        id: signed
+        run: |
+          set -euo pipefail
+          name="vuelty-engine-preview-$ENGINE_CODE.apk"; apk="signed/$name"
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          verification=$("$tools/apksigner" verify --verbose --print-certs "$apk")
+          mapfile -t pins < <(sed -n 's/^Signer #[0-9]\+ certificate SHA-256 digest: //p' <<< "$verification")
+          [[ ${#pins[@]} == 1 && "${pins[0],,}" == "$ENGINE_CERT" ]]
+          grep -Fqx 'Verified using v2 scheme (APK Signature Scheme v2): true' <<< "$verification"
+          python3 - "unsigned/$UNSIGNED_NAME" "$apk" <<'PY'
+          import sys,zipfile,hashlib
+          def entries(path):
+              with zipfile.ZipFile(path) as z:
+                  names=z.namelist()
+                  assert len(names)==len(set(names))
+                  return {n:hashlib.sha256(z.read(n)).hexdigest() for n in names}
+          assert entries(sys.argv[1])==entries(sys.argv[2]), 'Signing changed runtime or manifest entries'
+          PY
+          digest=$(sha256sum "$apk" | cut -d ' ' -f1); size=$(stat -c '%s' "$apk")
+          [[ "$digest" =~ ^[a-f0-9]{64}$ && "$size" =~ ^[1-9][0-9]{0,8}$ ]]
+          (( size <= 134217728 ))
+          (cd signed && sha256sum "$name" > SHA256SUMS.txt)
+          jq -n --arg source "$SOURCE_SHA" --arg tag "engine-preview-$ENGINE_CODE" --arg apk "$name" --arg pkg "$ENGINE_PACKAGE" --arg version "$ENGINE_VERSION" \
+            --argjson code "$ENGINE_CODE" --arg sha "$digest" --argjson bytes "$size" --arg cert "$ENGINE_CERT" --arg unsignedSha "$UNSIGNED_APK_SHA" \
+            --arg unsignedArchive "$UNSIGNED_ARCHIVE_SHA" --arg run "$UNSIGNED_RUN" --arg artifact "$UNSIGNED_ARTIFACT" \
+            '{schema:1,purpose:"signed-engine-review",sourceCommit:$source,tag:$tag,apk:$apk,packageName:$pkg,versionName:$version,versionCode:$code,sha256:$sha,bytes:$bytes,certificateSha256:$cert,unsignedApkSha256:$unsignedSha,unsignedArchiveSha256:$unsignedArchive,unsignedRunId:$run,unsignedArtifactId:$artifact,noBundledModelWeights:true,noRequestedPermissions:true}' > signed/engine-release-manifest.json
+          printf 'apk_sha=%s\napk_bytes=%s\nmanifest_sha=%s\n' "$digest" "$size" "$(sha256sum signed/engine-release-manifest.json | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo 'Independent signed engine review only, no base-app update.' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        id: upload
+        with:
+          name: engine-SIGNED-REVIEW-${{ inputs.engine_code }}-${{ inputs.source_sha }}
+          path: signed/
+          if-no-files-found: error
+          retention-days: 30
+  publish:
+    if: >-
+      github.repository == 'alroy214/Vuelty' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      github.run_attempt == '1' && inputs.publish_engine && vars.VUELTY_ENGINE_PUBLICATION_ENABLED == 'true'
+    needs: [qualify, sign]
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      actions: read
+      contents: write
+    env:
+      SIGNED_SHA: ${{ needs.sign.outputs.apk_sha }}
+      SIGNED_BYTES: ${{ needs.sign.outputs.apk_bytes }}
+      MANIFEST_SHA: ${{ needs.sign.outputs.manifest_sha }}
+      SIGNED_ARTIFACT: ${{ needs.sign.outputs.signed_artifact }}
+    steps:
+      # No signer environment/key, checkout or repository scripts in publisher.
+      - name: Check same-run signing provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" == "$GITHUB_SHA" && "$GITHUB_SHA" == "$GITHUB_WORKFLOW_SHA" && "$ENGINE_CODE" == 2 ]]
+          [[ "$SIGNED_SHA" =~ ^[a-f0-9]{64}$ && "$MANIFEST_SHA" =~ ^[a-f0-9]{64}$ && "$SIGNED_ARTIFACT" =~ ^[1-9][0-9]*$ ]]
+          [[ "$SIGNED_BYTES" =~ ^[1-9][0-9]{0,8}$ ]]
+          (( SIGNED_BYTES <= 134217728 ))
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$SIGNED_ARTIFACT" | jq -e --arg run "$GITHUB_RUN_ID" --arg source "$SOURCE_SHA" --arg name "engine-SIGNED-REVIEW-$ENGINE_CODE-$SOURCE_SHA" '
+            .expired == false and .workflow_run.id == ($run|tonumber) and .workflow_run.head_sha == $source and .name == $name' >/dev/null
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+        with:
+          cmdline-tools-version: '15859902'
+          packages: 'build-tools;35.0.0'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ needs.sign.outputs.signed_artifact }}
+          path: signed/
+          digest-mismatch: error
+      - name: Verify exact signed engine and reserve non-latest release without overwrite
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="engine-preview-$ENGINE_CODE"; apk="vuelty-engine-preview-$ENGINE_CODE.apk"; repo="repos/$GITHUB_REPOSITORY"
+          [[ $(find signed -mindepth 1 | wc -l) == 3 ]]
+          for p in "signed/$apk" signed/SHA256SUMS.txt signed/engine-release-manifest.json; do [[ -f "$p" && ! -L "$p" ]]; done
+          [[ $(stat -c '%s' "signed/$apk") == "$SIGNED_BYTES" ]]
+          printf '%s  %s\n' "$SIGNED_SHA" "$apk" | cmp - signed/SHA256SUMS.txt
+          (cd signed && sha256sum --strict -c SHA256SUMS.txt)
+          printf '%s  %s\n' "$MANIFEST_SHA" signed/engine-release-manifest.json | sha256sum -c -
+          jq -e --arg source "$SOURCE_SHA" --arg tag "$tag" --arg apk "$apk" --arg sha "$SIGNED_SHA" --argjson bytes "$SIGNED_BYTES" --arg cert "$ENGINE_CERT" --arg pkg "$ENGINE_PACKAGE" --arg version "$ENGINE_VERSION" --argjson code "$ENGINE_CODE" '
+            .sourceCommit==$source and .tag==$tag and .apk==$apk and .sha256==$sha and .bytes==$bytes and .certificateSha256==$cert
+            and .packageName==$pkg and .versionName==$version and .versionCode==$code and .noBundledModelWeights and .noRequestedPermissions' signed/engine-release-manifest.json >/dev/null
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          certs=$("$tools/apksigner" verify --verbose --print-certs "signed/$apk")
+          grep -Fqx 'Verified using v2 scheme (APK Signature Scheme v2): true' <<< "$certs"
+          mapfile -t pins < <(sed -n 's/^Signer #[0-9]\+ certificate SHA-256 digest: //p' <<< "$certs")
+          [[ ${#pins[@]} == 1 && "${pins[0],,}" == "$ENGINE_CERT" ]]
+          badging=$("$tools/aapt" dump badging "signed/$apk")
+          [[ $(sed -n '/^package: /p' <<< "$badging") == "package: name='$ENGINE_PACKAGE' versionCode='$ENGINE_CODE' versionName='$ENGINE_VERSION'"* ]]
+          if grep -Eq 'application-debuggable|launchable-activity:' <<< "$badging"; then exit 1; fi
+          perms=$("$tools/aapt" dump permissions "signed/$apk"); if grep -F 'uses-permission' <<< "$perms"; then exit 1; fi
+          python3 - "signed/$apk" <<'PY'
+          import sys,zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              names=z.namelist()
+              assert len(names)==len(set(names))
+              assert not any(n.startswith('assets/') or n.lower().endswith(('.litertlm','.gguf','.tflite','.safetensors','.onnx','.pt','.pth','.ckpt','.weights')) for n in names)
+          PY
+          [[ $(gh api "$repo/git/ref/heads/main" --jq .object.sha) == "$SOURCE_SHA" ]]
+          newest() {
+            gh api --paginate --slurp "$repo/git/matching-refs/tags/engine-preview-?per_page=100" | jq -e --argjson n "$ENGINE_CODE" --arg owned "$1" '
+              all(.[][] | .ref | select(test("^refs/tags/engine-preview-[1-9][0-9]{0,8}$")) | select(. != $owned); (split("-")[-1]|tonumber) < $n)' >/dev/null
+          }
+          newest ''
+          gh api --paginate --slurp "$repo/releases?per_page=100" | jq -e --arg tag "$tag" 'all(.[][]; .tag_name != $tag)' >/dev/null
+          gh api --method POST "$repo/git/refs" -f ref="refs/tags/$tag" -f sha="$SOURCE_SHA" >/dev/null
+          [[ $(gh api "$repo/git/ref/tags/$tag" --jq '.object.type+":"+.object.sha') == "commit:$SOURCE_SHA" ]]
+          release_id=$(gh api --method POST "$repo/releases" -f tag_name="$tag" -f target_commitish="$SOURCE_SHA" -f name="Vuelty optional engine Preview $ENGINE_CODE" -f body='Independent engine package; no model or base app update.' -F draft=true -F prerelease=true -f make_latest=false --jq .id)
+          [[ "$release_id" =~ ^[1-9][0-9]*$ ]]
+          upload="https://uploads.github.com/$repo/releases/$release_id/assets"
+          gh api --method POST "$upload?name=$apk" -H 'Content-Type: application/vnd.android.package-archive' --input "signed/$apk" >/dev/null
+          gh api --method POST "$upload?name=SHA256SUMS.txt" -H 'Content-Type: text/plain' --input signed/SHA256SUMS.txt >/dev/null
+          gh api --method POST "$upload?name=engine-release-manifest.json" -H 'Content-Type: application/json' --input signed/engine-release-manifest.json >/dev/null
+          sum_sha=$(sha256sum signed/SHA256SUMS.txt | cut -d ' ' -f1)
+          verify_release() {
+            gh api "$repo/releases/$release_id" | jq -e --argjson id "$release_id" --argjson draft "$1" --arg tag "$tag" --arg src "$SOURCE_SHA" --arg apk "$apk" --arg apk_digest "sha256:$SIGNED_SHA" --arg manifest_digest "sha256:$MANIFEST_SHA" --arg sum_digest "sha256:$sum_sha" '
+              .id==$id and .draft==$draft and .prerelease and .tag_name==$tag and .target_commitish==$src and (.assets|length)==3
+              and any(.assets[];.name==$apk and .digest==$apk_digest) and any(.assets[];.name=="engine-release-manifest.json" and .digest==$manifest_digest)
+              and any(.assets[];.name=="SHA256SUMS.txt" and .digest==$sum_digest)' >/dev/null
+          }
+          verify_release true
+          newest "refs/tags/$tag"
+          [[ $(gh api "$repo/git/ref/tags/$tag" --jq '.object.type+":"+.object.sha') == "commit:$SOURCE_SHA" ]]
+          gh api --method PATCH "$repo/releases/$release_id" -F draft=false -F prerelease=true -f make_latest=false >/dev/null
+          verify_release false
+          gh api "$repo/releases/$release_id" --jq .html_url
