@@ -202,15 +202,18 @@ class MainActivity:ComponentActivity(){
     var stayDraft by remember{mutableStateOf<Stay?>(null)}
     var stayDelete by remember{mutableStateOf<Stay?>(null)}
     var tab by rememberSaveable(trip.id){mutableIntStateOf(0)}
-    var calendarSurface by rememberSaveable(trip.id) { mutableStateOf("grid") }
+    var calendarSurface by rememberSaveable(trip.id) { mutableStateOf("auto") }
     var windowDays by rememberSaveable(trip.id) { mutableIntStateOf(4) }
     var dayDetail by rememberSaveable(trip.id) { mutableStateOf(false) }
     var layoutMenuOpen by remember(trip.id) { mutableStateOf(false) }
     var windowMenuOpen by remember(trip.id) { mutableStateOf(false) }
+    var customRangeOpen by rememberSaveable(trip.id) { mutableStateOf(false) }
+    var customRangeText by rememberSaveable(trip.id) { mutableStateOf("") }
+    val resolvedSurface = if (calendarSurface == "auto") automaticCalendarSurface(windowDays) else calendarSurface
     val view = when {
         dayDetail -> CalendarDisplay.DAY
-        calendarSurface == "month" -> CalendarDisplay.MONTH
-        calendarSurface == "agenda" -> CalendarDisplay.WEEK
+        resolvedSurface in setOf("month", "compact", "long") -> CalendarDisplay.MONTH
+        resolvedSurface == "agenda" -> CalendarDisplay.WEEK
         else -> CalendarDisplay.FOUR_DAYS
     }
     fun openDayDetail() { dayDetail = true }
@@ -254,7 +257,7 @@ class MainActivity:ComponentActivity(){
         if(date !in trip.start..trip.end){notice="Choose a date inside your trip.";return}
         edit=Event(title="",date=date,start=time,end=time.plusHours(1).takeIf{it>time},category=Category.SIGHTSEEING)
     }
-    val span = windowDays.toLong()
+    val span = calendarPageSpan(windowDays, view == CalendarDisplay.FOUR_DAYS).toLong()
     // A window is a trip-anchored page, not a rolling range around the selected day.
     fun windowAnchor(date: LocalDate): LocalDate {
         val offset = date.coerceIn(trip.start, trip.end).toEpochDay() - trip.start.toEpochDay()
@@ -262,7 +265,9 @@ class MainActivity:ComponentActivity(){
     }
     val windowStart = windowAnchor(day)
     val lastWindowStart = windowAnchor(trip.end)
-    val visibleDays = (0L until span).map(windowStart::plusDays).takeWhile { !it.isAfter(trip.end) }
+    // Grid range controls the viewport even when a trip ends before the last column.
+    val gridDays = (0L until span).map(windowStart::plusDays)
+    val visibleDays = gridDays.takeWhile { !it.isAfter(trip.end) }
     val week = visibleDays
     val labels = rememberCalendarDisplayDates()
     val calendarLocale = labels.locale
@@ -278,11 +283,37 @@ class MainActivity:ComponentActivity(){
     val detailsLabel = label("Day details", "פרטי יום", "Detalles del día")
     val viewLabel = label("View", "תצוגה", "Vista")
     val rangeTitle = label("Date range", "טווח תאריכים", "Intervalo de fechas")
+    val autoLabel = label("Automatic", "אוטומטי", "Automático")
+    val compactLabel = label("Compact", "קומפקטי", "Compacto")
+    val longLabel = label("Multi-month", "מספר חודשים", "Varios meses")
+    val customRangeLabel = label("Custom number of days", "מספר ימים לבחירה", "Número de días personalizado")
+    fun chooseRange(count: Int) {
+        require(count in 1..MAX_CALENDAR_RANGE_DAYS)
+        windowDays = count
+        calendarSurface = "auto"
+        dayDetail = false
+        windowMenuOpen = false
+        customRangeOpen = false
+    }
+    if (customRangeOpen) {
+        val count = customRangeText.toIntOrNull()?.takeIf { it in 1..MAX_CALENDAR_RANGE_DAYS }
+        AlertDialog(onDismissRequest = { customRangeOpen = false }, title = { Text(customRangeLabel) },
+            text = { OutlinedTextField(customRangeText, { value ->
+                customRangeText = value.filter { it in '0'..'9' }.take(3)
+            }, label = { Text("1–$MAX_CALENDAR_RANGE_DAYS") }, singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                modifier = Modifier.testTag("calendar-custom-range-input")) },
+            confirmButton = { TextButton(onClick = { count?.let(::chooseRange) }, enabled = count != null,
+                modifier = Modifier.testTag("calendar-custom-range-apply")) { Text(label("Apply", "החלה", "Aplicar")) } },
+            dismissButton = { TextButton(onClick = { customRangeOpen = false }) { Text(stringResource(android.R.string.cancel)) } })
+    }
     fun pageTarget(delta: Long): LocalDate = when (view) {
         CalendarDisplay.DAY -> day.plusDays(delta).coerceIn(trip.start, trip.end)
         CalendarDisplay.FOUR_DAYS, CalendarDisplay.WEEK -> windowStart.plusDays(delta * span)
             .coerceIn(trip.start, lastWindowStart).let { if (it == windowStart) day else it }
-        CalendarDisplay.MONTH -> stepCalendarMonth(trip.start, trip.end, day, delta)
+        CalendarDisplay.MONTH -> if (resolvedSurface == "month") stepCalendarMonth(trip.start, trip.end, day, delta)
+            else windowStart.plusDays(delta * span).coerceIn(trip.start, lastWindowStart)
+                .let { if (it == windowStart) day else it }
     }
     fun page(delta: Long) {
         day = pageTarget(delta)
@@ -572,10 +603,10 @@ class MainActivity:ComponentActivity(){
                             }
                         }
                         IconToggleButton(
-                            checked = view == CalendarDisplay.MONTH,
+                            checked = resolvedSurface == "month" && !dayDetail,
                             onCheckedChange = {
                                 dayDetail = false
-                                calendarSurface = if (it) "month" else "grid"
+                                calendarSurface = if (it) "month" else "auto"
                             },
                             modifier = Modifier.size(44.dp).testTag("calendar-month-toggle"),
                         ) { Icon(Icons.Default.CalendarMonth, stringResource(R.string.calendar_month)) }
@@ -595,9 +626,10 @@ class MainActivity:ComponentActivity(){
                             Text(
                                 when (view) {
                                     CalendarDisplay.DAY -> labels.shortDate(day)
-                                    CalendarDisplay.FOUR_DAYS -> labels.range(visibleDays.first(), visibleDays.last())
+                                    CalendarDisplay.FOUR_DAYS -> labels.range(gridDays.first(), gridDays.last())
                                     CalendarDisplay.WEEK -> labels.range(week.first(), week.last(), showYear = true)
-                                    CalendarDisplay.MONTH -> day.format(DateTimeFormatter.ofPattern("LLLL uuuu", calendarLocale))
+                                    CalendarDisplay.MONTH -> if (resolvedSurface == "month") day.format(DateTimeFormatter.ofPattern("LLLL uuuu", calendarLocale))
+                                        else labels.range(gridDays.first(), gridDays.last(), showYear = true)
                                 },
                                 fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
                                 overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
@@ -613,7 +645,11 @@ class MainActivity:ComponentActivity(){
                         Box {
                             val selectedView = when (view) {
                                 CalendarDisplay.WEEK -> agendaLabel
-                                CalendarDisplay.MONTH -> stringResource(R.string.calendar_month)
+                                CalendarDisplay.MONTH -> when (resolvedSurface) {
+                                    "compact" -> compactLabel
+                                    "long" -> longLabel
+                                    else -> stringResource(R.string.calendar_month)
+                                }
                                 CalendarDisplay.DAY -> detailsLabel
                                 CalendarDisplay.FOUR_DAYS -> gridLabel
                             }
@@ -622,7 +658,8 @@ class MainActivity:ComponentActivity(){
                                 label = { Text("$viewLabel: $selectedView") },
                                 trailingIcon = { Icon(Icons.Default.ArrowDropDown, null) })
                             DropdownMenu(expanded = layoutMenuOpen, onDismissRequest = { layoutMenuOpen = false }) {
-                                listOf("grid" to gridLabel, "agenda" to agendaLabel, "day" to detailsLabel,
+                                listOf("auto" to autoLabel, "grid" to gridLabel, "agenda" to agendaLabel,
+                                    "compact" to compactLabel, "long" to longLabel, "day" to detailsLabel,
                                     "month" to stringResource(R.string.calendar_month)).forEach { (surface, text) ->
                                     DropdownMenuItem(text = { Text(text) },
                                         modifier = Modifier.testTag("calendar-view-$surface"),
@@ -639,7 +676,7 @@ class MainActivity:ComponentActivity(){
                             }
                         }
                         Spacer(Modifier.width(8.dp))
-                        if (view == CalendarDisplay.FOUR_DAYS || view == CalendarDisplay.WEEK) Box {
+                        if (view != CalendarDisplay.DAY) Box {
                             FilterChip(selected = windowMenuOpen, onClick = { windowMenuOpen = true },
                                 modifier = Modifier.testTag("calendar-date-range").semantics {
                                     contentDescription = rangeTitle
@@ -647,15 +684,18 @@ class MainActivity:ComponentActivity(){
                                 label = { Text(rangeLabel(windowDays)) },
                                 trailingIcon = { Icon(Icons.Default.ArrowDropDown, null) })
                             DropdownMenu(expanded = windowMenuOpen, onDismissRequest = { windowMenuOpen = false }) {
-                                listOf(1, 4, 7).forEach { count ->
+                                listOf(1, 4, 7, 14, 30, 90, 180, 365).forEach { count ->
                                     DropdownMenuItem(text = { Text(rangeLabel(count)) },
                                         modifier = Modifier.testTag("calendar-range-$count"),
-                                        onClick = {
-                                            windowDays = count
-                                            dayDetail = false
-                                            windowMenuOpen = false
-                                        })
+                                        onClick = { chooseRange(count) })
                                 }
+                                DropdownMenuItem(text = { Text(customRangeLabel) },
+                                    modifier = Modifier.testTag("calendar-range-custom"),
+                                    onClick = {
+                                        customRangeText = windowDays.toString()
+                                        windowMenuOpen = false
+                                        customRangeOpen = true
+                                    })
                             }
                         }
                     }
@@ -688,7 +728,15 @@ class MainActivity:ComponentActivity(){
                             )
                         }
                     }
-                    if (view == CalendarDisplay.MONTH) {
+                    if (view == CalendarDisplay.MONTH && resolvedSurface != "month") {
+                        CalendarRangeOverview(
+                            gridDays.first(), gridDays.last(), day, trip.start..trip.end, events, stays, labels,
+                            multiMonth = resolvedSurface == "long", modifier = Modifier.weight(1f), onPage = ::page,
+                        ) { selectedDate ->
+                            day = selectedDate
+                            openDayDetail()
+                        }
+                    } else if (view == CalendarDisplay.MONTH) {
                         CalendarMonthOverview(
                             tripMonthRows(trip.start, trip.end, day, calendarLocale),
                             day,
@@ -810,7 +858,7 @@ class MainActivity:ComponentActivity(){
                                             .mapValues { (_, arrivals) -> arrivals.size }
                                     }
                                 }
-                                CalendarGrid(visibleDays,day,events,stays,trip,{detail=it},{stayDraft=it},
+                                CalendarGrid(gridDays,day,events,stays,trip,{detail=it},{stayDraft=it},
                                     arrivalCounts = arrivalCounts,
                                     onDay={if(it in trip.start..trip.end){day=it;openDayDetail()}},onSlot={d,t->if(d in trip.start..trip.end){day=d;newEvent(d,t)}},
                                     onPage={page(it)},onMove={candidate->
@@ -1134,7 +1182,7 @@ private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: 
     val density=LocalDensity.current
     val labels = rememberCalendarDisplayDates()
     var zoom by rememberSaveable { mutableFloatStateOf(CALENDAR_ZOOM_DEFAULT) }
-    val shown=events.filter{it.date in days}
+    val shown=events.filter{it.date in days && it.date in trip.start..trip.end}
     val firstHour=0
     val lastHour=24
     val hours=lastHour-firstHour
@@ -1144,7 +1192,10 @@ private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: 
     val currentMove by rememberUpdatedState(onMove)
     val currentResize by rememberUpdatedState(onResize)
     BoxWithConstraints(Modifier.fillMaxSize()){
-        val colWidth = (maxWidth - rail) / days.size.coerceAtLeast(1)
+        val colWidth = with(density) {
+            // Round down per column so the complete selected range fits the physical viewport.
+            kotlin.math.floor((maxWidth - rail).toPx().coerceAtLeast(0f) / days.size.coerceAtLeast(1)).toDp()
+        }
         val hourHeight=((maxHeight-80.dp)/12).coerceIn(40.dp,64.dp)*zoom
         val hourPx=with(density){hourHeight.toPx()}
         // Initial focus is separate from the full scroll range; user scroll is retained.
@@ -1193,7 +1244,8 @@ private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: 
                     Icon(Icons.Default.Schedule, contentDescription = jumpLabel, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                 }
                 days.forEach{d->
-                    val selected = d == selectedDay
+                    val withinTrip = d in trip.start..trip.end
+                    val selected = withinTrip && d == selectedDay
                     val fullDate = labels.fullDate(d)
                     val count = arrivalCounts[d] ?: 0
                     val description = if (count > 0) stringResource(R.string.calendar_grid_date_arrivals, fullDate, count)
@@ -1202,8 +1254,9 @@ private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: 
                         Modifier.width(colWidth).fillMaxHeight()
                             .padding(horizontal = 3.dp, vertical = 2.dp)
                             .clip(RoundedCornerShape(8.dp))
-                            .background(if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-                            .selectable(selected, role = Role.Tab, onClick = { onDay(d) })
+                            .background(if (selected) MaterialTheme.colorScheme.primaryContainer else if (!withinTrip)
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f) else Color.Transparent)
+                            .selectable(selected, enabled = withinTrip, role = Role.Tab, onClick = { onDay(d) })
                             .semantics { contentDescription = description }
                             .testTag("calendar-grid-date-$d"),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1211,7 +1264,8 @@ private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: 
                     ) {
                         Text(labels.weekday(d), color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 10.sp, lineHeight = 12.sp)
-                        val dayColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onBackground
+                        val dayColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                            else if (!withinTrip) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onBackground
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(labels.dayNumber(d), color = dayColor,
                                 fontWeight = FontWeight.SemiBold, fontSize = 18.sp, lineHeight = 20.sp)
@@ -1228,9 +1282,10 @@ private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: 
                 var i=0
                 while(i<days.size){
                     val d=days[i]
-                    val stay=stays.firstOrNull{d>=it.checkIn&&d<it.checkOut}
+                    val stay=stays.firstOrNull{d in trip.start..trip.end && d>=it.checkIn&&d<it.checkOut}
                     var span=1
-                    if(stay!=null)while(i+span<days.size&&days[i+span]>=stay.checkIn&&days[i+span]<stay.checkOut)span++
+                    if(stay!=null)while(i+span<days.size && days[i+span] in trip.start..trip.end &&
+                        days[i+span]>=stay.checkIn&&days[i+span]<stay.checkOut)span++
                     val label=stay
                     Box(Modifier.width(colWidth*span).fillMaxHeight().padding(horizontal=1.dp,vertical=2.dp)){
                         if(label!=null)Box(Modifier.fillMaxSize().clip(RoundedCornerShape(5.dp)).background(MaterialTheme.colorScheme.primaryContainer).clickable{onStay(label)}.padding(horizontal=4.dp),contentAlignment=Alignment.Center){
@@ -1265,11 +1320,14 @@ private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: 
                     (firstHour until lastHour).forEach{hr->Text("%02d:00".format(hr),fontSize=9.sp,lineHeight=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.offset(y=hourHeight*(hr-firstHour)).padding(top=2.dp,end=4.dp).align(Alignment.TopEnd))}
                 }
                 days.forEachIndexed{dayIndex,d->
-                    Box(Modifier.width(colWidth).height(hourHeight*hours).border(.5.dp,MaterialTheme.colorScheme.outlineVariant)){
+                    val withinTrip = d in trip.start..trip.end
+                    val columnBackground = if (withinTrip) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                    Box(Modifier.width(colWidth).height(hourHeight*hours).background(columnBackground)
+                        .border(.5.dp,MaterialTheme.colorScheme.outlineVariant)){
                         Column(Modifier.pageFromEmptyCalendarSlots { currentPage(it) }){
                             repeat(hours*2){slot->
                                 val t=LocalTime.of(firstHour+slot/2,(slot%2)*30)
-                                Box(Modifier.fillMaxWidth().height(hourHeight/2).clickable(enabled=d in trip.start..trip.end){onSlot(d,t)}.semantics{contentDescription="Add event at $d $t"}){
+                                Box(Modifier.fillMaxWidth().height(hourHeight/2).clickable(enabled=withinTrip){onSlot(d,t)}.semantics{contentDescription="Add event at $d $t"}){
                                     HorizontalDivider(color=if(slot%2==0)MaterialTheme.colorScheme.outlineVariant else MaterialTheme.colorScheme.outlineVariant.copy(alpha=.35f),thickness=.5.dp)
                                 }
                             }
@@ -1293,6 +1351,7 @@ private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: 
                                             dy = 0f
                                             dragging = true
                                             dragPreview = snappedCalendarDrag(e, days, dayIndex, dx, dy, colPx, hourPx)
+                                                ?.takeIf { it.date in trip.start..trip.end }
                                         },
                                         onDragCancel = {
                                             dragPreview = null
@@ -1300,6 +1359,7 @@ private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: 
                                         },
                                         onDragEnd = {
                                             val candidate = snappedCalendarDrag(e, days, dayIndex, dx, dy, colPx, hourPx)
+                                                ?.takeIf { it.date in trip.start..trip.end }
                                             dragPreview = null
                                             dragging = false
                                             if (candidate != null && candidate != e) currentMove(candidate)
@@ -1309,6 +1369,7 @@ private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: 
                                         dx += amount.x
                                         dy += amount.y
                                         dragPreview = snappedCalendarDrag(e, days, dayIndex, dx, dy, colPx, hourPx)
+                                                ?.takeIf { it.date in trip.start..trip.end }
                                     }
                                 }
                                 Box(Modifier.offset(y=hourHeight*((start-firstHour*60)/60f)).padding(horizontal=1.dp).width(colWidth-2.dp).height(cardHeight).then(dragModifier).clip(RoundedCornerShape(5.dp)).background(c.copy(alpha=if(dragging).40f else .25f)).border(.8.dp,c.copy(alpha=.75f),RoundedCornerShape(5.dp)).clickable{onEvent(e)}.padding(horizontal=4.dp,vertical=if(short)1.dp else 4.dp)){
