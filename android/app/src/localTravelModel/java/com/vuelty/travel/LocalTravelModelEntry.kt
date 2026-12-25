@@ -69,7 +69,7 @@ internal fun rememberLegacyGroundedAsk(): suspend (String, String) -> LocalAskRe
             val question = raw.trim()
             val city = legacyPublicDestination(enteredCity)
                 ?: return@withContext LocalAskResult.Unavailable(R.string.local_model_unavailable_build)
-            if (question.isEmpty() || question.length > 180)
+            if (question.isEmpty() || question.length > 600)
                 return@withContext LocalAskResult.Unavailable(R.string.local_model_error)
             val store = ModelStore(File(context.noBackupFilesDir, "travel-assistant-models"))
             if (!store.available()) return@withContext LocalAskResult.Unavailable(R.string.local_model_unavailable_download)
