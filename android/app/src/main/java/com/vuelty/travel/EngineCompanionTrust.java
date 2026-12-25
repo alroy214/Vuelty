@@ -4,7 +4,7 @@ import java.util.Set;
 import java.util.HashSet;
 import java.util.Collections;
 
-/** Pure preflight policy for a future independently released Preview engine; no I/O or installation. */
+/** Exact official Preview engine provenance and pure preflight; no I/O or installation. */
 final class EngineCompanionTrust {
     static final String BASE_PACKAGE = "com.vuelty.travel.preview";
     static final String ENGINE_PACKAGE = "com.vuelty.travel.engine.preview";
@@ -17,8 +17,20 @@ final class EngineCompanionTrust {
 
     enum Availability { NOT_RELEASED, UNTRUSTED_BASE, NOT_INSTALLED, UNTRUSTED_ENGINE, HANDSHAKE_ELIGIBLE }
 
-    /** No signed standalone engine release exists yet. Never turn draft APK metadata into a pin. */
-    static ReleasePin officialRelease() { return null; }
+    /** Signed engine-preview-2, protected run 51800572103; public immutable release receipt. */
+    static ReleasePin reviewedRelease(String applicationId, boolean debug, boolean embeddedRuntime) {
+        if (!BASE_PACKAGE.equals(applicationId) || debug || embeddedRuntime) return null;
+        return new ReleasePin(2, "0.2.0-runtime-preview",
+                "6d9ff37458567fe6af7ea4aeb173e6edaef821f66ab69591833250b39079e6b3");
+    }
+    static boolean supportsAbi(String[] abis) {
+        if (abis == null) return false;
+        for (String abi : abis) if ("arm64-v8a".equals(abi) || "x86_64".equals(abi)) return true;
+        return false;
+    }
+    static ReleasePin officialRelease() {
+        return reviewedRelease(BuildConfig.APPLICATION_ID, BuildConfig.DEBUG, BuildConfig.LOCAL_TRAVEL_ENGINE_AVAILABLE);
+    }
 
     /** Input must come from a separately reviewed immutable official release record, not user links or feed claims. */
     static final class ReleasePin {
