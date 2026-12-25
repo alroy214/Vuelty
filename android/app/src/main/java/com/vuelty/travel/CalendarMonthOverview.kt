@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -20,6 +21,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
@@ -165,8 +167,13 @@ internal fun CalendarRangeOverview(
         (0L..6L).map { first.plus(it).getDisplayName(TextStyle.NARROW_STANDALONE, labels.locale) }
     }
     val monthFormat = remember(labels.locale) { DateTimeFormatter.ofPattern("LLLL uuuu", labels.locale) }
+    // A new range/presentation starts at its first section. Reusing the compact
+    // weekday anchor in multi-month mode would hide the newly inserted heading.
+    // Same-range recomposition and configuration recreation retain their scroll.
+    val rangeScroll = key(start, end, multiMonth) { rememberLazyListState() }
     LazyColumn(modifier.fillMaxWidth().testTag(if (multiMonth) "calendar-range-long" else "calendar-range-compact")
-        .calendarBodyPaging(onPage).padding(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        .calendarBodyPaging(onPage).padding(horizontal = 8.dp), state = rangeScroll,
+        verticalArrangement = Arrangement.spacedBy(4.dp)) {
         sections.forEach { (first, last) ->
             if (multiMonth) item(key = "month:$first") {
                 Text(first.format(monthFormat), modifier = Modifier.padding(top = 12.dp, bottom = 4.dp)
