@@ -41,11 +41,6 @@ import kotlinx.coroutines.withContext
 internal fun LocalTravelModelEntry() {
     val context = LocalContext.current
     if (BuildConfig.LOCAL_TRAVEL_ENGINE_AVAILABLE || context.packageName != "com.vuelty.travel.preview") return
-    var expanded by remember { mutableStateOf(false) }
-    TextButton(onClick = { expanded = !expanded }, modifier = Modifier.testTag("local-ai-install-engine")) {
-        Text(stringResource(R.string.local_model_open))
-    }
-    if (!expanded) return
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         IndependentEngineManagerCard()
         IndependentQwenCard(context.noBackupFilesDir)
@@ -128,5 +123,14 @@ private fun IndependentQwenCard(privateRoot: File) {
 
 @Composable
 internal fun rememberLocalTravelAsk(): suspend (String) -> LocalAskResult = {
+    LocalAskResult.Unavailable(R.string.local_model_unavailable_build)
+}
+
+/** Standalone Preview never offers the embedded lab online inference path. */
+@Suppress("UNUSED_PARAMETER")
+internal fun legacyPublicDestination(value: String): String? = null
+
+@Composable
+internal fun rememberLegacyGroundedAsk(): suspend (String, String) -> LocalAskResult = { _, _ ->
     LocalAskResult.Unavailable(R.string.local_model_unavailable_build)
 }
