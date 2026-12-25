@@ -5,6 +5,7 @@ on:
     paths:
       - 'android/shared-preferences.rev'
       - 'scripts/bootstrap-shared-preferences.sh'
+      - 'scripts/vuelty_persistence_instrumentation.sh'
       - 'android/app/src/androidTest/**'
       - 'android/app/src/main/java/com/vuelty/travel/TripRepository.kt'
       - 'android/app/src/main/java/com/vuelty/travel/CalendarWorkspaceRepository.kt'
@@ -35,6 +36,8 @@ jobs:
       - name: Assemble app and instrumentation APKs
         working-directory: android
         run: gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Check instrumentation command syntax
+        run: bash -n scripts/vuelty_persistence_instrumentation.sh
       - name: Enable hardware acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -48,14 +51,7 @@ jobs:
           arch: x86_64
           target: google_apis
           disable-animations: true
-          script: >-
-            bash -e -c 'cd android; gradle --no-daemon connectedDebugAndroidTest;
-            if [ "$VUELTY_PROVE_EMBEDDED_ASK" = true ]; then
-              mv app/build/outputs/androidTest-results "$RUNNER_TEMP/vuelty-normal-test-results";
-              status=0; gradle --no-daemon -PvueltyModelRuntime=lab :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.vuelty.travel.CalendarAssistantGuideUiTest#unsupportedSendShowsUnavailableInsteadOfSilentIdleAndCalendarCommandsStillWork || status=$?;
-              if [ -d app/build/outputs/androidTest-results ]; then mv app/build/outputs/androidTest-results "$RUNNER_TEMP/vuelty-embedded-ask-results"; fi;
-              mv "$RUNNER_TEMP/vuelty-normal-test-results" app/build/outputs/androidTest-results; exit "$status";
-            fi'
+          script: bash scripts/vuelty_persistence_instrumentation.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
