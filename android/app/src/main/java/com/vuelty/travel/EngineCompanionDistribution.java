@@ -42,8 +42,15 @@ final class EngineCompanionDistribution {
         URI assetUri() { return URI.create(ASSET_ORIGIN+tag+"/"+assetName); }
         boolean acceptsAsset(String asset) { return asset != null && assetUri().toASCIIString().equals(asset); }
     }
-    /** A draft APK or synthetic test record can never create an official distribution offer. */
-    static Record officialRecord() { return null; }
+    /** Public engine-preview-2 receipt; verified manifest SHA256 6c96fc979adbb9fb01949ee921f337ea9bd37fa45766a07b1fd77a5c2ab1a428. */
+    static Record reviewedRecord(String applicationId, boolean debug, boolean embeddedRuntime) {
+        EngineCompanionTrust.ReleasePin approved = EngineCompanionTrust.reviewedRelease(applicationId, debug, embeddedRuntime);
+        return approved == null ? null : new Record(approved, 49199222L,
+                "12a98fabe77959b1f395200a2e9cfcad57cf789c");
+    }
+    static Record officialRecord() {
+        return reviewedRecord(BuildConfig.APPLICATION_ID, BuildConfig.DEBUG, BuildConfig.LOCAL_TRAVEL_ENGINE_AVAILABLE);
+    }
     static boolean samePin(Record record,EngineCompanionTrust.ReleasePin approved) {
         return record != null && approved != null && record.pin.versionCode == approved.versionCode
                 && record.pin.versionName.equals(approved.versionName) && record.pin.apkSha256.equals(approved.apkSha256);
@@ -70,6 +77,7 @@ final class EngineCompanionDistribution {
     static boolean baseCanStage(Context caller,boolean explicitUserAction) {
         Record record=officialRecord(); EngineCompanionTrust.ReleasePin approved=EngineCompanionTrust.officialRelease();
         if (!explicitUserAction || !samePin(record,approved) || caller==null || Build.VERSION.SDK_INT<30
+                || !EngineCompanionTrust.supportsAbi(Build.SUPPORTED_ABIS)
                 || Looper.myLooper()==Looper.getMainLooper()) return false;
         try {
             PackageManager pm=caller.getPackageManager();
@@ -95,6 +103,7 @@ final class EngineCompanionDistribution {
     private static boolean verifyCandidate(Context caller,boolean explicitUserAction,File temporary) {
         Record record=officialRecord(); EngineCompanionTrust.ReleasePin approved=EngineCompanionTrust.officialRelease();
         if (!explicitUserAction || !samePin(record,approved) || caller==null || Build.VERSION.SDK_INT<30
+                || !EngineCompanionTrust.supportsAbi(Build.SUPPORTED_ABIS)
                 || Looper.myLooper()==Looper.getMainLooper()) return false;
         try {
             PackageManager pm=caller.getPackageManager();
