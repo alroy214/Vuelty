@@ -1,5 +1,6 @@
 package com.vuelty.travel
 
+import android.os.CancellationSignal
 import android.text.BidiFormatter
 import android.text.TextDirectionHeuristics
 import androidx.compose.foundation.layout.Arrangement
@@ -33,6 +34,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
@@ -48,6 +50,10 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -55,6 +61,32 @@ internal sealed interface LocalAskResult {
     data class Answer(val text: String) : LocalAskResult
     data class Unavailable(@androidx.annotation.StringRes val message: Int) : LocalAskResult
 }
+
+/** Only the explicitly submitted text can cross the local engine boundary. */
+internal suspend fun chosenIndependentAsk(
+    enabled: Boolean, chosen: Boolean, raw: String, invoke: suspend (String) -> LocalAskResult,
+): LocalAskResult {
+    val prompt = raw.trim()
+    if (!enabled || !chosen || prompt.isEmpty() || prompt.length > 180)
+        return LocalAskResult.Unavailable(R.string.local_model_unavailable_build)
+    return invoke(prompt)
+}
+
+private suspend fun askInstalledQwen(context: android.content.Context, prompt: String): LocalAskResult =
+    withContext(Dispatchers.IO) {
+        suspendCancellableCoroutine { continuation ->
+            val signal = CancellationSignal()
+            continuation.invokeOnCancellation { signal.cancel() }
+            try {
+                val result = EngineSelectedModelCaller.ask(context, true, true,
+                    EngineCompanionBinding.Model.QWEN, prompt, signal)
+                continuation.resume(if (result.status == EngineInferenceClientBinding.Status.ANSWER)
+                    LocalAskResult.Answer(result.answer) else LocalAskResult.Unavailable(R.string.local_model_error))
+            } catch (failure: Exception) {
+                continuation.resumeWithException(failure)
+            }
+        }
+    }
 
 private sealed interface AssistantAnswer {
     data object None : AssistantAnswer
@@ -122,6 +154,19 @@ internal fun CalendarAssistantSheet(
     }
     val scope = rememberCoroutineScope()
     val localAsk = rememberLocalTravelAsk()
+    val context = LocalContext.current
+    val independentEnabled = !BuildConfig.LOCAL_TRAVEL_ENGINE_AVAILABLE &&
+        context.packageName == "com.vuelty.travel.preview" && EngineInferenceClientBinding.enabled() &&
+        EngineCompanionTrust.officialRelease() != null
+    var independentChoice by remember(showing, workspace.trip.id, day) { mutableStateOf(false) }
+    var independentJob by remember { mutableStateOf<Job?>(null) }
+    LaunchedEffect(showing, workspace.trip.id, day) {
+        if (independentJob?.isActive == true) {
+            independentJob?.cancel()
+            answer = AssistantAnswer.None
+        }
+        independentJob = null
+    }
     val openGuideSource = LocalUriHandler.current::openUri
     val keyboard = LocalSoftwareKeyboardController.current
     val breakTitle = stringResource(R.string.calendar_assistant_break)
@@ -455,9 +500,12 @@ internal fun CalendarAssistantSheet(
                 CalendarAssistantIntent.Plan -> plan(day)
                 null -> {
                     answer = AssistantAnswer.Planning
-                    scope.launch {
+                    val choice = independentChoice
+                    val request = scope.launch {
                         answer = AssistantAnswer.Local(try {
-                            localAsk(raw.trim())
+                            if (choice) chosenIndependentAsk(independentEnabled, choice, raw) {
+                                askInstalledQwen(context.applicationContext, it)
+                            } else localAsk(raw.trim())
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (_: Exception) {
@@ -466,6 +514,7 @@ internal fun CalendarAssistantSheet(
                             LocalAskResult.Unavailable(R.string.local_model_error)
                         })
                     }
+                    if (choice) independentJob = request
                 }
                 else -> answer = AssistantAnswer.Draft(assistantChange(intent, workspace, day))
             }
@@ -505,6 +554,14 @@ internal fun CalendarAssistantSheet(
                 val plan = stringResource(R.string.calendar_assistant_plan)
                 TextButton(enabled = !asking, onClick = { input = plan; submit("plan my day") }) {
                     Text(plan)
+                }
+            }
+            if (independentEnabled) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = independentChoice, enabled = !asking,
+                        onCheckedChange = { independentChoice = it },
+                        modifier = Modifier.testTag("assistant-independent-qwen-choice"))
+                    Text(stringResource(R.string.optional_engine_ask_qwen))
                 }
             }
             LocalTravelModelEntry()
