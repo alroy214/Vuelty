@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -38,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import java.text.NumberFormat
 import java.time.LocalDate
 import java.time.format.TextStyle
+import java.time.format.DateTimeFormatter
 import java.time.temporal.WeekFields
 import kotlin.math.abs
 
@@ -97,8 +99,9 @@ private fun CalendarMonthDay(
     labels: CalendarDisplayDates,
     modifier: Modifier,
     onSelect: (LocalDate) -> Unit,
+    enabled: Boolean = true,
 ) {
-    val active = date == selectedDay
+    val active = enabled && date == selectedDay
     val countLabel = pluralStringResource(R.plurals.calendar_month_events, count, count)
     val fullLabel = if (hasStay) {
         stringResource(R.string.calendar_month_day_with_stay, labels.fullDate(date), countLabel)
@@ -112,9 +115,10 @@ private fun CalendarMonthDay(
                 contentDescription = fullLabel
                 selected = active
             }
-            .clickable(role = Role.Button) { onSelect(date) },
+            .clickable(enabled = enabled, role = Role.Button) { onSelect(date) },
         shape = MaterialTheme.shapes.small,
-        color = if (active) scheme.primaryContainer else scheme.surfaceVariant,
+        color = if (active) scheme.primaryContainer else if (enabled) scheme.surfaceVariant
+            else scheme.surfaceVariant.copy(alpha = 0.40f),
         contentColor = if (active) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(vertical = 5.dp)) {
@@ -130,6 +134,65 @@ private fun CalendarMonthDay(
                             NumberFormat.getIntegerInstance(labels.locale).format(count),
                             style = MaterialTheme.typography.labelSmall,
                         )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Compact exact selected range or grouped long-range calendar, independent of hourly zoom. */
+@Composable
+internal fun CalendarRangeOverview(
+    start: LocalDate,
+    end: LocalDate,
+    selectedDay: LocalDate,
+    editableDates: ClosedRange<LocalDate>,
+    events: List<Event>,
+    stays: List<Stay>,
+    labels: CalendarDisplayDates,
+    multiMonth: Boolean,
+    modifier: Modifier = Modifier,
+    onPage: (Long) -> Unit,
+    onSelect: (LocalDate) -> Unit,
+) {
+    val eventsPerDay = remember(events) { events.groupingBy(Event::date).eachCount() }
+    val sections = remember(start, end, multiMonth) {
+        if (multiMonth) calendarRangeMonthSections(start, end) else listOf(start to end)
+    }
+    val weekdayLabels = remember(labels.locale) {
+        val first = WeekFields.of(labels.locale).firstDayOfWeek
+        (0L..6L).map { first.plus(it).getDisplayName(TextStyle.NARROW_STANDALONE, labels.locale) }
+    }
+    val monthFormat = remember(labels.locale) { DateTimeFormatter.ofPattern("LLLL uuuu", labels.locale) }
+    LazyColumn(modifier.fillMaxWidth().testTag(if (multiMonth) "calendar-range-long" else "calendar-range-compact")
+        .calendarBodyPaging(onPage).padding(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        sections.forEach { (first, last) ->
+            if (multiMonth) item(key = "month:$first") {
+                Text(first.format(monthFormat), modifier = Modifier.padding(top = 12.dp, bottom = 4.dp)
+                    .testTag("calendar-range-month-$first"), style = MaterialTheme.typography.titleMedium)
+            }
+            item(key = "weekdays:$first") {
+                Row(Modifier.fillMaxWidth()) {
+                    weekdayLabels.forEach { name ->
+                        Box(Modifier.weight(1f).padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
+                            Text(name, style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            }
+            calendarRangeRows(first, last, labels.locale).forEachIndexed { index, week ->
+                item(key = "range:$first:$index") {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        week.forEach { date ->
+                            if (date == null) Box(Modifier.weight(1f).heightIn(min = 48.dp))
+                            else {
+                                val enabled = date in editableDates
+                                CalendarMonthDay(date, selectedDay, if (enabled) eventsPerDay[date] ?: 0 else 0,
+                                    enabled && stays.any { date >= it.checkIn && date < it.checkOut }, labels,
+                                    Modifier.weight(1f), onSelect, enabled = enabled)
+                            }
+                        }
                     }
                 }
             }
