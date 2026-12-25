@@ -1,0 +1,167 @@
+name: Vuelty unpublished signed engine download diagnostic
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_exact_diagnostic:
+        description: Confirm one actual engine download on a disposable tablet from an unpublished signed artifact only
+        type: boolean
+        default: false
+        required: true
+      diagnostic_build:
+        description: Exact distinct unpublished normal diagnostic build number
+        type: string
+        required: true
+      signer_run_id:
+        description: Exact successful protected official signer run ID (attempt 1, publication skipped)
+        type: string
+        required: true
+      signed_artifact_id:
+        description: Exact signed artifact ID (not unsigned)
+        type: string
+        required: true
+      signer_workflow_sha:
+        description: Exact main SHA that executed the reviewed protected signer workflow
+        type: string
+        required: true
+      reviewed_source_sha:
+        description: Exact reviewed product source SHA pinned by the signer
+        type: string
+        required: true
+      signed_archive_sha256:
+        description: Independently verified GitHub signed artifact archive SHA-256
+        type: string
+        required: true
+      signed_apk_sha256:
+        description: Independently verified signed diagnostic APK SHA-256 (not archive)
+        type: string
+        required: true
+  pull_request:
+    paths:
+      - '.github/workflows/vuelty-signed-engine-download-diagnostic.yml'
+      - 'scripts/vuelty_signed_engine_download_diagnostic.py'
+      - 'scripts/test_vuelty_signed_engine_download_diagnostic.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vuelty-signed-standalone-acceptance
+  cancel-in-progress: false
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Pure diagnostic guards and syntax only
+        run: |
+          python3 -m py_compile scripts/vuelty_signed_engine_download_diagnostic.py
+          python3 -m unittest discover -s scripts -p test_vuelty_signed_engine_download_diagnostic.py
+
+  diagnostic:
+    if: >-
+      github.repository == 'alroy214/Vuelty' && github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' && github.run_attempt == '1' && inputs.run_exact_diagnostic
+    needs: syntax
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+    env:
+      BUILD: ${{ inputs.diagnostic_build }}
+      SIGNER_RUN: ${{ inputs.signer_run_id }}
+      ARTIFACT_ID: ${{ inputs.signed_artifact_id }}
+      SIGNER_WORKFLOW_SHA: ${{ inputs.signer_workflow_sha }}
+      SOURCE_SHA: ${{ inputs.reviewed_source_sha }}
+      ARCHIVE_SHA: ${{ inputs.signed_archive_sha256 }}
+      APK_SHA: ${{ inputs.signed_apk_sha256 }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Verify exact nonpublic signed artifact provenance before download
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_SHA" == "$GITHUB_WORKFLOW_SHA" ]]
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "$GITHUB_SHA" ]]
+          [[ "$BUILD" =~ ^[1-9][0-9]{0,8}$ ]] && (( BUILD > 1215 && BUILD <= 999999999 ))
+          [[ "$SIGNER_RUN" =~ ^[1-9][0-9]{0,19}$ && "$ARTIFACT_ID" =~ ^[1-9][0-9]{0,19}$ ]]
+          [[ "$SIGNER_WORKFLOW_SHA" =~ ^[a-f0-9]{40}$ && "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$ARCHIVE_SHA" =~ ^[a-f0-9]{64}$ && "$APK_SHA" =~ ^[a-f0-9]{64}$ && "$ARCHIVE_SHA" != "$APK_SHA" ]]
+          repo="repos/$GITHUB_REPOSITORY"
+          gh api "$repo/actions/runs/$SIGNER_RUN/attempts/1" | jq -e --arg run "$SIGNER_RUN" --arg sha "$SIGNER_WORKFLOW_SHA" '
+            (.id|tostring)==$run and .run_attempt==1 and .head_sha==$sha and .head_branch=="main"
+            and .event=="workflow_dispatch" and .status=="completed" and .conclusion=="success"
+            and .head_repository.full_name=="alroy214/Vuelty"
+            and .path==".github/workflows/vuelty-modern-main-preview.yml"
+          ' >/dev/null
+          gh api "$repo/actions/runs/$SIGNER_RUN/attempts/1/jobs" | jq -e '
+            .total_count==3 and (.jobs|length)==3
+            and ([.jobs[]|select(.name=="build" and .conclusion=="success")]|length)==1
+            and ([.jobs[]|select(.name=="sign-official-preview" and .conclusion=="success")]|length)==1
+            and ([.jobs[]|select(.name=="publish-preview" and .conclusion=="skipped")]|length)==1
+          ' >/dev/null
+          [[ "$(gh api "$repo/contents/.github/workflows/vuelty-modern-main-preview.yml?ref=$SIGNER_WORKFLOW_SHA" --jq .content | base64 --decode | grep -Fxc "  SOURCE_SHA: $SOURCE_SHA")" == 1 ]]
+          gh api "$repo/compare/$SOURCE_SHA...$SIGNER_WORKFLOW_SHA" | jq -e --arg src "$SOURCE_SHA" '.merge_base_commit.sha==$src' >/dev/null
+          gh api "$repo/actions/artifacts/$ARTIFACT_ID" | jq -e --arg run "$SIGNER_RUN" --arg id "$ARTIFACT_ID" --arg sha "$SIGNER_WORKFLOW_SHA" --arg name "Vuelty-modern-Preview-normal-$BUILD-signed" --arg digest "sha256:$ARCHIVE_SHA" '
+            (.id|tostring)==$id and (.workflow_run.id|tostring)==$run and .workflow_run.head_sha==$sha
+            and .name==$name and .digest==$digest and .expired==false
+          ' >/dev/null
+          # A diagnostic candidate may never be a public or reserved canonical release.
+          gh api --paginate --slurp "$repo/git/matching-refs/tags/main-preview-?per_page=100" | jq -e --arg b "$BUILD" '
+            type=="array" and all(.[];type=="array") and all(.[][]; .ref!=("refs/tags/main-preview-"+$b) and .ref!=("refs/tags/main-preview-ai-"+$b))
+          ' >/dev/null
+          gh api --paginate --slurp "$repo/releases?per_page=100" | jq -e --arg b "$BUILD" '
+            type=="array" and all(.[];type=="array") and all(.[][]; .tag_name!=("main-preview-"+$b) and .tag_name!=("main-preview-ai-"+$b))
+          ' >/dev/null
+          echo 'Verified exact reviewed successful official signer, attempt 1, signed artifact, and publication skipped.'
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+        with:
+          cmdline-tools-version: '15859902'
+          packages: 'build-tools;35.0.0'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          repository: alroy214/Vuelty
+          run-id: ${{ inputs.signer_run_id }}
+          artifact-ids: ${{ inputs.signed_artifact_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/vuelty-unpublished-diagnostic
+          digest-mismatch: error
+      - name: Independently verify exact signed diagnostic base and engine-2 receipt
+        env:
+          VUELTY_RELEASE_FEED_TOKEN: ${{ github.token }} # Existing metadata-only read token
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/build-tools/35.0.0:$PATH"
+          python3 scripts/vuelty_signed_engine_download_diagnostic.py --step preflight \
+            --assets "$RUNNER_TEMP/vuelty-unpublished-diagnostic" --build "$BUILD" --apk-sha256 "$APK_SHA"
+      - name: Enable disposable emulator hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: One actual engine download only; stop before install or model
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -memory 4608
+          script: >-
+            python3 scripts/vuelty_signed_engine_download_diagnostic.py --step ui --assets "$RUNNER_TEMP/vuelty-unpublished-diagnostic"
+            --build "$BUILD" --apk-sha256 "$APK_SHA"
+      - name: Record diagnostic boundary
+        if: always()
+        run: |
+          echo 'Unpublished diagnostic signed base on disposable tablet only; no OTA, engine install, model, Ask, signing or release. Only fixed engine failure categories are logged.' >> "$GITHUB_STEP_SUMMARY"
