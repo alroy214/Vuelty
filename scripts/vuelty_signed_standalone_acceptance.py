@@ -22,7 +22,7 @@ ENGINE_SHA = "6d9ff37458567fe6af7ea4aeb173e6edaef821f66ab69591833250b39079e6b3"
 ENGINE_SOURCE = "12a98fabe77959b1f395200a2e9cfcad57cf789c"
 ENGINE_MANIFEST_SHA = "6c96fc979adbb9fb01949ee921f337ea9bd37fa45766a07b1fd77a5c2ab1a428"
 ENGINE_BYTES = 49199222
-CHOICE = "Use the installed on-device engine with Qwen for general questions"
+CHOICE = "Use offline AI"
 INSTALLERS = ("com.google.android.packageinstaller", "com.android.packageinstaller")
 
 
@@ -98,7 +98,9 @@ def verify_engine_bytes():
 
 
 def component_manager(width, height):
+    ui.home_settings()
     ui.tap(ui.search_scroll("On-device model", width, height))
+    ui.visible("AI & offline")
     ui.search_scroll("On-device engine", width, height)
 
 
@@ -143,7 +145,6 @@ def choose_engine(width, height):
         return None
     ui.tap(ui.wait("exact separate engine successful install and Done", done))
     ui.reset_activity()
-    open_ask()
     component_manager(width, height)
     ui.search_scroll("Verified engine installed.", width, height)
     ui.search_scroll("Download Qwen", width, height)
@@ -151,7 +152,10 @@ def choose_engine(width, height):
     ui.tap(ui.visible("Download Qwen"))
     ui.visible("Remove Qwen file", timeout=720)
     ui.visible("Model file stored on this device. The engine is separate.")
-    print("Verified exact separate installed engine bytes and explicit model download UI", flush=True)
+    ui.tap(ui.visible("Done"))
+    ui.visible("Language and appearance")
+    ui.tap(ui.visible("Done"))
+    print("Verified exact separate installed engine bytes and explicit model download UI via Settings", flush=True)
 
 
 def exact_checkbox(root):
@@ -225,7 +229,6 @@ def exercise(args):
     ui.reset_activity()
     ui.verify_fixture(date)
     no_engine()
-    open_ask()
     choose_engine(width, height)
     offline_ask(width, height)
     require(ui.installed_identity() == (args.target_build + 3, uid), "Base identity changed during engine flow")
