@@ -93,7 +93,7 @@ def exercise(args):
     # Only one actual app download. No install, Qwen, Ask or updater tap.
     ui.tap(action)
     try:
-        wait_engine_ready()
+        wait_engine_ready(unpublished_diagnostic=True)
     finally:
         diagnostic_log()
         no_engine()
