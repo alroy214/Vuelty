@@ -178,6 +178,33 @@ def verify_english_menu():
     visible("Language and appearance")
 
 
+def open_fixture_slot(date):
+    slot = f"Add event at {date} {EVENT_START}"
+    if find(snapshot(), slot) is None:
+        # A clean signed 1212 calendar starts at 10:00, not midnight. Use the
+        # installed calendar's accessible hour picker rather than assuming its viewport.
+        tap(visible("Jump to hour"))
+        for _ in range(8):
+            root = snapshot()
+            assert find(root, "Jump to hour") is not None, "Hour-picker dialog is not visible"
+            hour = find(root, EVENT_START)
+            if hour is not None:
+                tap(hour)
+                break
+            hours = unique(node for node in root.iter("node")
+                           if node.get("package") == PACKAGE and node.get("scrollable") == "true")
+            assert hours is not None, "Expected one visible hour-picker list"
+            x1, y1, x2, y2 = map(int, re.findall(r"-?\d+", hours.attrib["bounds"]))
+            assert x2 > x1 and y2 > y1, hours.attrib
+            x = str((x1 + x2) // 2)
+            # Earlier hours are above the current hour in the ascending list.
+            shell("input", "swipe", x, str(y1 + (y2-y1)//5),
+                  x, str(y1 + (y2-y1)*4//5), "450")
+        else:
+            raise AssertionError(f"Hour-picker option not found: {EVENT_START}")
+    tap(visible(slot))
+
+
 def make_fixture(width, height):
     tap(visible("Create a trip"))
     visible("Plan your trip")
@@ -186,8 +213,7 @@ def make_fixture(width, height):
     tap(search_scroll("Open trip calendar", width, height))
     visible(TRIP)
     date = shell("date", "+%Y-%m-%d").strip()
-    # Toolbar Add event defaults to noon, outside the verified 00:00–06:30 viewport.
-    tap(visible(f"Add event at {date} {EVENT_START}"))
+    open_fixture_slot(date)
     visible("Event editor")
     visible(date)
     visible(EVENT_START)
