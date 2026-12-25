@@ -23,13 +23,13 @@ concurrency:
   group: vuelty-signed-preview-global
   cancel-in-progress: false
 env:
-  SOURCE_SHA: 6c1d860438bada900eb6bed7986c4d9946d9b9e7
+  SOURCE_SHA: e50850d40346a080526c246ac8c4b4b51b363a0d
   SOURCE_VERSION: '0.3.0'
   PREVIEW_VARIANT: ${{ inputs.preview_variant }}
   APK_PREFIX: ${{ inputs.preview_variant == 'ai' && 'Vuelty-Preview-AI' || 'Vuelty-Preview' }}
   TAG_PREFIX: ${{ inputs.preview_variant == 'ai' && 'main-preview-ai' || 'main-preview' }}
   MODEL_RUNTIME: ${{ inputs.preview_variant == 'ai' && 'preview' || 'none' }}
-  RETIRED_ANDROID_WORKFLOW_BLOB: c443a3ec65ca935c785d88a1730442d0c9fc7f5b
+  RETIRED_ANDROID_WORKFLOW_BLOB: f285fcf4c9e8c5af6f5ea798b3047a48e019e508
 
 jobs:
   build:
