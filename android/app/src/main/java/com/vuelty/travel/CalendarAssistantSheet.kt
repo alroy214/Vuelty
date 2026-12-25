@@ -13,6 +13,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -58,9 +59,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal sealed interface LocalAskResult {
-    data class Answer(val text: String) : LocalAskResult
+    data class Answer(val text: String, val searchUnavailable: Boolean = false) : LocalAskResult
+    data class Grounded(val sources: List<LocalAskSource>, val note: String?) : LocalAskResult
     data class Unavailable(@androidx.annotation.StringRes val message: Int) : LocalAskResult
 }
+
+internal data class LocalAskSource(val title: String, val excerpt: String, val url: String)
 
 /** Only the explicitly submitted text can cross the local engine boundary. */
 internal suspend fun chosenIndependentAsk(
@@ -154,11 +158,17 @@ internal fun CalendarAssistantSheet(
     }
     val scope = rememberCoroutineScope()
     val localAsk = rememberLocalTravelAsk()
+    val legacyGroundedAsk = rememberLegacyGroundedAsk()
     val context = LocalContext.current
     val independentEnabled = !BuildConfig.LOCAL_TRAVEL_ENGINE_AVAILABLE &&
         context.packageName == "com.vuelty.travel.preview" && EngineInferenceClientBinding.enabled() &&
         EngineCompanionTrust.officialRelease() != null
     var independentChoice by remember(showing, workspace.trip.id, day) { mutableStateOf(false) }
+    val legacyOnlineAvailable = BuildConfig.LOCAL_TRAVEL_ENGINE_AVAILABLE && "arm64-v8a" in android.os.Build.SUPPORTED_ABIS
+    var onlineCity by remember(showing, workspace.trip.id, day) { mutableStateOf<String?>(null) }
+    var onlineCityDraft by remember(showing, workspace.trip.id, day) { mutableStateOf("") }
+    var onlineCityDialog by remember(showing, workspace.trip.id, day) { mutableStateOf(false) }
+    var modelSettingsOpen by remember(showing, workspace.trip.id) { mutableStateOf(false) }
     var independentJob by remember { mutableStateOf<Job?>(null) }
     LaunchedEffect(showing, workspace.trip.id, day) {
         if (independentJob?.isActive == true) {
@@ -501,11 +511,13 @@ internal fun CalendarAssistantSheet(
                 null -> {
                     answer = AssistantAnswer.Planning
                     val choice = independentChoice
+                    val selectedCity = onlineCity?.takeIf { legacyOnlineAvailable }
                     val request = scope.launch {
                         answer = AssistantAnswer.Local(try {
                             if (choice) chosenIndependentAsk(independentEnabled, choice, raw) {
                                 askInstalledQwen(context.applicationContext, it)
-                            } else localAsk(raw.trim())
+                            } else if (selectedCity != null) legacyGroundedAsk(raw.trim(), selectedCity)
+                            else localAsk(raw.trim())
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (_: Exception) {
@@ -514,7 +526,7 @@ internal fun CalendarAssistantSheet(
                             LocalAskResult.Unavailable(R.string.local_model_error)
                         })
                     }
-                    if (choice) independentJob = request
+                    independentJob = request
                 }
                 else -> answer = AssistantAnswer.Draft(assistantChange(intent, workspace, day))
             }
@@ -522,6 +534,21 @@ internal fun CalendarAssistantSheet(
     }
     val reviewScroll = rememberScrollState()
     if (!showing) return
+    if (modelSettingsOpen) AiOfflineSettingsDialog { modelSettingsOpen = false }
+    if (onlineCityDialog && legacyOnlineAvailable) {
+        val validCity = legacyPublicDestination(onlineCityDraft)
+        AlertDialog(onDismissRequest = { onlineCityDialog = false },
+            title = { Text(stringResource(R.string.assistant_online_city_prompt)) },
+            text = { OutlinedTextField(onlineCityDraft, { if (it.length <= 80) onlineCityDraft = it },
+                label = { Text(stringResource(R.string.local_model_destination)) }, singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("local-travel-model-public-destination")) },
+            confirmButton = { TextButton(enabled = validCity != null, onClick = {
+                onlineCity = validCity; onlineCityDialog = false
+            }) { Text(stringResource(android.R.string.ok)) } },
+            dismissButton = { TextButton(onClick = { onlineCityDialog = false }) {
+                Text(stringResource(android.R.string.cancel))
+            } })
+    }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(onDismissRequest = onClose, sheetState = sheetState) {
         Column(
@@ -561,13 +588,38 @@ internal fun CalendarAssistantSheet(
                     Checkbox(checked = independentChoice, enabled = !asking,
                         onCheckedChange = { independentChoice = it },
                         modifier = Modifier.testTag("assistant-independent-qwen-choice"))
-                    Text(stringResource(R.string.optional_engine_ask_qwen))
+                    Text(stringResource(R.string.assistant_ai_local_short))
                 }
             }
-            LocalTravelModelEntry()
+            if (legacyOnlineAvailable) {
+                TextButton(enabled = !asking, onClick = {
+                    if (onlineCity != null) onlineCity = null else { onlineCityDraft = ""; onlineCityDialog = true }
+                }, modifier = Modifier.testTag("local-travel-model-online")) {
+                    Text(if (onlineCity == null) stringResource(R.string.assistant_online_sources)
+                        else stringResource(R.string.assistant_online_city_selected, onlineCity.orEmpty()) + " · " +
+                            stringResource(R.string.assistant_online_stop))
+                }
+            }
+            if (context.packageName == "com.vuelty.travel.preview" || BuildConfig.LOCAL_TRAVEL_ENGINE_AVAILABLE) {
+                TextButton(enabled = !asking, onClick = { modelSettingsOpen = true },
+                    modifier = Modifier.testTag("assistant-ai-settings")) {
+                    Text(stringResource(R.string.assistant_ai_settings))
+                }
+            }
             when (val result = answer) {
                 is AssistantAnswer.Local -> when (val local = result.result) {
-                    is LocalAskResult.Answer -> Text(local.text, modifier = Modifier.testTag("calendar-assistant-local-answer"))
+                    is LocalAskResult.Answer -> {
+                        if (local.searchUnavailable) Text(stringResource(R.string.local_model_search_error))
+                        Text(local.text, modifier = Modifier.testTag("calendar-assistant-local-answer"))
+                    }
+                    is LocalAskResult.Grounded -> {
+                        local.note?.let { Text(it) }
+                        Text(stringResource(R.string.local_model_sources), style = MaterialTheme.typography.labelLarge)
+                        local.sources.forEach { source ->
+                            TextButton(onClick = { runCatching { openGuideSource(source.url) } }) { Text(source.title) }
+                            Text(source.excerpt, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
                     is LocalAskResult.Unavailable -> {
                         Text(stringResource(local.message), modifier = Modifier.testTag("calendar-assistant-unavailable"))
                         Text(stringResource(R.string.calendar_assistant_examples))
