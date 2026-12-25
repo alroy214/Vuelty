@@ -22,7 +22,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
-/** Dormant draft v3 transport. Never wired to Ask; fixed-off until reviewed real engine acceptance. */
+/** Offline V3 transport: exact official normal Preview identity and explicit user choice only. */
 final class EngineInferenceClientBinding {
     private static final long CONNECT_MS = 20_000, INFERENCE_MS = 130_000;
     private static final AtomicBoolean ACTIVE = new AtomicBoolean();
@@ -37,7 +37,8 @@ final class EngineInferenceClientBinding {
         final String id, answer; final int result, uid;
         Response(String id,int result,String answer,int uid) { this.id=id; this.result=result; this.answer=answer; this.uid=uid; }
     }
-    static boolean enabled() { return false; }
+    static boolean enabled() { return EngineCompanionTrust.officialRelease() != null
+            && Build.VERSION.SDK_INT >= 30 && EngineCompanionTrust.supportsAbi(Build.SUPPORTED_ABIS); }
     static boolean validPrompt(String prompt) { return prompt != null && !prompt.trim().isEmpty() && prompt.length() <= 600; }
     static Result decode(String expected,String actual,int status,String answer,boolean trusted,boolean stopped) {
         if (stopped) return outcome(Status.CANCELLED);
