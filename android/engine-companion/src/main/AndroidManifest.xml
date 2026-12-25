@@ -7,6 +7,7 @@
     </queries>
     <application android:label="Vuelty Engine (Preview)" android:allowBackup="false"
         android:supportsRtl="true" android:usesCleartextTraffic="false">
+        <meta-data android:name="com.vuelty.travel.engine.INFERENCE_MODE" android:value="${engineInferenceMode}" />
         <service android:name="com.vuelty.travel.engine.EngineHandshakeService"
             android:exported="true"
             android:permission="com.vuelty.travel.engine.preview.permission.BIND_ENGINE" />
