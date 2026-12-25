@@ -178,31 +178,45 @@ def verify_english_menu():
     visible("Language and appearance")
 
 
-def open_fixture_slot(date):
-    slot = f"Add event at {date} {EVENT_START}"
-    if find(snapshot(), slot) is None:
-        # A clean signed 1212 calendar starts at 10:00, not midnight. Use the
-        # installed calendar's accessible hour picker rather than assuming its viewport.
-        tap(visible("Jump to hour"))
-        for _ in range(8):
-            root = snapshot()
-            assert find(root, "Jump to hour") is not None, "Hour-picker dialog is not visible"
-            hour = find(root, EVENT_START)
-            if hour is not None:
-                tap(hour)
-                break
-            hours = unique(node for node in root.iter("node")
-                           if node.get("package") == PACKAGE and node.get("scrollable") == "true")
-            assert hours is not None, "Expected one visible hour-picker list"
-            x1, y1, x2, y2 = map(int, re.findall(r"-?\d+", hours.attrib["bounds"]))
-            assert x2 > x1 and y2 > y1, hours.attrib
-            x = str((x1 + x2) // 2)
-            # Earlier hours are above the current hour in the ascending list.
-            shell("input", "swipe", x, str(y1 + (y2-y1)//5),
-                  x, str(y1 + (y2-y1)*4//5), "450")
-        else:
-            raise AssertionError(f"Hour-picker option not found: {EVENT_START}")
-    tap(visible(slot))
+def jump_to_fixture_hour():
+    # A clean signed 1212 calendar starts at 10:00. This picker is only
+    # used to reveal the saved fixture, never to tap its creation grid.
+    tap(visible("Jump to hour"))
+    for _ in range(8):
+        root = snapshot()
+        assert find(root, "Jump to hour") is not None, "Hour-picker dialog is not visible"
+        hour = find(root, EVENT_START)
+        if hour is not None:
+            tap(hour)
+            return
+        hours = unique(node for node in root.iter("node")
+                       if node.get("package") == PACKAGE and node.get("scrollable") == "true")
+        assert hours is not None, "Expected one visible hour-picker list"
+        x1, y1, x2, y2 = map(int, re.findall(r"-?\d+", hours.attrib["bounds"]))
+        assert x2 > x1 and y2 > y1, hours.attrib
+        x = str((x1 + x2) // 2)
+        shell("input", "swipe", x, str(y1 + (y2-y1)//5),
+              x, str(y1 + (y2-y1)*4//5), "450")
+    raise AssertionError(f"Hour-picker option not found: {EVENT_START}")
+
+
+def replace_fixture_time(old, new):
+    # The actual signed editor exposes editable time fields, prefilled by
+    # toolbar Add event with exact noon/13:00 values for the selected date.
+    def field(root, value):
+        if find(root, "Event editor") is None:
+            return None
+        return unique(node for node in root.iter("node")
+                      if node.get("package") == PACKAGE
+                      and node.get("class") == "android.widget.EditText"
+                      and node.get("enabled") == "true" and node.get("text") == value)
+
+    tap(wait(f"exact editable event time {old}", lambda root: field(root, old)))
+    key("KEYCODE_MOVE_END")
+    shell("input", "keyevent", *(["KEYCODE_DEL"] * len(old)))
+    shell("input", "text", new)
+    hide_keyboard()
+    wait(f"exact edited event time {new}", lambda root: field(root, new))
 
 
 def make_fixture(width, height):
@@ -213,13 +227,19 @@ def make_fixture(width, height):
     tap(search_scroll("Open trip calendar", width, height))
     visible(TRIP)
     date = shell("date", "+%Y-%m-%d").strip()
-    open_fixture_slot(date)
+    tap(visible("Add event"))
     visible("Event editor")
+    visible(date)
+    replace_fixture_time("12:00", EVENT_START)
+    replace_fixture_time("13:00", EVENT_END)
     visible(date)
     visible(EVENT_START)
     visible(EVENT_END)
     edit("Title", EVENT)
     tap(search_scroll("Save event", width, height))
+    visible("Add event")
+    if find(snapshot(), EVENT) is None:
+        jump_to_fixture_hour()
     visible(EVENT)
     verify_event_details(date)
     reset_activity()
