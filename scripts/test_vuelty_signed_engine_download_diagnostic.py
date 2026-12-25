@@ -16,6 +16,13 @@ class SignedEngineDiagnosticTest(unittest.TestCase):
                          "phase=BODY_READ category=UNKNOWN evidence=FIRST_BYTES"))
         self.assertEqual(diagnostic.fixed_lines(raw), (stage, archive))
 
+    def test_deadline_observation_is_only_an_explicit_unpublished_opt_in(self):
+        with patch("vuelty_signed_standalone_acceptance.report_engine_state"), patch(
+                "vuelty_signed_standalone_acceptance.ui.wait", return_value=True) as wait:
+            diagnostic.wait_engine_ready()
+            diagnostic.wait_engine_ready(unpublished_diagnostic=True)
+        self.assertEqual([call.kwargs["timeout"] for call in wait.call_args_list], [360, 630])
+
     def test_rejects_published_number_and_bad_digest_before_any_tools(self):
         with tempfile.TemporaryDirectory() as temp, patch.object(diagnostic.subprocess, "check_output") as tool:
             directory = Path(temp)
