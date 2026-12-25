@@ -204,6 +204,7 @@ class MainActivity:ComponentActivity(){
     var tab by rememberSaveable(trip.id){mutableIntStateOf(0)}
     var calendarSurface by rememberSaveable(trip.id) { mutableStateOf("auto") }
     var windowDays by rememberSaveable(trip.id) { mutableIntStateOf(4) }
+    var rangeExplicit by rememberSaveable(trip.id) { mutableStateOf(false) }
     var dayDetail by rememberSaveable(trip.id) { mutableStateOf(false) }
     var layoutMenuOpen by remember(trip.id) { mutableStateOf(false) }
     var windowMenuOpen by remember(trip.id) { mutableStateOf(false) }
@@ -266,8 +267,10 @@ class MainActivity:ComponentActivity(){
     val windowStart = windowAnchor(day)
     val lastWindowStart = windowAnchor(trip.end)
     // Grid range controls the viewport even when a trip ends before the last column.
-    val gridDays = (0L until span).map(windowStart::plusDays)
-    val visibleDays = gridDays.takeWhile { !it.isAfter(trip.end) }
+    val selectedRange = (0L until span).map(windowStart::plusDays)
+    val visibleDays = selectedRange.takeWhile { !it.isAfter(trip.end) }
+    // Preserve the default trip-only view until the traveler actually chooses a span.
+    val gridDays = if (rangeExplicit) selectedRange else visibleDays
     val week = visibleDays
     val labels = rememberCalendarDisplayDates()
     val calendarLocale = labels.locale
@@ -290,6 +293,7 @@ class MainActivity:ComponentActivity(){
     fun chooseRange(count: Int) {
         require(count in 1..MAX_CALENDAR_RANGE_DAYS)
         windowDays = count
+        rangeExplicit = true
         calendarSurface = "auto"
         dayDetail = false
         windowMenuOpen = false
