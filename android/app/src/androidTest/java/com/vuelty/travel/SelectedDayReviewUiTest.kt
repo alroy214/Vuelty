@@ -133,73 +133,87 @@ class SelectedDayReviewUiTest {
                 withCalendar(database, ParisGardenReviewRuntime(clock::instant) {
                     error("Local event pickers must not call external providers")
                 }) {
-                    awaitText("Dec 11 – Dec 12").assertIsDisplayed()
-                    fun openEditor() {
-                        compose.onNodeWithContentDescription("Add event at $day 23:30")
-                            .performScrollTo().assertIsDisplayed().performClick()
-                        awaitText("Event editor").assertIsDisplayed()
-                        compose.onNodeWithText("Live preview").assertDoesNotExist()
-                        compose.onNodeWithTag("event-edit-date").assertExists()
-                        compose.onNodeWithTag("event-edit-start").assertExists()
-                        compose.onNodeWithTag("event-edit-end").assertExists()
-                        compose.onNodeWithText("Location").assertExists()
-                        compose.onNodeWithText("Notes").assertExists()
-                        compose.onNodeWithText("Save event").assertExists()
-                    }
-                    fun open(field: String) {
-                        compose.onNodeWithTag("event-picker-open-$field").performScrollTo().performClick()
-                    }
-                    fun dateCell(value: LocalDate) = compose.onNode(
-                        hasAnyAncestor(hasTestTag("event-picker-date")) and hasClickAction() and
-                            (hasText("December ${value.dayOfMonth}", substring = true) or
-                                hasContentDescription("December ${value.dayOfMonth}", substring = true)),
-                    )
-                    fun chooseMinute(field: String, old: String, next: String) {
-                        open(field)
-                        compose.onNodeWithTag("event-picker-time-mode").performClick()
-                        compose.onNode(
-                            hasAnyAncestor(hasTestTag("event-picker-time")) and hasSetTextAction() and hasText(old),
-                            useUnmergedTree = true,
-                        ).performTextReplacement(next)
-                    }
+                    var phase = "initial calendar date range"
+                    try {
+                        awaitText("Dec 11 – Dec 12").assertIsDisplayed()
+                        fun openEditor() {
+                            compose.onNodeWithContentDescription("Add event at $day 23:30")
+                                .performScrollTo().assertIsDisplayed().performClick()
+                            awaitText("Event editor").assertIsDisplayed()
+                            compose.onNodeWithText("Live preview").assertDoesNotExist()
+                            compose.onNodeWithTag("event-edit-date").assertExists()
+                            compose.onNodeWithTag("event-edit-start").assertExists()
+                            compose.onNodeWithTag("event-edit-end").assertExists()
+                            compose.onNodeWithText("Location").assertExists()
+                            compose.onNodeWithText("Notes").assertExists()
+                            compose.onNodeWithText("Save event").assertExists()
+                        }
+                        fun open(field: String) {
+                            compose.onNodeWithTag("event-picker-open-$field").performScrollTo().performClick()
+                        }
+                        fun dateCell(value: LocalDate) = compose.onNode(
+                            hasAnyAncestor(hasTestTag("event-picker-date")) and hasClickAction() and
+                                (hasText("December ${value.dayOfMonth}", substring = true) or
+                                    hasContentDescription("December ${value.dayOfMonth}", substring = true)),
+                        )
+                        fun chooseMinute(field: String, old: String, next: String) {
+                            open(field)
+                            compose.onNodeWithTag("event-picker-time-mode").performClick()
+                            compose.onNode(
+                                hasAnyAncestor(hasTestTag("event-picker-time")) and hasSetTextAction() and hasText(old),
+                                useUnmergedTree = true,
+                            ).performTextReplacement(next)
+                        }
 
-                    openEditor()
-                    open("date")
-                    awaitText("Choose event date").assertIsDisplayed()
-                    dateCell(bookingDate.plusDays(1)).assertIsNotEnabled()
-                    dateCell(bookingDate).assertIsEnabled().performClick()
-                    compose.onNodeWithTag("event-picker-cancel").performClick()
-                    compose.onNodeWithTag("event-edit-date").assertTextContains(day.toString())
-                    chooseMinute("start", "30", "45")
-                    compose.onNodeWithTag("event-picker-accept").performClick()
-                    compose.onNodeWithTag("event-edit-start").assertTextContains("23:45")
-                    assertUnchanged(dao)
-                    awaitText("Cancel").performScrollTo().performClick()
-                    assertUnchanged(dao)
+                        phase = "first editor opening"
+                        openEditor()
+                        phase = "first date picker"
+                        open("date")
+                        awaitText("Choose event date").assertIsDisplayed()
+                        dateCell(bookingDate.plusDays(1)).assertIsNotEnabled()
+                        dateCell(bookingDate).assertIsEnabled().performClick()
+                        compose.onNodeWithTag("event-picker-cancel").performClick()
+                        compose.onNodeWithTag("event-edit-date").assertTextContains(day.toString())
+                        chooseMinute("start", "30", "45")
+                        compose.onNodeWithTag("event-picker-accept").performClick()
+                        compose.onNodeWithTag("event-edit-start").assertTextContains("23:45")
+                        assertUnchanged(dao)
+                        phase = "cancel first draft"
+                        awaitText("Cancel").performScrollTo().performClick()
+                        assertUnchanged(dao)
 
-                    openEditor()
-                    open("date")
-                    awaitText("Choose event date").assertIsDisplayed()
-                    dateCell(bookingDate.plusDays(1)).assertIsNotEnabled()
-                    dateCell(bookingDate).assertIsEnabled().performClick()
-                    compose.onNodeWithTag("event-picker-accept").performClick()
-                    compose.onNodeWithTag("event-edit-date").assertTextContains(bookingDate.toString())
-                    chooseMinute("start", "30", "45")
-                    compose.onNodeWithTag("event-picker-accept").performClick()
-                    chooseMinute("end", "45", "55")
-                    compose.onNodeWithTag("event-picker-accept").performClick()
-                    compose.onNodeWithTag("event-edit-end").assertTextContains("23:55")
-                    compose.onNodeWithTag("event-edit-title").performScrollTo().performTextReplacement("Picker fixture event")
-                    compose.onNode(hasText("Picker fixture event") and hasClickAction() and !hasSetTextAction())
-                        .assertDoesNotExist()
-                    assertUnchanged(dao)
-                    awaitText("Save event").performScrollTo().performClick()
-                    compose.waitUntil(timeoutMillis = 12_000) { dao.trip(trip.id)?.revision == 1L }
-                    val saved = dao.events(trip.id).single { it.title == "Picker fixture event" }
-                    assertEquals(bookingDate.toString(), saved.date)
-                    assertEquals("23:45", saved.start)
-                    assertEquals("23:55", saved.end)
-                    assertEquals(booking, dao.event(trip.id, booking.id))
+                        phase = "second editor opening after cancel"
+                        openEditor()
+                        phase = "second date picker"
+                        open("date")
+                        awaitText("Choose event date").assertIsDisplayed()
+                        dateCell(bookingDate.plusDays(1)).assertIsNotEnabled()
+                        dateCell(bookingDate).assertIsEnabled().performClick()
+                        compose.onNodeWithTag("event-picker-accept").performClick()
+                        compose.onNodeWithTag("event-edit-date").assertTextContains(bookingDate.toString())
+                        chooseMinute("start", "30", "45")
+                        compose.onNodeWithTag("event-picker-accept").performClick()
+                        chooseMinute("end", "45", "55")
+                        compose.onNodeWithTag("event-picker-accept").performClick()
+                        compose.onNodeWithTag("event-edit-end").assertTextContains("23:55")
+                        val titleField = compose.onNodeWithTag("event-edit-title").performScrollTo()
+                        titleField.performTextReplacement("Picker fixture event")
+                        titleField.assertTextContains("Picker fixture event").performImeAction()
+                        compose.onNode(hasText("Picker fixture event") and hasClickAction() and !hasSetTextAction())
+                            .assertDoesNotExist()
+                        assertUnchanged(dao)
+                        phase = "save event control"
+                        awaitText("Save event").performScrollTo().assertIsDisplayed().performClick()
+                        phase = "saved Room revision becomes one"
+                        compose.waitUntil(timeoutMillis = 12_000) { dao.trip(trip.id)?.revision == 1L }
+                        val saved = dao.events(trip.id).single { it.title == "Picker fixture event" }
+                        assertEquals(bookingDate.toString(), saved.date)
+                        assertEquals("23:45", saved.start)
+                        assertEquals("23:55", saved.end)
+                        assertEquals(booking, dao.event(trip.id, booking.id))
+                    } catch (timeout: androidx.compose.ui.test.ComposeTimeoutException) {
+                        throw AssertionError("Event picker regression timed out at $phase", timeout)
+                    }
                 }
             }
         } finally {

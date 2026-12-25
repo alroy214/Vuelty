@@ -1,0 +1,20 @@
+<resources>
+    <string name="optional_engine_card_title">מנוע מקומי</string>
+    <string name="optional_engine_not_released">המנוע הנפרד עדיין לא זמין. אפשר להוריד את המודל בינתיים.</string>
+    <string name="optional_model_checking">בודק את המודל…</string>
+    <string name="optional_model_saved">קובץ המודל שמור במכשיר. המנוע נפרד.</string>
+    <string name="optional_model_invalid">לא ניתן להשתמש בקובץ המודל.</string>
+    <string name="optional_model_remove_confirm">רק קובץ המודל של Qwen יוסר. האפליקציה והמנוע יישארו ללא שינוי.</string>
+    <string name="optional_engine_checking">בודק את המנוע…</string>
+    <string name="optional_engine_available">המנוע זמין.</string>
+    <string name="optional_engine_ready">המנוע אומת ומוכן להתקנה.</string>
+    <string name="optional_engine_installed">המנוע המאומת מותקן.</string>
+    <string name="optional_engine_invalid">קובץ המנוע השמור אינו תקין.</string>
+    <string name="optional_engine_blocked">לא ניתן להתקין את המנוע במכשיר זה.</string>
+    <string name="optional_engine_error">הפעולה נכשלה. אפשר לנסות שוב.</string>
+    <string name="optional_engine_progress">מוריד את המנוע… %1$d%%</string>
+    <string name="optional_engine_download">הורדת מנוע (%1$s)</string>
+    <string name="optional_engine_install">התקנת מנוע</string>
+    <string name="optional_engine_permission">מתן הרשאת התקנה</string>
+    <string name="optional_engine_ask_qwen">להשתמש במנוע המותקן במכשיר ובמודל Qwen לשאלות כלליות</string>
+</resources>

@@ -1,0 +1,236 @@
+name: Vuelty independent engine runtime
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - 'android/engine-companion/**'
+      - '.github/workflows/vuelty-engine-companion.yml'
+      - '.github/workflows/vuelty-engine-signed-release.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'android/engine-companion/**'
+      - '.github/workflows/vuelty-engine-companion.yml'
+      - '.github/workflows/vuelty-engine-signed-release.yml'
+  workflow_dispatch:
+    inputs:
+      inference_acceptance:
+        description: Build explicitly reviewed V3-enabled unsigned companion (not a release)
+        required: true
+        type: boolean
+        default: false
+      reviewed_source_sha:
+        description: Exact reviewed protected main SHA, required for V3-enabled acceptance
+        required: false
+        type: string
+permissions:
+  contents: read
+jobs:
+  companion:
+    if: >-
+      github.repository == 'alroy214/Vuelty' &&
+      ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
+       ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      INFERENCE_ACCEPTANCE: ${{ github.event_name == 'workflow_dispatch' && inputs.inference_acceptance && 'true' || 'false' }}
+    defaults:
+      run:
+        working-directory: android/engine-companion
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+          cache-read-only: true
+      - name: Qualify exact main-only explicit acceptance source
+        env:
+          REVIEWED_SOURCE: ${{ inputs.reviewed_source_sha }}
+          OWNER_APPROVED_SOURCE: ${{ vars.VUELTY_REVIEWED_ENGINE_ACCEPTANCE_SOURCE_SHA }}
+        run: |
+          set -euo pipefail
+          if [[ "$INFERENCE_ACCEPTANCE" == true ]]; then
+            [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_RUN_ATTEMPT" == 1 ]]
+            [[ "$REVIEWED_SOURCE" =~ ^[a-f0-9]{40}$ && "$REVIEWED_SOURCE" == "$OWNER_APPROVED_SOURCE" ]]
+            [[ "$REVIEWED_SOURCE" == "$GITHUB_SHA" && "$GITHUB_SHA" == "$GITHUB_WORKFLOW_SHA" && $(git rev-parse HEAD) == "$GITHUB_SHA" ]]
+          else
+            [[ "$INFERENCE_ACCEPTANCE" == false && -z "$REVIEWED_SOURCE" ]]
+          fi
+      - name: Parse gated release workflow and syntax-check scripts without executing them
+        run: |
+          ruby -ryaml -e '
+            document=YAML.safe_load(File.read(ARGV[0]), aliases:false)
+            jobs=document.fetch("jobs")
+            abort "Unexpected jobs" unless jobs.keys.sort == %w[publish qualify sign]
+            abort "Unexpected signer environment" unless jobs.fetch("sign").fetch("environment") == "vuelty-preview-signing"
+            abort "Signing gate missing" unless jobs.fetch("sign").fetch("if").include?("VUELTY_ENGINE_SIGNING_ENABLED")
+            abort "Publication gate missing" unless jobs.fetch("publish").fetch("if").include?("VUELTY_ENGINE_PUBLICATION_ENABLED")
+            jobs.each do |name, job|
+              job.fetch("steps").each do |step|
+                next unless step.key?("run")
+                IO.popen(["bash","-n"],"w") { |io| io.write(step.fetch("run")) }
+                abort "Invalid Bash syntax in #{name}" unless $?.success?
+              end
+            end
+          ' ../../.github/workflows/vuelty-engine-signed-release.yml
+      - name: Exercise explicit V3 acceptance build in isolated PR tests only
+        if: github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
+          gradle --no-daemon -PvueltyEngineInferenceAcceptance=true testDebugUnitTest assembleRelease
+          mapfile -t active_apks < <(find build/outputs/apk/release -maxdepth 1 -type f -name '*-unsigned.apk')
+          [[ ${#active_apks[@]} == 1 ]]
+          detector=$(find "${ANDROID_HOME:?}/build-tools" -name aapt -type f | sort -V | tail -1)
+          tree=$("$detector" dump xmltree "${active_apks[0]}" AndroidManifest.xml)
+          [[ $(grep -Fc '="com.vuelty.travel.engine.INFERENCE_MODE"' <<< "$tree") == 1 ]]
+          grep -A1 -F '="com.vuelty.travel.engine.INFERENCE_MODE"' <<< "$tree" | grep -Fq '="v3-enabled"'
+          rm -- "${active_apks[0]}"
+          python3 - <<'PY'
+          import pathlib, xml.etree.ElementTree as ET
+          root = ET.parse(pathlib.Path('build/test-results/testDebugUnitTest/TEST-com.vuelty.travel.engine.EngineInferenceServicePolicyTest.xml')).getroot()
+          assert root.attrib['tests'] == '4' and root.attrib['failures'] == '0' and root.attrib['errors'] == '0' and root.attrib['skipped'] == '0'
+          print('Explicit acceptance V3 route and lease fixtures passed; no active APK retained.')
+          PY
+      - name: Compile, test and lint the exact selected standalone companion
+        run: gradle --no-daemon -PvueltyEngineInferenceAcceptance="$INFERENCE_ACCEPTANCE" testDebugUnitTest lintDebug assembleRelease recordReleaseRuntimeInputs
+      - name: Verify unsigned runtime APK and manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t apk_paths < <(find build/outputs/apk/release -maxdepth 1 -type f -name '*-unsigned.apk')
+          test "${#apk_paths[@]}" -eq 1
+          apk="${apk_paths[0]}"
+          detector=$(find "${ANDROID_HOME:?}/build-tools" -name aapt -type f | sort -V | tail -1)
+          test -x "$detector"
+          "$detector" dump badging "$apk" > "$RUNNER_TEMP/vuelty-engine-badging.txt"
+          grep -F "package: name='com.vuelty.travel.engine.preview' versionCode='2'" "$RUNNER_TEMP/vuelty-engine-badging.txt"
+          if grep -F 'application-debuggable' "$RUNNER_TEMP/vuelty-engine-badging.txt"; then exit 1; fi
+          if grep -F 'launchable-activity:' "$RUNNER_TEMP/vuelty-engine-badging.txt"; then exit 1; fi
+          "$detector" dump permissions "$apk" > "$RUNNER_TEMP/vuelty-engine-permissions.txt"
+          if grep -F 'uses-permission' "$RUNNER_TEMP/vuelty-engine-permissions.txt"; then exit 1; fi
+          tree=$("$detector" dump xmltree "$apk" AndroidManifest.xml)
+          mode=v3-disabled; if [[ "$INFERENCE_ACCEPTANCE" == true ]]; then mode=v3-enabled; fi
+          [[ $(grep -Fc '="com.vuelty.travel.engine.INFERENCE_MODE"' <<< "$tree") == 1 ]]
+          [[ $(grep -Fc "=\"$mode\"" <<< "$tree") == 1 ]]
+          grep -A1 -F '="com.vuelty.travel.engine.INFERENCE_MODE"' <<< "$tree" | grep -Fq "=\"$mode\""
+          python3 - "$apk" <<'PY'
+          import io
+          import pathlib
+          import sys
+          import xml.etree.ElementTree as ET
+          from zipfile import ZipFile
+          apk = pathlib.Path(sys.argv[1])
+          artifacts = [pathlib.Path(p) for p in pathlib.Path('build/engine-runtime-inputs.txt').read_text().splitlines() if p]
+          assert any(p.name == 'litertlm-android-0.16.1.aar' for p in artifacts), 'pinned runtime archive missing'
+          expected_native = set()
+          dependency_metadata = set()
+          def collect_metadata(z):
+              dependency_metadata.update(n for n in z.namelist() if n.startswith('META-INF/') and not n.endswith('/'))
+          for artifact in artifacts:
+              if artifact.suffix not in {'.aar', '.jar'}:
+                  continue
+              with ZipFile(artifact) as archive:
+                  collect_metadata(archive)
+                  for member in archive.namelist():
+                      if member.startswith('jni/') and member.endswith('.so'):
+                          expected_native.add('lib/' + member.removeprefix('jni/'))
+                      if artifact.suffix == '.aar' and member.endswith('.jar'):
+                          with ZipFile(io.BytesIO(archive.read(member))) as nested:
+                              collect_metadata(nested)
+          with ZipFile(apk) as packaged:
+              entries = [entry for entry in packaged.infolist() if not entry.is_dir()]
+              names = {entry.filename for entry in entries}
+              native = {name for name in names if name.startswith('lib/')}
+              print('Exact dependency native paths:', sorted(expected_native))
+              print('APK native paths:', sorted(native))
+              assert expected_native and native == expected_native, 'runtime native payload differs from resolved dependency archives'
+              assert not any(name.startswith('assets/') for name in names), 'APK must contain no model assets'
+              weight_suffixes = ('.litertlm', '.gguf', '.tflite', '.safetensors', '.onnx', '.pt', '.pth', '.ckpt', '.weights')
+              assert not any(name.lower().endswith(weight_suffixes) for name in names), 'APK contains model weights'
+              assert all(entry.file_size <= 16 * 1024 * 1024 for entry in entries if entry.filename not in native), 'unexpected oversized non-runtime payload'
+              metadata = {name for name in names if name.startswith('META-INF/')}
+              generated = {'META-INF/com/android/build/gradle/app-metadata.properties', 'META-INF/version-control-info.textproto'}
+              unexpected = metadata - dependency_metadata - generated
+              print('APK metadata paths:', sorted(metadata))
+              assert not unexpected, f'unexpected metadata paths: {sorted(unexpected)}'
+          reports = list(pathlib.Path('build/test-results/testDebugUnitTest').glob('TEST-*.xml'))
+          tests = [ET.parse(file).getroot() for file in reports]
+          by_suite = {x.get('name'): int(x.get('tests', 0)) for x in tests}
+          assert by_suite.get('com.vuelty.travel.engine.EngineCallerPolicyTest') == 4, 'four caller tests must run'
+          assert by_suite.get('com.vuelty.travel.engine.EngineModelContractTest') == 5, 'five model contract tests must run'
+          assert by_suite.get('com.vuelty.travel.engine.EngineModelValidationGateTest') == 5, 'five validation lifecycle tests must run'
+          assert by_suite.get('com.vuelty.travel.engine.EngineModelTemporaryStageTest') == 6, 'six private staging tests must run'
+          assert by_suite.get('com.vuelty.travel.engine.EngineInternalLiteRtAdapterTest') == 6, 'six internal adapter tests must run'
+          assert by_suite.get('com.vuelty.travel.engine.EngineInferenceWorkTest') == 6, 'six internal inference worker tests must run'
+          assert by_suite.get('com.vuelty.travel.engine.EngineInferenceWireContractTest') == 7, 'seven v3 wire and callback lifetime tests must run'
+          assert by_suite.get('com.vuelty.travel.engine.EngineInferenceServicePolicyTest') == 4, 'four dormant service policy tests must run'
+          assert not any(int(x.get('failures', 0)) or int(x.get('errors', 0)) or int(x.get('skipped', 0)) for x in tests)
+          print(f'Unsigned runtime companion: {apk.stat().st_size} bytes; verified caller, model contract, validation, private staging, internal adapter, inference worker, v3 wire and dormant service policy tests: {sum(int(x.get("tests", 0)) for x in tests)}')
+          PY
+
+      - name: Stage unsigned engine review evidence (never a release)
+        shell: bash
+        env:
+          EXPECTED_HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          export EXPECTED_HEAD
+          mapfile -t apk_paths < <(find build/outputs/apk/release -maxdepth 1 -type f -name '*-unsigned.apk')
+          test "${#apk_paths[@]}" -eq 1
+          apk="${apk_paths[0]}"
+          tools=$(dirname "$(find "${ANDROID_HOME:?}/build-tools" -name aapt -type f | sort -V | tail -1)")
+          test -x "$tools/apksigner"
+          if "$tools/apksigner" verify "$apk"; then
+            echo 'Unexpected signed APK, refusing review artifact'; exit 1
+          fi
+          badging="$RUNNER_TEMP/vuelty-engine-badging.txt"
+          grep -F "package: name='com.vuelty.travel.engine.preview' versionCode='2' versionName='0.2.0-runtime-preview'" "$badging"
+          stage="$RUNNER_TEMP/vuelty-engine-unsigned-review"
+          mkdir -p "$stage"
+          install -m 0600 "$apk" "$stage/engine-companion-UNSIGNED-REVIEW.apk"
+          python3 - "$apk" "$stage" <<'PY'
+          import hashlib, json, os, pathlib, re, sys
+          source = pathlib.Path(sys.argv[1])
+          stage = pathlib.Path(sys.argv[2])
+          artifact = stage / 'engine-companion-UNSIGNED-REVIEW.apk'
+          head = os.environ['EXPECTED_HEAD']
+          assert re.fullmatch('[0-9a-f]{40}', head)
+          def digest(path):
+              with path.open('rb') as f:
+                  return hashlib.file_digest(f, 'sha256').hexdigest()
+          sha = digest(artifact)
+          assert sha == digest(source)
+          size = artifact.stat().st_size
+          assert 0 < size == source.stat().st_size <= 128 * 1024 * 1024
+          metadata = {
+              'schema': 1, 'purpose': 'unsigned-ci-review-only',
+              'installable': False, 'officialRelease': False,
+              'packageName': 'com.vuelty.travel.engine.preview',
+              'versionCode': 2, 'versionName': '0.2.0-runtime-preview',
+              'runtime': 'litertlm-android:0.16.1',
+              'sourceCommit': head, 'apk': artifact.name,
+              'inferenceV3Enabled': os.environ['INFERENCE_ACCEPTANCE'] == 'true',
+              'bytes': size, 'sha256': sha,
+              'noBundledModelWeights': True, 'noRequestedPermissions': True,
+          }
+          (stage / 'review-manifest.json').write_text(json.dumps(metadata, indent=2) + '\n')
+          (stage / 'SHA256SUMS').write_text(f'{sha}  {artifact.name}\n')
+          print(json.dumps(metadata, sort_keys=True))
+          PY
+      - name: Retain exact unsigned engine CI evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: engine-UNSIGNED-REVIEW-${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}${{ github.event_name == 'workflow_dispatch' && inputs.inference_acceptance && '-v3' || '' }}
+          path: ${{ runner.temp }}/vuelty-engine-unsigned-review/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0

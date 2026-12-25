@@ -5,9 +5,12 @@ import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -30,6 +33,44 @@ import org.junit.runner.RunWith
 class VueltyPreviewCheckCardTest {
     @get:Rule val compose = createEmptyComposeRule()
 
+    @Test fun automaticCheckboxIsExplicitPersistentAndDoesNotRequestPermission() {
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            var previous = false
+            var permission = 0
+            scenario.onActivity { activity ->
+                previous = VueltyAutomaticUpdates.enabled(activity)
+                VueltyAutomaticUpdates.setEnabled(activity, false)
+                permission = activity.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                activity.setContent { MaterialTheme { AutomaticUpdateCheckbox() } }
+            }
+            val checkbox = compose.onNode(hasTestTag("automatic-update-check") and
+                SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox))
+            try {
+                checkbox.assertIsDisplayed().assertIsOff().performClick()
+                checkbox.assertIsOn()
+                scenario.onActivity { activity ->
+                    assertEquals(true, VueltyAutomaticUpdates.enabled(activity))
+                    assertEquals(permission, activity.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS))
+                    val manager = activity.getSystemService(android.app.NotificationManager::class.java)
+                    assertEquals(activity.getString(R.string.system_updates_category),
+                        manager?.getNotificationChannel(VueltyAutomaticUpdates.channelId)?.name?.toString())
+                }
+                scenario.recreate()
+                scenario.onActivity { activity ->
+                    activity.setContent { MaterialTheme { AutomaticUpdateCheckbox() } }
+                }
+                checkbox.assertIsOn().performClick()
+                checkbox.assertIsOff()
+                scenario.onActivity { activity ->
+                    assertEquals(false, VueltyAutomaticUpdates.enabled(activity))
+                    assertEquals(permission, activity.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS))
+                }
+            } finally {
+                scenario.onActivity { VueltyAutomaticUpdates.setEnabled(it, previous) }
+            }
+        }
+    }
+
     @Test fun explicitAiCardDoesNotCheckOrDownloadBeforeUserTaps() {
         val checks = AtomicInteger()
         val downloads = AtomicInteger()
@@ -46,6 +87,7 @@ class VueltyPreviewCheckCardTest {
                 } }
             }
             compose.onNodeWithTag("preview-update-check").assertIsDisplayed()
+            compose.onNodeWithTag("automatic-update-check").assertDoesNotExist()
             assertEquals(0, checks.get())
             assertEquals(0, downloads.get())
             compose.onNodeWithTag("preview-update-check").performClick()
@@ -170,10 +212,12 @@ class VueltyPreviewCheckCardTest {
         val resumeDownload = CountDownLatch(1)
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
             lateinit var verified: String
+            lateinit var permissionMessage: String
             val asset = VueltyReleaseAsset("test", "https://example.invalid", 10)
             val offer = VueltyPreviewOffer(400, "1.2.3", asset, asset, "Notes <b>plain</b>")
             scenario.onActivity { activity ->
                 verified = activity.getString(R.string.preview_update_verified)
+                permissionMessage = activity.getString(R.string.preview_update_install_permission)
                 file = File(activity.cacheDir, "update-card-proof.apk")
                 activity.setContent {
                     MaterialTheme {
@@ -219,6 +263,8 @@ class VueltyPreviewCheckCardTest {
             assertEquals(true, file?.isFile)
             assertEquals(0, installations.get())
             compose.onNodeWithTag("preview-update-install").performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithText(permissionMessage).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(permissionMessage).assertIsDisplayed()
             compose.runOnIdle { assertEquals(1, installations.get()) }
             assertEquals(true, file?.isFile)
         }

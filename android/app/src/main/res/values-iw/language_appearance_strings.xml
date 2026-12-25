@@ -15,4 +15,10 @@
     <string name="trip_home_options">אפשרויות עבור %1$s</string>
     <string name="trip_home_edit">עריכת הטיול</string>
     <string name="trip_home_delete">מחיקת הטיול</string>
+    <plurals name="trip_home_travelers">
+        <item quantity="one">%d מטייל</item>
+        <item quantity="two">%d מטיילים</item>
+        <item quantity="other">%d מטיילים</item>
+    </plurals>
+    <string name="trip_home_sample_label">טיול לדוגמה או משוחזר</string>
 </resources>

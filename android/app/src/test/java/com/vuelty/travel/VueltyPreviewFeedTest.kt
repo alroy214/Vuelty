@@ -49,4 +49,35 @@ class VueltyPreviewFeedTest {
         assertNull(VueltyPreviewFeed.next(listOf(current.copy(assets = release(143).assets)), 141))
         assertNull(VueltyPreviewFeed.next(listOf(current.copy(assets = current.assets + current.assets[0])), 141))
     }
+
+    private fun eligibility(flags: Int) = VueltyAutomaticPreviewEligibility(
+        enabled = flags and 1 != 0,
+        foreground = flags and 2 != 0,
+        validatedNetwork = flags and 4 != 0,
+        notificationsAllowed = flags and 8 != 0,
+        updateCategoryAllowed = flags and 16 != 0,
+    )
+
+    @Test fun automaticChecksDoNotDiscoverUnlessEveryGateIsOpen() {
+        for (flags in 0..31) {
+            var calls = 0
+            val result = automaticPreviewOffer({ eligibility(flags) }) {
+                calls++
+                VueltyPreviewFeed.next(listOf(release(151)), 150)
+            }
+            assertEquals(if (flags == 31) 1 else 0, calls)
+            if (flags == 31) assertEquals(151L, result?.build) else assertNull(result)
+        }
+    }
+
+    @Test fun automaticOfferIsDiscardedIfConsentOrConnectivityChangesWhileChecking() {
+        for (bit in listOf(1, 2, 4, 8, 16)) {
+            var flags = 31
+            val result = automaticPreviewOffer({ eligibility(flags) }) {
+                flags = flags xor bit
+                VueltyPreviewFeed.next(listOf(release(151)), 150)
+            }
+            assertNull(result)
+        }
+    }
 }
