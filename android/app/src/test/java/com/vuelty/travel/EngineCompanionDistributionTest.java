@@ -17,9 +17,41 @@ public class EngineCompanionDistributionTest {
     private static final EngineCompanionTrust.ReleasePin PIN=new EngineCompanionTrust.ReleasePin(2,"synthetic-engine",DIGEST);
     private static final EngineCompanionDistribution.Record RECORD=new EngineCompanionDistribution.Record(PIN,49_000_000,HEAD);
     private static final EngineCompanionTrust.ServiceEvidence SERVICE=new EngineCompanionTrust.ServiceEvidence(EngineCompanionTrust.ENGINE_PACKAGE,EngineCompanionTrust.ENGINE_SERVICE,EngineCompanionTrust.ENGINE_PERMISSION,true,true);
-    @Test public void draftNeverMakesOfficialOffer() {
+    @Test public void debugBuildNeverMakesOfficialOffer() {
         assertNull(EngineCompanionDistribution.officialRecord()); assertNull(EngineCompanionTrust.officialRelease());
         assertFalse(EngineCompanionDistribution.mayStage(true,EngineCompanionTrust.BASE_PACKAGE,SIGNERS,RECORD,null));
+    }
+    @Test public void exactSignedV3NormalPreviewReceiptAndVariantIsolation() {
+        String base=EngineCompanionTrust.BASE_PACKAGE;
+        EngineCompanionDistribution.Record record=EngineCompanionDistribution.reviewedRecord(base,false,false);
+        assertNotNull(record);
+        EngineCompanionTrust.ReleasePin pin=EngineCompanionTrust.reviewedRelease(base,false,false);
+        assertTrue(EngineCompanionDistribution.samePin(record,pin));
+        assertEquals(2L,pin.versionCode);
+        assertEquals("0.2.0-runtime-preview",pin.versionName);
+        assertEquals("6d9ff37458567fe6af7ea4aeb173e6edaef821f66ab69591833250b39079e6b3",pin.apkSha256);
+        assertEquals(49199222L,record.bytes);
+        assertEquals("12a98fabe77959b1f395200a2e9cfcad57cf789c",record.sourceCommit);
+        assertEquals("engine-preview-2",record.tag);
+        assertEquals("vuelty-engine-preview-2.apk",record.assetName);
+        assertEquals("https://github.com/alroy214/Vuelty/releases/download/engine-preview-2/vuelty-engine-preview-2.apk",record.assetUri().toASCIIString());
+        assertNull(EngineCompanionDistribution.reviewedRecord(base,true,false));
+        assertNull(EngineCompanionDistribution.reviewedRecord(base,false,true));
+        assertNull(EngineCompanionDistribution.reviewedRecord("com.vuelty.travel",false,false));
+        assertNull(EngineCompanionDistribution.reviewedRecord("com.vuelty.travel.engine.preview",false,false));
+        assertTrue(EngineCompanionTrust.supportsAbi(new String[]{"arm64-v8a"}));
+        assertTrue(EngineCompanionTrust.supportsAbi(new String[]{"x86_64"}));
+        assertFalse(EngineCompanionTrust.supportsAbi(new String[]{"x86","armeabi-v7a"}));
+        assertFalse(EngineCompanionTrust.supportsAbi(new String[]{}));
+        assertFalse(EngineCompanionTrust.supportsAbi(null));
+        EngineCompanionTrust.ApkEvidence exact=new EngineCompanionTrust.ApkEvidence(EngineCompanionTrust.ENGINE_PACKAGE,
+                pin.versionCode,pin.versionName,pin.apkSha256,SIGNERS,false,true);
+        assertFalse(EngineCompanionDistribution.matchesArchive(false,base,SIGNERS,record,pin,record.bytes,exact,SERVICE,true));
+        assertTrue(EngineCompanionDistribution.matchesArchive(true,base,SIGNERS,record,pin,record.bytes,exact,SERVICE,true));
+        assertFalse(EngineCompanionDistribution.matchesArchive(true,base,SIGNERS,record,pin,49194994L,exact,SERVICE,true));
+        EngineCompanionTrust.ApkEvidence unsigned=new EngineCompanionTrust.ApkEvidence(EngineCompanionTrust.ENGINE_PACKAGE,
+                pin.versionCode,pin.versionName,"80021ebd5577afad81edef80ccee2bc0542ca7db95254a5eac0a28aaeb0523ed",SIGNERS,false,true);
+        assertFalse(EngineCompanionDistribution.matchesArchive(true,base,SIGNERS,record,pin,record.bytes,unsigned,SERVICE,true));
     }
     @Test public void distinctImmutableAssetNameAndOrigin() {
         String url="https://github.com/alroy214/Vuelty/releases/download/engine-preview-2/vuelty-engine-preview-2.apk";

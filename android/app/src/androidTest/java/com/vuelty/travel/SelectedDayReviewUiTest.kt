@@ -1694,7 +1694,10 @@ class SelectedDayReviewUiTest {
                         listOf(NantesHotelListing("Fixture hotel", "1 place des Tests", 3, first.minusDays(1)))
                     },
                 ) {
-                    compose.onNodeWithTag("calendar-assistant-open").performClick()
+                    compose.waitUntil(timeoutMillis = 12_000) {
+                        compose.onAllNodes(hasTestTag("calendar-assistant-open")).fetchSemanticsNodes().size == 1
+                    }
+                    compose.onNodeWithTag("calendar-assistant-open").assertIsDisplayed().performClick()
                     val input = compose.onNodeWithTag("calendar-assistant-input")
                     fun ask(prompt: String) {
                         input.performTextReplacement(prompt)

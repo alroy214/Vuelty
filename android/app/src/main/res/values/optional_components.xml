@@ -17,4 +17,10 @@
     <string name="optional_engine_install">Install engine</string>
     <string name="optional_engine_permission">Allow installation</string>
     <string name="optional_engine_ask_qwen">Use the installed on-device engine with Qwen for general questions</string>
+    <string name="assistant_ai_settings">AI &amp; offline</string>
+    <string name="assistant_ai_local_short">Use offline AI</string>
+    <string name="assistant_online_sources">Online sources</string>
+    <string name="assistant_online_city_selected">Online: %1$s</string>
+    <string name="assistant_online_stop">Turn off online sources</string>
+    <string name="assistant_online_city_prompt">Enter a public city</string>
 </resources>

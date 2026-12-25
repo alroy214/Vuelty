@@ -17,4 +17,10 @@
     <string name="optional_engine_install">התקנת מנוע</string>
     <string name="optional_engine_permission">מתן הרשאת התקנה</string>
     <string name="optional_engine_ask_qwen">להשתמש במנוע המותקן במכשיר ובמודל Qwen לשאלות כלליות</string>
+    <string name="assistant_ai_settings">בינה מלאכותית ואופליין</string>
+    <string name="assistant_ai_local_short">שימוש בבינה מלאכותית ללא אינטרנט</string>
+    <string name="assistant_online_sources">מקורות מקוונים</string>
+    <string name="assistant_online_city_selected">מקוון: %1$s</string>
+    <string name="assistant_online_stop">כיבוי מקורות מקוונים</string>
+    <string name="assistant_online_city_prompt">הזן עיר ציבורית</string>
 </resources>
