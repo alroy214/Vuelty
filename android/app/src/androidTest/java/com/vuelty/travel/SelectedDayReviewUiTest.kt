@@ -196,12 +196,14 @@ class SelectedDayReviewUiTest {
                         chooseMinute("end", "45", "55")
                         compose.onNodeWithTag("event-picker-accept").performClick()
                         compose.onNodeWithTag("event-edit-end").assertTextContains("23:55")
-                        compose.onNodeWithTag("event-edit-title").performScrollTo().performTextReplacement("Picker fixture event")
+                        val titleField = compose.onNodeWithTag("event-edit-title").performScrollTo()
+                        titleField.performTextReplacement("Picker fixture event")
+                        titleField.assertTextContains("Picker fixture event").performImeAction()
                         compose.onNode(hasText("Picker fixture event") and hasClickAction() and !hasSetTextAction())
                             .assertDoesNotExist()
                         assertUnchanged(dao)
                         phase = "save event control"
-                        awaitText("Save event").performScrollTo().performClick()
+                        awaitText("Save event").performScrollTo().assertIsDisplayed().performClick()
                         phase = "saved Room revision becomes one"
                         compose.waitUntil(timeoutMillis = 12_000) { dao.trip(trip.id)?.revision == 1L }
                         val saved = dao.events(trip.id).single { it.title == "Picker fixture event" }
