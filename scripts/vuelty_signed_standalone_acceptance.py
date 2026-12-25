@@ -1,0 +1,256 @@
+#!/usr/bin/env python3
+"""Actual normal Preview OTA, separate signed engine and offline Qwen UI acceptance.
+Disposable emulator only; no direct target/engine installs or model injection.
+"""
+import argparse
+import json
+import re
+import tempfile
+import time
+from pathlib import Path
+
+import vuelty_signed_server_upgrade_ui as ui
+from vuelty_signed_ai_acceptance import (PROMPT, SIGNER, assert_disconnected, exact_entry,
+    open_ask, packaging, wait_disconnected, wait_online_network_ready)
+from vuelty_preview_server_upgrade_preflight import DIGEST, FEED, ORIGIN, read, require, validate_asset
+
+ENGINE_PACKAGE = "com.vuelty.travel.engine.preview"
+ENGINE_LABEL = "Vuelty Engine (Preview)"
+ENGINE_TAG = "engine-preview-2"
+ENGINE_NAME = "vuelty-engine-preview-2.apk"
+ENGINE_SHA = "6d9ff37458567fe6af7ea4aeb173e6edaef821f66ab69591833250b39079e6b3"
+ENGINE_SOURCE = "12a98fabe77959b1f395200a2e9cfcad57cf789c"
+ENGINE_MANIFEST_SHA = "6c96fc979adbb9fb01949ee921f337ea9bd37fa45766a07b1fd77a5c2ab1a428"
+ENGINE_BYTES = 49199222
+CHOICE = "Use the installed on-device engine with Qwen for general questions"
+INSTALLERS = ("com.google.android.packageinstaller", "com.android.packageinstaller")
+
+
+def normal(build):
+    return (build, "normal", f"main-preview-{build}", f"Vuelty-Preview-v0.3.0-build-{build}.apk")
+
+
+def require_pair(args):
+    require(0 < args.baseline_build < args.target_build < 1000000000, "Increasing approved builds required")
+    require(all(DIGEST.fullmatch(p) for p in (args.baseline_sha256, args.target_sha256)), "Exact APK SHA256 required")
+    require(len({args.baseline_sha256, args.target_sha256, ENGINE_SHA}) == 3, "Distinct APK identities required")
+    require(re.fullmatch(r"[0-9a-f]{40}", args.target_source), "Exact reviewed target source required")
+
+
+def exact_public_release(feed, tag):
+    matches = [r for r in feed if isinstance(r, dict) and r.get("tag_name") == tag]
+    require(len(matches) == 1, "Missing or ambiguous exact release")
+    r = matches[0]
+    require(r.get("draft") is False and r.get("prerelease") is True, "Public Preview required")
+    return r
+
+
+def check_engine_release(feed):
+    r = exact_public_release(feed, ENGINE_TAG)
+    require(r.get("target_commitish") == ENGINE_SOURCE, "Wrong engine source")
+    assets = r.get("assets")
+    require(isinstance(assets, list) and all(isinstance(a, dict) for a in assets), "Invalid engine inventory")
+    for name, sha, size in ((ENGINE_NAME, ENGINE_SHA, ENGINE_BYTES), ("engine-release-manifest.json", ENGINE_MANIFEST_SHA, None)):
+        found = [a for a in assets if a.get("name") == name]
+        require(len(found) == 1, "Missing or ambiguous engine asset")
+        a = found[0]
+        require(a.get("digest") == "sha256:" + sha and a.get("browser_download_url") == ORIGIN + ENGINE_TAG + "/" + name, "Engine receipt mismatch")
+        require(type(a.get("size")) is int and (a["size"] == size if size is not None else 0 < a["size"] <= 32768), "Wrong engine asset size")
+
+
+def preflight(args):
+    feed = json.loads(read(FEED, 2 * 1024 * 1024))
+    require(isinstance(feed, list) and len(feed) <= 20, "Invalid public feed")
+    # Exact normal target must be newest eligible canonical offer. No older or unrelated tag substitution.
+    for r in feed:
+        if isinstance(r, dict) and r.get("draft") is False and r.get("prerelease") is True:
+            m = re.fullmatch(r"main-preview-([1-9][0-9]{0,8})", str(r.get("tag_name", "")))
+            if m:
+                require(int(m[1]) <= args.target_build, "Newer normal offer exists")
+    require(exact_public_release(feed, normal(args.target_build)[2]).get("target_commitish") == args.target_source, "Target release source mismatch")
+    check_engine_release(feed)
+    args.assets.mkdir(parents=True, exist_ok=False)
+    for build, sha in ((args.baseline_build, args.baseline_sha256), (args.target_build, args.target_sha256)):
+        variant = normal(build)
+        validate_asset(exact_entry(feed, variant), sha, SIGNER, args.assets)
+        size = packaging(args.assets / variant[3], "normal")
+        print(f"Signed model/engine-free normal {build}: {size} bytes", flush=True)
+    print("Exact public source, official normal APKs and engine-2 immutable receipt verified; no installation yet.", flush=True)
+
+
+def no_engine():
+    require(not ui.shell("pm", "list", "packages", ENGINE_PACKAGE).strip(), "Unexpected installed engine")
+
+
+def engine_installed():
+    status = ui.shell("dumpsys", "package", ENGINE_PACKAGE)
+    version = re.search(r"\bversionCode=(\d+)", status)
+    return version is not None and version[1] == "2"
+
+
+def verify_engine_bytes():
+    path = ui.shell("pm", "path", ENGINE_PACKAGE).strip()
+    require(re.fullmatch(r"package:/data/app/[^\n]+/base\.apk", path), "Unexpected or split installed engine")
+    with tempfile.TemporaryDirectory(prefix="vuelty-installed-engine-") as temp:
+        apk = Path(temp) / ENGINE_NAME
+        ui.adb("pull", path.removeprefix("package:"), str(apk))
+        require(apk.stat().st_size == ENGINE_BYTES and ui.digest(apk) == ENGINE_SHA, "Installed engine differs from the official V3 receipt")
+
+
+def component_manager(width, height):
+    ui.tap(ui.search_scroll("On-device model", width, height))
+    ui.search_scroll("On-device engine", width, height)
+
+
+def choose_engine(width, height):
+    component_manager(width, height)
+    ui.search_scroll("Engine available.", width, height)
+    no_engine()
+    action = ui.wait("explicit engine download button", lambda root: ui.unique(n for n in root.iter("node") if n.get("package") == ui.PACKAGE and n.get("enabled") == "true" and re.fullmatch(r"Download engine \(.*\)", n.get("text", ""))))
+    ui.tap(action)
+    ui.visible("Engine verified. Ready to install.", timeout=360)
+    no_engine()  # Download must not install the separate package.
+    ui.tap(ui.search_scroll("Install engine", width, height))
+    # Baseline updater already granted Vuelty unknown-source consent. If not, preserve explicit action.
+    def next_action(root):
+        permission = ui.find(root, "Allow installation")
+        if permission is not None:
+            return ("permission", permission)
+        for package in INSTALLERS:
+            if ui.find(root, ENGINE_LABEL, package) is not None:
+                install = ui.find(root, "Install", package)
+                if install is not None and install.get("enabled") == "true":
+                    return ("install", install)
+        return None
+    stage, node = ui.wait("separate engine install prompt", next_action, timeout=120)
+    if stage == "permission":
+        ui.tap(node)
+        ui.tap(ui.visible("Allow from this source", "com.android.settings"))
+        ui.key("KEYCODE_BACK")
+        ui.tap(ui.search_scroll("Install engine", width, height))
+        stage, node = ui.wait("engine installer after explicit permission", next_action, timeout=120)
+    require(stage == "install", "No exact engine Android install confirmation")
+    ui.tap(node)
+    end = time.monotonic() + 120
+    while time.monotonic() < end and not engine_installed():
+        time.sleep(1)
+    require(engine_installed(), "Engine code 2 not installed")
+    verify_engine_bytes()
+    def done(root):
+        for package in INSTALLERS:
+            if ui.find(root, ENGINE_LABEL, package) is not None and ui.find(root, "App installed.", package) is not None:
+                return ui.find(root, "Done", package)
+        return None
+    ui.tap(ui.wait("exact separate engine successful install and Done", done))
+    ui.reset_activity()
+    open_ask()
+    component_manager(width, height)
+    ui.search_scroll("Verified engine installed.", width, height)
+    ui.search_scroll("Download Qwen", width, height)
+    require(ui.find(ui.snapshot(), "Remove Qwen file") is None, "Unexpected pre-existing Qwen")
+    ui.tap(ui.visible("Download Qwen"))
+    ui.visible("Remove Qwen file", timeout=720)
+    ui.visible("Model file stored on this device. The engine is separate.")
+    print("Verified exact separate installed engine bytes and explicit model download UI", flush=True)
+
+
+def exact_checkbox(root):
+    # Match the checkbox adjacent to the exact label in its row; never click another setting.
+    label = ui.find(root, CHOICE)
+    if label is None:
+        return None
+    parents = {child: parent for parent in root.iter() for child in parent}
+    row = parents.get(label)
+    if row is None:
+        return None
+    return ui.unique(n for n in row.iter("node") if n.get("package") == ui.PACKAGE and n.get("checkable") == "true")
+
+
+def offline_ask(width, height):
+    ui.shell("cmd", "connectivity", "airplane-mode", "enable")
+    ui.shell("svc", "wifi", "disable")
+    ui.shell("svc", "data", "disable")
+    wait_disconnected()
+    ui.reset_activity()
+    open_ask()
+    ui.search_scroll(CHOICE, width, height)
+    checkbox = ui.wait("exact independent Qwen selection", exact_checkbox)
+    require(checkbox.get("checked") == "false" and checkbox.get("enabled") == "true", "Independent inference must default unselected")
+    ui.tap(checkbox)
+    ui.wait("explicit independent Qwen selected", lambda root: True if (box := exact_checkbox(root)) is not None and box.get("checked") == "true" else None)
+    entry = ui.wait("Ask entry", lambda root: ui.unique(n for n in root.iter("node") if n.get("package") == ui.PACKAGE and n.get("class") == "android.widget.EditText"))
+    ui.tap(entry)
+    ui.shell("input", "text", PROMPT.replace(" ", "%s"))
+    ui.hide_keyboard()
+    ui.visible(PROMPT)
+    def answer(root):
+        return ui.unique(n for n in root.iter("node") if n.get("package") == ui.PACKAGE and n.get("class") != "android.widget.EditText" and n.get("text", "").strip() == "VUELTY")
+    require(answer(ui.snapshot()) is None, "Diagnostic output present before Send")
+    send = ui.search_scroll("Send", width, height)
+    assert_disconnected("before-independent-send")
+    ui.tap(send)
+    ui.wait("actual disconnected independent V3 main Ask response", answer, timeout=360)
+    assert_disconnected("after-independent-answer")
+
+
+def exercise(args):
+    require(ui.shell("getprop", "ro.kernel.qemu").strip() == "1", "Disposable emulator required")
+    require(not ui.shell("pm", "list", "packages", ui.PACKAGE).strip(), "Clean baseline required")
+    no_engine()
+    base = args.assets / normal(args.baseline_build)[3]
+    target = args.assets / normal(args.target_build)[3]
+    require(ui.digest(base) == args.baseline_sha256 and ui.digest(target) == args.target_sha256, "Preflight input mismatch")
+    width, height, density = ui.display_profile(args.profile)
+    ui.shell("wm", "size", f"{width}x{height}")
+    ui.shell("wm", "density", str(density))
+    ui.assert_effective_display("size", f"{width}x{height}")
+    ui.assert_effective_display("density", str(density))
+    wait_online_network_ready()
+    require("Success" in ui.adb("install", str(base)), "Only the verified baseline may be directly installed")
+    version, uid = ui.installed_identity()
+    require(version == args.baseline_build + 3, "Wrong baseline version")
+    original_install = ui.first_install_time()
+    ui.assert_installed_bytes(args.baseline_sha256)
+    ui.launch()
+    date = ui.make_fixture(width, height)
+    ui.verify_fixture(date)
+    ui.updater(width, height)
+    end = time.monotonic() + 120
+    while time.monotonic() < end and ui.installed_identity()[0] != args.target_build + 3:
+        time.sleep(1)
+    require(ui.installed_identity() == (args.target_build + 3, uid), "Unexpected target version or UID changed")
+    require(ui.first_install_time() == original_install, "Original install time changed")
+    ui.assert_installed_bytes(args.target_sha256)
+    ui.open_install_success()
+    ui.reset_activity()
+    ui.verify_fixture(date)
+    no_engine()
+    open_ask()
+    choose_engine(width, height)
+    offline_ask(width, height)
+    require(ui.installed_identity() == (args.target_build + 3, uid), "Base identity changed during engine flow")
+    require(ui.first_install_time() == original_install, "Base install time changed during engine flow")
+    ui.assert_installed_bytes(args.target_sha256)
+    verify_engine_bytes()
+    ui.reset_activity()
+    ui.verify_fixture(date)
+    print(f"PASS {args.profile}: actual signed normal OTA, retained calendar/language/UID/install time, independent engine/model consent and disconnected main Ask. Emulator only.", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--step", choices=["preflight", "ui"], required=True)
+    parser.add_argument("--profile", choices=["phone", "tablet"], default="phone")
+    parser.add_argument("--assets", type=Path, required=True)
+    parser.add_argument("--baseline-build", type=int, required=True)
+    parser.add_argument("--target-build", type=int, required=True)
+    parser.add_argument("--baseline-sha256", required=True)
+    parser.add_argument("--target-sha256", required=True)
+    parser.add_argument("--target-source", required=True)
+    args = parser.parse_args()
+    require_pair(args)
+    (preflight if args.step == "preflight" else exercise)(args)
+
+
+if __name__ == "__main__":
+    main()
