@@ -56,8 +56,19 @@ jobs:
               end
             end
           ' ../../.github/workflows/vuelty-engine-signed-release.yml
-      - name: Compile, test and lint the standalone companion
-        run: gradle --no-daemon testDebugUnitTest lintDebug assembleRelease recordReleaseRuntimeInputs
+      - name: Exercise explicit V3 acceptance build in isolated PR tests only
+        if: github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
+          gradle --no-daemon -PvueltyEngineInferenceAcceptance=true testDebugUnitTest
+          python3 - <<'PY'
+          import pathlib, xml.etree.ElementTree as ET
+          root = ET.parse(pathlib.Path('build/test-results/testDebugUnitTest/TEST-com.vuelty.travel.engine.EngineInferenceServicePolicyTest.xml')).getroot()
+          assert root.attrib['tests'] == '4' and root.attrib['failures'] == '0' and root.attrib['errors'] == '0' and root.attrib['skipped'] == '0'
+          print('Explicit acceptance V3 route and lease fixtures passed; no active APK retained.')
+          PY
+      - name: Compile, test and lint the standalone companion (default-off)
+        run: gradle --no-daemon -PvueltyEngineInferenceAcceptance=false testDebugUnitTest lintDebug assembleRelease recordReleaseRuntimeInputs
       - name: Verify unsigned runtime APK and manifest
         shell: bash
         run: |
