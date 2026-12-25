@@ -566,7 +566,7 @@ internal fun CalendarAssistantSheet(
             }
             val asking = answer == AssistantAnswer.Planning
             OutlinedTextField(
-                input, { if (it.length <= 180 && !asking) { input = it; answer = AssistantAnswer.None } },
+                input, { if (it.length <= (if (BuildConfig.LOCAL_TRAVEL_ENGINE_AVAILABLE) 600 else 180) && !asking) { input = it; answer = AssistantAnswer.None } },
                 enabled = !asking, singleLine = true,
                 label = { Text(stringResource(R.string.calendar_assistant_input)) },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
