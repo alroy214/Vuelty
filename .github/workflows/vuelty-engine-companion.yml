@@ -13,6 +13,16 @@ on:
       - '.github/workflows/vuelty-engine-companion.yml'
       - '.github/workflows/vuelty-engine-signed-release.yml'
   workflow_dispatch:
+    inputs:
+      inference_acceptance:
+        description: Build explicitly reviewed V3-enabled unsigned companion (not a release)
+        required: true
+        type: boolean
+        default: false
+      reviewed_source_sha:
+        description: Exact reviewed protected main SHA, required for V3-enabled acceptance
+        required: false
+        type: string
 permissions:
   contents: read
 jobs:
@@ -23,6 +33,8 @@ jobs:
        ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'))
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      INFERENCE_ACCEPTANCE: ${{ github.event_name == 'workflow_dispatch' && inputs.inference_acceptance && 'true' || 'false' }}
     defaults:
       run:
         working-directory: android/engine-companion
@@ -39,6 +51,19 @@ jobs:
         with:
           gradle-version: '8.13'
           cache-read-only: true
+      - name: Qualify exact main-only explicit acceptance source
+        env:
+          REVIEWED_SOURCE: ${{ inputs.reviewed_source_sha }}
+          OWNER_APPROVED_SOURCE: ${{ vars.VUELTY_REVIEWED_ENGINE_ACCEPTANCE_SOURCE_SHA }}
+        run: |
+          set -euo pipefail
+          if [[ "$INFERENCE_ACCEPTANCE" == true ]]; then
+            [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_RUN_ATTEMPT" == 1 ]]
+            [[ "$REVIEWED_SOURCE" =~ ^[a-f0-9]{40}$ && "$REVIEWED_SOURCE" == "$OWNER_APPROVED_SOURCE" ]]
+            [[ "$REVIEWED_SOURCE" == "$GITHUB_SHA" && "$GITHUB_SHA" == "$GITHUB_WORKFLOW_SHA" && $(git rev-parse HEAD) == "$GITHUB_SHA" ]]
+          else
+            [[ "$INFERENCE_ACCEPTANCE" == false && -z "$REVIEWED_SOURCE" ]]
+          fi
       - name: Parse gated release workflow and syntax-check scripts without executing them
         run: |
           ruby -ryaml -e '
@@ -60,15 +85,22 @@ jobs:
         if: github.event_name == 'pull_request'
         run: |
           set -euo pipefail
-          gradle --no-daemon -PvueltyEngineInferenceAcceptance=true testDebugUnitTest
+          gradle --no-daemon -PvueltyEngineInferenceAcceptance=true testDebugUnitTest assembleRelease
+          mapfile -t active_apks < <(find build/outputs/apk/release -maxdepth 1 -type f -name '*-unsigned.apk')
+          [[ ${#active_apks[@]} == 1 ]]
+          detector=$(find "${ANDROID_HOME:?}/build-tools" -name aapt -type f | sort -V | tail -1)
+          tree=$("$detector" dump xmltree "${active_apks[0]}" AndroidManifest.xml)
+          [[ $(grep -Fc '="com.vuelty.travel.engine.INFERENCE_MODE"' <<< "$tree") == 1 ]]
+          grep -A1 -F '="com.vuelty.travel.engine.INFERENCE_MODE"' <<< "$tree" | grep -Fq '="v3-enabled"'
+          rm -- "${active_apks[0]}"
           python3 - <<'PY'
           import pathlib, xml.etree.ElementTree as ET
           root = ET.parse(pathlib.Path('build/test-results/testDebugUnitTest/TEST-com.vuelty.travel.engine.EngineInferenceServicePolicyTest.xml')).getroot()
           assert root.attrib['tests'] == '4' and root.attrib['failures'] == '0' and root.attrib['errors'] == '0' and root.attrib['skipped'] == '0'
           print('Explicit acceptance V3 route and lease fixtures passed; no active APK retained.')
           PY
-      - name: Compile, test and lint the standalone companion (default-off)
-        run: gradle --no-daemon -PvueltyEngineInferenceAcceptance=false testDebugUnitTest lintDebug assembleRelease recordReleaseRuntimeInputs
+      - name: Compile, test and lint the exact selected standalone companion
+        run: gradle --no-daemon -PvueltyEngineInferenceAcceptance="$INFERENCE_ACCEPTANCE" testDebugUnitTest lintDebug assembleRelease recordReleaseRuntimeInputs
       - name: Verify unsigned runtime APK and manifest
         shell: bash
         run: |
@@ -84,6 +116,11 @@ jobs:
           if grep -F 'launchable-activity:' "$RUNNER_TEMP/vuelty-engine-badging.txt"; then exit 1; fi
           "$detector" dump permissions "$apk" > "$RUNNER_TEMP/vuelty-engine-permissions.txt"
           if grep -F 'uses-permission' "$RUNNER_TEMP/vuelty-engine-permissions.txt"; then exit 1; fi
+          tree=$("$detector" dump xmltree "$apk" AndroidManifest.xml)
+          mode=v3-disabled; if [[ "$INFERENCE_ACCEPTANCE" == true ]]; then mode=v3-enabled; fi
+          [[ $(grep -Fc '="com.vuelty.travel.engine.INFERENCE_MODE"' <<< "$tree") == 1 ]]
+          [[ $(grep -Fc "=\"$mode\"" <<< "$tree") == 1 ]]
+          grep -A1 -F '="com.vuelty.travel.engine.INFERENCE_MODE"' <<< "$tree" | grep -Fq "=\"$mode\""
           python3 - "$apk" <<'PY'
           import io
           import pathlib
@@ -181,6 +218,7 @@ jobs:
               'versionCode': 2, 'versionName': '0.2.0-runtime-preview',
               'runtime': 'litertlm-android:0.16.1',
               'sourceCommit': head, 'apk': artifact.name,
+              'inferenceV3Enabled': os.environ['INFERENCE_ACCEPTANCE'] == 'true',
               'bytes': size, 'sha256': sha,
               'noBundledModelWeights': True, 'noRequestedPermissions': True,
           }
@@ -191,7 +229,7 @@ jobs:
       - name: Retain exact unsigned engine CI evidence
         uses: actions/upload-artifact@v4
         with:
-          name: engine-UNSIGNED-REVIEW-${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          name: engine-UNSIGNED-REVIEW-${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}${{ github.event_name == 'workflow_dispatch' && inputs.inference_acceptance && '-v3' || '' }}
           path: ${{ runner.temp }}/vuelty-engine-unsigned-review/
           if-no-files-found: error
           retention-days: 7
