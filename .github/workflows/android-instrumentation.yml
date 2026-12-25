@@ -41,15 +41,30 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2
+        env:
+          VUELTY_PROVE_EMBEDDED_ASK: ${{ github.event_name == 'pull_request' && (github.head_ref == 'review/unified-ask-offline-settings' || github.head_ref == 'fix/schedule-seven-day-arbitrary-range') }}
         with:
           api-level: 35
           arch: x86_64
           target: google_apis
           disable-animations: true
-          script: cd android && gradle --no-daemon connectedDebugAndroidTest
+          script: >-
+            bash -e -c 'cd android; gradle --no-daemon connectedDebugAndroidTest;
+            if [ "$VUELTY_PROVE_EMBEDDED_ASK" = true ]; then
+              mv app/build/outputs/androidTest-results "$RUNNER_TEMP/vuelty-normal-test-results";
+              status=0; gradle --no-daemon -PvueltyModelRuntime=lab :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.vuelty.travel.CalendarAssistantGuideUiTest#unsupportedSendShowsUnavailableInsteadOfSilentIdleAndCalendarCommandsStillWork || status=$?;
+              if [ -d app/build/outputs/androidTest-results ]; then mv app/build/outputs/androidTest-results "$RUNNER_TEMP/vuelty-embedded-ask-results"; fi;
+              mv "$RUNNER_TEMP/vuelty-normal-test-results" app/build/outputs/androidTest-results; exit "$status";
+            fi'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: persistence-test-results
           path: android/app/build/outputs/androidTest-results/
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: embedded-ask-test-results
+          path: ${{ runner.temp }}/vuelty-embedded-ask-results/
           if-no-files-found: ignore
