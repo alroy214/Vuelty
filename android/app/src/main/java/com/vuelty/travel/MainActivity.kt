@@ -608,7 +608,9 @@ class MainActivity:ComponentActivity(){
                     Row(Modifier.fillMaxWidth().height(50.dp).padding(start=14.dp,end=4.dp),verticalAlignment=Alignment.CenterVertically){
                         Column(Modifier.weight(1f).clickable(enabled=!busy,onClick=onTrips)){
                             Text(trip.title,fontWeight=FontWeight.Bold,fontSize=18.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
-                            if (trip.demo) Text("Sample itinerary", color=MaterialTheme.colorScheme.onSurfaceVariant,fontSize=10.sp,lineHeight=12.sp)
+                            Text(if(trip.demo) "Sample itinerary" else labels.range(trip.start, trip.end, showYear = true),
+                                color=MaterialTheme.colorScheme.onSurfaceVariant,fontSize=10.sp,lineHeight=12.sp,
+                                maxLines=1,overflow=TextOverflow.Ellipsis)
                         }
                         if (!trip.demo) Box {
                             IconButton(onClick = { tripOptionsOpen = true }, enabled = !busy,
@@ -707,33 +709,19 @@ class MainActivity:ComponentActivity(){
                                 trailingIcon = { Icon(Icons.Default.ArrowDropDown, null) })
                         }
                     }
-                    val scheduleActions: @Composable () -> Unit = {
-                        if (!workspace.trip.demo && day in workspace.trip.start..workspace.trip.end) {
-                            Button(onClick = { startItinerary = false; showAssistant = true }, enabled = !busy,
-                                modifier = Modifier.testTag("calendar-assistant-open")) {
-                                Icon(Icons.Default.AutoAwesome, null, Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(stringResource(R.string.calendar_assistant_open))
-                            }
-                            TextButton(onClick = { showDayReview = true }, enabled = !busy,
-                                modifier = Modifier.testTag("calendar-review-selected-day")) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text(stringResource(R.string.itinerary_preview_open))
-                                    Text(labels.shortDay(day), style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                            }
-                            if (events.isEmpty()) TextButton(
-                                onClick = { startItinerary = true; showAssistant = true }, enabled = !busy,
-                                modifier = Modifier.testTag("start-trip-itinerary"),
-                            ) { Text(label("Start your itinerary", "התחלת מסלול", "Crear itinerario")) }
-                        }
+                    val canUseActions = !workspace.trip.demo && day in workspace.trip.start..workspace.trip.end
+                    val scheduleActions: @Composable (Float?, ((Float) -> Unit)?) -> Unit = { scale, changeScale ->
+                        CompactScheduleActions(
+                            showActions = canUseActions, showItinerary = events.isEmpty(), busy = busy,
+                            selectedDay = labels.shortDay(day),
+                            startLabel = label("Start itinerary", "התחלת מסלול", "Crear itinerario"),
+                            onAsk = { startItinerary = false; showAssistant = true },
+                            onReview = { showDayReview = true },
+                            onItinerary = { startItinerary = true; showAssistant = true },
+                            zoom = scale, onZoom = changeScale,
+                        )
                     }
-                    if (view != CalendarDisplay.FOUR_DAYS && !workspace.trip.demo) {
-                        FlowRow(Modifier.fillMaxWidth().padding(horizontal = 8.dp).testTag("calendar-compact-actions"),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalArrangement = Arrangement.spacedBy(0.dp)) { scheduleActions() }
-                    }
+                    if (view != CalendarDisplay.FOUR_DAYS && canUseActions) scheduleActions(null, null)
                     if (view == CalendarDisplay.MONTH && resolvedSurface != "month") {
                         CalendarRangeOverview(
                             gridDays.first(), gridDays.last(), day, trip.start..trip.end, events, stays, labels,
@@ -1184,9 +1172,71 @@ private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: 
 }
 
 @OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CompactScheduleActions(
+    showActions: Boolean, showItinerary: Boolean, busy: Boolean, selectedDay: String,
+    startLabel: String, onAsk: () -> Unit, onReview: () -> Unit, onItinerary: () -> Unit,
+    zoom: Float?, onZoom: ((Float) -> Unit)?,
+) {
+    val ask: @Composable (Modifier) -> Unit = { modifier ->
+        Button(onClick = onAsk, enabled = !busy, modifier = modifier.testTag("calendar-assistant-open")) {
+            Icon(Icons.Default.AutoAwesome, null, Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(stringResource(R.string.calendar_assistant_open), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+    val review: @Composable (Modifier) -> Unit = { modifier ->
+        TextButton(onClick = onReview, enabled = !busy,
+            modifier = modifier.testTag("calendar-review-selected-day")) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(stringResource(R.string.itinerary_preview_open), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(selectedDay, style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+    val itinerary: @Composable (Modifier) -> Unit = { modifier ->
+        TextButton(onClick = onItinerary, enabled = !busy,
+            modifier = modifier.testTag("start-trip-itinerary")) {
+            Text(startLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+    val zoomActions: @Composable () -> Unit = {
+        if (zoom != null && onZoom != null) CalendarZoomControls(zoom, modifier = Modifier, onZoom = onZoom)
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 8.dp).testTag("calendar-compact-actions")) {
+        if (maxWidth >= 600.dp) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (showActions) {
+                    ask(Modifier)
+                    review(Modifier)
+                    if (showItinerary) itinerary(Modifier)
+                }
+                zoomActions()
+            }
+        } else {
+            Column(Modifier.fillMaxWidth()) {
+                if (showActions) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    ask(Modifier.weight(1f))
+                    review(Modifier.weight(1f))
+                }
+                if ((showActions && showItinerary) || zoom != null) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.End) {
+                        if (showActions && showItinerary) itinerary(Modifier.weight(1f))
+                        zoomActions()
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable private fun CalendarGrid(days:List<LocalDate>,selectedDay:LocalDate,events:List<Event>,stays:List<Stay>,trip:Trip,onEvent:(Event)->Unit,onStay:(Stay)->Unit,onDay:(LocalDate)->Unit,onSlot:(LocalDate,LocalTime)->Unit,onPage:(Long)->Unit,onMove:(Event)->Unit,
     timingRecords: Set<String>, arrivalCounts: Map<LocalDate, Int>, onResize: (Event) -> Unit,
-    toolbar: @Composable () -> Unit,
+    toolbar: @Composable (Float?, ((Float) -> Unit)?) -> Unit,
 ){
     val density=LocalDensity.current
     val labels = rememberCalendarDisplayDates()
@@ -1239,12 +1289,7 @@ private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: 
         val colPx=with(density){colWidth.toPx()}
         var dragPreview by remember(trip.id, days, hourPx, colPx) { mutableStateOf<Event?>(null) }
         Column(Modifier.fillMaxSize()){
-            FlowRow(Modifier.fillMaxWidth().padding(horizontal = 8.dp).testTag("calendar-compact-actions"),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalArrangement = Arrangement.spacedBy(0.dp)) {
-                toolbar()
-                CalendarZoomControls(zoom, onZoom = { updateZoom(it, 0f) }, modifier = Modifier)
-            }
+            toolbar(zoom) { updateZoom(it, 0f) }
             Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).height(44.dp).testTag("calendar-grid-dates").pointerInput(Unit){
                 var dx=0f
                 detectHorizontalDragGestures(onDragStart={dx=0f},onDragEnd={if(abs(dx)>60f)currentPage(if(dx<0)1L else -1L)}){change,amount->change.consume();dx+=amount}
