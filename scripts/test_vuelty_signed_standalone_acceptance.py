@@ -93,6 +93,17 @@ class AcceptanceGuards(unittest.TestCase):
                 for action in (choose_engine, offline_ask, verify_engine):
                     self.assertEqual(action.call_count, 0 if mode == "ota_only" else 1)
 
+    def test_normal_http_proof_whitelist_does_not_emit_raw_values(self):
+        for label in ("HTTP_UNAUTHORIZED", "HTTP_FORBIDDEN", "HTTP_QUOTA_EXHAUSTED"):
+            self.assertEqual(acceptance.fixed_transfer_proof(f"phase=PREVIEW_HTTP reason={label}", "PREVIEW"),
+                             ("PREVIEW_HTTP", label))
+            self.assertEqual(acceptance.fixed_transfer_proof(f"phase=QWEN_ORIGIN_HTTP reason={label}", "QWEN"),
+                             ("UNOBSERVED", "UNOBSERVED"))
+            self.assertEqual(acceptance.fixed_transfer_proof(f"phase=PREVIEW_BODY reason={label}", "PREVIEW"),
+                             ("UNOBSERVED", "UNOBSERVED"))
+            self.assertEqual(acceptance.fixed_transfer_proof(f"phase=PREVIEW_HTTP reason={label} token=private", "PREVIEW"),
+                             ("UNOBSERVED", "UNOBSERVED"))
+
     def engine_feed(self):
         return [{"tag_name": acceptance.ENGINE_TAG, "draft": False, "prerelease": True,
             "target_commitish": acceptance.ENGINE_SOURCE, "assets": [

@@ -18,6 +18,7 @@ internal enum class TransferProofPhase {
 internal enum class TransferProofReason {
     DNS, TIMEOUT, TLS, IO, SECURITY, INVALID, STATE, OTHER,
     HTTP_AUTH, HTTP_RATE_LIMIT, HTTP_NOT_FOUND, HTTP_SERVER, HTTP_OTHER,
+    HTTP_UNAUTHORIZED, HTTP_FORBIDDEN, HTTP_QUOTA_EXHAUSTED,
 }
 
 internal class TransferProofFailure(val phase: TransferProofPhase, val reason: TransferProofReason) :
@@ -46,6 +47,15 @@ internal fun httpTransferFailure(phase: TransferProofPhase, code: Int) = Transfe
     in 500..599 -> TransferProofReason.HTTP_SERVER
     else -> TransferProofReason.HTTP_OTHER
 })
+
+/** Normal-only anonymous feed evidence. A zero quota header is a hint, not a quota attribution. */
+internal fun normalPreviewHttpFailure(code: Int, remaining: String? = null): TransferProofFailure =
+    when (code) {
+        401 -> TransferProofFailure(TransferProofPhase.PREVIEW_HTTP, TransferProofReason.HTTP_UNAUTHORIZED)
+        403 -> TransferProofFailure(TransferProofPhase.PREVIEW_HTTP,
+            if (remaining == "0") TransferProofReason.HTTP_QUOTA_EXHAUSTED else TransferProofReason.HTTP_FORBIDDEN)
+        else -> httpTransferFailure(TransferProofPhase.PREVIEW_HTTP, code)
+    }
 
 internal fun transferProofLine(failure: TransferProofFailure): String =
     "phase=${failure.phase.name} reason=${failure.reason.name}"
