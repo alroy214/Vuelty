@@ -89,7 +89,7 @@ class VueltyNormalPreviewIndexTest {
 
     @Test fun indexNeverSubstitutesForConsentChecksumOrAndroidIdentity() {
         val receipt = (parse(row()) as VueltyNormalPreviewIndex.Result.Newer).receipt
-        val checksumLine = "$apkSha  " + receipt.offer.apk.name + "\n"
+        val checksumLine = apkSha + " ".repeat(2) + receipt.offer.apk.name + "\n"
         fun matches(approved: Boolean = true, apk: String = apkSha, sum: String = sumSha,
             line: String = checksumLine, identity: VueltyApkIdentity = candidate) =
             VueltyNormalPreviewIndex.matchesDownloaded(receipt, installed, identity, approved, apk, sum, line)
@@ -97,7 +97,8 @@ class VueltyNormalPreviewIndexTest {
         assertFalse(matches(approved = false))
         assertFalse(matches(apk = sumSha))
         assertFalse(matches(sum = apkSha))
-        assertFalse(matches(line = "$sumSha  " + receipt.offer.apk.name))
+        assertFalse(matches(line = sumSha + " ".repeat(2) + receipt.offer.apk.name))
+        assertFalse(matches(line = apkSha + " " + receipt.offer.apk.name + "\n"))
         assertFalse(matches(identity = candidate.copy(applicationId = "other.package")))
         assertFalse(matches(identity = candidate.copy(runtime = VueltyPreviewRuntime.Ai)))
         assertFalse(matches(identity = candidate.copy(versionCode = 1223)))
