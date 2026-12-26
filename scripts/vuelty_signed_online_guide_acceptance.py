@@ -75,6 +75,21 @@ def observe_result(root):
     return True if state == "RESULT" else None
 
 
+def reopen_pending_online(width, height):
+    # Reopen while still disconnected; the exact same pending card must remain
+    # after connectivity returns, before the only explicit search tap.
+    open_pending_guide(width, height)
+    assert_disconnected("guide-reopened-before-network")
+    require_pending(ui.snapshot())
+    # Re-enable connectivity on this disposable emulator only. Never a user's radio.
+    ui.shell("cmd", "connectivity", "airplane-mode", "disable")
+    ui.shell("svc", "wifi", "enable")
+    ui.shell("svc", "data", "enable")
+    wait_online_network_ready()
+    require(offline_state() == ("OFF", "PRESENT"), "Active network required before consent")
+    require_pending(ui.snapshot())
+
+
 def exercise(assets, profile):
     require(ui.shell("getprop", "ro.kernel.qemu").strip() == "1", "Disposable emulator required")
     require(not ui.shell("pm", "list", "packages", ui.PACKAGE).strip(), "Clean app required")
@@ -110,15 +125,7 @@ def exercise(assets, profile):
     ui.verify_fixture(date)
     assert_disconnected("guide-local-calendar-retained")
     print("Withheld and dismissed guide UI while no active default network; local calendar retained. No inference about attempted local network calls.", flush=True)
-    # Re-enable connectivity on this disposable emulator only. Never a user's radio.
-    ui.shell("cmd", "connectivity", "airplane-mode", "disable")
-    ui.shell("svc", "wifi", "enable")
-    ui.shell("svc", "data", "enable")
-    wait_online_network_ready()
-    open_pending_guide(width, height)
-    require(offline_state() == ("OFF", "PRESENT"), "Active network required before consent")
-    # No result/terminal error prior to the only explicit online tap.
-    require_pending(ui.snapshot())
+    reopen_pending_online(width, height)
     ui.search_scroll(CONSENT, width, height)
     require_pending(ui.snapshot())
     # Re-observe exact visible app-only action; no coordinate guess.
