@@ -1,0 +1,21 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Exact existing companion signature permission; same official signer only. -->
+    <uses-permission android:name="com.vuelty.travel.engine.preview.permission.BIND_ENGINE" />
+    <queries>
+        <package android:name="com.vuelty.travel.engine.preview" />
+    </queries>
+    <application android:networkSecurityConfig="${vueltyPreviewNetworkPolicy}">
+        <provider android:name=".EngineCompanionInstallProvider" android:authorities="${applicationId}.engine.install"
+            android:exported="false" android:grantUriPermissions="false">
+            <grant-uri-permission android:pathPrefix="/v1/" />
+        </provider>
+        <provider android:name=".VueltyPreviewUpdateProvider" android:authorities="${applicationId}.preview.updates"
+            android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/preview_update_paths" />
+        </provider>
+    </application>
+</manifest>
