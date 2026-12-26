@@ -4,6 +4,22 @@ import android.app.LocaleManager
 import android.os.Build
 import android.os.LocaleList
 import android.view.View
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.DeviceConfigurationOverride
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.ForcedSize
+import androidx.compose.ui.test.Locales
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.text.intl.LocaleList as ComposeLocaleList
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
+import com.alroy.foundation.appearance.PersonalPalette
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
@@ -50,6 +66,65 @@ class AppearanceSettingsUiTest {
             compose.onNodeWithTag("appearance-settings-done").assertIsDisplayed().performClick()
             compose.onNodeWithTag("appearance-settings-screen").assertDoesNotExist()
             compose.onNodeWithTag("appearance-open").assertIsDisplayed()
+        }
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test fun compactSettingsTouchScrollReachesBottomAndKeepsThemeStripIndependent() {
+        for ((language, rtl) in listOf("en-US" to false, "he-IL" to true)) {
+            ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    val settings = AppearancePreferences(activity).settings
+                    activity.setContent {
+                        DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(360.dp, 440.dp))) {
+                            DeviceConfigurationOverride(DeviceConfigurationOverride.Locales(ComposeLocaleList(language))) {
+                                MaterialTheme {
+                                    VueltyAppearanceScreen(
+                                        VueltyAppearanceBindings(settings, change = { error("No appearance change expected") },
+                                            personalPalette = PersonalPalette(colors = emptyList(), add = {}, remove = {}),
+                                            languageOptions = listOf(VueltyAppearanceOption("en", R.string.appearance_language_english),
+                                                VueltyAppearanceOption("he", R.string.appearance_language_hebrew)),
+                                            activeLanguage = if (rtl) "he" else "en", selectLanguage = { error("No language change expected") }),
+                                        dismiss = {}, openAiSettings = { error("No AI settings activation expected") },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                val done = compose.onNodeWithTag("appearance-settings-done").assertIsDisplayed()
+                val headerBounds = done.fetchSemanticsNode().boundsInRoot
+                val body = compose.onNodeWithTag("appearance-settings-content").assertIsDisplayed()
+                val vScroll = body.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+                val strip = compose.onNodeWithTag("suggested-themes-strip").performScrollTo().assertIsDisplayed()
+                val hScroll = strip.fetchSemanticsNode().config[SemanticsProperties.HorizontalScrollAxisRange]
+                val (verticalBefore, horizontalBefore) = compose.runOnIdle { vScroll.value() to hScroll.value() }
+                compose.runOnIdle { assertTrue("Compact theme strip must overflow horizontally", hScroll.maxValue() > 0f) }
+                strip.performTouchInput { if (rtl) swipeRight() else swipeLeft() }
+                compose.waitForIdle()
+                compose.runOnIdle {
+                    assertTrue("Horizontal theme swipe must move its own strip", hScroll.value() > horizontalBefore)
+                    assertTrue("Horizontal theme swipe moved vertical settings", kotlin.math.abs(vScroll.value() - verticalBefore) <= 1f)
+                }
+                repeat(5) {
+                    val remaining = compose.runOnIdle { vScroll.maxValue() - vScroll.value() }
+                    if (remaining > 1f) {
+                        body.performTouchInput { swipeUp() }
+                        compose.waitForIdle()
+                    }
+                }
+                compose.runOnIdle {
+                    assertTrue("Compact settings must overflow vertically", vScroll.maxValue() > 0f)
+                    assertTrue("Physical vertical swipes never reached the final settings", vScroll.maxValue() - vScroll.value() <= 1f)
+                }
+                val bottom = compose.onNodeWithTag("appearance-settings-bottom").assertIsDisplayed()
+                assertTrue(bottom.fetchSemanticsNode().boundsInRoot.bottom <= body.fetchSemanticsNode().boundsInRoot.bottom + 1f)
+                assertEquals(headerBounds, done.assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
+                if (context.packageName == "com.vuelty.travel.preview") {
+                    compose.onNodeWithTag("automatic-update-check").performScrollTo().assertIsDisplayed()
+                    compose.onNodeWithTag("preview-update-check").performScrollTo().assertIsDisplayed()
+                }
+            }
         }
     }
 
