@@ -87,6 +87,26 @@ class VueltyNormalPreviewIndexTest {
         assertEquals(unavailable, VueltyNormalPreviewIndex.parse(installed, byteArrayOf(0xC0.toByte()), now))
     }
 
+    @Test fun resolvedFallbackRetainsExactDownloadReceiptAndUnavailableStillThrows() {
+        val failure = normalPreviewHttpFailure(403)
+        val fresh = parse(row()) as VueltyNormalPreviewIndex.Result.Newer
+        val existing = fresh.receipt.offer
+        val bytes = (apkSha + " ".repeat(2) + existing.apk.name + "\n").encodeToByteArray()
+        val measured = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        val fallback = fresh.copy(receipt = fresh.receipt.copy(checksumAssetDigest = measured))
+        val resolved = VueltyPreviewDiscovery.resolveFallbackResult(failure, fallback)!!
+        assertEquals(VueltyPreviewFallbackIntegrity(apkSha, measured), resolved.fallbackIntegrity)
+        assertEquals(apkSha, VueltyPreviewDownloads.checksumForOffer(existing, bytes)) // Primary unchanged.
+        assertEquals(apkSha, VueltyPreviewDownloads.checksumForOffer(resolved, bytes))
+        assertNull(VueltyPreviewDownloads.checksumForOffer(resolved.copy(fallbackIntegrity = VueltyPreviewFallbackIntegrity(apkSha, sumSha)), bytes))
+        assertNull(VueltyPreviewDownloads.checksumForOffer(resolved.copy(fallbackIntegrity = VueltyPreviewFallbackIntegrity(sumSha, measured)), bytes))
+        assertNull(VueltyPreviewDiscovery.resolveFallbackResult(failure, VueltyNormalPreviewIndex.Result.Current))
+        try {
+            VueltyPreviewDiscovery.resolveFallbackResult(failure, unavailable)
+            fail("Unavailable is not current")
+        } catch (observed: TransferProofFailure) { assertSame(failure, observed) }
+    }
+
     @Test fun indexNeverSubstitutesForConsentChecksumOrAndroidIdentity() {
         val receipt = (parse(row()) as VueltyNormalPreviewIndex.Result.Newer).receipt
         val checksumLine = apkSha + " ".repeat(2) + receipt.offer.apk.name + "\n"
