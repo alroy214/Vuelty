@@ -68,9 +68,16 @@ final class EngineCompanionDistribution {
     /** Canonical exact cache filename; never reuses the base APK updater directory. Does not create or delete anything. */
     static File expectedStagedPath(File cacheRoot,Record record) throws IOException {
         if (cacheRoot==null || record==null) throw new IOException("Engine release unavailable");
-        File root=cacheRoot.getCanonicalFile(), directory=new File(root,STAGING_DIR), target=new File(directory,record.assetName);
-        if (Files.isSymbolicLink(directory.toPath()) || Files.isSymbolicLink(target.toPath())
-                || !directory.equals(directory.getCanonicalFile()) || !target.equals(target.getCanonicalFile())) throw new IOException("Unexpected engine stage");
+        File root=cacheRoot.getCanonicalFile(), directory=new File(root,STAGING_DIR);
+        File legacy=new File(directory,record.assetName), slot=new File(directory,record.assetName+".slot"), target=new File(slot,record.assetName);
+        for (File path : new File[]{directory,legacy,slot,target}) {
+            if (Files.isSymbolicLink(path.toPath()) || !path.equals(path.getCanonicalFile())) throw new IOException("Unexpected engine stage");
+        }
+        // Preserve an existing flat verified staging candidate; never replace it or resolve an ambiguous pair.
+        if (Files.exists(legacy.toPath(),LinkOption.NOFOLLOW_LINKS)) {
+            if (Files.exists(slot.toPath(),LinkOption.NOFOLLOW_LINKS)) throw new IOException("Ambiguous engine stage");
+            return legacy;
+        }
         return target;
     }
     /** Exact installed base and engine preflight; no file or network operation. */
@@ -87,8 +94,13 @@ final class EngineCompanionDistribution {
                     && installedAllowsUpdate(pm,record);
         } catch (PackageManager.NameNotFoundException | NoSuchAlgorithmException | RuntimeException e) { return false; }
     }
+    static boolean isNewSlotTarget(File target) {
+        return target!=null && target.getParentFile()!=null && target.getParentFile().getParentFile()!=null
+                && target.getParentFile().getName().equals(target.getName()+".slot");
+    }
     static boolean isFreshTemporary(File exactFinal,File candidate) throws IOException {
-        return exactFinal!=null && candidate!=null && exactFinal.getParentFile().equals(candidate.getParentFile())
+        return exactFinal!=null && candidate!=null && isNewSlotTarget(exactFinal)
+                && exactFinal.getParentFile().getParentFile().equals(candidate.getParentFile())
                 && candidate.getName().matches("engine-stage-[0-9a-f]{32}\\.apk")
                 && !Files.isSymbolicLink(candidate.toPath()) && candidate.equals(candidate.getCanonicalFile());
     }
