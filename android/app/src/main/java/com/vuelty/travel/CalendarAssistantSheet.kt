@@ -135,6 +135,18 @@ private sealed interface AssistantAnswer {
     ) : AssistantAnswer
 }
 
+// New release-only public lookup never receives the rest of a saved destination.
+private val publicPreviewCity = Regex("""[\p{L}][\p{L}\p{M} .’'\-]*""")
+internal fun directAssistantGuideDestination(
+    municipalEnabled: Boolean, publicPreviewEnabled: Boolean, demo: Boolean, destination: String,
+): String? {
+    if (demo) return null
+    if (municipalEnabled) return destination.trim().takeIf(::canSearchOnlineTravelGuide)
+    if (!publicPreviewEnabled || destination.length > 100 || destination.any(Char::isISOControl)) return null
+    val city = destination.substringBefore(',').trim().replace(Regex(" +"), " ")
+    return city.takeIf { it.length in 2..80 && publicPreviewCity.matches(it) }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun CalendarAssistantSheet(
@@ -151,6 +163,7 @@ internal fun CalendarAssistantSheet(
     onApply: (List<AssistantChange>) -> Unit,
     onApplyWeek: (List<AssistantChange>) -> Unit,
     weekSaving: Boolean = false,
+    publicPreviewGuideEnabled: Boolean = BuildConfig.NORMAL_PREVIEW_PUBLIC_GUIDE_ENABLED,
 ) {
     var input by remember(workspace.trip.id, day) { mutableStateOf("") }
     var answer by remember(workspace.trip.id, workspace.calendar.revision, day, startItinerary) {
@@ -160,6 +173,8 @@ internal fun CalendarAssistantSheet(
     val localAsk = rememberLocalTravelAsk()
     val legacyGroundedAsk = rememberLegacyGroundedAsk()
     val context = LocalContext.current
+    val directGuideDestination = directAssistantGuideDestination(sourceEnabled, publicPreviewGuideEnabled,
+        workspace.trip.demo, workspace.trip.destinations)
     val independentEnabled = !BuildConfig.LOCAL_TRAVEL_ENGINE_AVAILABLE &&
         context.packageName == "com.vuelty.travel.preview" && EngineInferenceClientBinding.enabled() &&
         EngineCompanionTrust.officialRelease() != null
@@ -630,7 +645,7 @@ internal fun CalendarAssistantSheet(
                         }
                     }
                     if (input.isBlank()) Text(stringResource(R.string.calendar_assistant_examples))
-                    if (input.isBlank() && sourceEnabled && !workspace.trip.demo && canSearchOnlineTravelGuide(workspace.trip.destinations)) {
+                    if (input.isBlank() && directGuideDestination != null) {
                         TextButton(onClick = { submit("Find things to do") }) {
                             Text(stringResource(R.string.calendar_assistant_discover_activities))
                         }
@@ -743,11 +758,11 @@ internal fun CalendarAssistantSheet(
                     }
                 }
                 is AssistantAnswer.Guide -> {
-                    val destination = workspace.trip.destinations.trim()
+                    val destination = directGuideDestination
                     when {
-                        !sourceEnabled || workspace.trip.demo ->
+                        (!sourceEnabled && !publicPreviewGuideEnabled) || workspace.trip.demo ->
                             Text(stringResource(R.string.calendar_assistant_guide_unavailable))
-                        !canSearchOnlineTravelGuide(destination) ->
+                        destination == null ->
                             Text(stringResource(R.string.calendar_assistant_week_no_destination))
                         else -> {
                             Text(stringResource(R.string.calendar_assistant_guide_for, destination))
