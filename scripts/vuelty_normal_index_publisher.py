@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Protected Normal publisher helper. Never creates refs, releases, or credentials.
-Only the reviewed main publisher may invoke the routine CAS after verified release readback.
-The historical bootstrap is a separate approval, not a routine publish action.
+"""Protected Normal publisher helper. Never creates releases or credentials.
+Only reviewed main workflows may invoke the routine CAS or separately approved one-time bootstrap.
+The historical bootstrap creates one exact orphan ref, never replaces an existing ref.
 """
 import argparse
 import base64
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -167,6 +168,35 @@ def publish(call, expected_parent, payload, *, bootstrap=False, recheck=lambda: 
     return f"COMMITTED {new} {sha(payload)}"
 
 
+def require_absent_feed(call):
+    # Matching references returns a list, and an empty result is required. A
+    # transport error or a similarly named ref is NOT evidence of absence.
+    require(call("GET", REPO+"/git/matching-refs/heads/preview-release-feed") == [], "Feed already exists or absence is unconfirmed")
+
+
+def bootstrap_orphan(call, payload, *, recheck):
+    transition(None, payload, bootstrap=True)
+    require_absent_feed(call)
+    blob = call("POST", REPO+"/git/blobs", {"content":base64.b64encode(payload).decode("ascii"), "encoding":"base64"})
+    require(blob.get("sha") == git_blob_sha(payload), "Bootstrap blob mismatch")
+    tree = call("POST", REPO+"/git/trees", {"tree":[{"path":FILE,"mode":"100644","type":"blob","sha":blob["sha"]}]})
+    require(GIT_SHA.fullmatch(tree.get("sha", "")), "Invalid bootstrap tree")
+    commit = call("POST", REPO+"/git/commits", {"message":"Initialize verified Normal Preview index", "tree":tree["sha"], "parents":[]})
+    new = commit.get("sha", "")
+    require(GIT_SHA.fullmatch(new), "Invalid bootstrap commit")
+    actual = call("GET", REPO+"/git/commits/"+new)
+    require(actual.get("sha") == new and actual.get("parents") == [] and commit.get("parents") == [], "Bootstrap commit must be orphan")
+    require(tree_at(call,new) == (tree["sha"],payload), "Bootstrap candidate mismatch")
+    recheck()
+    require_absent_feed(call)
+    # POST is create-if-absent. A race or ambiguous response fails closed; never
+    # PATCH, force, delete, compensate or retry this one-time ref creation.
+    created = call("POST", REPO+"/git/refs", {"ref":REF,"sha":new})
+    require(created.get("ref") == REF and created.get("object",{}).get("type") == "commit" and created.get("object",{}).get("sha") == new, "Bootstrap ref creation unconfirmed")
+    require(ref_tip(call) == new and tree_at(call,new)[1] == payload, "Bootstrap ref readback mismatch")
+    return f"COMMITTED {new} {sha(payload)}"
+
+
 def verify_public_readback(call, receipt, public_bytes):
     match = re.fullmatch(r"(COMMITTED|UNCHANGED) ([a-f0-9]{40}) ([a-f0-9]{64})", receipt)
     require(match is not None, "Invalid immutable index receipt")
@@ -201,10 +231,16 @@ def main():
     parser.add_argument("--version", required=True)
     parser.add_argument("--apk-sha", required=True)
     parser.add_argument("--certificate", required=True)
-    parser.add_argument("--approved-parent", required=True)
+    parser.add_argument("--approved-parent")
+    parser.add_argument("--bootstrap", action="store_true")
     parser.add_argument("--workflow-sha", required=True)
     args = parser.parse_args()
-    # Routine path only; no flag permits bootstrapping a missing index.
+    if args.bootstrap:
+        require(args.approved_parent is None and os.environ.get("VUELTY_BOOTSTRAP_APPROVED") == args.workflow_sha, "Separate exact bootstrap approval required")
+        require(os.environ.get("GITHUB_REPOSITORY") == "alroy214/Vuelty" and os.environ.get("GITHUB_REF") == "refs/heads/main" and os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch" and os.environ.get("GITHUB_RUN_ATTEMPT") == "1" and os.environ.get("GITHUB_ACTOR") == "alroy214" and os.environ.get("GITHUB_SHA") == args.workflow_sha == os.environ.get("GITHUB_WORKFLOW_SHA"), "Protected bootstrap workflow required")
+        require((args.build,args.source,args.version) == BOOTSTRAP[:3], "Wrong bootstrap release pin")
+    else:
+        require(isinstance(args.approved_parent,str) and GIT_SHA.fullmatch(args.approved_parent), "Routine exact approved parent required")
     require(GIT_SHA.fullmatch(args.workflow_sha), "Exact reviewed workflow required")
     apk_name = f"Vuelty-Preview-v{args.version}-build-{args.build}.apk"
     require(VERSION.fullmatch(args.version) and 0 < args.build <= 999999999 and GIT_SHA.fullmatch(args.source), "Invalid exact release scope")
@@ -231,7 +267,10 @@ def main():
     payload = current_payload()
     def recheck():
         require(current_payload() == payload, "Release changed before index CAS")
-    print(publish(api,args.approved_parent,payload,recheck=recheck))
+    if args.bootstrap:
+        print(bootstrap_orphan(api,payload,recheck=recheck))
+    else:
+        print(publish(api,args.approved_parent,payload,recheck=recheck))
 
 
 if __name__ == "__main__":
