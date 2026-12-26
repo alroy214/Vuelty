@@ -11,10 +11,14 @@ class SignedEngineDiagnosticTest(unittest.TestCase):
     def test_fixed_witness_never_emits_unexpected_text_or_suffix(self):
         stage = "phase=BODY_READ category=SOCKET_TIMEOUT evidence=FIRST_BYTES"
         archive = "archive=PACKAGE_PARSE category=REJECTED"
-        raw = "\n".join(("unexpected token /private/path", stage, stage, archive,
+        legacy = "phase=PUBLISH_LINK category=FILESYSTEM evidence=ARCHIVE_VERIFIED"
+        slot = "phase=SLOT_ACQUIRE category=FILESYSTEM evidence=DIGEST_VERIFIED"
+        move = "phase=PUBLISH_MOVE category=FILESYSTEM evidence=ARCHIVE_VERIFIED"
+        final = "phase=CLEANUP category=FILESYSTEM evidence=FINAL_PUBLISHED"
+        raw = "\n".join(("unexpected token /private/path", stage, stage, archive, legacy, slot, move, final,
                          stage + " https://example.invalid/private", "archive=UNKNOWN category=IO",
                          "phase=BODY_READ category=UNKNOWN evidence=FIRST_BYTES"))
-        self.assertEqual(diagnostic.fixed_lines(raw), (stage, archive))
+        self.assertEqual(diagnostic.fixed_lines(raw), (stage, archive, legacy, slot, move, final))
 
     def test_deadline_observation_is_only_an_explicit_unpublished_opt_in(self):
         with patch("vuelty_signed_standalone_acceptance.report_engine_state"), patch(
