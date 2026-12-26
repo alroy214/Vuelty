@@ -3,7 +3,7 @@ import copy
 import json
 import unittest
 from vuelty_normal_index_publisher import (BOOTSTRAP, FILE, GIT_SHA, KEYS, ORIGIN, REF, REPO, SIGNER,
-    canonical, git_blob_sha, publish, read_index, sha, transition, verified_payload, verify_public_readback)
+    bootstrap_orphan, canonical, git_blob_sha, publish, read_index, sha, transition, verified_payload, verify_public_readback)
 
 NOW = 1_800_000_000
 
@@ -64,7 +64,84 @@ class FakeApi:
         raise AssertionError("Unexpected operation")
 
 
+class FakeBootstrapApi(FakeApi):
+    def __init__(self):
+        self.tip = None
+        self.new_tree, self.new = "3"*40, "4"*40
+        self.blobs, self.trees, self.commits, self.writes = {}, {}, {}, []
+        self.collide = False
+        self.wrong_parent = False
+
+    def __call__(self, method, path, body=None):
+        if method == "GET" and path == REPO+"/git/matching-refs/heads/preview-release-feed":
+            return [] if self.tip is None else [{"ref":REF, "object":{"type":"commit","sha":self.tip}}]
+        if method == "GET" and path.startswith(REPO+"/git/commits/"):
+            result=super().__call__(method,path,body)
+            result["parents"] = [{"sha":"9"*40}] if self.wrong_parent else []
+            return result
+        if method == "POST" and path == REPO+"/git/trees":
+            self.writes.append((method,path,body))
+            assert set(body) == {"tree"} and len(body["tree"]) == 1 and body["tree"][0]["path"] == FILE
+            self.trees[self.new_tree] = body["tree"][0]["sha"]
+            return {"sha":self.new_tree}
+        if method == "POST" and path == REPO+"/git/commits":
+            self.writes.append((method,path,body))
+            assert body["parents"] == []
+            self.commits[self.new] = body["tree"]
+            return {"sha":self.new,"parents":[]}
+        if method == "POST" and path == REPO+"/git/refs":
+            self.writes.append((method,path,body))
+            assert body == {"ref":REF,"sha":self.new}
+            if self.collide:
+                self.tip = "9"*40
+                raise ValueError("Ref already exists")
+            assert self.tip is None
+            self.tip = self.new
+            return {"ref":REF,"object":{"type":"commit","sha":self.new}}
+        return super().__call__(method,path,body)
+
+
 class PublisherGuards(unittest.TestCase):
+    def test_orphan_bootstrap_is_exact_single_atomic_create_and_readback(self):
+        payload = canonical(*BOOTSTRAP, NOW)
+        api = FakeBootstrapApi()
+        receipt = bootstrap_orphan(api, payload, recheck=lambda:None)
+        self.assertEqual(receipt, f"COMMITTED {api.new} {sha(payload)}")
+        self.assertEqual([p for _,p,_ in api.writes], [REPO+"/git/blobs",REPO+"/git/trees",REPO+"/git/commits",REPO+"/git/refs"])
+        verify_public_readback(api, receipt, payload)
+        writes = list(api.writes)
+        with self.assertRaises(ValueError): bootstrap_orphan(api, payload, recheck=lambda:None)
+        self.assertEqual(api.writes,writes)
+        api.tip = "9"*40
+        with self.assertRaises(ValueError): verify_public_readback(api, receipt, payload)
+        self.assertEqual(api.writes,writes)
+
+    def test_orphan_bootstrap_rejects_wrong_identity_parent_and_races(self):
+        payload = canonical(*BOOTSTRAP, NOW)
+        api = FakeBootstrapApi()
+        with self.assertRaises(ValueError): bootstrap_orphan(api, fixture()[0], recheck=lambda:None)
+        self.assertEqual(api.writes,[])
+        api.wrong_parent = True
+        with self.assertRaises(ValueError): bootstrap_orphan(api,payload,recheck=lambda:None)
+        self.assertEqual(len(api.writes),3)
+        moved = FakeBootstrapApi()
+        def compete(): moved.tip = "9"*40
+        with self.assertRaises(ValueError): bootstrap_orphan(moved,payload,recheck=compete)
+        self.assertEqual(len(moved.writes),3)
+        raced = FakeBootstrapApi()
+        raced.collide=True
+        with self.assertRaises(ValueError): bootstrap_orphan(raced,payload,recheck=lambda:None)
+        self.assertEqual(len(raced.writes),4)
+        self.assertTrue(all(method == "POST" for method,_,_ in raced.writes))
+        self.assertEqual(raced.tip,"9"*40)
+        denied = FakeBootstrapApi()
+        def no_preflight(method,path,body=None):
+            if path.endswith("/git/matching-refs/heads/preview-release-feed"):
+                raise ValueError("Unavailable")
+            return denied(method,path,body)
+        with self.assertRaises(ValueError): bootstrap_orphan(no_preflight,payload,recheck=lambda:None)
+        self.assertEqual(denied.writes,[])
+
     def test_real_bootstrap_receipt_is_exact_and_not_routine_write(self):
         payload = canonical(*BOOTSTRAP, NOW)
         row = read_index(payload)
