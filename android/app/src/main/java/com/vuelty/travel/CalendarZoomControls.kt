@@ -25,13 +25,13 @@ import java.text.NumberFormat
 import java.util.Locale
 
 @Composable
-internal fun CalendarZoomControls(zoom: Float, onZoom: (Float) -> Unit) {
+internal fun CalendarZoomControls(zoom: Float, modifier: Modifier = Modifier.fillMaxWidth(), onZoom: (Float) -> Unit) {
     val locale = LocalConfiguration.current.locales[0] ?: Locale.getDefault()
     val percentFormat = remember(locale) { NumberFormat.getPercentInstance(locale) }
     val percent = percentFormat.format(zoom)
     val reset = stringResource(R.string.calendar_zoom_reset, percent)
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("calendar-zoom-controls"),
+        modifier.heightIn(min = 48.dp).testTag("calendar-zoom-controls"),
         horizontalArrangement = Arrangement.End,
         verticalAlignment = Alignment.CenterVertically,
     ) {

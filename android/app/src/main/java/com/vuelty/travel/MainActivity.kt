@@ -176,7 +176,7 @@ class MainActivity:ComponentActivity(){
         )
     }
 }
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable fun TripCalendar(ctx: Context, repository: TripRepository, trip: Trip, onBackupRestored: () -> Unit = {}, onTrips: () -> Unit){
     val model:CalendarViewModel=viewModel(key="calendar:"+trip.id,factory=CalendarViewModel.factory(trip.id,repository))
     val ui by model.state.collectAsStateWithLifecycle()
@@ -208,7 +208,6 @@ class MainActivity:ComponentActivity(){
     var dayDetail by rememberSaveable(trip.id) { mutableStateOf(false) }
     var layoutMenuOpen by remember(trip.id) { mutableStateOf(false) }
     var windowMenuOpen by remember(trip.id) { mutableStateOf(false) }
-    var customRangeOpen by rememberSaveable(trip.id) { mutableStateOf(false) }
     var customRangeText by rememberSaveable(trip.id) { mutableStateOf("") }
     val resolvedSurface = if (calendarSurface == "auto") automaticCalendarSurface(windowDays) else calendarSurface
     val view = when {
@@ -294,22 +293,31 @@ class MainActivity:ComponentActivity(){
         require(count in 1..MAX_CALENDAR_RANGE_DAYS)
         windowDays = count
         rangeExplicit = true
-        calendarSurface = "auto"
-        dayDetail = false
+        // The independently chosen presentation remains selected. Auto adapts via resolvedSurface.
         windowMenuOpen = false
-        customRangeOpen = false
     }
-    if (customRangeOpen) {
+    if (windowMenuOpen) {
         val count = customRangeText.toIntOrNull()?.takeIf { it in 1..MAX_CALENDAR_RANGE_DAYS }
-        AlertDialog(onDismissRequest = { customRangeOpen = false }, title = { Text(customRangeLabel) },
-            text = { OutlinedTextField(customRangeText, { value ->
-                customRangeText = value.filter { it in '0'..'9' }.take(3)
-            }, label = { Text("1–$MAX_CALENDAR_RANGE_DAYS") }, singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
-                modifier = Modifier.testTag("calendar-custom-range-input")) },
-            confirmButton = { TextButton(onClick = { count?.let(::chooseRange) }, enabled = count != null,
+        AlertDialog(onDismissRequest = { windowMenuOpen = false }, title = { Text(rangeTitle) },
+            modifier = Modifier.testTag("calendar-range-dialog"),
+            text = {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(1, 4, 7).forEach { preset ->
+                            FilterChip(selected = preset == windowDays, onClick = { chooseRange(preset) },
+                                modifier = Modifier.weight(1f).testTag("calendar-range-$preset"),
+                                label = { Text(rangeLabel(preset), maxLines = 1, overflow = TextOverflow.Ellipsis) })
+                        }
+                    }
+                    OutlinedTextField(customRangeText, { value ->
+                        customRangeText = value.filter { it in '0'..'9' }.take(3)
+                    }, label = { Text(customRangeLabel) }, supportingText = { Text("1–$MAX_CALENDAR_RANGE_DAYS") },
+                        singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth().testTag("calendar-custom-range-input"))
+                }
+            }, confirmButton = { TextButton(onClick = { count?.let(::chooseRange) }, enabled = count != null,
                 modifier = Modifier.testTag("calendar-custom-range-apply")) { Text(label("Apply", "החלה", "Aplicar")) } },
-            dismissButton = { TextButton(onClick = { customRangeOpen = false }) { Text(stringResource(android.R.string.cancel)) } })
+            dismissButton = { TextButton(onClick = { windowMenuOpen = false }) { Text(stringResource(android.R.string.cancel)) } })
     }
     fun pageTarget(delta: Long): LocalDate = when (view) {
         CalendarDisplay.DAY -> day.plusDays(delta).coerceIn(trip.start, trip.end)
@@ -583,7 +591,9 @@ class MainActivity:ComponentActivity(){
                     Row(Modifier.fillMaxWidth().height(50.dp).padding(start=14.dp,end=4.dp),verticalAlignment=Alignment.CenterVertically){
                         Column(Modifier.weight(1f).clickable(enabled=!busy,onClick=onTrips)){
                             Text(trip.title,fontWeight=FontWeight.Bold,fontSize=18.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
-                            Text(if(trip.demo)"Sample itinerary" else labels.range(trip.start, trip.end, showYear = true),color=MaterialTheme.colorScheme.onSurfaceVariant,fontSize=10.sp,lineHeight=12.sp)
+                            Text(if(trip.demo) "Sample itinerary" else labels.range(trip.start, trip.end, showYear = true),
+                                color=MaterialTheme.colorScheme.onSurfaceVariant,fontSize=10.sp,lineHeight=12.sp,
+                                maxLines=1,overflow=TextOverflow.Ellipsis)
                         }
                         if (!trip.demo) Box {
                             IconButton(onClick = { tripOptionsOpen = true }, enabled = !busy,
@@ -606,15 +616,6 @@ class MainActivity:ComponentActivity(){
                                     })
                             }
                         }
-                        IconToggleButton(
-                            checked = resolvedSurface == "month" && !dayDetail,
-                            onCheckedChange = {
-                                dayDetail = false
-                                calendarSurface = if (it) "month" else "auto"
-                            },
-                            modifier = Modifier.size(44.dp).testTag("calendar-month-toggle"),
-                        ) { Icon(Icons.Default.CalendarMonth, stringResource(R.string.calendar_month)) }
-                        IconButton(onClick={tab=1},modifier=Modifier.size(44.dp)){Icon(Icons.Default.Hotel,"Accommodation",Modifier.size(21.dp))}
                         FilledTonalIconButton(onClick={newEvent()},modifier=Modifier.size(40.dp)){Icon(Icons.Default.Add,"Add event")}
                     }
                     HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
@@ -665,7 +666,9 @@ class MainActivity:ComponentActivity(){
                                 listOf("auto" to autoLabel, "grid" to gridLabel, "agenda" to agendaLabel,
                                     "compact" to compactLabel, "long" to longLabel, "day" to detailsLabel,
                                     "month" to stringResource(R.string.calendar_month)).forEach { (surface, text) ->
+                                    val chosen = if (surface == "day") dayDetail else !dayDetail && calendarSurface == surface
                                     DropdownMenuItem(text = { Text(text) },
+                                        trailingIcon = { if (chosen) Icon(Icons.Default.Check, null) },
                                         modifier = Modifier.testTag("calendar-view-$surface"),
                                         onClick = {
                                             if (surface == "day") {
@@ -681,57 +684,30 @@ class MainActivity:ComponentActivity(){
                         }
                         Spacer(Modifier.width(8.dp))
                         if (view != CalendarDisplay.DAY) Box {
-                            FilterChip(selected = windowMenuOpen, onClick = { windowMenuOpen = true },
+                            FilterChip(selected = windowMenuOpen, onClick = {
+                                customRangeText = windowDays.toString()
+                                windowMenuOpen = true
+                            },
                                 modifier = Modifier.testTag("calendar-date-range").semantics {
                                     contentDescription = rangeTitle
                                 },
                                 label = { Text(rangeLabel(windowDays)) },
                                 trailingIcon = { Icon(Icons.Default.ArrowDropDown, null) })
-                            DropdownMenu(expanded = windowMenuOpen, onDismissRequest = { windowMenuOpen = false }) {
-                                listOf(1, 4, 7, 14, 30, 90, 180, 365).forEach { count ->
-                                    DropdownMenuItem(text = { Text(rangeLabel(count)) },
-                                        modifier = Modifier.testTag("calendar-range-$count"),
-                                        onClick = { chooseRange(count) })
-                                }
-                                DropdownMenuItem(text = { Text(customRangeLabel) },
-                                    modifier = Modifier.testTag("calendar-range-custom"),
-                                    onClick = {
-                                        customRangeText = windowDays.toString()
-                                        windowMenuOpen = false
-                                        customRangeOpen = true
-                                    })
-                            }
                         }
                     }
-                    if (!workspace.trip.demo && day in workspace.trip.start..workspace.trip.end) {
-                        if (events.isEmpty()) OutlinedButton(
-                            onClick = { startItinerary = true; showAssistant = true }, enabled = !busy,
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp).testTag("start-trip-itinerary"),
-                        ) { Text("Start your itinerary") }
-                        Button(
-                            onClick = { startItinerary = false; showAssistant = true }, enabled = !busy,
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp)
-                                .testTag("calendar-assistant-open"),
-                        ) {
-                            Icon(Icons.Default.AutoAwesome, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(stringResource(R.string.calendar_assistant_open))
-                        }
-                        Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            OutlinedButton(onClick = { showDayReview = true }, enabled = !busy) {
-                                Text(stringResource(R.string.itinerary_preview_open))
-                            }
-                            Text(
-                                labels.shortDay(day),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontSize = 12.sp,
-                                modifier = Modifier.padding(start = 10.dp),
-                            )
-                        }
+                    val canUseActions = !workspace.trip.demo && day in workspace.trip.start..workspace.trip.end
+                    val scheduleActions: @Composable (Float?, ((Float) -> Unit)?) -> Unit = { scale, changeScale ->
+                        CompactScheduleActions(
+                            showActions = canUseActions, showItinerary = events.isEmpty(), busy = busy,
+                            selectedDay = labels.shortDay(day),
+                            startLabel = label("Start itinerary", "התחלת מסלול", "Crear itinerario"),
+                            onAsk = { startItinerary = false; showAssistant = true },
+                            onReview = { showDayReview = true },
+                            onItinerary = { startItinerary = true; showAssistant = true },
+                            zoom = scale, onZoom = changeScale,
+                        )
                     }
+                    if (view != CalendarDisplay.FOUR_DAYS && canUseActions) scheduleActions(null, null)
                     if (view == CalendarDisplay.MONTH && resolvedSurface != "month") {
                         CalendarRangeOverview(
                             gridDays.first(), gridDays.last(), day, trip.start..trip.end, events, stays, labels,
@@ -870,6 +846,7 @@ class MainActivity:ComponentActivity(){
                                         if(problem!=null)notice=problem else moveProposal=candidate
                                     },
                                     timingRecords = workspace.eventsWithTimingRecord,
+                                    toolbar = scheduleActions,
                                     onResize = { candidate ->
                                         val issue = validate(candidate, events)
                                         if (issue != null) notice = issue
@@ -1180,8 +1157,72 @@ private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: 
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CompactScheduleActions(
+    showActions: Boolean, showItinerary: Boolean, busy: Boolean, selectedDay: String,
+    startLabel: String, onAsk: () -> Unit, onReview: () -> Unit, onItinerary: () -> Unit,
+    zoom: Float?, onZoom: ((Float) -> Unit)?,
+) {
+    val ask: @Composable (Modifier) -> Unit = { modifier ->
+        Button(onClick = onAsk, enabled = !busy, modifier = modifier.testTag("calendar-assistant-open")) {
+            Icon(Icons.Default.AutoAwesome, null, Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(stringResource(R.string.calendar_assistant_open), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+    val review: @Composable (Modifier) -> Unit = { modifier ->
+        TextButton(onClick = onReview, enabled = !busy,
+            modifier = modifier.testTag("calendar-review-selected-day")) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(stringResource(R.string.itinerary_preview_open), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(selectedDay, style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+    val itinerary: @Composable (Modifier) -> Unit = { modifier ->
+        TextButton(onClick = onItinerary, enabled = !busy,
+            modifier = modifier.testTag("start-trip-itinerary")) {
+            Text(startLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+    val zoomActions: @Composable () -> Unit = {
+        if (zoom != null && onZoom != null) CalendarZoomControls(zoom, modifier = Modifier, onZoom = onZoom)
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 8.dp).testTag("calendar-compact-actions")) {
+        if (maxWidth >= 600.dp) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (showActions) {
+                    ask(Modifier)
+                    review(Modifier)
+                    if (showItinerary) itinerary(Modifier)
+                }
+                zoomActions()
+            }
+        } else {
+            Column(Modifier.fillMaxWidth()) {
+                if (showActions) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    ask(Modifier.weight(1f))
+                    review(Modifier.weight(1f))
+                }
+                if ((showActions && showItinerary) || zoom != null) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.End) {
+                        if (showActions && showItinerary) itinerary(Modifier.weight(1f))
+                        zoomActions()
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable private fun CalendarGrid(days:List<LocalDate>,selectedDay:LocalDate,events:List<Event>,stays:List<Stay>,trip:Trip,onEvent:(Event)->Unit,onStay:(Stay)->Unit,onDay:(LocalDate)->Unit,onSlot:(LocalDate,LocalTime)->Unit,onPage:(Long)->Unit,onMove:(Event)->Unit,
     timingRecords: Set<String>, arrivalCounts: Map<LocalDate, Int>, onResize: (Event) -> Unit,
+    toolbar: @Composable (Float?, ((Float) -> Unit)?) -> Unit,
 ){
     val density=LocalDensity.current
     val labels = rememberCalendarDisplayDates()
@@ -1193,6 +1234,7 @@ private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: 
     val initialHour=minOf(10,shown.minOfOrNull{it.start.hour}?:10)
     val rail=36.dp
     val currentPage by rememberUpdatedState(onPage)
+    val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
     val currentMove by rememberUpdatedState(onMove)
     val currentResize by rememberUpdatedState(onResize)
     BoxWithConstraints(Modifier.fillMaxSize()){
@@ -1234,11 +1276,10 @@ private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: 
         val colPx=with(density){colWidth.toPx()}
         var dragPreview by remember(trip.id, days, hourPx, colPx) { mutableStateOf<Event?>(null) }
         Column(Modifier.fillMaxSize()){
-            CalendarZoomControls(zoom, onZoom = { updateZoom(it, 0f) })
-            Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).height(44.dp).testTag("calendar-grid-dates").pointerInput(Unit){
-                var dx=0f
-                detectHorizontalDragGestures(onDragStart={dx=0f},onDragEnd={if(abs(dx)>60f)currentPage(if(dx<0)1L else -1L)}){change,amount->change.consume();dx+=amount}
-            },verticalAlignment=Alignment.CenterVertically){
+            toolbar(zoom) { updateZoom(it, 0f) }
+            Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).height(44.dp)
+                .testTag("calendar-grid-dates").pageFromCalendarSurface(rtl) { currentPage(it) },
+                verticalAlignment=Alignment.CenterVertically){
                 val jumpLabel = stringResource(R.string.calendar_jump_to_hour)
                 Box(
                     Modifier.width(rail).fillMaxHeight().testTag("calendar-hour-jump")
@@ -1319,7 +1360,7 @@ private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: 
                         }
                     }while(event.changes.any{it.pressed})
                 }
-            }.verticalScroll(scroll)){
+            }.pageFromCalendarSurface(rtl) { currentPage(it) }.verticalScroll(scroll)){
                 Box(Modifier.width(rail).height(hourHeight*hours)){
                     (firstHour until lastHour).forEach{hr->Text("%02d:00".format(hr),fontSize=9.sp,lineHeight=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.offset(y=hourHeight*(hr-firstHour)).padding(top=2.dp,end=4.dp).align(Alignment.TopEnd))}
                 }
@@ -1328,7 +1369,7 @@ private fun CalendarHourJump(currentHour: Int, onDismiss: () -> Unit, onSelect: 
                     val columnBackground = if (withinTrip) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
                     Box(Modifier.width(colWidth).height(hourHeight*hours).background(columnBackground)
                         .border(.5.dp,MaterialTheme.colorScheme.outlineVariant)){
-                        Column(Modifier.pageFromEmptyCalendarSlots { currentPage(it) }){
+                        Column {
                             repeat(hours*2){slot->
                                 val t=LocalTime.of(firstHour+slot/2,(slot%2)*30)
                                 Box(Modifier.fillMaxWidth().height(hourHeight/2).clickable(enabled=withinTrip){onSlot(d,t)}.semantics{contentDescription="Add event at $d $t"}){

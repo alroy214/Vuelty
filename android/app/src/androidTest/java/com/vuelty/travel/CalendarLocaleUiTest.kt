@@ -3,6 +3,7 @@ package com.vuelty.travel
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.Locales
@@ -16,6 +17,11 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.text.intl.LocaleList
 import androidx.room.Room
 import androidx.test.core.app.ActivityScenario
@@ -87,4 +93,59 @@ class CalendarLocaleUiTest {
             database.close()
         }
     }
+
+    @Test
+    fun fastSwipeFromEventCardPagesSevenDaysInBothDirectionsWithoutWriting() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        for ((language, rtl) in listOf("en-US" to false, "he-IL" to true)) {
+            val start = LocalDate.of(2026, 12, 22)
+            val end = start.plusDays(13)
+            val trip = Trip("swipe-$language", "Swipe fixture", "Kyoto, Japan", start, end)
+            val db = Room.inMemoryDatabaseBuilder(context, TravelDatabase::class.java).build()
+            try {
+                val dao = db.travelDao()
+                val original = TripRow(trip.id, trip.title, trip.destinations, start.toString(),
+                    end.toString(), trip.travelers, trip.budget, trip.currency, trip.interests, trip.pace, false)
+                val event = EventRow(trip.id, "gesture-card", "Gesture anchor", start.plusDays(3).toString(),
+                    "10:00", "11:30", Category.OTHER.name, "", "", false)
+                dao.create(original, listOf(event), emptyList())
+                val repository = TripRepository(dao)
+                ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+                    scenario.onActivity { activity ->
+                        activity.setContent {
+                            DeviceConfigurationOverride(DeviceConfigurationOverride.Locales(LocaleList(language))) {
+                                MaterialTheme { TripCalendar(activity, repository, trip, onTrips = {}) }
+                            }
+                        }
+                    }
+                    compose.waitUntil(12_000) {
+                        compose.onAllNodes(hasTestTag("calendar-grid-dates")).fetchSemanticsNodes().isNotEmpty()
+                    }
+                    compose.onNodeWithTag("calendar-date-range").performClick()
+                    compose.onNodeWithTag("calendar-range-7").performClick()
+                    compose.onNodeWithTag("calendar-grid-date-$start").assertIsSelected()
+                    val grid = compose.onNodeWithTag("calendar-grid-body")
+                    val bounds = grid.fetchSemanticsNode().boundsInRoot
+                    val card = compose.onNodeWithText("Gesture anchor").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                    val from = Offset(card.center.x - bounds.left, card.center.y - bounds.top)
+                    grid.performTouchInput {
+                        val targetX = if (rtl) width * 0.95f else width * 0.05f
+                        swipe(start = from, end = Offset(targetX, from.y), durationMillis = 220L)
+                    }
+                    val second = start.plusDays(7)
+                    compose.onNodeWithTag("calendar-grid-date-$second").assertIsSelected()
+                    compose.onNodeWithTag("calendar-grid-date-$end").assertIsDisplayed()
+                    grid.performTouchInput { if (rtl) swipeRight() else swipeLeft() }
+                    compose.onNodeWithTag("calendar-grid-date-$second").assertIsSelected()
+                    grid.performTouchInput { swipeUp() }
+                    compose.onNodeWithTag("calendar-grid-date-$second").assertIsSelected()
+                    grid.performTouchInput { if (rtl) swipeLeft() else swipeRight() }
+                    compose.onNodeWithTag("calendar-grid-date-$start").assertIsSelected()
+                    assertEquals(original, dao.trip(trip.id))
+                    assertEquals(listOf(event), dao.events(trip.id))
+                }
+            } finally { db.close() }
+        }
+    }
+
 }
