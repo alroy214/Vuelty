@@ -14,6 +14,8 @@ internal object VueltyPreviewDiscovery {
     private const val feed = "https://api.github.com/repos/alroy214/Vuelty/releases?per_page=20"
     private const val maxBytes = 2 * 1024 * 1024
     private const val versionCodeOffset = 3L
+    // Source integration only. Enable only after protected publisher/public readback and exact Normal host review.
+    private const val normalIndexActivationEnabled = false
 
     private val checkLock = ReentrantLock()
 
@@ -28,7 +30,9 @@ internal object VueltyPreviewDiscovery {
         if (!eligibility().permitsCheck() || !checkLock.tryLock()) return null
         try {
             return automaticPreviewOffer(eligibility) {
-                findUnlocked(installed, installed.runtime) { eligibility().permitsCheck() }
+                findUnlocked(installed, installed.runtime,
+                    stillEligible = { eligibility().permitsCheck() },
+                    fallbackEligible = { eligibility().permitsCheck() })
             }
         } finally {
             checkLock.unlock()
@@ -39,7 +43,35 @@ internal object VueltyPreviewDiscovery {
         installed: VueltyApkIdentity,
         runtime: VueltyPreviewRuntime,
         stillEligible: () -> Boolean = { true },
+        fallbackEligible: () -> Boolean = { false },
     ): VueltyPreviewOffer? {
+        val start = System.nanoTime()
+        return try {
+            findPrimary(installed, runtime, stillEligible, start)
+        } catch (failure: TransferProofFailure) {
+            if (!normalIndexActivationEnabled || runtime != VueltyPreviewRuntime.Normal ||
+                !fallbackEligible() || !stillEligible()) throw failure
+            val result = VueltyNormalPreviewFallbackAttempt(start, publisherContractEnabled = normalIndexActivationEnabled)
+                .fetchAfterFailure(installed, failure) { stillEligible() && fallbackEligible() }
+            resolveFallbackResult(failure, result)
+        }
+    }
+
+    /** Future manual caller must supply its existing explicit-check lifecycle and validated-network fence. */
+    internal fun findWithFallbackEligibility(installed: VueltyApkIdentity, runtime: VueltyPreviewRuntime,
+        fallbackEligible: () -> Boolean): VueltyPreviewOffer? =
+        checkLock.withLock { findUnlocked(installed, runtime, fallbackEligible = fallbackEligible) }
+
+    internal fun resolveFallbackResult(failure: TransferProofFailure, result: VueltyNormalPreviewIndex.Result): VueltyPreviewOffer? =
+        when (result) {
+            VueltyNormalPreviewIndex.Result.Unavailable -> throw failure
+            VueltyNormalPreviewIndex.Result.Current -> null
+            is VueltyNormalPreviewIndex.Result.Newer -> result.receipt.offer.copy(fallbackIntegrity =
+                VueltyPreviewFallbackIntegrity(result.receipt.apkDigest, result.receipt.checksumAssetDigest))
+        }
+
+    private fun findPrimary(installed: VueltyApkIdentity, runtime: VueltyPreviewRuntime,
+        stillEligible: () -> Boolean, start: Long): VueltyPreviewOffer? {
         if (installed.applicationId != "com.vuelty.travel.preview" ||
             installed.versionCode <= versionCodeOffset || installed.signerDigests.isEmpty()
         ) return null
@@ -50,7 +82,6 @@ internal object VueltyPreviewDiscovery {
         } catch (failure: Exception) {
             throw transferFailure(phase, failure)
         }
-        val start = System.nanoTime()
         try {
             conn.requestMethod = "GET"
             conn.instanceFollowRedirects = false
