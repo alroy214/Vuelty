@@ -1,0 +1,87 @@
+name: Vuelty exact engine permission manifest contract
+on:
+  pull_request:
+    paths:
+      - 'android/app/build.gradle.kts'
+      - 'android/app/src/main/AndroidManifest.xml'
+      - 'android/app/src/previewDistribution/AndroidManifest*.xml'
+      - 'android/engine-companion/src/main/AndroidManifest.xml'
+      - '.github/workflows/vuelty-engine-permission-manifest.yml'
+permissions:
+  contents: read
+jobs:
+  manifest:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+          cache-read-only: true
+      - run: bash scripts/bootstrap-shared-preferences.sh
+      - name: Verify actual packaged unsigned manifests across distribution variants
+        working-directory: android
+        run: |
+          set -euo pipefail
+          proof=$(mktemp -d "${RUNNER_TEMP:?}/vuelty-signature-permission.XXXXXXXX")
+          trap 'rm -rf -- "$proof"' EXIT
+          cat > "$proof/build-dir.init.gradle" <<'GRADLE'
+          gradle.beforeProject { p ->
+              p.layout.buildDirectory.set(new File(System.getenv("VUELTY_MANIFEST_BUILD_ROOT"), p.path.replace(':', '_')))
+          }
+          GRADLE
+          for variant in normal ai stable debug; do
+            export VUELTY_MANIFEST_BUILD_ROOT="$proof/$variant"
+            case "$variant" in
+              normal) channel=preview; runtime=none; task=processReleaseManifestForPackage ;;
+              ai) channel=preview; runtime=preview; task=processReleaseManifestForPackage ;;
+              stable) channel=stable; runtime=none; task=processReleaseManifestForPackage ;;
+              debug) channel=preview; runtime=none; task=processDebugManifestForPackage ;;
+            esac
+            gradle --no-daemon --init-script "$proof/build-dir.init.gradle" \
+              --project-cache-dir "$proof/cache-$variant" ":app:$task" \
+              -PvueltyChannel="$channel" -PvueltyVersionCode=4 -PvueltyModelRuntime="$runtime"
+          done
+          export VUELTY_MANIFEST_BUILD_ROOT="$proof/engine"
+          gradle -p engine-companion --no-daemon --init-script "$proof/build-dir.init.gradle" \
+            --project-cache-dir "$proof/cache-engine" :processReleaseManifestForPackage
+          python3 - "$proof" <<'PY'
+          import pathlib, sys, xml.etree.ElementTree as ET
+          root = pathlib.Path(sys.argv[1])
+          ns = "{http://schemas.android.com/apk/res/android}"
+          permission = "com.vuelty.travel.engine.preview.permission.BIND_ENGINE"
+          def requested(doc):
+              return [n.get(ns + "name") for n in doc if n.tag.startswith("uses-permission")]
+          # The overlays differ only by this exact request; no accidental AI/network drift.
+          directory = pathlib.Path("app/src/previewDistribution")
+          ai = ET.parse(directory / "AndroidManifest.xml").getroot()
+          normal = ET.parse(directory / "AndroidManifestNormal.xml").getroot()
+          added = [n for n in normal if n.tag == "uses-permission" and n.get(ns+"name") == permission]
+          assert len(added) == 1 and added[0].attrib == {ns+"name":permission}
+          normal.remove(added[0])
+          def shape(n):
+              return (n.tag, n.attrib, [shape(c) for c in n])
+          assert shape(ai) == shape(normal), "Only the exact permission may differ between release overlays"
+          for variant, package in (("normal","com.vuelty.travel.preview"), ("ai","com.vuelty.travel.preview"), ("stable","com.vuelty.travel"), ("debug","com.vuelty.travel.preview"), ("engine","com.vuelty.travel.engine.preview")):
+              manifests = list((root / variant).glob("**/packaged_manifests/**/AndroidManifest.xml"))
+              assert len(manifests) == 1, f"Expected one packaged {variant} manifest"
+              doc = ET.parse(manifests[0]).getroot()
+              assert doc.get("package") == package, f"Unexpected {variant} package"
+              requests = requested(doc)
+              assert requests.count(permission) == (1 if variant == "normal" else 0), f"Unexpected {variant} engine permission request"
+              if variant == "normal":
+                  assert any(n.get(ns+"name") == "com.vuelty.travel.engine.preview" for n in doc.findall("queries/package"))
+              if variant == "engine":
+                  assert not requests, "Engine must request no permissions"
+                  declarations = [n for n in doc.findall("permission") if n.get(ns+"name") == permission]
+                  assert len(declarations) == 1 and declarations[0].get(ns+"protectionLevel") == "signature"
+              print(f"{variant}: exact packaged signature permission contract PASS")
+          PY
