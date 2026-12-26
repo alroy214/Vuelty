@@ -61,7 +61,11 @@ internal object VueltyPreviewDiscovery {
             conn.setRequestProperty("Accept-Encoding", "identity")
             if (!stillEligible()) return null
             val code = conn.responseCode
-            if (code != 200) throw httpTransferFailure(TransferProofPhase.PREVIEW_HTTP, code)
+            if (code != 200) {
+                throw if (installed.runtime == VueltyPreviewRuntime.Normal && runtime == VueltyPreviewRuntime.Normal)
+                    normalPreviewHttpFailure(code, if (code == 403) conn.getHeaderField("X-RateLimit-Remaining") else null)
+                else httpTransferFailure(TransferProofPhase.PREVIEW_HTTP, code)
+            }
             phase = TransferProofPhase.PREVIEW_MIME
             val mime = conn.contentType?.substringBefore(';')?.trim()
             if (mime != "application/json" && mime != "application/vnd.github+json") {
