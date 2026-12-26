@@ -24,6 +24,17 @@ ENGINE_MANIFEST_SHA = "6c96fc979adbb9fb01949ee921f337ea9bd37fa45766a07b1fd77a5c2
 ENGINE_BYTES = 49199222
 CHOICE = "Use offline AI"
 INSTALLERS = ("com.google.android.packageinstaller", "com.android.packageinstaller")
+OTA_ONLY_BASE_SOURCE = "75c4094cdf09a233ed3770b1dc141215915b8876"
+OTA_ONLY_PAIR = (1220, 1221,
+    "305566c129f677b748dca05e289e2969a96dea1463e0c475dab7a7497dd96d6e",
+    "c49aa7d262044dbc9fac4c9e5bef881afa6b265464ca832043603162f0c90887",
+    "81da3df830803fd9fa7fd041ffcd25a9205caf6b")
+
+
+def ota_only(args):
+    mode = getattr(args, "mode", "full")
+    require(mode in ("full", "ota_only"), "Unknown acceptance mode")
+    return mode == "ota_only"
 
 
 def normal(build):
@@ -35,6 +46,10 @@ def require_pair(args):
     require(all(DIGEST.fullmatch(p) for p in (args.baseline_sha256, args.target_sha256)), "Exact APK SHA256 required")
     require(len({args.baseline_sha256, args.target_sha256, ENGINE_SHA}) == 3, "Distinct APK identities required")
     require(re.fullmatch(r"[0-9a-f]{40}", args.target_source), "Exact reviewed target source required")
+    if ota_only(args):
+        require((args.baseline_build, args.target_build, args.baseline_sha256,
+                 args.target_sha256, args.target_source) == OTA_ONLY_PAIR,
+                "OTA-only mode requires exact reviewed Normal1220 to Normal1221 pair")
 
 
 def exact_public_release(feed, tag):
@@ -68,14 +83,21 @@ def preflight(args):
             if m:
                 require(int(m[1]) <= args.target_build, "Newer normal offer exists")
     require(exact_public_release(feed, normal(args.target_build)[2]).get("target_commitish") == args.target_source, "Target release source mismatch")
-    check_engine_release(feed)
+    if ota_only(args):
+        require(exact_public_release(feed, normal(args.baseline_build)[2]).get("target_commitish")
+                == OTA_ONLY_BASE_SOURCE, "Baseline release source mismatch")
+    else:
+        check_engine_release(feed)
     args.assets.mkdir(parents=True, exist_ok=False)
     for build, sha in ((args.baseline_build, args.baseline_sha256), (args.target_build, args.target_sha256)):
         variant = normal(build)
         validate_asset(exact_entry(feed, variant), sha, SIGNER, args.assets)
         size = packaging(args.assets / variant[3], "normal")
         print(f"Signed model/engine-free normal {build}: {size} bytes", flush=True)
-    print("Exact public source, official normal APKs and engine-2 immutable receipt verified; no installation yet.", flush=True)
+    if ota_only(args):
+        print("Exact public Normal1220/1221 sources and official normal APKs verified; no installation yet.", flush=True)
+    else:
+        print("Exact public source, official normal APKs and engine-2 immutable receipt verified; no installation yet.", flush=True)
 
 
 def no_engine():
@@ -443,6 +465,15 @@ def new_preview_offer_observer():
     return observe
 
 
+def make_retention_fixture(args, width, height):
+    if ota_only(args):
+        # Deferred import: the guide harness itself imports our shared release helpers.
+        from vuelty_signed_online_guide_acceptance import open_fixture_editor
+        return ui.make_fixture(width, height, open_editor=open_fixture_editor)
+    wait_standalone_baseline_home()
+    return ui.make_fixture(width, height)
+
+
 def exercise(args):
     require(ui.shell("getprop", "ro.kernel.qemu").strip() == "1", "Disposable emulator required")
     require(not ui.shell("pm", "list", "packages", ui.PACKAGE).strip(), "Clean baseline required")
@@ -462,8 +493,7 @@ def exercise(args):
     original_install = ui.first_install_time()
     ui.assert_installed_bytes(args.baseline_sha256)
     ui.launch()
-    wait_standalone_baseline_home()
-    date = ui.make_fixture(width, height)
+    date = make_retention_fixture(args, width, height)
     ui.verify_fixture(date)
     ui.updater(width, height, observe_offer=new_preview_offer_observer())
     end = time.monotonic() + 120
@@ -477,6 +507,9 @@ def exercise(args):
     ui.verify_fixture(date)
     print("Verified native signed OTA, exact installed base, original UID/install time, and retained calendar/language", flush=True)
     no_engine()
+    if ota_only(args):
+        print(f"PASS {args.profile}: actual signed Normal1220 to Normal1221 OTA, retained calendar/language/UID/install time; no engine or model install or guide search performed. Emulator only.", flush=True)
+        return
     choose_engine(width, height)
     offline_ask(width, height)
     require(ui.installed_identity() == (args.target_build + 3, uid), "Base identity changed during engine flow")
@@ -492,6 +525,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--step", choices=["preflight", "ui"], required=True)
     parser.add_argument("--profile", choices=["phone", "tablet"], default="phone")
+    parser.add_argument("--mode", choices=["full", "ota_only"], default="full")
     parser.add_argument("--assets", type=Path, required=True)
     parser.add_argument("--baseline-build", type=int, required=True)
     parser.add_argument("--target-build", type=int, required=True)

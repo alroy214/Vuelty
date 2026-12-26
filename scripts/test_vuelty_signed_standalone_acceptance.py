@@ -1,4 +1,6 @@
 import copy
+from contextlib import ExitStack
+from pathlib import Path
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -22,6 +24,74 @@ class AcceptanceGuards(unittest.TestCase):
             setattr(bad, field, value)
             with self.assertRaises(ValueError):
                 acceptance.require_pair(bad)
+
+    def ota_pair(self):
+        b, t, bs, ts, source = acceptance.OTA_ONLY_PAIR
+        return SimpleNamespace(mode="ota_only", baseline_build=b, target_build=t,
+            baseline_sha256=bs, target_sha256=ts, target_source=source)
+
+    def test_ota_only_is_explicit_and_pinned(self):
+        self.assertFalse(acceptance.ota_only(self.pair()))
+        args = self.ota_pair()
+        acceptance.require_pair(args)
+        for field, value in (("mode", "skip"), ("baseline_build", 1219),
+                             ("target_build", 1222), ("baseline_sha256", "1" * 64),
+                             ("target_sha256", "2" * 64), ("target_source", "3" * 40)):
+            bad = self.ota_pair()
+            setattr(bad, field, value)
+            with self.assertRaises(ValueError):
+                acceptance.require_pair(bad)
+
+    def test_only_explicit_ota_uses_reviewed_fixture_guard(self):
+        from vuelty_signed_online_guide_acceptance import open_fixture_editor
+        with patch.object(acceptance.ui, "make_fixture", return_value="date") as fixture, \
+                patch.object(acceptance, "wait_standalone_baseline_home") as wait:
+            self.assertEqual(acceptance.make_retention_fixture(self.ota_pair(), 900, 1200), "date")
+            fixture.assert_called_once_with(900, 1200, open_editor=open_fixture_editor)
+            wait.assert_not_called()
+            fixture.reset_mock()
+            self.assertEqual(acceptance.make_retention_fixture(self.pair(), 900, 1200), "date")
+            fixture.assert_called_once_with(900, 1200)
+            wait.assert_called_once_with()
+
+    def test_ota_only_skips_components_only_after_verified_native_retention(self):
+        for mode in ("full", "ota_only"):
+            args = self.ota_pair()
+            args.mode = mode
+            args.assets = Path("/synthetic")
+            args.profile = "tablet"
+            ui = acceptance.ui
+            with self.subTest(mode=mode), ExitStack() as stack:
+                def mock(obj, name, **kw):
+                    return stack.enter_context(patch.object(obj, name, **kw))
+                mock(ui, "shell", side_effect=lambda *items: "1" if items[0] == "getprop" else "")
+                mock(ui, "digest", side_effect=(args.baseline_sha256, args.target_sha256))
+                mock(ui, "display_profile", return_value=(900, 1200, 160))
+                mock(ui, "assert_effective_display")
+                mock(acceptance, "wait_online_network_ready")
+                adb = mock(ui, "adb", return_value="Success")
+                mock(ui, "installed_identity", side_effect=[(1223, 42)] + [(1224, 42)] * 4)
+                mock(ui, "first_install_time", return_value="unchanged")
+                installed_bytes = mock(ui, "assert_installed_bytes")
+                mock(ui, "launch")
+                mock(acceptance, "make_retention_fixture", return_value="retained-date")
+                fixture = mock(ui, "verify_fixture")
+                updater = mock(ui, "updater")
+                mock(ui, "open_install_success")
+                mock(ui, "reset_activity")
+                no_engine = mock(acceptance, "no_engine")
+                choose_engine = mock(acceptance, "choose_engine")
+                offline_ask = mock(acceptance, "offline_ask")
+                verify_engine = mock(acceptance, "verify_engine_bytes")
+                acceptance.exercise(args)
+                adb.assert_called_once_with("install", str(args.assets / acceptance.normal(1220)[3]))
+                updater.assert_called_once()
+                self.assertEqual(installed_bytes.call_args_list[0].args, (args.baseline_sha256,))
+                self.assertEqual(installed_bytes.call_args_list[1].args, (args.target_sha256,))
+                self.assertEqual(fixture.call_count, 2 if mode == "ota_only" else 3)
+                self.assertEqual(no_engine.call_count, 2)
+                for action in (choose_engine, offline_ask, verify_engine):
+                    self.assertEqual(action.call_count, 0 if mode == "ota_only" else 1)
 
     def engine_feed(self):
         return [{"tag_name": acceptance.ENGINE_TAG, "draft": False, "prerelease": True,
