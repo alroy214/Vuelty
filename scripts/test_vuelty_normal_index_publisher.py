@@ -3,7 +3,7 @@ import copy
 import json
 import unittest
 from vuelty_normal_index_publisher import (BOOTSTRAP, FILE, GIT_SHA, KEYS, ORIGIN, REF, REPO, SIGNER,
-    canonical, git_blob_sha, publish, read_index, sha, transition, verified_payload)
+    canonical, git_blob_sha, publish, read_index, sha, transition, verified_payload, verify_public_readback)
 
 NOW = 1_800_000_000
 
@@ -101,16 +101,44 @@ class PublisherGuards(unittest.TestCase):
     def test_only_fast_forward_exact_file_and_no_duplicate(self):
         old=fixture(1222)[0]; new=fixture(1223)[0]
         same=FakeApi(old)
-        self.assertEqual(publish(same,same.parent,old),"UNCHANGED")
+        self.assertEqual(publish(same,same.parent,fixture(1222,NOW+100)[0]),f"UNCHANGED {same.parent} {sha(old)}")
         self.assertEqual(same.writes,[])
         api=FakeApi(old)
-        self.assertEqual(publish(api,api.parent,new),"COMMITTED")
+        self.assertEqual(publish(api,api.parent,new),f"COMMITTED {api.new} {sha(new)}")
         self.assertEqual(len(api.writes),4)
         self.assertEqual(api.writes[-1],("PATCH",REPO+"/git/refs/heads/preview-release-feed",{"sha":api.new,"force":False}))
         conflict=FakeApi(old)
         def move(): conflict.tip="9"*40
         with self.assertRaises(ValueError): publish(conflict,conflict.parent,new,recheck=move)
         self.assertEqual([x[0] for x in conflict.writes],["POST","POST","POST"])
+
+
+    def test_public_readback_cannot_adopt_competing_ref_after_receipt(self):
+        old=fixture(1222)[0]; new=fixture(1223)[0]; unrelated=fixture(1224)[0]
+        api=FakeApi(old)
+        receipt=publish(api,api.parent,new)
+        verify_public_readback(api,receipt,new)
+        writes=list(api.writes)
+        for bad_receipt,bad_bytes in ((receipt,unrelated),(receipt+"\nextra",new),
+                (f"COMMITTED {api.new} {sha(unrelated)}", unrelated)):
+            with self.assertRaises(ValueError): verify_public_readback(api,bad_receipt,bad_bytes)
+        # Another valid-looking index has moved the live ref; matching CDN and mutable ref must not pass.
+        other_commit,other_tree="8"*40,"7"*40
+        other_blob=git_blob_sha(unrelated)
+        api.blobs[other_blob]=unrelated
+        api.trees[other_tree]=other_blob
+        api.commits[other_commit]=other_tree
+        api.tip=other_commit
+        with self.assertRaises(ValueError): verify_public_readback(api,receipt,unrelated)
+        self.assertEqual(api.writes,writes)
+        # Even if public bytes still match the original receipt, reject a move during immutable readback.
+        api.tip=api.new
+        def move_during_read(method,path,body=None):
+            result=api(method,path,body)
+            if path == REPO+"/git/blobs/"+git_blob_sha(new): api.tip=other_commit
+            return result
+        with self.assertRaises(ValueError): verify_public_readback(move_during_read,receipt,new)
+        self.assertEqual(api.writes,writes)
 
 
 if __name__ == "__main__":
