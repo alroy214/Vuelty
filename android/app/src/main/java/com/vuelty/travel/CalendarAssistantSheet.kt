@@ -578,10 +578,6 @@ internal fun CalendarAssistantSheet(
                     modifier = Modifier.testTag("calendar-assistant-send")) {
                     Text(stringResource(R.string.calendar_assistant_send))
                 }
-                val plan = stringResource(R.string.calendar_assistant_plan)
-                TextButton(enabled = !asking, onClick = { input = plan; submit("plan my day") }) {
-                    Text(plan)
-                }
             }
             if (independentEnabled) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -600,7 +596,8 @@ internal fun CalendarAssistantSheet(
                             stringResource(R.string.assistant_online_stop))
                 }
             }
-            if (context.packageName == "com.vuelty.travel.preview" || BuildConfig.LOCAL_TRAVEL_ENGINE_AVAILABLE) {
+            if ((context.packageName == "com.vuelty.travel.preview" || BuildConfig.LOCAL_TRAVEL_ENGINE_AVAILABLE) &&
+                (answer == AssistantAnswer.None || answer is AssistantAnswer.Local)) {
                 TextButton(enabled = !asking, onClick = { modelSettingsOpen = true },
                     modifier = Modifier.testTag("assistant-ai-settings")) {
                     Text(stringResource(R.string.assistant_ai_settings))
@@ -626,8 +623,14 @@ internal fun CalendarAssistantSheet(
                     }
                 }
                 AssistantAnswer.None -> {
-                    Text(stringResource(R.string.calendar_assistant_examples))
-                    if (sourceEnabled && !workspace.trip.demo && canSearchOnlineTravelGuide(workspace.trip.destinations)) {
+                    if (input.isBlank()) {
+                        TextButton(onClick = { submit("plan my day") },
+                            modifier = Modifier.testTag("assistant-plan-suggestion")) {
+                            Text(stringResource(R.string.calendar_assistant_plan))
+                        }
+                    }
+                    if (input.isBlank()) Text(stringResource(R.string.calendar_assistant_examples))
+                    if (input.isBlank() && sourceEnabled && !workspace.trip.demo && canSearchOnlineTravelGuide(workspace.trip.destinations)) {
                         TextButton(onClick = { submit("Find things to do") }) {
                             Text(stringResource(R.string.calendar_assistant_discover_activities))
                         }
@@ -714,10 +717,10 @@ internal fun CalendarAssistantSheet(
                 AssistantAnswer.InvalidDayWindow ->
                     Text(stringResource(R.string.travel_guide_day_window_invalid))
                 is AssistantAnswer.Plan -> {
-                    AssistantPlanSummary(workspace, result.day, result)
-                    if (sourceEnabled && !workspace.trip.demo &&
+                    val guideAvailable = sourceEnabled && !workspace.trip.demo &&
                         canSearchOnlineTravelGuide(workspace.trip.destinations)
-                    ) {
+                    AssistantPlanSummary(workspace, result.day, result, guideAvailable)
+                    if (guideAvailable) {
                         OnlineTravelGuideCard(workspace.trip.destinations, TravelGuideKind.Activities, result.day,
                             requestedWindow = result.requestedWindow,
                             onPlanPair = { page, first, second, timing, minutes, buffer ->
@@ -728,8 +731,15 @@ internal fun CalendarAssistantSheet(
                                     result.takeIf { it.requestedWindow != null || it.datedClock != null || it.requestedBreakMinutes != null })
                         }
                     } else if (result.requestedWindow != null) {
-                        Text(stringResource(if (sourceEnabled && !workspace.trip.demo)
-                            R.string.calendar_assistant_week_no_destination else R.string.calendar_assistant_guide_unavailable))
+                        Text(stringResource(R.string.calendar_assistant_guide_unavailable))
+                    }
+                    if (result.requestedWindow == null && result.requestedBreakMinutes == null &&
+                        result.datedClock == null && result.options.isEmpty()) {
+                        TextButton(onClick = { onOpenDay(result.day) },
+                            modifier = Modifier.testTag("assistant-plan-open-day")) {
+                            Text(stringResource(R.string.calendar_assistant_week_free_open,
+                                result.day.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))))
+                        }
                     }
                 }
                 is AssistantAnswer.Guide -> {
@@ -997,7 +1007,7 @@ private fun makeAssistantPlan(
 }
 
 @Composable
-private fun AssistantPlanSummary(workspace: CalendarWorkspace, day: LocalDate, plan: AssistantAnswer.Plan) {
+private fun AssistantPlanSummary(workspace: CalendarWorkspace, day: LocalDate, plan: AssistantAnswer.Plan, guideAvailable: Boolean) {
     if (plan.datedClock != null || plan.requestedBreakMinutes != null) {
         Text(stringResource(R.string.travel_guide_day_target, day.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL))),
             style = MaterialTheme.typography.titleMedium)
@@ -1010,6 +1020,17 @@ private fun AssistantPlanSummary(workspace: CalendarWorkspace, day: LocalDate, p
     if (events.isEmpty()) Text(stringResource(R.string.calendar_assistant_empty))
     else Text(stringResource(R.string.calendar_assistant_events, events.size, events.count(Event::locked)))
     val window = plan.requestedWindow
+    // A plain empty-day response should offer the next action, not an entire midnight-to-midnight gap.
+    if (window == null && plan.requestedBreakMinutes == null && plan.datedClock == null &&
+        plan.options.isEmpty()) {
+        when {
+            workspace.trip.destinations.isBlank() -> Text(stringResource(R.string.calendar_assistant_week_no_destination))
+            plan.needsZone -> Text(stringResource(R.string.calendar_assistant_needs_time))
+            !guideAvailable -> Text(stringResource(R.string.calendar_assistant_no_activity))
+            else -> Text(stringResource(R.string.calendar_assistant_guide_for, workspace.trip.destinations))
+        }
+        return
+    }
     if (plan.requestedBreakMinutes != null) {
         Text(stringResource(R.string.travel_guide_day_break_ask_intent, plan.requestedBreakMinutes))
     }
