@@ -89,8 +89,17 @@ public class EngineCompanionDistributionTest {
     @Test public void stageSeparateFromUpdaterAndRejectsSymlink() throws Exception {
         File root=temp.newFolder(), directory=new File(root.getCanonicalFile(),EngineCompanionDistribution.STAGING_DIR);
         File expected=EngineCompanionDistribution.expectedStagedPath(root,RECORD);
-        assertEquals(new File(directory,RECORD.assetName),expected); assertFalse(directory.exists());
+        assertEquals(new File(new File(directory,RECORD.assetName+".slot"),RECORD.assetName),expected); assertFalse(directory.exists());
         Files.createSymbolicLink(directory.toPath(),temp.newFolder().toPath());
+        assertThrows(IOException.class,()->EngineCompanionDistribution.expectedStagedPath(root,RECORD));
+    }
+    @Test public void preservesLegacyExactPathAndFailsClosedOnAmbiguousOrSymlinkSlot() throws Exception {
+        File root=temp.newFolder(), directory=new File(root.getCanonicalFile(),EngineCompanionDistribution.STAGING_DIR);
+        assertTrue(directory.mkdir()); File legacy=new File(directory,RECORD.assetName), slot=new File(directory,RECORD.assetName+".slot");
+        assertTrue(legacy.createNewFile()); assertEquals(legacy,EngineCompanionDistribution.expectedStagedPath(root,RECORD));
+        assertTrue(slot.mkdir()); assertThrows(IOException.class,()->EngineCompanionDistribution.expectedStagedPath(root,RECORD));
+        assertTrue(legacy.exists()); assertTrue(slot.delete()); assertTrue(legacy.delete());
+        Files.createSymbolicLink(slot.toPath(),temp.newFolder().toPath());
         assertThrows(IOException.class,()->EngineCompanionDistribution.expectedStagedPath(root,RECORD));
     }
     private static boolean accepted(EngineCompanionTrust.ApkEvidence archive,long bytes,EngineCompanionTrust.ServiceEvidence service,boolean isolated) {
