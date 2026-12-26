@@ -72,6 +72,8 @@ class OriginalLocalScheduleUiTest {
                 tap("calendar-date-range")
                 compose.onNodeWithTag("calendar-range-dialog").assertIsDisplayed()
                 compose.onNodeWithTag("calendar-range-4").assertIsSelected()
+                compose.onNodeWithTag("calendar-range-14").assertDoesNotExist()
+                compose.onNodeWithTag("calendar-custom-range-input").assertIsDisplayed().assertTextContains("4")
                 tap("calendar-range-7")
                 compose.onNodeWithTag("calendar-grid-date-${start.plusDays(6)}").assertIsDisplayed()
                 tap("calendar-view-mode")
@@ -109,7 +111,11 @@ class OriginalLocalScheduleUiTest {
         }
         fun choose(count: Int) {
             tap("calendar-date-range")
-            compose.onNodeWithTag("calendar-range-$count").performScrollTo().performClick()
+            if (count in listOf(1, 4, 7)) compose.onNodeWithTag("calendar-range-$count").performScrollTo().performClick()
+            else {
+                compose.onNodeWithTag("calendar-custom-range-input").performTextReplacement(count.toString())
+                tap("calendar-custom-range-apply")
+            }
         }
         try {
             dao.create(original, emptyList(), emptyList())
@@ -143,8 +149,7 @@ class OriginalLocalScheduleUiTest {
                 visible("calendar-range-long")
                 visible("calendar-range-month-$start")
                 tap("calendar-date-range")
-                compose.onNodeWithTag("calendar-range-custom").performScrollTo().performClick()
-                compose.onNodeWithTag("calendar-custom-range-input").performTextReplacement("200")
+                 compose.onNodeWithTag("calendar-custom-range-input").performTextReplacement("200")
                 tap("calendar-custom-range-apply")
                 visible("calendar-range-long")
                 compose.onNodeWithTag("calendar-date-jump").assertTextContains(display.range(start, start.plusDays(199), showYear = true))
