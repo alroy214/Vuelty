@@ -6,6 +6,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -57,6 +60,73 @@ class ModernPreviewOnlineGuideAcceptanceTest {
         }
         compose.onNodeWithText(search).assertDoesNotExist()
         compose.runOnIdle { assertEquals(0, requests.size) }
+    }
+
+    @Test fun normalDirectGuideGateRejectsUnusableOrNonPublicCityAndPreservesMunicipalGate() {
+        fun city(value: String, enabled: Boolean = true, demo: Boolean = false) =
+            directAssistantGuideDestination(false, enabled, demo, value)
+        assertEquals("Kyoto", city("  Kyoto, synthetic private suffix"))
+        assertEquals("San Francisco", city("San   Francisco"))
+        for (value in listOf("", "X", "Kyoto 12 hotel", "Kyoto\nprivate", "Kyoto@example.com", "a".repeat(81), "Kyoto," + "a".repeat(101))) {
+            assertEquals(null, city(value))
+        }
+        assertEquals(null, city("Kyoto", enabled = false))
+        assertEquals(null, city("Kyoto", demo = true))
+        assertEquals("Kyoto, Japan", directAssistantGuideDestination(true, false, false, "Kyoto, Japan"))
+    }
+
+    @Test fun normalPreviewDirectSheetRequiresCityConsentWithMunicipalGateDisabled() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val date = java.time.LocalDate.of(2026, 12, 15)
+        val trip = Trip(title = "Synthetic local title", destinations = "Kyoto, synthetic private suffix", start = date, end = date.plusDays(1))
+        val db = androidx.room.Room.inMemoryDatabaseBuilder(ctx, TravelDatabase::class.java).build()
+        val requests = CopyOnWriteArrayList<URI>()
+        val guide = OnlineTravelGuide { uri ->
+            requests += uri
+            """{"pages":[{"key":"Kyoto","title":"Kyoto"}]}"""
+        }
+        val clock = NantesPreviewRuntime({ java.time.Instant.parse("2026-12-15T07:00:00Z") }) { _, _, _ ->
+            error("Municipal network must remain disabled")
+        }
+        val showing = mutableStateOf(true)
+        try {
+            val dao = db.travelDao()
+            dao.create(TripRow(trip.id, trip.title, trip.destinations, trip.start.toString(),
+                trip.end.toString(), trip.travelers, trip.budget, trip.currency, trip.interests, trip.pace, false),
+                emptyList(), emptyList())
+            val repository = TripRepository(dao)
+            val workspace = repository.workspace(trip.id)
+            val suggestion = ctx.getString(R.string.calendar_assistant_discover_activities)
+            val search = ctx.getString(R.string.travel_guide_find_activities)
+            val intro = ctx.getString(R.string.calendar_assistant_guide_for, "Kyoto")
+            compose.setContent {
+                MaterialTheme {
+                    CompositionLocalProvider(LocalOnlineTravelGuide provides guide) {
+                        if (showing.value) CalendarAssistantSheet(repository, workspace, date, clock,
+                            sourceEnabled = false, publicPreviewGuideEnabled = true,
+                            onClose = { showing.value = false }, onOpenDay = {}, showing = true,
+                            onOpenTravelEvent = { _, _, _ -> error("No event action") },
+                            onApply = { error("No calendar mutation") }, onApplyWeek = { error("No calendar mutation") })
+                    }
+                }
+            }
+            compose.onNodeWithTag("calendar-assistant-input").performTextReplacement("local text")
+            compose.onNodeWithText(suggestion).assertDoesNotExist()
+            compose.onNodeWithTag("calendar-assistant-input").performTextReplacement("")
+            compose.onNodeWithText(suggestion).performScrollTo().performClick()
+            compose.onNodeWithText(intro).assertExists()
+            compose.onNodeWithText(search).assertExists()
+            compose.runOnIdle { assertEquals(0, requests.size); showing.value = false }
+            compose.onNodeWithText(search).assertDoesNotExist()
+            compose.runOnIdle { assertEquals(0, requests.size); showing.value = true }
+            compose.onNodeWithText(suggestion).performScrollTo().performClick()
+            compose.onNodeWithText(intro).assertExists()
+            compose.runOnIdle { assertEquals(0, requests.size) }
+            compose.onNodeWithText(search).performScrollTo().performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithText("Kyoto", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+            assertEquals(listOf(URI.create("https://en.wikivoyage.org/w/rest.php/v1/search/title?q=Kyoto&limit=5")), requests.toList())
+            assertTrue(dao.events(trip.id).isEmpty())
+        } finally { db.close() }
     }
 
     @Test fun explicitTapGetsOnePublicCitySearchFromTheRealProvider() {
