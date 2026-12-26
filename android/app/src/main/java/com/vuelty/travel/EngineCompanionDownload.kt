@@ -235,6 +235,7 @@ internal object EngineCompanionDownload {
                 || ownedSlotKey == null || ownedSlotKey != Files.readAttributes(slot.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS).fileKey()
                 || Files.exists(target.toPath(), LinkOption.NOFOLLOW_LINKS)
                 || !EngineCompanionDistribution.isFreshTemporary(target, temporary)) throw IOException("Unexpected engine stage slot")
+            Files.newDirectoryStream(slot.toPath()).use { if (it.iterator().hasNext()) throw IOException("Occupied engine stage slot") }
             Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
             published = true
             ownsTemporary = false
