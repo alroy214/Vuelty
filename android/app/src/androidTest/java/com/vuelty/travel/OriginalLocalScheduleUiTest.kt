@@ -8,6 +8,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -57,7 +58,19 @@ class OriginalLocalScheduleUiTest {
                 compose.waitUntil(10_000) { compose.onAllNodesWithTag("calendar-grid-dates").fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithTag("calendar-grid-date-${start.plusDays(3)}").assertIsDisplayed()
                 compose.onNodeWithTag("calendar-grid-date-${start.plusDays(4)}").assertDoesNotExist()
+                val actions = compose.onNodeWithTag("calendar-compact-actions").assertIsDisplayed()
+                compose.onNodeWithTag("calendar-assistant-open").assertIsDisplayed()
+                compose.onNodeWithTag("calendar-review-selected-day").assertIsDisplayed()
+                compose.onNodeWithTag("start-trip-itinerary").assertIsDisplayed()
+                compose.onNodeWithTag("calendar-zoom-controls").assertIsDisplayed()
+                compose.onNodeWithTag("calendar-month-toggle").assertDoesNotExist()
+                val actionBounds = actions.fetchSemanticsNode().boundsInRoot
+                val gridBounds = compose.onNodeWithTag("calendar-grid-dates").fetchSemanticsNode().boundsInRoot
+                assertTrue(actionBounds.bottom <= gridBounds.top)
+                assertTrue(actionBounds.height <= 120 * context.resources.displayMetrics.density)
                 tap("calendar-date-range")
+                compose.onNodeWithTag("calendar-range-dialog").assertIsDisplayed()
+                compose.onNodeWithTag("calendar-range-4").assertIsSelected()
                 tap("calendar-range-7")
                 compose.onNodeWithTag("calendar-grid-date-${start.plusDays(6)}").assertIsDisplayed()
                 tap("calendar-view-mode")
