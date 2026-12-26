@@ -11,7 +11,7 @@ internal object VueltyNormalPreviewIndex {
     private val sourceSha = Regex("[a-f0-9]{40}")
     private val version = Regex("""(?:0|[1-9][0-9]{0,5})\.(?:0|[1-9][0-9]{0,5})\.(?:0|[1-9][0-9]{0,5})""")
     private val integer = Regex("[1-9][0-9]{0,10}")
-    private val quoted = Regex(""""[A-Za-z0-9:/._-]{1,200}"""")
+    private val quoted = Regex("\"[A-Za-z0-9:/._-]{1,200}\"")
     private val fields = listOf("schema", "repository", "channel", "generatedAt", "source", "build", "version",
         "versionCode", "tag", "apkName", "apkUrl", "apkBytes", "apkSha256", "checksumsName", "checksumsUrl",
         "checksumsBytes", "checksumsSha256")
@@ -30,8 +30,10 @@ internal object VueltyNormalPreviewIndex {
         return when (failure.phase) {
             TransferProofPhase.PREVIEW_HTTP -> failure.reason in setOf(TransferProofReason.HTTP_UNAUTHORIZED,
                 TransferProofReason.HTTP_FORBIDDEN, TransferProofReason.HTTP_QUOTA_EXHAUSTED, TransferProofReason.HTTP_RATE_LIMIT)
-            TransferProofPhase.PREVIEW_CONNECT, TransferProofPhase.PREVIEW_BODY, TransferProofPhase.PREVIEW_DEADLINE ->
+            TransferProofPhase.PREVIEW_CONNECT ->
                 failure.reason in setOf(TransferProofReason.DNS, TransferProofReason.TIMEOUT, TransferProofReason.IO)
+            TransferProofPhase.PREVIEW_BODY, TransferProofPhase.PREVIEW_DEADLINE ->
+                failure.reason == TransferProofReason.TIMEOUT // BODY IO may mean malformed/oversized input.
             else -> false
         }
     }
