@@ -72,6 +72,73 @@ class AcceptanceGuards(unittest.TestCase):
                          ["Preview offer stage: UNOBSERVED; airplane=UNKNOWN default=UNKNOWN",
                           "Preview offer stage: NO_OFFER; airplane=UNKNOWN default=UNKNOWN"])
 
+    def test_qwen_observer_never_treats_partial_or_invalid_as_ready(self):
+        def root(*labels, package=acceptance.ui.PACKAGE):
+            result = ET.Element("hierarchy")
+            for label in labels:
+                ET.SubElement(result, "node", {"package":package, "text":label})
+            return result
+        saved = "Model file stored on this device. The engine is separate."
+        remove = "Remove Qwen file"
+        self.assertEqual(acceptance.qwen_download_state(root(saved, remove)), "READY")
+        self.assertEqual(acceptance.qwen_download_state(root(saved)), "PARTIAL_READY_LABELS")
+        self.assertEqual(acceptance.qwen_download_state(root(remove)), "PARTIAL_READY_LABELS")
+        self.assertEqual(acceptance.qwen_download_state(root(saved, remove, "The model file cannot be used.")), "INVALID")
+        self.assertEqual(acceptance.qwen_download_state(root("Qwen could not be saved or removed. Check free space and the connection, then try again.")), "ERROR")
+        for progress, state in ((0,"DOWNLOADING_0"), (1,"DOWNLOADING_1_24"), (25,"DOWNLOADING_25_49"),
+                                (50,"DOWNLOADING_50_74"), (75,"DOWNLOADING_75_98"), (99,"DOWNLOADING_99")):
+            self.assertEqual(acceptance.qwen_download_state(root(f"Downloading Qwen: {progress}%")),state)
+        self.assertEqual(acceptance.qwen_download_state(root(saved, remove, package="android")), "MANAGER_NOT_VISIBLE")
+        self.assertEqual(acceptance.qwen_download_state(root("private /unreviewed/path", "AI & offline")), "UNCLASSIFIED")
+        self.assertEqual(acceptance.qwen_download_state(root("Downloading Qwen: 100%", "AI & offline")), "UNCLASSIFIED")
+        with patch.object(acceptance, "offline_state", return_value=("unreviewed", "unreviewed")), patch("builtins.print") as output:
+            acceptance.report_qwen_state("ERROR")
+        self.assertEqual(output.call_args.args[0], "Qwen download stage: ERROR; airplane=UNKNOWN default=UNKNOWN")
+
+    def test_qwen_wait_only_returns_for_both_exact_ready_labels_and_fails_terminal_error(self):
+        def root(*labels):
+            result = ET.Element("hierarchy")
+            for label in labels:
+                ET.SubElement(result, "node", {"package":acceptance.ui.PACKAGE, "text":label})
+            return result
+        def complete(label, predicate, timeout):
+            self.assertEqual(timeout, 1830)
+            self.assertIsNone(predicate(root("Downloading Qwen: 98%")))
+            self.assertIsNone(predicate(root("Remove Qwen file")))
+            return predicate(root("Remove Qwen file", "Model file stored on this device. The engine is separate."))
+        with patch.object(acceptance.ui, "wait", side_effect=complete), patch.object(acceptance, "report_qwen_state") as report:
+            acceptance.wait_qwen_ready()
+        self.assertEqual([call.args[0] for call in report.call_args_list],
+                         ["TAP_SENT", "DOWNLOADING_75_98", "PARTIAL_READY_LABELS", "READY"])
+        def failed(label, predicate, timeout):
+            return predicate(root("The model file cannot be used."))
+        with patch.object(acceptance.ui, "wait", side_effect=failed), patch.object(acceptance, "report_qwen_state"):
+            with self.assertRaisesRegex(AssertionError, "INVALID"):
+                acceptance.wait_qwen_ready()
+
+    def test_baseline_home_only_recovers_exact_android_launcher_anr(self):
+        def root(*pairs):
+            result = ET.Element("hierarchy")
+            for package, label in pairs:
+                ET.SubElement(result, "node", {"package":package, "text":label})
+            return result
+        app = acceptance.ui.PACKAGE
+        home = root((app,"Create a trip"),(app,acceptance.ui.SETTINGS))
+        anr = root(("android","Pixel Launcher isn't responding"))
+        self.assertEqual(acceptance.baseline_home_state(home),"HOME")
+        self.assertEqual(acceptance.baseline_home_state(anr),"KNOWN_LAUNCHER_ANR")
+        self.assertEqual(acceptance.baseline_home_state(root((app,"Pixel Launcher isn't responding"))),"APP_OTHER")
+        self.assertEqual(acceptance.baseline_home_state(root(("com.android.launcher3","Create a trip"))),"LAUNCHER")
+        self.assertEqual(acceptance.baseline_home_state(root(("other","private label"))),"OTHER_WINDOW")
+        states = iter((anr,home))
+        def observed(label, predicate, timeout=40):
+            return predicate(next(states))
+        with patch.object(acceptance.ui,"wait",side_effect=observed), patch.object(acceptance.ui,"visible",return_value="exact-wait") as visible, patch.object(acceptance.ui,"tap") as tap, patch.object(acceptance.ui,"launch") as launch:
+            acceptance.wait_standalone_baseline_home()
+        visible.assert_called_once_with("Wait","android")
+        tap.assert_called_once_with("exact-wait")
+        launch.assert_called_once_with()
+
     def test_checkbox_never_chooses_unrelated_or_ambiguous_control(self):
         def root(own, other=""):
             return ET.fromstring('<hierarchy><node>' + own + '</node><node>' + other + '</node></hierarchy>')
