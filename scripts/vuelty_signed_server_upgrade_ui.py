@@ -245,9 +245,12 @@ def replace_fixture_time(old, new):
     wait(f"exact edited event time {new}", lambda root: field(root, new))
 
 
-def make_fixture(width, height):
-    tap(visible("Create a trip"))
-    visible("Plan your trip")
+def make_fixture(width, height, *, open_editor=None):
+    if open_editor is None:
+        tap(visible("Create a trip"))
+        visible("Plan your trip")
+    else:
+        open_editor(width, height)
     edit("Destinations", "Kyoto")
     edit("Trip name", TRIP)
     tap(search_scroll("Open trip calendar", width, height))

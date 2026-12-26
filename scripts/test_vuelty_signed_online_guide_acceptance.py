@@ -61,6 +61,72 @@ class SignedGuideGuards(unittest.TestCase):
             self.assertEqual(events, ["reopen", "offline", "snapshot", ("cmd", "connectivity", "airplane-mode", "disable"), ("svc", "wifi", "enable"), ("svc", "data", "enable"), "online-ready", "online", "snapshot"])
             tap.assert_not_called()
 
+    def test_create_entry_state_requires_positive_enabled_clickable_own_app_action(self):
+        def node(root, text, *, pkg=guide.ui.PACKAGE, enabled="true", clickable="true", bounds="[10,20][100,60]"):
+            return ET.SubElement(root, "node", {"package": pkg, "text": text, "enabled": enabled,
+                "clickable": clickable, "bounds": bounds})
+        for expected, enabled, clickable, bounds in (("HOME", "true", "true", "[10,20][100,60]"),
+                ("APP_OTHER", "false", "true", "[10,20][100,60]"),
+                ("APP_OTHER", "true", "false", "[10,20][100,60]"),
+                ("APP_OTHER", "true", "true", "[0,0][0,0]"),
+                ("APP_OTHER", "true", "true", "[10,1910][100,2000]")):
+            frame = root(guide.ui.SETTINGS)
+            action = node(frame, guide.CREATE_TRIP, enabled=enabled, clickable=clickable, bounds=bounds)
+            actual = guide.create_entry_state(frame, 1080, 1920)
+            self.assertEqual(actual, (expected, action if expected == "HOME" else None))
+        frame = root(guide.ui.SETTINGS)
+        parent = node(frame, "")
+        node(parent, guide.CREATE_TRIP, clickable="false")
+        self.assertEqual(guide.create_entry_state(frame, 1080, 1920), ("HOME", parent))
+        node(frame, guide.CREATE_TRIP)
+        self.assertEqual(guide.create_entry_state(frame, 1080, 1920), ("APP_OTHER", None))
+        frame = root(guide.ui.SETTINGS)
+        node(frame, guide.CREATE_TRIP, pkg="android")
+        self.assertEqual(guide.create_entry_state(frame, 1080, 1920), ("APP_OTHER", None))
+        frame = root(guide.ui.SETTINGS)
+        node(frame, guide.CREATE_TRIP)
+        node(frame, guide.TRIP_EDITOR, clickable="false")
+        self.assertEqual(guide.create_entry_state(frame, 1080, 1920), ("EDITOR", None))
+        for pkg in guide.SYSTEM_WINDOWS:
+            overlay = node(frame, "system", pkg=pkg, enabled="false", bounds="[0,0][1080,1920]")
+            self.assertEqual(guide.create_entry_state(frame, 1080, 1920), ("APP_OTHER", None))
+            frame.remove(overlay)
+
+    def test_create_recovery_once_and_no_blind_retap(self):
+        def node(frame, text, pkg=guide.ui.PACKAGE):
+            return ET.SubElement(frame, "node", {"package": pkg, "text": text, "enabled": "true",
+                "clickable": "true", "bounds": "[10,20][100,60]"})
+        home = root(guide.ui.SETTINGS)
+        action = node(home, guide.CREATE_TRIP)
+        editor = root()
+        node(editor, guide.TRIP_EDITOR)
+        anr = root(guide.ui.SETTINGS)
+        node(anr, guide.CREATE_TRIP)  # Stale own-app Home beneath launcher overlay.
+        node(anr, guide.LAUNCHER_ANR, "android")
+        wait_button = node(anr, "Wait", "android")
+        self.assertEqual(guide.create_entry_state(anr, 1080, 1920), ("ANR", wait_button))
+        def exercise(frames, error=None):
+            remaining = iter(frames)
+            def wait(_label, predicate, timeout=40):
+                for frame in remaining:
+                    result = predicate(frame)
+                    if result is not None:
+                        return result
+                raise AssertionError("synthetic wait timeout")
+            with patch.object(guide.ui, "wait", side_effect=wait), patch.object(guide.ui, "tap") as tap, patch.object(guide.ui, "launch") as launch:
+                if error is None:
+                    guide.open_fixture_editor(1080, 1920)
+                else:
+                    with self.assertRaisesRegex((AssertionError, ValueError), error):
+                        guide.open_fixture_editor(1080, 1920)
+                return [c.args[0] for c in tap.call_args_list], launch.call_count
+        self.assertEqual(exercise([home, home, editor]), ([action], 0))
+        self.assertEqual(exercise([anr, home, editor]), ([wait_button, action], 1))
+        self.assertEqual(exercise([anr, anr], "Repeated launcher ANR"), ([wait_button], 1))
+        self.assertEqual(exercise([home, anr], "no retap"), ([action], 0))
+        self.assertEqual(exercise([home, home], "synthetic wait timeout"), ([action], 0))
+        self.assertEqual(exercise([editor], "already open"), ([], 0))
+
     def test_immutable_release_source_and_asset_preflight_fail_closed(self):
         variant = guide.normal(guide.BUILD)
         self.assertEqual(variant[2], "main-preview-1221")

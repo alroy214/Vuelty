@@ -8,6 +8,12 @@ on:
         type: boolean
         required: true
         default: false
+      profile_scope:
+        description: Both profiles by default; tablet-only for a separately approved correction
+        type: choice
+        required: true
+        default: both
+        options: [both, tablet]
   pull_request:
     paths:
       - '.github/workflows/vuelty-signed-normal-online-guide-acceptance.yml'
@@ -36,14 +42,15 @@ jobs:
   signed-guide:
     if: >-
       github.repository == 'alroy214/Vuelty' && github.event_name == 'workflow_dispatch' &&
-      github.ref == 'refs/heads/main' && github.run_attempt == '1' && inputs.run_exact_1221
+      github.ref == 'refs/heads/main' && github.run_attempt == '1' && inputs.run_exact_1221 &&
+      (inputs.profile_scope == 'both' || inputs.profile_scope == 'tablet')
     needs: syntax
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        profile: [phone, tablet]
+        profile: ${{ fromJSON(inputs.profile_scope == 'tablet' && '["tablet"]' || '["phone","tablet"]') }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
