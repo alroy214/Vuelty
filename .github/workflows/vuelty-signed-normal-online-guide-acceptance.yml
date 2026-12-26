@@ -1,0 +1,86 @@
+name: Vuelty signed Normal 1220 online guide consent acceptance
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_exact_1220:
+        description: Confirm one fixed public Kyoto guide search per disposable phone/tablet profile on official signed Normal1220
+        type: boolean
+        required: true
+        default: false
+  pull_request:
+    paths:
+      - '.github/workflows/vuelty-signed-normal-online-guide-acceptance.yml'
+      - 'scripts/vuelty_signed_online_guide_acceptance.py'
+      - 'scripts/test_vuelty_signed_online_guide_acceptance.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vuelty-signed-normal-online-guide-acceptance
+  cancel-in-progress: false
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Pure guard tests only; no provider or emulator access on PR
+        run: |
+          python3 -m py_compile scripts/vuelty_signed_online_guide_acceptance.py
+          python3 -m unittest discover -s scripts -p test_vuelty_signed_online_guide_acceptance.py
+
+  signed-guide:
+    if: >-
+      github.repository == 'alroy214/Vuelty' && github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' && github.run_attempt == '1' && inputs.run_exact_1220
+    needs: syntax
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [phone, tablet]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+        with:
+          cmdline-tools-version: '15859902'
+          packages: 'build-tools;35.0.0'
+      - name: Verify exact already-public signed Normal1220 artifact before device boot
+        env:
+          VUELTY_RELEASE_FEED_TOKEN: ${{ github.token }} # Existing scoped release metadata read token only
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/build-tools/35.0.0:$PATH"
+          python3 scripts/vuelty_signed_online_guide_acceptance.py --step preflight \
+            --assets "$RUNNER_TEMP/vuelty-signed-guide" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Enable disposable emulator hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Real signed main UI, offline withholding/dismissal and explicit public city guide result
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -memory 4608
+          script: >-
+            python3 scripts/vuelty_signed_online_guide_acceptance.py --step ui --profile '${{ matrix.profile }}'
+            --assets "$RUNNER_TEMP/vuelty-signed-guide"
+      - name: Record exact acceptance boundaries
+        if: success()
+        run: |
+          echo 'Actual signed Normal1220 MainActivity: withheld and dismissed while disconnected, local fixture retained, real Kyoto result after one explicit tap. No article, model or engine install, no physical-device proof, and no packet-level pre-consent call-count claim.' >> "$GITHUB_STEP_SUMMARY"
