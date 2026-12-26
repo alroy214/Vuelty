@@ -43,6 +43,8 @@ class VueltyNormalPreviewIndexTest {
         for (phase in listOf(TransferProofPhase.PREVIEW_JSON, TransferProofPhase.PREVIEW_MIME, TransferProofPhase.PREVIEW_IDENTITY))
             assertFalse(VueltyNormalPreviewIndex.eligibleFailure(installed, TransferProofFailure(phase, TransferProofReason.IO)))
         assertFalse(VueltyNormalPreviewIndex.eligibleFailure(installed, TransferProofFailure(TransferProofPhase.PREVIEW_CONNECT, TransferProofReason.TLS)))
+        assertFalse(VueltyNormalPreviewIndex.eligibleFailure(installed, TransferProofFailure(TransferProofPhase.PREVIEW_BODY, TransferProofReason.IO)))
+        assertTrue(VueltyNormalPreviewIndex.eligibleFailure(installed, TransferProofFailure(TransferProofPhase.PREVIEW_BODY, TransferProofReason.TIMEOUT)))
         assertFalse(VueltyNormalPreviewIndex.eligibleFailure(installed.copy(runtime = VueltyPreviewRuntime.Ai), normalPreviewHttpFailure(403)))
     }
 
