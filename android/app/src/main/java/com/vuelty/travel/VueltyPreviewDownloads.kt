@@ -4,6 +4,7 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.net.URI
+import java.security.MessageDigest
 import javax.net.ssl.HttpsURLConnection
 import kotlinx.coroutines.CancellationException
 
@@ -64,8 +65,7 @@ internal object VueltyPreviewDownloads {
                 checkpoint()
                 if (body.read() != -1) throw IOException("Unexpected checksum manifest size")
                 updateStage(VueltyUpdateStage.ChecksumManifest) {
-                    VueltyPreviewIntegrity.checksum(offer, bytes.toString(Charsets.US_ASCII))
-                        ?: throw IOException("Invalid checksum manifest")
+                    checksumForOffer(offer, bytes) ?: throw IOException("Invalid checksum manifest")
                 }
             }
         }
@@ -74,6 +74,15 @@ internal object VueltyPreviewDownloads {
                 VueltyStagedPreview.stage(body, privateCache, offer.apk.size, checksum, checkpoint, onBytesWritten)
             }
         }
+    }
+
+    internal fun checksumForOffer(offer: VueltyPreviewOffer, bytes: ByteArray): String? {
+        val checksum = VueltyPreviewIntegrity.checksum(offer, bytes.toString(Charsets.US_ASCII)) ?: return null
+        val proof = offer.fallbackIntegrity ?: return checksum // Primary discovery contract is unchanged.
+        if (offer.runtime != VueltyPreviewRuntime.Normal || checksum != proof.apkSha256) return null
+        val checksumSha = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        if (checksumSha != proof.checksumAssetSha256) return null
+        return checksum // Existing staged APK verifies exactly this digest before identity/installer checks.
     }
 
     internal fun startUri(offer: VueltyPreviewOffer, asset: VueltyReleaseAsset): URI {
