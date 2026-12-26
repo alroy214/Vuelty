@@ -293,8 +293,7 @@ class MainActivity:ComponentActivity(){
         require(count in 1..MAX_CALENDAR_RANGE_DAYS)
         windowDays = count
         rangeExplicit = true
-        calendarSurface = "auto"
-        dayDetail = false
+        // The independently chosen presentation remains selected. Auto adapts via resolvedSurface.
         windowMenuOpen = false
     }
     if (windowMenuOpen) {
