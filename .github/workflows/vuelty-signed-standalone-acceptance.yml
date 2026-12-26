@@ -39,6 +39,9 @@ on:
       - '.github/workflows/vuelty-signed-standalone-acceptance.yml'
       - 'scripts/vuelty_signed_standalone_acceptance.py'
       - 'scripts/test_vuelty_signed_standalone_acceptance.py'
+      - 'scripts/vuelty_normal_index_publisher.py'
+      - 'scripts/test_vuelty_normal_index_publisher.py'
+      - '.github/workflows/vuelty-modern-main-preview.yml'
 
 permissions:
   contents: read
@@ -58,6 +61,8 @@ jobs:
         run: |
           python3 -m py_compile scripts/vuelty_signed_standalone_acceptance.py
           python3 -m unittest discover -s scripts -p test_vuelty_signed_standalone_acceptance.py
+          python3 -m py_compile scripts/vuelty_normal_index_publisher.py
+          python3 -m unittest discover -s scripts -p test_vuelty_normal_index_publisher.py
 
   signed-standalone:
     if: >-
