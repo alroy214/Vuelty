@@ -158,6 +158,38 @@ class AcceptanceGuards(unittest.TestCase):
         tap.assert_called_once_with("exact-wait")
         launch.assert_called_once_with()
 
+    def test_scroll_waits_for_positive_visible_bounds_before_returning_exact_control(self):
+        ui = acceptance.ui
+        def root(bounds, enabled="true", system=None, system_enabled="true"):
+            result = ET.Element("hierarchy")
+            app = ET.SubElement(result, "node", {"package": ui.PACKAGE, "enabled": "true", "bounds": "[0,0][1080,1920]"})
+            ET.SubElement(app, "node", {"package": ui.PACKAGE, "text": "Download and verify", "enabled": enabled, "bounds": bounds})
+            if system:
+                ET.SubElement(result, "node", {"package": system, "enabled": system_enabled, "bounds": "[0,0][1080,1920]"})
+            return result
+        frames = (root("[0,0][0,0]"), root("[5,1900][50,2000]"), root("[10,20][100,55]", "false"), root("[10,600][100,680]"))
+        with patch.object(ui, "snapshot", side_effect=frames), patch.object(ui, "shell") as shell:
+            node = ui.search_scroll("Download and verify", 1080, 1920)
+        self.assertEqual(ui.point(node), ("55", "640"))
+        self.assertEqual(shell.call_count, 3)
+        self.assertTrue(all(c.args[:2] == ("input", "swipe") for c in shell.call_args_list))
+        with patch.object(ui, "snapshot", return_value=root("[0,0][0,0]")), patch.object(ui, "shell") as shell:
+            with self.assertRaisesRegex(AssertionError, "Not visible after bounded scrolling"):
+                ui.search_scroll("Download and verify", 1080, 1920)
+        self.assertEqual(shell.call_count, 8)
+        with patch.object(ui, "snapshot", return_value=root("[0,0][0,0]", system="com.android.settings")), patch.object(ui, "shell") as shell:
+            with self.assertRaisesRegex(AssertionError, "Refusing app action in system"):
+                ui.search_scroll("Download and verify", 1080, 1920)
+        shell.assert_not_called()
+        for system in ("android", "com.android.settings", "com.google.android.packageinstaller",
+                       "com.android.packageinstaller", "com.android.permissioncontroller", "com.google.android.permissioncontroller"):
+            for overlay_enabled in ("true", "false"):
+                # Valid app coordinates do not authorize a tap through an overlay.
+                with self.subTest(system=system, overlay_enabled=overlay_enabled), patch.object(ui, "snapshot", return_value=root("[10,600][100,680]", system=system, system_enabled=overlay_enabled)), patch.object(ui, "shell") as shell:
+                    with self.assertRaisesRegex(AssertionError, "Refusing app action in system"):
+                        ui.search_scroll("Download and verify", 1080, 1920)
+                    shell.assert_not_called()
+
     def test_checkbox_never_chooses_unrelated_or_ambiguous_control(self):
         def root(own, other=""):
             return ET.fromstring('<hierarchy><node>' + own + '</node><node>' + other + '</node></hierarchy>')
