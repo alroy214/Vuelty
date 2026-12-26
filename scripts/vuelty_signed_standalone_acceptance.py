@@ -216,6 +216,42 @@ def report_qwen_state(state):
     print(f"Qwen download stage: {state}; airplane={airplane} default={default}", flush=True)
 
 
+TRANSFER_PHASES = {
+    "QWEN_PRESENCE", "QWEN_STORAGE", "QWEN_ORIGIN_CONNECT", "QWEN_CDN_CONNECT",
+    "QWEN_ORIGIN_HTTP", "QWEN_CDN_HTTP", "QWEN_REDIRECT", "QWEN_HEADERS",
+    "QWEN_STAGE", "QWEN_BODY_READ", "QWEN_BODY_WRITE", "QWEN_VERIFY", "QWEN_PUBLISH", "QWEN_DEADLINE",
+    "PREVIEW_IDENTITY", "PREVIEW_CONNECT", "PREVIEW_HTTP", "PREVIEW_MIME",
+    "PREVIEW_BODY", "PREVIEW_JSON", "PREVIEW_DEADLINE",
+}
+TRANSFER_REASONS = {
+    "DNS", "TIMEOUT", "TLS", "IO", "SECURITY", "INVALID", "STATE", "OTHER",
+    "HTTP_AUTH", "HTTP_RATE_LIMIT", "HTTP_NOT_FOUND", "HTTP_SERVER", "HTTP_OTHER",
+}
+
+
+def fixed_transfer_proof(raw, scope):
+    # Only exact app-authored finite labels; raw log messages never reach CI output.
+    pairs = []
+    for line in raw.splitlines():
+        match = re.fullmatch(r"phase=([A-Z_]+) reason=([A-Z_]+)", line)
+        if match and match[1].startswith(scope + "_") and match[1] in TRANSFER_PHASES and match[2] in TRANSFER_REASONS:
+            pairs.append((match[1], match[2]))
+    return pairs[-1] if pairs else ("UNOBSERVED", "UNOBSERVED")
+
+
+def report_transfer_proof(scope):
+    # The real acceptance entrypoint already requires a disposable emulator and clean baseline.
+    try:
+        pid = ui.shell("pidof", ui.PACKAGE).strip()
+        if not re.fullmatch(r"[1-9][0-9]{0,9}", pid):
+            raise ValueError("Unexpected app process")
+        raw = ui.adb("logcat", "--pid=" + pid, "-d", "-t", "200", "-v", "raw", "-s", "VueltyTransferProof:I", "*:S")
+        phase, reason = fixed_transfer_proof(raw, scope)
+    except Exception:
+        phase, reason = "UNOBSERVED", "UNOBSERVED"
+    print(f"{scope} transfer proof: phase={phase} reason={reason}", flush=True)
+
+
 def wait_qwen_ready():
     # Match QwenModelDownload's existing 30-minute ceiling, within this 75-minute job.
     # An actual terminal error fails immediately; no second tap or reconnect.
@@ -229,6 +265,7 @@ def wait_qwen_ready():
             last = state
             report_qwen_state(state)
         if state in {"ERROR", "INVALID"}:
+            report_transfer_proof("QWEN")
             raise AssertionError(f"Qwen download terminal UI state: {state}")
         return True if state == "READY" else None
 
@@ -401,6 +438,8 @@ def new_preview_offer_observer():
         if default not in {"PRESENT", "ABSENT", "UNKNOWN"}:
             default = "UNKNOWN"
         print(f"Preview offer stage: {state}; airplane={airplane} default={default}", flush=True)
+        if state == "UNAVAILABLE":
+            report_transfer_proof("PREVIEW")
     return observe
 
 
