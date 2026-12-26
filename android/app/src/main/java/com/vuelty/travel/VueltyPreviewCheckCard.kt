@@ -52,6 +52,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** Display only a canonical installed official Preview identity; never use this for eligibility. */
+internal data class InstalledPreviewDisplay(val build: Long, val runtime: VueltyPreviewRuntime)
+internal fun installedPreviewDisplay(identity: VueltyApkIdentity): InstalledPreviewDisplay? {
+    if (!EngineCompanionTrust.officialBase(identity.applicationId, identity.signerDigests) ||
+        !Regex("(?:0|[1-9][0-9]{0,5})\\.(?:0|[1-9][0-9]{0,5})\\.(?:0|[1-9][0-9]{0,5})-preview").matches(identity.versionName)) return null
+    // Canonical official publisher uses Android versionCode = public Preview build + 3.
+    val build = identity.versionCode - 3L
+    return if (build in 1L..999_999_999L) InstalledPreviewDisplay(build, identity.runtime) else null
+}
+
 private sealed interface PreviewCheckStatus {
     data object Idle : PreviewCheckStatus
     data object Checking : PreviewCheckStatus
@@ -159,6 +169,17 @@ internal fun VueltyPreviewCheckCard(
     lookup: () -> VueltyPreviewOffer?,
 ) {
     val context = LocalContext.current
+    var installedDisplay by remember(context, supported, explicitEngineInstall) { mutableStateOf<InstalledPreviewDisplay?>(null) }
+    var installedDisplayChecked by remember(context, supported, explicitEngineInstall) { mutableStateOf(false) }
+    LaunchedEffect(context, supported, explicitEngineInstall) {
+        if (supported && !explicitEngineInstall) {
+            installedDisplay = try {
+                withContext(Dispatchers.IO) { installedPreviewDisplay(VueltyPreviewPackages(context.applicationContext).installed()) }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { null }
+            installedDisplayChecked = true
+        }
+    }
     val session = if (explicitEngineInstall) rememberPreviewUpdateSession("explicit-ai-engine:$supported")
     else LocalPreviewUpdateSession.current ?: rememberPreviewUpdateSession(supported)
     val scope = session.scope
@@ -174,6 +195,15 @@ internal fun VueltyPreviewCheckCard(
         Column(Modifier.padding(12.dp)) {
             Text(stringResource(if (explicitEngineInstall) R.string.local_model_engine_title else R.string.preview_update_title),
                 style = MaterialTheme.typography.titleSmall)
+            if (supported && !explicitEngineInstall && installedDisplayChecked) {
+                val info = installedDisplay
+                val label = if (info == null) stringResource(R.string.preview_update_installed_unknown) else {
+                    val variant = stringResource(if (info.runtime == VueltyPreviewRuntime.Normal) R.string.preview_update_variant_normal else R.string.preview_update_variant_ai)
+                    // Isolate the numeric build for RTL; the surrounding text follows app locale.
+                    stringResource(R.string.preview_update_installed_build, "\u2066${info.build}\u2069", variant)
+                }
+                Text(label, Modifier.testTag("preview-update-installed-build"), style = MaterialTheme.typography.bodySmall)
+            }
             if (supported && !explicitEngineInstall && VueltyAutomaticUpdates.supported(context)) {
                 AutomaticUpdateCheckbox()
             }
