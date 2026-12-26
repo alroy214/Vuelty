@@ -15,6 +15,9 @@ import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.StandardOpenOption
+import java.nio.file.StandardCopyOption
+import java.nio.file.DirectoryNotEmptyException
+import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
 import java.util.UUID
 import javax.net.ssl.HttpsURLConnection
@@ -25,10 +28,10 @@ internal object EngineCompanionDownload {
     // Fixed diagnostic vocabulary only; no exception message, URI, file path or response body.
     internal enum class Phase { BASE_GATE, STAGE_PATH, STAGE_STORAGE, ASSET_URI, CONNECT_RESPONSE, HTTP_RESPONSE,
         REDIRECT, RESPONSE_HEADERS, BODY_OPEN, TEMP_PATH, TEMP_CREATE, BODY_READ, BODY_WRITE,
-        BODY_LENGTH_DIGEST, FSYNC, READ_ONLY, ARCHIVE_QUALIFICATION, PUBLISH_LINK, CLEANUP }
+        BODY_LENGTH_DIGEST, FSYNC, READ_ONLY, SLOT_ACQUIRE, ARCHIVE_QUALIFICATION, PUBLISH_MOVE, CLEANUP }
     internal enum class FailureKind { REJECTED, CANCELLED, DEADLINE, DNS, CONNECTION, SOCKET_TIMEOUT,
         TLS, HTTP_PROTOCOL, FILESYSTEM, SECURITY, IO, OTHER }
-    internal enum class TransferEvidence { NO_BYTES, FIRST_BYTES, ALL_BYTES, DIGEST_VERIFIED, ARCHIVE_VERIFIED, LINK_CREATED }
+    internal enum class TransferEvidence { NO_BYTES, FIRST_BYTES, ALL_BYTES, DIGEST_VERIFIED, ARCHIVE_VERIFIED, FINAL_PUBLISHED }
     private class Cancelled : IOException()
     private class DeadlineExceeded : IOException()
 
@@ -69,8 +72,8 @@ internal object EngineCompanionDownload {
             phase = next
             when (next) {
                 Phase.FSYNC -> evidence = TransferEvidence.DIGEST_VERIFIED
-                Phase.PUBLISH_LINK -> evidence = TransferEvidence.ARCHIVE_VERIFIED
-                Phase.CLEANUP -> evidence = TransferEvidence.LINK_CREATED
+                Phase.PUBLISH_MOVE -> evidence = TransferEvidence.ARCHIVE_VERIFIED
+                Phase.CLEANUP -> evidence = TransferEvidence.FINAL_PUBLISHED
                 else -> Unit
             }
         }
@@ -86,11 +89,14 @@ internal object EngineCompanionDownload {
         return try {
             checkpoint()
             val target = EngineCompanionDistribution.expectedStagedPath(context.cacheDir, record)
-            val directory = target.parentFile ?: throw IOException("Missing private stage")
             if (Files.exists(target.toPath(), LinkOption.NOFOLLOW_LINKS)) {
                 return if (EngineCompanionDistribution.verifyStaged(context, true)) Result.ALREADY_STAGED else Result.INVALID_EXISTING
             }
             mark(Phase.STAGE_STORAGE)
+            if (!EngineCompanionDistribution.isNewSlotTarget(target)) throw IOException("Unexpected engine stage")
+            val slot = target.parentFile ?: throw IOException("Missing private stage slot")
+            val directory = slot.parentFile ?: throw IOException("Missing private stage")
+            if (Files.exists(slot.toPath(), LinkOption.NOFOLLOW_LINKS)) throw IOException("Occupied engine stage slot")
             if (!Files.exists(directory.toPath(), LinkOption.NOFOLLOW_LINKS)) Files.createDirectory(directory.toPath())
             if (!Files.isDirectory(directory.toPath(), LinkOption.NOFOLLOW_LINKS) || directory != directory.canonicalFile
                 || target != EngineCompanionDistribution.expectedStagedPath(context.cacheDir, record)
@@ -169,13 +175,17 @@ internal object EngineCompanionDownload {
                                checkpoint: () -> Unit, onBytes: (Long) -> Unit, qualify: (File) -> Boolean,
                                mark: (Phase) -> Unit = {}) {
         mark(Phase.TEMP_PATH)
-        val directory = target.parentFile ?: throw IOException("Missing stage")
-        if (target.name != record.assetName || target != target.canonicalFile || directory != directory.canonicalFile
+        val slot = target.parentFile ?: throw IOException("Missing stage slot")
+        val directory = slot.parentFile ?: throw IOException("Missing stage")
+        if (target.name != record.assetName || !EngineCompanionDistribution.isNewSlotTarget(target)
+            || target != target.canonicalFile || slot != slot.canonicalFile || directory != directory.canonicalFile
             || !Files.isDirectory(directory.toPath(), LinkOption.NOFOLLOW_LINKS)
-            || Files.exists(target.toPath(), LinkOption.NOFOLLOW_LINKS)) throw IOException("Unexpected engine stage")
+            || Files.exists(slot.toPath(), LinkOption.NOFOLLOW_LINKS)) throw IOException("Unexpected engine stage")
         checkpoint()
         val temporary = File(directory, "engine-stage-" + UUID.randomUUID().toString().replace("-", "") + ".apk")
         var ownsTemporary = false
+        var ownsSlot = false
+        var ownedSlotKey: Any? = null
         var published = false
         try {
             val digest = MessageDigest.getInstance("SHA-256")
@@ -207,18 +217,36 @@ internal object EngineCompanionDownload {
             mark(Phase.READ_ONLY)
             if (!temporary.setReadOnly() || !EngineCompanionDistribution.isFreshTemporary(target,temporary))
                 throw IOException("Engine archive qualification failed")
+            checkpoint()
+            mark(Phase.SLOT_ACQUIRE)
+            // Acquire an absent slot atomically. Never reuse a pre-existing directory, even if empty.
+            Files.createDirectory(slot.toPath())
+            ownsSlot = true
+            ownedSlotKey = Files.readAttributes(slot.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS).fileKey()
             mark(Phase.ARCHIVE_QUALIFICATION)
             if (!qualify(temporary)) throw IOException("Engine archive qualification failed")
             checkpoint()
-            // Atomic no-clobber publication: only this new same-filesystem inode gains final name.
-            // No replace, truncate or reopen-for-write; concurrent existing final causes failure.
-            mark(Phase.PUBLISH_LINK)
-            Files.createLink(target.toPath(), temporary.toPath())
+            // Sole stage writer is synchronized. The slot directory was exclusively created by this
+            // operation and no other app UID can enter the private cache. Do not rename over an
+            // existing target; Linux ATOMIC_MOVE alone is not a no-replace primitive.
+            mark(Phase.PUBLISH_MOVE)
+            if (slot != slot.canonicalFile || target != target.canonicalFile
+                || !Files.isDirectory(slot.toPath(), LinkOption.NOFOLLOW_LINKS)
+                || ownedSlotKey == null || ownedSlotKey != Files.readAttributes(slot.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS).fileKey()
+                || Files.exists(target.toPath(), LinkOption.NOFOLLOW_LINKS)
+                || !EngineCompanionDistribution.isFreshTemporary(target, temporary)) throw IOException("Unexpected engine stage slot")
+            Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
             published = true
+            ownsTemporary = false
+            mark(Phase.CLEANUP)
         } finally {
             if (ownsTemporary) {
-                if (published) mark(Phase.CLEANUP)
                 Files.deleteIfExists(temporary.toPath())
+            }
+            if (ownsSlot && !published && ownedSlotKey != null && Files.isDirectory(slot.toPath(), LinkOption.NOFOLLOW_LINKS)
+                && ownedSlotKey == Files.readAttributes(slot.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS).fileKey()) {
+                // Only our unchanged empty slot; preserve any unexpected entry and never recurse.
+                try { Files.deleteIfExists(slot.toPath()) } catch (_: DirectoryNotEmptyException) { }
             }
         }
     }
