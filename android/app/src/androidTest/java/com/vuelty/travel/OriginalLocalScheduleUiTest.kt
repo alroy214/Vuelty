@@ -111,7 +111,7 @@ class OriginalLocalScheduleUiTest {
         }
         fun choose(count: Int) {
             tap("calendar-date-range")
-            if (count in listOf(1, 4, 7)) compose.onNodeWithTag("calendar-range-$count").performScrollTo().performClick()
+            if (count in listOf(1, 4, 7)) compose.onNodeWithTag("calendar-range-$count").assertIsDisplayed().performClick()
             else {
                 compose.onNodeWithTag("calendar-custom-range-input").performTextReplacement(count.toString())
                 tap("calendar-custom-range-apply")
