@@ -47,6 +47,20 @@ class SignedGuideGuards(unittest.TestCase):
         key.assert_called_once_with("KEYCODE_BACK")
         tap.assert_not_called()
 
+    def test_pending_card_reopened_offline_before_network_restore(self):
+        pending = root(guide.INTRO, guide.CONSENT)
+        result = root(guide.RESULT, guide.CITY)
+        for after in (pending, result):
+            events = []
+            with patch.object(guide, "open_pending_guide", side_effect=lambda *args: events.append("reopen")), patch.object(guide, "assert_disconnected", side_effect=lambda *args: events.append("offline")), patch.object(guide.ui, "snapshot", side_effect=lambda: (events.append("snapshot"), pending if events.count("snapshot") == 1 else after)[1]), patch.object(guide.ui, "shell", side_effect=lambda *args: events.append(args)), patch.object(guide, "wait_online_network_ready", side_effect=lambda: events.append("online-ready")), patch.object(guide, "offline_state", side_effect=lambda: (events.append("online"), ("OFF", "PRESENT"))[1]), patch.object(guide.ui, "tap") as tap:
+                if after is result:
+                    with self.assertRaises(ValueError):
+                        guide.reopen_pending_online(1080, 1920)
+                else:
+                    guide.reopen_pending_online(1080, 1920)
+            self.assertEqual(events, ["reopen", "offline", "snapshot", ("cmd", "connectivity", "airplane-mode", "disable"), ("svc", "wifi", "enable"), ("svc", "data", "enable"), "online-ready", "online", "snapshot"])
+            tap.assert_not_called()
+
     def test_immutable_release_source_and_asset_preflight_fail_closed(self):
         variant = guide.normal(guide.BUILD)
         self.assertEqual(variant[2], "main-preview-1220")
