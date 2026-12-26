@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Exact signed Normal 1220, disposable native online-guide QA only.
+"""Exact signed Normal 1221, disposable native online-guide QA only.
 No account, external article, model, engine or production changes. Offline stages
 prove no external traffic is possible, not absence of attempted local calls.
 """
 import argparse
 import json
+import re
 from pathlib import Path
 
 import vuelty_signed_server_upgrade_ui as ui
@@ -13,10 +14,11 @@ from vuelty_signed_ai_acceptance import (SIGNER, assert_disconnected, exact_entr
 from vuelty_signed_standalone_acceptance import exact_public_release, no_engine, normal, wait_standalone_baseline_home
 from vuelty_preview_server_upgrade_preflight import FEED, read, require, validate_asset
 
-BUILD = 1220
-SOURCE = "75c4094cdf09a233ed3770b1dc141215915b8876"
-APK_SHA = "305566c129f677b748dca05e289e2969a96dea1463e0c475dab7a7497dd96d6e"
-APK_BYTES = 8499151
+BUILD = 1221
+SOURCE = "81da3df830803fd9fa7fd041ffcd25a9205caf6b"
+APK_SHA = "c49aa7d262044dbc9fac4c9e5bef881afa6b265464ca832043603162f0c90887"
+MAX_APK_BYTES = 128 * 1024 * 1024
+SIZE_RECEIPT = "verified-apk-size.txt"
 CITY = "Kyoto"
 OPEN_GUIDE = "Find things to do"
 CONSENT = "Search online for activities"
@@ -31,10 +33,26 @@ def preflight(assets):
     require(isinstance(feed, list) and len(feed) <= 20, "Invalid public release feed")
     variant = normal(BUILD)
     require(exact_public_release(feed, variant[2]).get("target_commitish") == SOURCE, "Wrong immutable signed source")
+    entry = exact_entry(feed, variant)
+    size = entry[2]["size"]
+    require(type(size) is int and 0 < size <= MAX_APK_BYTES, "Invalid canonical release APK size")
     assets.mkdir(parents=True, exist_ok=False)
-    validate_asset(exact_entry(feed, variant), APK_SHA, SIGNER, assets)
-    require(packaging(assets / variant[3], "normal") == APK_BYTES, "Exact slim APK byte count required")
-    print("Exact public Normal1220, official cert, source, code1223, digest and engine/model-free package verified", flush=True)
+    validate_asset(entry, APK_SHA, SIGNER, assets)
+    require(packaging(assets / variant[3], "normal") == size, "Exact canonical slim APK byte count required")
+    with (assets / SIZE_RECEIPT).open("x", encoding="ascii") as out:
+        out.write(str(size) + "\n")
+    print(f"Exact public Normal1221, official cert, source, code1224, digest and engine/model-free package verified: {size} bytes", flush=True)
+
+
+def verified_apk(assets):
+    with (assets / SIZE_RECEIPT).open("rb") as receipt:
+        size_text = receipt.read(11)
+    require(re.fullmatch(rb"[1-9][0-9]{0,8}\n", size_text) is not None, "Missing or invalid preflight size receipt")
+    size = int(size_text)
+    require(0 < size <= MAX_APK_BYTES, "Preflight APK size out of bounds")
+    apk = assets / normal(BUILD)[3]
+    require(apk.stat().st_size == size and ui.digest(apk) == APK_SHA, "Preflight APK changed")
+    return apk
 
 
 def guide_state(root):
@@ -94,8 +112,7 @@ def exercise(assets, profile):
     require(ui.shell("getprop", "ro.kernel.qemu").strip() == "1", "Disposable emulator required")
     require(not ui.shell("pm", "list", "packages", ui.PACKAGE).strip(), "Clean app required")
     no_engine()
-    apk = assets / normal(BUILD)[3]
-    require(apk.stat().st_size == APK_BYTES and ui.digest(apk) == APK_SHA, "Preflight APK changed")
+    apk = verified_apk(assets)
     width, height, density = ui.display_profile(profile)
     ui.shell("wm", "size", f"{width}x{height}")
     ui.shell("wm", "density", str(density))
@@ -143,7 +160,7 @@ def exercise(assets, profile):
     require(ui.installed_identity() == identity and ui.first_install_time() == installed_at, "Installed identity changed")
     ui.assert_installed_bytes(APK_SHA)
     no_engine()
-    print(f"PASS {profile}: official signed Normal1220 native guide result after one explicit tap; withheld/dismissed offline; retained local fixture. Emulator only. No packet-level pre-consent call-count proof.", flush=True)
+    print(f"PASS {profile}: official signed Normal1221 native guide result after one explicit tap; withheld/dismissed offline; retained local fixture. Emulator only. No packet-level pre-consent call-count proof.", flush=True)
 
 
 def main():
