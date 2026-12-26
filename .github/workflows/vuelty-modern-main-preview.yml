@@ -17,6 +17,11 @@ on:
         required: true
         type: boolean
         default: false
+      publish_normal_index:
+        description: "Also update the separately approved protected Normal index (no initialization)"
+        required: true
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -49,6 +54,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_BUILD: ${{ inputs.preview_build }}
+          INDEX_REQUESTED: ${{ inputs.publish_normal_index }}
+          PUBLISH_REQUESTED: ${{ inputs.publish_preview }}
+          INDEX_ENABLED: ${{ vars.VUELTY_NORMAL_INDEX_PUBLISH_ENABLED }}
+          INDEX_REVIEWED_SHA: ${{ vars.VUELTY_NORMAL_INDEX_REVIEWED_WORKFLOW_SHA }}
+          INDEX_APPROVED_PARENT: ${{ vars.VUELTY_NORMAL_INDEX_APPROVED_PARENT }}
         run: |
           set -euo pipefail
           [[ "$GITHUB_SHA" == "$GITHUB_WORKFLOW_SHA" ]]
@@ -56,6 +66,12 @@ jobs:
           [[ "$(gh api "repos/$GITHUB_REPOSITORY/contents/.github/workflows/android.yml?ref=$GITHUB_SHA" --jq .sha)" == "$RETIRED_ANDROID_WORKFLOW_BLOB" ]] ||
             { echo "::error::Review and retire the legacy debug publisher first (#226)."; exit 1; }
           [[ "$PREVIEW_VARIANT" == normal || "$PREVIEW_VARIANT" == ai ]]
+          # Fail before building/signing if an explicitly requested index write lacks exact separate approval.
+          if [[ "$INDEX_REQUESTED" == true ]]; then
+            [[ "$PUBLISH_REQUESTED" == true && "$PREVIEW_VARIANT" == normal && "$INDEX_ENABLED" == true ]]
+            [[ "$INDEX_REVIEWED_SHA" == "$GITHUB_WORKFLOW_SHA" && "$INDEX_APPROVED_PARENT" =~ ^[a-f0-9]{40}$ ]]
+            [[ $(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/preview-release-feed" --jq .object.sha) == "$INDEX_APPROVED_PARENT" ]]
+          fi
           [[ "$RELEASE_BUILD" =~ ^[1-9][0-9]{0,8}$ ]]
           (( RELEASE_BUILD <= 999999999 ))
           # All canonical tags, even unreleased ones, reserve their numbers.
@@ -408,6 +424,7 @@ jobs:
                   raise SystemExit("AI APK missing ARM64 engine")
           PY
       - name: Publish verified non-latest Preview with no overwrite
+        id: public-release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -469,3 +486,37 @@ jobs:
           assert_owned_tag
           verify_owned_release false
           gh api "$repo/releases/$release_id" --jq .html_url
+          printf 'release_id=%s\n' "$release_id" >> "$GITHUB_OUTPUT"
+      - name: Update separately authorized Normal index after exact public release
+        if: inputs.publish_normal_index && inputs.preview_variant == 'normal'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ steps.public-release.outputs.release_id }}
+          INDEX_ENABLED: ${{ vars.VUELTY_NORMAL_INDEX_PUBLISH_ENABLED }}
+          INDEX_REVIEWED_SHA: ${{ vars.VUELTY_NORMAL_INDEX_REVIEWED_WORKFLOW_SHA }}
+          INDEX_APPROVED_PARENT: ${{ vars.VUELTY_NORMAL_INDEX_APPROVED_PARENT }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == alroy214/Vuelty && "$GITHUB_REF" == refs/heads/main && "$GITHUB_RUN_ATTEMPT" == 1 ]]
+          [[ "$GITHUB_SHA" == "$GITHUB_WORKFLOW_SHA" && "$GITHUB_WORKFLOW_SHA" == "$INDEX_REVIEWED_SHA" && "$INDEX_ENABLED" == true ]]
+          [[ "$PREVIEW_VARIANT" == normal && "$RELEASE_ID" =~ ^[1-9][0-9]*$ && "$INDEX_APPROVED_PARENT" =~ ^[a-f0-9]{40}$ ]]
+          repo="repos/$GITHUB_REPOSITORY"
+          [[ $(gh api "$repo/git/ref/heads/main" --jq .object.sha) == "$GITHUB_SHA" ]]
+          [[ $(gh api "$repo/git/ref/heads/preview-release-feed" --jq .object.sha) == "$INDEX_APPROVED_PARENT" ]]
+          # No checkout or signing credentials. Read exact reviewed main helper blob and verify Git object identity.
+          tmp=$(mktemp -d "$RUNNER_TEMP/vuelty-index.XXXXXXXX")
+          trap 'rm -rf -- "$tmp"' EXIT
+          gh api "$repo/contents/scripts/vuelty_normal_index_publisher.py?ref=$GITHUB_SHA" > "$tmp/helper.json"
+          jq -e '.type == "file" and .path == "scripts/vuelty_normal_index_publisher.py" and .encoding == "base64" and (.sha | test("^[a-f0-9]{40}$")) and (.size > 0 and .size <= 65536)' "$tmp/helper.json" >/dev/null
+          jq -r .content "$tmp/helper.json" | base64 --decode > "$tmp/helper.py"
+          [[ $(git hash-object "$tmp/helper.py") == $(jq -r .sha "$tmp/helper.json") ]]
+          python3 "$tmp/helper.py" --release-id "$RELEASE_ID" --build "$RELEASE_BUILD" --source "$SOURCE_SHA" \
+            --version "$SOURCE_VERSION" --apk-sha "$APK_SHA" --certificate "$CERT_SHA" \
+            --approved-parent "$INDEX_APPROVED_PARENT" --workflow-sha "$GITHUB_WORKFLOW_SHA"
+          # Independently read the public index URL once, no redirect/token/retry. Fail visibly on CDN delay.
+          readback=$(curl --proto '=https' --silent --show-error --fail --max-time 10 --max-filesize 65536 --max-redirs 0 \
+            --output "$tmp/public-index.json" --write-out '%{http_code}' 'https://raw.githubusercontent.com/alroy214/Vuelty/preview-release-feed/normal-preview-index-v1.json')
+          [[ "$readback" == 200 ]]
+          gh api "$repo/contents/normal-preview-index-v1.json?ref=preview-release-feed" --jq .content | base64 --decode > "$tmp/repo-index.json"
+          cmp "$tmp/public-index.json" "$tmp/repo-index.json"
+          echo 'Public Normal index exact readback confirmed. Existing official release preserved.' >> "$GITHUB_STEP_SUMMARY"
