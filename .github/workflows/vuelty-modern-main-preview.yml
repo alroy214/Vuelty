@@ -512,13 +512,14 @@ jobs:
           jq -e '.type == "file" and .path == "scripts/vuelty_normal_index_publisher.py" and .encoding == "base64" and (.sha | test("^[a-f0-9]{40}$")) and (.size > 0 and .size <= 65536)' "$tmp/helper.json" >/dev/null
           jq -r .content "$tmp/helper.json" | base64 --decode > "$tmp/helper.py"
           [[ $(git hash-object "$tmp/helper.py") == $(jq -r .sha "$tmp/helper.json") ]]
-          python3 "$tmp/helper.py" --release-id "$RELEASE_ID" --build "$RELEASE_BUILD" --source "$SOURCE_SHA" \
+          receipt=$(python3 "$tmp/helper.py" --release-id "$RELEASE_ID" --build "$RELEASE_BUILD" --source "$SOURCE_SHA" \
             --version "$SOURCE_VERSION" --apk-sha "$APK_SHA" --certificate "$CERT_SHA" \
-            --approved-parent "$INDEX_APPROVED_PARENT" --workflow-sha "$GITHUB_WORKFLOW_SHA"
+            --approved-parent "$INDEX_APPROVED_PARENT" --workflow-sha "$GITHUB_WORKFLOW_SHA")
+          [[ "$receipt" =~ ^(COMMITTED|UNCHANGED)\ [a-f0-9]{40}\ [a-f0-9]{64}$ ]]
           # Independently read the public index URL once, no redirect/token/retry. Fail visibly on CDN delay.
           readback=$(curl --proto '=https' --silent --show-error --fail --max-time 10 --max-filesize 65536 --max-redirs 0 \
             --output "$tmp/public-index.json" --write-out '%{http_code}' 'https://raw.githubusercontent.com/alroy214/Vuelty/preview-release-feed/normal-preview-index-v1.json')
           [[ "$readback" == 200 ]]
-          gh api "$repo/contents/normal-preview-index-v1.json?ref=preview-release-feed" --jq .content | base64 --decode > "$tmp/repo-index.json"
-          cmp "$tmp/public-index.json" "$tmp/repo-index.json"
+          python3 "$tmp/helper.py" --confirm-readback --receipt "$receipt" \
+            --public-file "$tmp/public-index.json" --workflow-sha "$GITHUB_WORKFLOW_SHA"
           echo 'Public Normal index exact readback confirmed. Existing official release preserved.' >> "$GITHUB_STEP_SUMMARY"
