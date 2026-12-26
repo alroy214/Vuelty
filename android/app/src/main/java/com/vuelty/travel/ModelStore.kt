@@ -52,27 +52,40 @@ internal class ModelStore(
     // Read only the document the user selected, into private storage. Never pass
     // unverified bytes to the native runtime or overwrite a verified model on failure.
     fun install(input: InputStream, onProgress: (Long) -> Unit = {}, checkCancelled: () -> Unit = {}) {
+        installObserved(input, onProgress, checkCancelled) {}
+    }
+
+    internal fun installObserved(input: InputStream, onProgress: (Long) -> Unit, checkCancelled: () -> Unit, phase: (TransferProofPhase) -> Unit) {
+        phase(TransferProofPhase.QWEN_STAGE)
         check(dir.isDirectory || dir.mkdirs())
         val stage = File.createTempFile("model-", ".part", dir)
         try {
             val hash = MessageDigest.getInstance("SHA-256")
             var copied = 0L
+            phase(TransferProofPhase.QWEN_BODY_WRITE)
             stage.outputStream().buffered().use { output ->
                 val buffer = ByteArray(64 * 1024)
                 while (true) {
                     checkCancelled()
+                    phase(TransferProofPhase.QWEN_BODY_READ)
                     val n = input.read(buffer)
-                    if (n < 0) break
+                    if (n < 0) {
+                        phase(TransferProofPhase.QWEN_BODY_WRITE)
+                        break
+                    }
                     copied += n
                     require(copied <= spec.bytes) { "Unexpected model size." }
                     hash.update(buffer, 0, n)
+                    phase(TransferProofPhase.QWEN_BODY_WRITE)
                     output.write(buffer, 0, n)
                     onProgress(copied)
                 }
             }
+            phase(TransferProofPhase.QWEN_VERIFY)
             val digest = hash.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
             require(copied == spec.bytes && digest == spec.sha256) { "Model did not match the pinned release." }
             checkCancelled()
+            phase(TransferProofPhase.QWEN_PUBLISH)
             Files.move(stage.toPath(), installed.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         } finally {
             stage.delete()

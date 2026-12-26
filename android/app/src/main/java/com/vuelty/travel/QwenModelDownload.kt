@@ -43,10 +43,19 @@ internal object QwenModelDownload {
     }
 
     fun download(privateDir: File, checkCancelled: () -> Unit, onProgress: (Long) -> Unit) {
+        var phase = TransferProofPhase.QWEN_STORAGE
+        try {
+            downloadObserved(privateDir, checkCancelled, onProgress) { phase = it }
+        } catch (failure: Exception) {
+            throw transferFailure(phase, failure)
+        }
+    }
+
+    private fun downloadObserved(privateDir: File, checkCancelled: () -> Unit, onProgress: (Long) -> Unit, phase: (TransferProofPhase) -> Unit) {
         val limit = System.nanoTime() + TimeUnit.MINUTES.toNanos(30)
         fun checkActive() {
             checkCancelled()
-            if (System.nanoTime() - limit >= 0) throw IOException("Model download timed out")
+            if (System.nanoTime() - limit >= 0) throw TransferProofFailure(TransferProofPhase.QWEN_DEADLINE, TransferProofReason.TIMEOUT)
         }
 
         checkActive()
@@ -57,6 +66,7 @@ internal object QwenModelDownload {
         var next = URI(source)
         repeat(2) { hop ->
             checkActive()
+            phase(if (hop == 0) TransferProofPhase.QWEN_ORIGIN_CONNECT else TransferProofPhase.QWEN_CDN_CONNECT)
             val connection = next.toURL().openConnection() as HttpsURLConnection
             try {
                 connection.requestMethod = "GET"
@@ -65,20 +75,26 @@ internal object QwenModelDownload {
                 connection.connectTimeout = 15_000
                 connection.readTimeout = 15_000
                 connection.setRequestProperty("Accept-Encoding", "identity")
-                when (connection.responseCode) {
+                val code = connection.responseCode
+                when (code) {
                     301, 302, 303, 307, 308 -> {
+                        phase(TransferProofPhase.QWEN_REDIRECT)
                         if (hop != 0) throw IOException("Unexpected second model redirect")
                         next = permittedRedirect(connection.getHeaderField("Location"))
                     }
                     200 -> {
+                        phase(TransferProofPhase.QWEN_HEADERS)
                         val transferEncoding = connection.contentEncoding
                         if (connection.contentLengthLong != spec.bytes ||
                             (transferEncoding != null && !transferEncoding.equals("identity", ignoreCase = true))
                         ) throw IOException("Model transfer did not match the pinned size")
-                        connection.inputStream.use { storeIn(privateDir).install(it, onProgress, ::checkActive) }
+                        phase(TransferProofPhase.QWEN_BODY_READ)
+                        connection.inputStream.use { storeIn(privateDir).installObserved(it, onProgress, ::checkActive, phase) }
                         return
                     }
-                    else -> throw IOException("Model source is unavailable (${connection.responseCode})")
+                    else -> throw httpTransferFailure(
+                        if (hop == 0) TransferProofPhase.QWEN_ORIGIN_HTTP else TransferProofPhase.QWEN_CDN_HTTP, code,
+                    )
                 }
             } finally {
                 connection.disconnect()

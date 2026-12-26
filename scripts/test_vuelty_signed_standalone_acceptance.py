@@ -112,9 +112,28 @@ class AcceptanceGuards(unittest.TestCase):
                          ["TAP_SENT", "DOWNLOADING_75_98", "PARTIAL_READY_LABELS", "READY"])
         def failed(label, predicate, timeout):
             return predicate(root("The model file cannot be used."))
-        with patch.object(acceptance.ui, "wait", side_effect=failed), patch.object(acceptance, "report_qwen_state"):
+        with patch.object(acceptance.ui, "wait", side_effect=failed), patch.object(acceptance, "report_qwen_state"), patch.object(acceptance, "report_transfer_proof") as proof:
             with self.assertRaisesRegex(AssertionError, "INVALID"):
                 acceptance.wait_qwen_ready()
+            proof.assert_called_once_with("QWEN")
+
+    def test_transfer_proof_is_exact_finite_and_scoped_to_current_app_process(self):
+        raw = "\n".join(("phase=QWEN_ORIGIN_CONNECT reason=DNS",
+            "phase=PREVIEW_HTTP reason=HTTP_RATE_LIMIT",
+            "phase=QWEN_VERIFY reason=INVALID private=/unsafe",
+            "phase=QWEN_UNKNOWN reason=IO",
+            "phase=QWEN_BODY_READ reason=TIMEOUT"))
+        self.assertEqual(acceptance.fixed_transfer_proof(raw, "QWEN"), ("QWEN_BODY_READ", "TIMEOUT"))
+        self.assertEqual(acceptance.fixed_transfer_proof(raw, "PREVIEW"), ("PREVIEW_HTTP", "HTTP_RATE_LIMIT"))
+        self.assertEqual(acceptance.fixed_transfer_proof("phase=PREVIEW_BODY reason=SECRET", "PREVIEW"), ("UNOBSERVED", "UNOBSERVED"))
+        with patch.object(acceptance.ui, "shell", return_value="123"), patch.object(acceptance.ui, "adb", return_value=raw) as adb, patch("builtins.print") as output:
+            acceptance.report_transfer_proof("QWEN")
+        adb.assert_called_once_with("logcat", "--pid=123", "-d", "-t", "200", "-v", "raw", "-s", "VueltyTransferProof:I", "*:S")
+        output.assert_called_once_with("QWEN transfer proof: phase=QWEN_BODY_READ reason=TIMEOUT", flush=True)
+        with patch.object(acceptance.ui, "shell", return_value="123 321"), patch.object(acceptance.ui, "adb") as adb, patch("builtins.print") as output:
+            acceptance.report_transfer_proof("PREVIEW")
+        adb.assert_not_called()
+        output.assert_called_once_with("PREVIEW transfer proof: phase=UNOBSERVED reason=UNOBSERVED", flush=True)
 
     def test_baseline_home_only_recovers_exact_android_launcher_anr(self):
         def root(*pairs):
