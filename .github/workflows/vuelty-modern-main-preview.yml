@@ -71,6 +71,8 @@ jobs:
             [[ "$PUBLISH_REQUESTED" == true && "$PREVIEW_VARIANT" == normal && "$INDEX_ENABLED" == true ]]
             [[ "$INDEX_REVIEWED_SHA" == "$GITHUB_WORKFLOW_SHA" && "$INDEX_APPROVED_PARENT" =~ ^[a-f0-9]{40}$ ]]
             [[ $(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/preview-release-feed" --jq .object.sha) == "$INDEX_APPROVED_PARENT" ]]
+            gh api "repos/$GITHUB_REPOSITORY/contents/normal-preview-index-v1.json?ref=$INDEX_APPROVED_PARENT" |
+              jq -e '.type == "file" and .path == "normal-preview-index-v1.json" and (.size > 0 and .size <= 65536)' >/dev/null
           fi
           [[ "$RELEASE_BUILD" =~ ^[1-9][0-9]{0,8}$ ]]
           (( RELEASE_BUILD <= 999999999 ))
