@@ -1,4 +1,8 @@
 <resources>
+    <string name="preview_update_installed_build">Installed: build %1$s (%2$s)</string>
+    <string name="preview_update_variant_normal">Normal</string>
+    <string name="preview_update_variant_ai">Bundled AI</string>
+    <string name="preview_update_installed_unknown">Installed Preview build unavailable</string>
     <string name="preview_update_title">Preview updates</string>
     <string name="preview_update_unsupported">This installation does not use the Preview update channel.</string>
     <string name="preview_update_checking">Checking for an update…</string>

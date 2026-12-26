@@ -1,4 +1,8 @@
 <resources>
+    <string name="preview_update_installed_build">מותקנת: גרסה %1$s (%2$s)</string>
+    <string name="preview_update_variant_normal">רגילה</string>
+    <string name="preview_update_variant_ai">&#x2066;AI&#x2069; מובנה</string>
+    <string name="preview_update_installed_unknown">לא ניתן לזהות את גרסת הבדיקות המותקנת</string>
     <string name="preview_update_title">עדכוני גרסת בדיקות</string>
     <string name="preview_update_unsupported">ההתקנה הזו אינה משתמשת בערוץ העדכון של גרסאות הבדיקות.</string>
     <string name="preview_update_checking">בודקת אם יש עדכון…</string>

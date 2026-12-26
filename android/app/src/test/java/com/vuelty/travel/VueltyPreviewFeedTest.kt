@@ -50,6 +50,21 @@ class VueltyPreviewFeedTest {
         assertNull(VueltyPreviewFeed.next(listOf(current.copy(assets = current.assets + current.assets[0])), 141))
     }
 
+    @Test fun installedLabelUsesActualCanonicalBuildAndRuntimeWithoutChangingOffers() {
+        val official=setOf(EngineCompanionTrust.OFFICIAL_SIGNER)
+        val normal=VueltyApkIdentity("com.vuelty.travel.preview", "0.3.0-preview", 1220L, official, VueltyPreviewRuntime.Normal)
+        assertEquals(InstalledPreviewDisplay(1217L,VueltyPreviewRuntime.Normal), installedPreviewDisplay(normal))
+        val ai=normal.copy(versionCode=1217L,runtime=VueltyPreviewRuntime.Ai)
+        assertEquals(InstalledPreviewDisplay(1214L,VueltyPreviewRuntime.Ai),installedPreviewDisplay(ai))
+        for (bad in listOf(normal.copy(applicationId="com.vuelty.travel"), normal.copy(versionName="0.3.0"),
+            normal.copy(versionCode=3L), normal.copy(versionCode=1_000_000_003L),
+            normal.copy(signerDigests=setOf("a".repeat(64))),normal.copy(signerDigests=emptySet()))) {
+            assertNull(installedPreviewDisplay(bad))
+        }
+        // Identifying the bundle is presentation only: an AI install still gets no normal offer.
+        assertNull(VueltyPreviewFeed.next(listOf(release(1217)),1214,VueltyPreviewRuntime.Ai))
+    }
+
     private fun eligibility(flags: Int) = VueltyAutomaticPreviewEligibility(
         enabled = flags and 1 != 0,
         foreground = flags and 2 != 0,

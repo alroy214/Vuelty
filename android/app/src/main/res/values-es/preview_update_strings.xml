@@ -1,4 +1,8 @@
 <resources>
+    <string name="preview_update_installed_build">Instalada: versión %1$s (%2$s)</string>
+    <string name="preview_update_variant_normal">Normal</string>
+    <string name="preview_update_variant_ai">IA integrada</string>
+    <string name="preview_update_installed_unknown">No se puede identificar la versión instalada</string>
     <string name="preview_update_title">Actualizaciones de vista previa</string>
     <string name="preview_update_unsupported">Esta instalación no usa el canal de actualizaciones de vista previa.</string>
     <string name="preview_update_checking">Buscando actualizaciones…</string>
