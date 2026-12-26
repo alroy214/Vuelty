@@ -66,8 +66,9 @@ class OriginalLocalScheduleUiTest {
                 compose.onNodeWithTag("calendar-month-toggle").assertDoesNotExist()
                 val actionBounds = actions.fetchSemanticsNode().boundsInRoot
                 val gridBounds = compose.onNodeWithTag("calendar-grid-dates").fetchSemanticsNode().boundsInRoot
-                assertTrue(actionBounds.bottom <= gridBounds.top)
-                assertTrue(actionBounds.height <= 120 * context.resources.displayMetrics.density)
+                assertTrue("Schedule actions overlap date grid: actions=$actionBounds dates=$gridBounds", actionBounds.bottom <= gridBounds.top)
+                val maxActionPx = 120 * context.resources.displayMetrics.density
+                assertTrue("Schedule actions exceed 120dp: height=${actionBounds.height} max=$maxActionPx", actionBounds.height <= maxActionPx)
                 tap("calendar-date-range")
                 compose.onNodeWithTag("calendar-range-dialog").assertIsDisplayed()
                 compose.onNodeWithTag("calendar-range-4").assertIsSelected()
