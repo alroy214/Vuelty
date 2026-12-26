@@ -47,10 +47,16 @@ import org.junit.runner.RunWith
 class CalendarAssistantGuideUiTest {
     @get:Rule val compose = createEmptyComposeRule()
 
-    @Test fun unsupportedSendShowsUnavailableInsteadOfSilentIdleAndCalendarCommandsStillWork() {
+    @Test fun unsupportedSendShowsUnavailableInsteadOfSilentIdleAndCalendarCommandsStillWork() =
+        exercisePlainAsk("Kyoto, Japan")
+
+    @Test fun emptyDestinationAsksForTripDestinationWithoutRawMidnightGapOrWrites() =
+        exercisePlainAsk("")
+
+    private fun exercisePlainAsk(destination: String) {
         val target = InstrumentationRegistry.getInstrumentation().targetContext
         val date = LocalDate.of(2026, 12, 15)
-        val trip = Trip(title = "Ask fixture", destinations = "Kyoto, Japan", start = date, end = date.plusDays(1))
+        val trip = Trip(title = "Ask fixture", destinations = destination, start = date, end = date.plusDays(1))
         val calls = AtomicInteger()
         val guide = OnlineTravelGuide { calls.incrementAndGet(); error("Unexpected search") }
         val clock = NantesPreviewRuntime({ java.time.Instant.parse("2026-12-15T07:00:00Z") }) { _, _, _ ->
@@ -76,6 +82,7 @@ class CalendarAssistantGuideUiTest {
                 compose.onNodeWithTag("calendar-assistant-open").performClick()
                 compose.onAllNodesWithTag("calendar-assistant-input").assertCountEquals(1)
                 compose.onAllNodesWithTag("calendar-assistant-send").assertCountEquals(1)
+                compose.onAllNodesWithTag("assistant-plan-suggestion").assertCountEquals(1)
                 compose.onNodeWithTag("local-travel-model-panel").assertDoesNotExist()
                 compose.onNodeWithTag("independent-engine-state").assertDoesNotExist()
                 compose.onNodeWithTag("independent-qwen-model").assertDoesNotExist()
@@ -94,12 +101,21 @@ class CalendarAssistantGuideUiTest {
                 }
                 compose.onNodeWithTag("calendar-assistant-unavailable").performScrollTo().assertIsDisplayed()
                 compose.onNodeWithTag("calendar-assistant-input").performScrollTo().performTextReplacement("Plan my day")
+                compose.onNodeWithTag("assistant-plan-suggestion").assertDoesNotExist()
+                compose.onAllNodesWithTag("calendar-assistant-send").assertCountEquals(1)
                 compose.onNodeWithTag("calendar-assistant-send").performClick()
                 val empty = target.getString(R.string.calendar_assistant_empty)
                 compose.waitUntil(10_000) {
                     compose.onAllNodesWithText(empty).fetchSemanticsNodes().isNotEmpty()
                 }
                 compose.onNodeWithText(empty).performScrollTo().assertIsDisplayed()
+                compose.onNodeWithText(target.getString(R.string.calendar_assistant_windows)).assertDoesNotExist()
+                compose.onNodeWithText(target.getString(R.string.calendar_assistant_no_changes)).assertDoesNotExist()
+                compose.onNodeWithTag("assistant-plan-open-day").performScrollTo().assertIsDisplayed()
+                if (destination.isBlank()) {
+                    compose.onNodeWithText(target.getString(R.string.calendar_assistant_week_no_destination))
+                        .performScrollTo().assertIsDisplayed()
+                }
                 assertEquals(0, calls.get())
                 assertTrue(dao.events(trip.id).isEmpty())
             } finally { scenario.close() }
