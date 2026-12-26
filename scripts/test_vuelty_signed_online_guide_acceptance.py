@@ -63,15 +63,27 @@ class SignedGuideGuards(unittest.TestCase):
 
     def test_immutable_release_source_and_asset_preflight_fail_closed(self):
         variant = guide.normal(guide.BUILD)
-        self.assertEqual(variant[2], "main-preview-1220")
-        self.assertEqual(guide.BUILD + 3, 1223)
+        self.assertEqual(variant[2], "main-preview-1221")
+        self.assertEqual(guide.BUILD + 3, 1224)
         feed = [{"tag_name": variant[2], "draft": False, "prerelease": True, "target_commitish": guide.SOURCE}]
         with tempfile.TemporaryDirectory() as temp:
             assets = Path(temp) / "assets"
-            with patch.object(guide, "read", return_value=json.dumps(feed).encode()), patch.object(guide, "exact_entry", return_value="reviewed-entry") as entry, patch.object(guide, "validate_asset") as validate, patch.object(guide, "packaging", return_value=guide.APK_BYTES) as packaging:
+            entry_value = (guide.BUILD, "0.3.0", {"size": 12345}, {})
+            with patch.object(guide, "read", return_value=json.dumps(feed).encode()), patch.object(guide, "exact_entry", return_value=entry_value) as entry, patch.object(guide, "validate_asset") as validate, patch.object(guide, "packaging", return_value=12345) as packaging:
                 guide.preflight(assets)
             entry.assert_called_once_with(feed, variant)
-            validate.assert_called_once_with("reviewed-entry", guide.APK_SHA, guide.SIGNER, assets)
+            validate.assert_called_once_with(entry_value, guide.APK_SHA, guide.SIGNER, assets)
+            self.assertEqual((assets / guide.SIZE_RECEIPT).read_bytes(), b"12345\n")
+            for invalid_size in (0, True, -1, guide.MAX_APK_BYTES + 1):
+                with patch.object(guide, "read", return_value=json.dumps(feed).encode()), patch.object(guide, "exact_entry", return_value=(guide.BUILD, "0.3.0", {"size": invalid_size}, {})), patch.object(guide, "validate_asset") as rejected:
+                    with self.assertRaises(ValueError):
+                        guide.preflight(Path(temp) / "invalid-size")
+                rejected.assert_not_called()
+            mismatch = Path(temp) / "wrong-length"
+            with patch.object(guide, "read", return_value=json.dumps(feed).encode()), patch.object(guide, "exact_entry", return_value=entry_value), patch.object(guide, "validate_asset"), patch.object(guide, "packaging", return_value=12344):
+                with self.assertRaises(ValueError):
+                    guide.preflight(mismatch)
+            self.assertFalse((mismatch / guide.SIZE_RECEIPT).exists())
             packaging.assert_called_once_with(assets / variant[3], "normal")
             bad = [dict(feed[0], target_commitish="main")]
             with patch.object(guide, "read", return_value=json.dumps(bad).encode()), patch.object(guide, "validate_asset") as validate:
@@ -79,6 +91,26 @@ class SignedGuideGuards(unittest.TestCase):
                     guide.preflight(Path(temp) / "wrong-source")
             validate.assert_not_called()
             self.assertFalse((Path(temp) / "wrong-source").exists())
+
+    def test_ui_rechecks_exact_canonical_size_receipt_and_digest(self):
+        with tempfile.TemporaryDirectory() as temp:
+            assets = Path(temp)
+            apk = assets / guide.normal(guide.BUILD)[3]
+            apk.write_bytes(b"fake!")
+            receipt = assets / guide.SIZE_RECEIPT
+            with self.assertRaises(FileNotFoundError):
+                guide.verified_apk(assets)
+            for value in (b"0\n", b"05\n", b"5", b"5\nextra", b"6\n", b"999999999\n"):
+                receipt.write_bytes(value)
+                with patch.object(guide.ui, "digest", return_value=guide.APK_SHA):
+                    with self.assertRaises(ValueError):
+                        guide.verified_apk(assets)
+            receipt.write_bytes(b"5\n")
+            with patch.object(guide.ui, "digest", return_value="wrong"):
+                with self.assertRaises(ValueError):
+                    guide.verified_apk(assets)
+            with patch.object(guide.ui, "digest", return_value=guide.APK_SHA):
+                self.assertEqual(guide.verified_apk(assets), apk)
 
 
 if __name__ == "__main__":
