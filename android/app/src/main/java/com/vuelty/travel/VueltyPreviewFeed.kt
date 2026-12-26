@@ -18,6 +18,8 @@ internal enum class VueltyPreviewRuntime(val tagPrefix: String, val apkPrefix: S
     fun apkName(version: String, build: Long) = "$apkPrefix-v$version-build-$build.apk"
 }
 
+internal data class VueltyPreviewFallbackIntegrity(val apkSha256: String, val checksumAssetSha256: String)
+
 internal data class VueltyPreviewOffer(
     val build: Long,
     val version: String,
@@ -25,6 +27,7 @@ internal data class VueltyPreviewOffer(
     val checksums: VueltyReleaseAsset,
     val notes: String? = null,
     val runtime: VueltyPreviewRuntime = VueltyPreviewRuntime.Normal,
+    val fallbackIntegrity: VueltyPreviewFallbackIntegrity? = null,
 )
 
 /** Feed selection only. Android still has to validate installed package, version and signer. */
