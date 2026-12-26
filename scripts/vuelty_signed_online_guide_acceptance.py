@@ -11,7 +11,7 @@ from pathlib import Path
 import vuelty_signed_server_upgrade_ui as ui
 from vuelty_signed_ai_acceptance import (SIGNER, assert_disconnected, exact_entry,
     offline_state, open_ask, packaging, wait_disconnected, wait_online_network_ready)
-from vuelty_signed_standalone_acceptance import exact_public_release, no_engine, normal, wait_standalone_baseline_home
+from vuelty_signed_standalone_acceptance import exact_public_release, no_engine, normal
 from vuelty_preview_server_upgrade_preflight import FEED, read, require, validate_asset
 
 BUILD = 1221
@@ -108,6 +108,75 @@ def reopen_pending_online(width, height):
     require_pending(ui.snapshot())
 
 
+CREATE_TRIP = "Create a trip"
+TRIP_EDITOR = "Plan your trip"
+LAUNCHER_ANR = "Pixel Launcher isn't responding"
+SYSTEM_WINDOWS = {"android", "com.android.settings", "com.google.android.packageinstaller",
+                  "com.android.packageinstaller", "com.android.permissioncontroller",
+                  "com.google.android.permissioncontroller"}
+
+
+def exact_clickable(root, label, width, height, package=ui.PACKAGE):
+    node = ui.find(root, label, package)
+    if node is None or ui.visible_bounds(node, width, height) is None:
+        return None
+    parents = {child: parent for parent in root.iter() for child in parent}
+    while node is not None and node.get("package") == package and node.get("enabled") == "true":
+        if node.get("clickable") == "true" and ui.visible_bounds(node, width, height) is not None:
+            return node
+        node = parents.get(node)
+    return None
+
+
+def create_entry_state(root, width, height):
+    # System windows dominate stale app semantics, including disabled overlays.
+    if ui.visible_bounds(ui.find(root, LAUNCHER_ANR, "android"), width, height, require_enabled=False) is not None:
+        return "ANR", exact_clickable(root, "Wait", width, height, "android")
+    if any(n.get("package") in SYSTEM_WINDOWS and ui.visible_bounds(n, width, height, require_enabled=False) is not None
+           for n in root.iter("node")):
+        return "APP_OTHER", None
+    if ui.visible_bounds(ui.find(root, TRIP_EDITOR), width, height) is not None:
+        return "EDITOR", None
+    node = exact_clickable(root, CREATE_TRIP, width, height)
+    if ui.find(root, ui.SETTINGS) is not None and node is not None:
+        return "HOME", node
+    return "APP_OTHER", None
+
+
+def open_fixture_editor(width, height):
+    last = None
+    def observe(root):
+        nonlocal last
+        state, node = create_entry_state(root, width, height)
+        if state != last:
+            print(f"Guide fixture entry: {state}", flush=True)
+            last = state
+        return state, node
+
+    def ready(root):
+        state, node = observe(root)
+        if state == "EDITOR":
+            raise AssertionError("Editor already open before fixture Create tap")
+        return (state, node) if state in {"HOME", "ANR"} else None
+
+    state, node = ui.wait("enabled visible Create or exact launcher ANR", ready)
+    if state == "ANR":
+        require(node is not None, "Exact enabled launcher Wait unavailable")
+        ui.tap(node)
+        ui.launch()
+        state, node = ui.wait("enabled visible Create after bounded launcher recovery", ready)
+    require(state == "HOME" and node is not None, "Repeated launcher ANR or no exact Create")
+    ui.tap(node)  # One app Create tap; never re-tap if transition fails.
+
+    def entered(root):
+        state, _ = observe(root)
+        if state == "ANR":
+            raise AssertionError("Launcher ANR after fixture Create; no retap")
+        return True if state == "EDITOR" else None
+
+    ui.wait("fixture editor after one validated Create tap", entered)
+
+
 def exercise(assets, profile):
     require(ui.shell("getprop", "ro.kernel.qemu").strip() == "1", "Disposable emulator required")
     require(not ui.shell("pm", "list", "packages", ui.PACKAGE).strip(), "Clean app required")
@@ -130,8 +199,7 @@ def exercise(assets, profile):
     installed_at = ui.first_install_time()
     ui.assert_installed_bytes(APK_SHA)
     ui.launch()
-    wait_standalone_baseline_home()
-    date = ui.make_fixture(width, height)  # Existing fixed Kyoto, synthetic event/time/language only.
+    date = ui.make_fixture(width, height, open_editor=open_fixture_editor)  # Existing fixed Kyoto fixture.
     ui.verify_fixture(date)
     open_pending_guide(width, height)
     assert_disconnected("guide-withheld")
