@@ -165,6 +165,117 @@ def wait_engine_ready(*, unpublished_diagnostic=False):
     print(f"Engine download verified-ready UI: progress_observed={observed_progress}", flush=True)
 
 
+def qwen_download_state(root):
+    # Exact labels from the signed normal component manager. No raw UI or network details.
+    if ui.find(root, "Qwen could not be saved or removed. Check free space and the connection, then try again.") is not None:
+        return "ERROR"
+    if ui.find(root, "The model file cannot be used.") is not None:
+        return "INVALID"
+    saved = ui.find(root, "Model file stored on this device. The engine is separate.") is not None
+    remove = ui.find(root, "Remove Qwen file") is not None
+    if saved and remove:
+        return "READY"
+    if saved or remove:
+        return "PARTIAL_READY_LABELS"
+    progress = []
+    for node in root.iter("node"):
+        if node.get("package") != ui.PACKAGE:
+            continue
+        match = re.fullmatch(r"Downloading Qwen: ([0-9]{1,2})%", node.get("text", ""))
+        if match:
+            progress.append(int(match[1]))
+    if len(progress) == 1:
+        percent = progress[0]
+        if percent == 0:
+            return "DOWNLOADING_0"
+        if percent < 25:
+            return "DOWNLOADING_1_24"
+        if percent < 50:
+            return "DOWNLOADING_25_49"
+        if percent < 75:
+            return "DOWNLOADING_50_74"
+        if percent < 99:
+            return "DOWNLOADING_75_98"
+        return "DOWNLOADING_99"
+    if ui.find(root, "Checking model…") is not None:
+        return "CHECKING"
+    if ui.find(root, "Download Qwen") is not None:
+        return "AVAILABLE"
+    if ui.find(root, "AI & offline") is None:
+        return "MANAGER_NOT_VISIBLE"
+    return "UNCLASSIFIED"
+
+
+def report_qwen_state(state):
+    try:
+        airplane, default = offline_state()
+    except Exception:
+        airplane, default = "UNKNOWN", "UNKNOWN"
+    airplane = airplane if airplane in {"ON", "OFF", "UNKNOWN"} else "UNKNOWN"
+    default = default if default in {"PRESENT", "ABSENT", "UNKNOWN"} else "UNKNOWN"
+    print(f"Qwen download stage: {state}; airplane={airplane} default={default}", flush=True)
+
+
+def wait_qwen_ready():
+    # Match QwenModelDownload's existing 30-minute ceiling, within this 75-minute job.
+    # An actual terminal error fails immediately; no second tap or reconnect.
+    last = "TAP_SENT"
+    report_qwen_state(last)
+
+    def observed(root):
+        nonlocal last
+        state = qwen_download_state(root)
+        if state != last:
+            last = state
+            report_qwen_state(state)
+        if state in {"ERROR", "INVALID"}:
+            raise AssertionError(f"Qwen download terminal UI state: {state}")
+        return True if state == "READY" else None
+
+    try:
+        ui.wait("exact saved model and Remove Qwen file", observed, timeout=1830)
+    except AssertionError:
+        report_qwen_state(last)
+        raise
+
+
+def baseline_home_state(root):
+    if ui.find(root, "Create a trip") is not None and ui.find(root, ui.SETTINGS) is not None:
+        return "HOME"
+    if ui.find(root, "Pixel Launcher isn't responding", "android") is not None:
+        return "KNOWN_LAUNCHER_ANR"
+    packages = {node.get("package") for node in root.iter("node")}
+    if ui.PACKAGE in packages:
+        return "APP_OTHER"
+    if packages & {"com.google.android.apps.nexuslauncher", "com.android.launcher3"}:
+        return "LAUNCHER"
+    if "android" in packages or "com.android.systemui" in packages:
+        return "SYSTEM_OTHER"
+    return "OTHER_WINDOW"
+
+
+def wait_standalone_baseline_home():
+    last = "UNOBSERVED"
+    recovered = False
+
+    def observed(root):
+        nonlocal last
+        state = baseline_home_state(root)
+        if state != last:
+            last = state
+            print(f"Signed baseline home stage: {state}", flush=True)
+        return state if state in {"HOME", "KNOWN_LAUNCHER_ANR"} else None
+
+    where = ui.wait("signed baseline trip home or known Android launcher ANR", observed)
+    if where == "KNOWN_LAUNCHER_ANR":
+        # Same exact Android-only recovery already used by the updater harness.
+        ui.tap(ui.visible("Wait", "android"))
+        recovered = True
+        ui.launch()
+        where = ui.wait("signed baseline trip home after exact launcher recovery", observed)
+    require(where == "HOME", "Repeated Android Pixel Launcher ANR" if recovered else "Signed baseline home unavailable")
+
+
 def choose_engine(width, height):
     component_manager(width, height)
     ui.search_scroll("Engine available.", width, height)
@@ -212,7 +323,8 @@ def choose_engine(width, height):
     ui.search_scroll("Download Qwen", width, height)
     require(ui.find(ui.snapshot(), "Remove Qwen file") is None, "Unexpected pre-existing Qwen")
     ui.tap(ui.visible("Download Qwen"))
-    ui.visible("Remove Qwen file", timeout=720)
+    wait_qwen_ready()
+    ui.visible("Remove Qwen file")
     ui.visible("Model file stored on this device. The engine is separate.")
     ui.tap(ui.visible("Done"))
     ui.visible("Language and appearance")
@@ -311,6 +423,7 @@ def exercise(args):
     original_install = ui.first_install_time()
     ui.assert_installed_bytes(args.baseline_sha256)
     ui.launch()
+    wait_standalone_baseline_home()
     date = ui.make_fixture(width, height)
     ui.verify_fixture(date)
     ui.updater(width, height, observe_offer=new_preview_offer_observer())
