@@ -86,7 +86,10 @@ private fun IndependentQwenCard(privateRoot: File) {
                             QwenModelDownload.download(directory,{ running.ensureActive() }) { transferred.value = it }
                         }
                     } catch (cancelled: CancellationException) { throw cancelled }
-                    catch (_: Exception) { failed = true }
+                    catch (failure: Exception) {
+                        logTransferProof(TransferProofPhase.QWEN_PRESENCE, failure)
+                        failed = true
+                    }
                     finally {
                         // A successful download was verified by ModelStore before its atomic move.
                         state = withContext(NonCancellable) { try { refresh() } catch (_: Exception) { Presence.UNSAFE } }

@@ -44,7 +44,12 @@ internal object VueltyPreviewDiscovery {
             installed.versionCode <= versionCodeOffset || installed.signerDigests.isEmpty()
         ) return null
         if (!stillEligible()) return null
-        val conn = URI.create(feed).toURL().openConnection() as HttpsURLConnection
+        var phase = TransferProofPhase.PREVIEW_CONNECT
+        val conn = try {
+            URI.create(feed).toURL().openConnection() as HttpsURLConnection
+        } catch (failure: Exception) {
+            throw transferFailure(phase, failure)
+        }
         val start = System.nanoTime()
         try {
             conn.requestMethod = "GET"
@@ -55,17 +60,20 @@ internal object VueltyPreviewDiscovery {
             conn.setRequestProperty("Accept", "application/vnd.github+json")
             conn.setRequestProperty("Accept-Encoding", "identity")
             if (!stillEligible()) return null
-            if (conn.responseCode != 200) throw IOException("Preview release feed unavailable")
+            val code = conn.responseCode
+            if (code != 200) throw httpTransferFailure(TransferProofPhase.PREVIEW_HTTP, code)
+            phase = TransferProofPhase.PREVIEW_MIME
             val mime = conn.contentType?.substringBefore(';')?.trim()
             if (mime != "application/json" && mime != "application/vnd.github+json") {
                 throw IOException("Unexpected Preview release feed")
             }
+            phase = TransferProofPhase.PREVIEW_BODY
             val bytes = ByteArrayOutputStream()
             conn.inputStream.use { stream ->
                 val chunk = ByteArray(8192)
                 while (true) {
                     if (!stillEligible()) return null
-                    if (System.nanoTime() - start > 25_000_000_000L) throw IOException("Preview check timed out")
+                    if (System.nanoTime() - start > 25_000_000_000L) throw TransferProofFailure(TransferProofPhase.PREVIEW_DEADLINE, TransferProofReason.TIMEOUT)
                     val count = stream.read(chunk)
                     if (count < 0) break
                     if (count == 0 || bytes.size() + count > maxBytes) throw IOException("Invalid Preview feed size")
@@ -73,7 +81,10 @@ internal object VueltyPreviewDiscovery {
                 }
             }
             if (!stillEligible()) return null
+            phase = TransferProofPhase.PREVIEW_JSON
             return select(installed, bytes.toByteArray().decodeToString(throwOnInvalidSequence = true), runtime)
+        } catch (failure: Exception) {
+            throw transferFailure(phase, failure)
         } finally {
             conn.disconnect()
         }

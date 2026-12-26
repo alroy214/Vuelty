@@ -620,7 +620,7 @@ class SelectedDayReviewUiTest {
                 withCalendar(database, ParisGardenReviewRuntime(clock::instant) {
                     error("Viewing Month must not call providers")
                 }, selectedTrip) { recreate ->
-                    compose.onNodeWithTag("calendar-month-toggle").performClick()
+                    selectView("month")
                     val month = compose.onNodeWithTag("calendar-month-overview").assertIsDisplayed()
                     month.performScrollToNode(hasTestTag("calendar-month-day-$day"))
                     compose.onNodeWithTag("calendar-month-day-$day").assertIsSelected()
@@ -641,7 +641,7 @@ class SelectedDayReviewUiTest {
                     compose.onNodeWithTag(lastNight).performClick()
                     compose.onNodeWithTag("calendar-day-stay-${stay.id}").assertIsDisplayed()
                     awaitText(stay.name).assertIsDisplayed()
-                    compose.onNodeWithTag("calendar-month-toggle").performClick()
+                    selectView("month")
                     val target = "calendar-month-day-$last"
                     month.performScrollToNode(hasTestTag(target))
                     compose.onNodeWithContentDescription("Next dates").assertIsNotEnabled()

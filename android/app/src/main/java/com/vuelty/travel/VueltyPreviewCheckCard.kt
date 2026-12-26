@@ -320,7 +320,8 @@ internal fun VueltyPreviewCheckCard(
                                     if (offer == null) PreviewCheckStatus.NoOffer else PreviewCheckStatus.Available(offer)
                                 } catch (cancelled: CancellationException) {
                                     throw cancelled
-                                } catch (_: Exception) {
+                                } catch (failure: Exception) {
+                                    logTransferProof(TransferProofPhase.PREVIEW_IDENTITY, failure)
                                     PreviewCheckStatus.Unavailable
                                 }
                             }

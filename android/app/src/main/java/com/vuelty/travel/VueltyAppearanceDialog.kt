@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -32,6 +34,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -59,77 +62,90 @@ internal data class VueltyAppearanceBindings(
 
 @Composable
 internal fun VueltyAppearanceDialog(bindings: VueltyAppearanceBindings, dismiss: () -> Unit) {
-    val context = LocalContext.current
-    val appContext = context.applicationContext
     var aiSettingsOpen by remember { mutableStateOf(false) }
     Dialog(
         onDismissRequest = dismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Column(
-                Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)
-                    .testTag("appearance-settings-screen"),
-            ) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Text(stringResource(R.string.appearance_title),
-                        style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
-                    TextButton(onClick = dismiss, modifier = Modifier.testTag("appearance-settings-done")) {
-                        Text(stringResource(R.string.appearance_done))
-                    }
-                }
-                HorizontalDivider()
-                Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.TopCenter) {
-                    Column(
-                        Modifier.widthIn(max = 760.dp).fillMaxWidth().verticalScroll(rememberScrollState())
-                            .padding(horizontal = 16.dp, vertical = 16.dp).testTag("appearance-settings-content"),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
-                    ) {
-                        AppearanceLanguageCard(bindings.languageOptions, bindings.activeLanguage) {
-                            dismiss()
-                            bindings.selectLanguage(it)
-                        }
-                        AppearancePanel(
-                            state = bindings.settings,
-                            strings = vueltyAppearanceStrings(),
-                            change = bindings.change,
-                            palette = bindings.personalPalette,
-                        )
-                        if (context.packageName == "com.vuelty.travel.preview" || BuildConfig.LOCAL_TRAVEL_ENGINE_AVAILABLE) {
-                            OutlinedCard(Modifier.fillMaxWidth().testTag("appearance-ai-settings-card")) {
-                                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically) {
-                                    Text(stringResource(R.string.assistant_ai_settings), Modifier.weight(1f),
-                                        style = MaterialTheme.typography.titleSmall)
-                                    TextButton(onClick = { aiSettingsOpen = true },
-                                        modifier = Modifier.testTag("appearance-ai-settings-open")) {
-                                        Text(stringResource(R.string.local_model_open))
-                                    }
-                                }
-                            }
-                        }
-                        if (context.packageName == "com.vuelty.travel.preview") {
-                            val packages = remember(appContext) { VueltyPreviewPackages(appContext) }
-                            VueltyPreviewCheckCard(
-                                supported = true,
-                                download = { offer, checkActive, progress ->
-                                    packages.verifyDownloaded(offer, VueltyPreviewInstaller.staging(appContext), checkActive, progress)
-                                },
-                                install = { VueltyPreviewInstaller.open(context, it) },
-                            ) {
-                                VueltyPreviewDiscovery.find(packages.installed())
-                            }
-                        }
-                    }
-                }
-            }
+            VueltyAppearanceScreen(bindings, dismiss, openAiSettings = { aiSettingsOpen = true })
         }
     }
     if (aiSettingsOpen) AiOfflineSettingsDialog { aiSettingsOpen = false }
+}
+
+@Composable
+internal fun VueltyAppearanceScreen(
+    bindings: VueltyAppearanceBindings,
+    dismiss: () -> Unit,
+    openAiSettings: () -> Unit,
+) {
+    val context = LocalContext.current
+    val appContext = context.applicationContext
+    val vertical = rememberScrollState()
+    Column(
+        Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)
+            .testTag("appearance-settings-screen"),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(stringResource(R.string.appearance_title),
+                style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+            TextButton(onClick = dismiss, modifier = Modifier.testTag("appearance-settings-done")) {
+                Text(stringResource(R.string.appearance_done))
+            }
+        }
+        HorizontalDivider()
+        // Only the bounded body scrolls, below the fixed header and above safe drawing insets.
+        Box(Modifier.fillMaxWidth().weight(1f).clipToBounds(), contentAlignment = Alignment.TopCenter) {
+            Column(
+                Modifier.widthIn(max = 760.dp).fillMaxSize().testTag("appearance-settings-content")
+                    .verticalScroll(vertical).padding(horizontal = 16.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                AppearanceLanguageCard(bindings.languageOptions, bindings.activeLanguage) {
+                    dismiss()
+                    bindings.selectLanguage(it)
+                }
+                AppearancePanel(
+                    state = bindings.settings,
+                    strings = vueltyAppearanceStrings(),
+                    change = bindings.change,
+                    palette = bindings.personalPalette,
+                )
+                if (context.packageName == "com.vuelty.travel.preview" || BuildConfig.LOCAL_TRAVEL_ENGINE_AVAILABLE) {
+                    OutlinedCard(Modifier.fillMaxWidth().testTag("appearance-ai-settings-card")) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text(stringResource(R.string.assistant_ai_settings), Modifier.weight(1f),
+                                style = MaterialTheme.typography.titleSmall)
+                            TextButton(onClick = openAiSettings,
+                                modifier = Modifier.testTag("appearance-ai-settings-open")) {
+                                Text(stringResource(R.string.local_model_open))
+                            }
+                        }
+                    }
+                }
+                if (context.packageName == "com.vuelty.travel.preview") {
+                    val packages = remember(appContext) { VueltyPreviewPackages(appContext) }
+                    VueltyPreviewCheckCard(
+                        supported = true,
+                        download = { offer, checkActive, progress ->
+                            packages.verifyDownloaded(offer, VueltyPreviewInstaller.staging(appContext), checkActive, progress)
+                        },
+                        install = { VueltyPreviewInstaller.open(context, it) },
+                    ) {
+                        VueltyPreviewDiscovery.find(packages.installed())
+                    }
+                }
+                // A final in-viewport spacer ensures the last action can clear the bottom edge.
+                Spacer(Modifier.fillMaxWidth().height(12.dp).testTag("appearance-settings-bottom"))
+            }
+        }
+    }
 }
 
 @Composable

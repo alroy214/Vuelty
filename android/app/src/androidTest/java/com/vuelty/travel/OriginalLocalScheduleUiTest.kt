@@ -8,6 +8,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -57,11 +58,32 @@ class OriginalLocalScheduleUiTest {
                 compose.waitUntil(10_000) { compose.onAllNodesWithTag("calendar-grid-dates").fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithTag("calendar-grid-date-${start.plusDays(3)}").assertIsDisplayed()
                 compose.onNodeWithTag("calendar-grid-date-${start.plusDays(4)}").assertDoesNotExist()
+                val actions = compose.onNodeWithTag("calendar-compact-actions").assertIsDisplayed()
+                compose.onNodeWithTag("calendar-assistant-open").assertIsDisplayed()
+                compose.onNodeWithTag("calendar-review-selected-day").assertIsDisplayed()
+                compose.onNodeWithTag("start-trip-itinerary").assertIsDisplayed()
+                compose.onNodeWithTag("calendar-zoom-controls").assertIsDisplayed()
+                compose.onNodeWithTag("calendar-month-toggle").assertDoesNotExist()
+                val actionBounds = actions.fetchSemanticsNode().boundsInRoot
+                val gridBounds = compose.onNodeWithTag("calendar-grid-dates").fetchSemanticsNode().boundsInRoot
+                assertTrue("Schedule actions overlap date grid: actions=$actionBounds dates=$gridBounds", actionBounds.bottom <= gridBounds.top)
+                val maxActionPx = 120 * context.resources.displayMetrics.density
+                assertTrue("Schedule actions exceed 120dp: height=${actionBounds.height} max=$maxActionPx", actionBounds.height <= maxActionPx)
                 tap("calendar-date-range")
+                compose.onNodeWithTag("calendar-range-dialog").assertIsDisplayed()
+                compose.onNodeWithTag("calendar-range-4").assertIsSelected()
+                compose.onNodeWithTag("calendar-range-14").assertDoesNotExist()
+                compose.onNodeWithTag("calendar-custom-range-input").assertIsDisplayed().assertTextContains("4")
                 tap("calendar-range-7")
                 compose.onNodeWithTag("calendar-grid-date-${start.plusDays(6)}").assertIsDisplayed()
                 tap("calendar-view-mode")
                 tap("calendar-view-agenda")
+                compose.onNodeWithTag("calendar-grid-dates").assertDoesNotExist()
+                tap("calendar-date-range")
+                tap("calendar-range-1")
+                compose.onNodeWithTag("calendar-grid-dates").assertDoesNotExist()
+                tap("calendar-date-range")
+                tap("calendar-range-7")
                 compose.onNodeWithTag("calendar-grid-dates").assertDoesNotExist()
                 tap("calendar-view-mode")
                 tap("calendar-view-grid")
@@ -95,7 +117,11 @@ class OriginalLocalScheduleUiTest {
         }
         fun choose(count: Int) {
             tap("calendar-date-range")
-            compose.onNodeWithTag("calendar-range-$count").performScrollTo().performClick()
+            if (count in listOf(1, 4, 7)) compose.onNodeWithTag("calendar-range-$count").assertIsDisplayed().performClick()
+            else {
+                compose.onNodeWithTag("calendar-custom-range-input").performTextReplacement(count.toString())
+                tap("calendar-custom-range-apply")
+            }
         }
         try {
             dao.create(original, emptyList(), emptyList())
@@ -129,8 +155,7 @@ class OriginalLocalScheduleUiTest {
                 visible("calendar-range-long")
                 visible("calendar-range-month-$start")
                 tap("calendar-date-range")
-                compose.onNodeWithTag("calendar-range-custom").performScrollTo().performClick()
-                compose.onNodeWithTag("calendar-custom-range-input").performTextReplacement("200")
+                 compose.onNodeWithTag("calendar-custom-range-input").performTextReplacement("200")
                 tap("calendar-custom-range-apply")
                 visible("calendar-range-long")
                 compose.onNodeWithTag("calendar-date-jump").assertTextContains(display.range(start, start.plusDays(199), showYear = true))
@@ -139,6 +164,15 @@ class OriginalLocalScheduleUiTest {
                 visible("calendar-grid-date-${start.plusDays(6)}")
                 compose.onNodeWithTag("calendar-grid-date-${start.plusDays(7)}").assertDoesNotExist()
                 compose.onNodeWithTag("calendar-date-jump").assertTextContains(display.range(start, start.plusDays(6)))
+                choose(14)
+                visible("calendar-grid-date-${start.plusDays(6)}")
+                compose.onNodeWithTag("calendar-grid-date-${start.plusDays(7)}").assertDoesNotExist()
+                compose.onNodeWithTag("calendar-range-compact").assertDoesNotExist()
+                tap("calendar-view-mode")
+                tap("calendar-view-auto")
+                visible("calendar-range-compact")
+                choose(7)
+                visible("calendar-grid-date-${start.plusDays(6)}")
                 assertEquals(original, dao.trip(trip.id))
                 assertTrue(dao.events(trip.id).isEmpty())
             }
