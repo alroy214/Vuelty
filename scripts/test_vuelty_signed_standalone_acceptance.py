@@ -1,6 +1,7 @@
 import copy
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
 import vuelty_signed_standalone_acceptance as acceptance
@@ -46,6 +47,30 @@ class AcceptanceGuards(unittest.TestCase):
                 acceptance.check_engine_release(bad)
         with self.assertRaises(ValueError):
             acceptance.check_engine_release(good + copy.deepcopy(good))
+
+    def test_preview_offer_observer_uses_only_exact_app_labels_and_finite_network_state(self):
+        def root(label, package="com.vuelty.travel.preview"):
+            node = ET.Element("node", {"package":package, "text":label})
+            result = ET.Element("hierarchy")
+            result.append(node)
+            return result
+        allowed = (("Checking for an update…", "CHECKING"),
+                   ("No newer Preview is available.", "NO_OFFER"),
+                   ("Could not check for updates. Try again.", "UNAVAILABLE"),
+                   ("This installation does not use the Preview update channel.", "UNSUPPORTED"))
+        for label, state in allowed:
+            self.assertEqual(acceptance.preview_offer_state(root(label),False),state)
+            self.assertEqual(acceptance.preview_offer_state(root(label,"android"),False),"UNOBSERVED")
+        private = root("unreviewed /private/value")
+        self.assertEqual(acceptance.preview_offer_state(private,False),"UNOBSERVED")
+        self.assertEqual(acceptance.preview_offer_state(root("Preview 0.3.0 is available."),True),"AVAILABLE")
+        with patch.object(acceptance,"offline_state",return_value=("unreviewed","unreviewed")), patch("builtins.print") as output:
+            observe=acceptance.new_preview_offer_observer()
+            observe(private,False); observe(private,False)
+            observe(root(allowed[1][0]),False)
+        self.assertEqual([call.args[0] for call in output.call_args_list],
+                         ["Preview offer stage: UNOBSERVED; airplane=UNKNOWN default=UNKNOWN",
+                          "Preview offer stage: NO_OFFER; airplane=UNKNOWN default=UNKNOWN"])
 
     def test_checkbox_never_chooses_unrelated_or_ambiguous_control(self):
         def root(own, other=""):

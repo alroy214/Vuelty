@@ -274,12 +274,16 @@ def verify_fixture(date):
     visible(TRIP)
 
 
-def updater(width, height, open_settings=home_settings):
+def updater(width, height, open_settings=home_settings, *, observe_offer=None):
     open_settings()
     tap(search_scroll("Check for updates", width, height))
-    wait("new eligible Preview offer", lambda root: unique(
-        node for node in root.iter("node") if node.get("package") == PACKAGE
-        and re.fullmatch(r"Preview .+ is available\.", node.get("text", ""))))
+    def exact_offer(root):
+        offer = unique(node for node in root.iter("node") if node.get("package") == PACKAGE
+                       and re.fullmatch(r"Preview .+ is available\.", node.get("text", "")))
+        if observe_offer is not None:
+            observe_offer(root, offer is not None)
+        return offer
+    wait("new eligible Preview offer", exact_offer)
     tap(search_scroll("Download and verify", width, height))
     visible("The update was downloaded and verified.", timeout=180)
     tap(search_scroll("Install update", width, height))

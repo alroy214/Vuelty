@@ -199,6 +199,7 @@ def choose_engine(width, height):
         time.sleep(1)
     require(engine_installed(), "Engine code 2 not installed")
     verify_engine_bytes()
+    print("Verified actual installed engine code 2 and exact official APK bytes", flush=True)
     def done(root):
         for package in INSTALLERS:
             if ui.find(root, ENGINE_LABEL, package) is not None and ui.find(root, "App installed.", package) is not None:
@@ -258,6 +259,39 @@ def offline_ask(width, height):
     assert_disconnected("after-independent-answer")
 
 
+def preview_offer_state(root, exact_available):
+    # Read only the reviewed baseline's public updater labels. Do not emit a version,
+    # a raw UI tree, failure body, or other unrelated screen content.
+    if exact_available:
+        return "AVAILABLE"
+    matches = [state for state, label in (
+        ("CHECKING", "Checking for an update…"),
+        ("NO_OFFER", "No newer Preview is available."),
+        ("UNAVAILABLE", "Could not check for updates. Try again."),
+        ("UNSUPPORTED", "This installation does not use the Preview update channel."),
+    ) if ui.find(root, label) is not None]
+    return matches[0] if len(matches) == 1 else "UNOBSERVED"
+
+
+def new_preview_offer_observer():
+    seen = set()
+    def observe(root, exact_available):
+        state = preview_offer_state(root, exact_available)
+        if state in seen:
+            return
+        seen.add(state)
+        try:
+            airplane, default = offline_state()
+        except Exception:
+            airplane, default = "UNKNOWN", "UNKNOWN"
+        if airplane not in {"ON", "OFF", "UNKNOWN"}:
+            airplane = "UNKNOWN"
+        if default not in {"PRESENT", "ABSENT", "UNKNOWN"}:
+            default = "UNKNOWN"
+        print(f"Preview offer stage: {state}; airplane={airplane} default={default}", flush=True)
+    return observe
+
+
 def exercise(args):
     require(ui.shell("getprop", "ro.kernel.qemu").strip() == "1", "Disposable emulator required")
     require(not ui.shell("pm", "list", "packages", ui.PACKAGE).strip(), "Clean baseline required")
@@ -279,7 +313,7 @@ def exercise(args):
     ui.launch()
     date = ui.make_fixture(width, height)
     ui.verify_fixture(date)
-    ui.updater(width, height)
+    ui.updater(width, height, observe_offer=new_preview_offer_observer())
     end = time.monotonic() + 120
     while time.monotonic() < end and ui.installed_identity()[0] != args.target_build + 3:
         time.sleep(1)

@@ -52,7 +52,8 @@ android {
     // Keep the opt-in distribution APK online without widening Stable or local release builds.
     if (distributionChannel == "preview") {
         sourceSets.getByName("release") {
-            manifest.srcFile("src/previewDistribution/AndroidManifest.xml")
+            manifest.srcFile(if (localModelInRelease) "src/previewDistribution/AndroidManifest.xml"
+                else "src/previewDistribution/AndroidManifestNormal.xml")
             res.srcDir("src/previewDistribution/res")
         }
     }
