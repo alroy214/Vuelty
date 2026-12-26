@@ -111,8 +111,8 @@ def edit(label, value):
     visible(value)
 
 
-def visible_bounds(node, width, height):
-    if node is None or node.get("enabled") != "true":
+def visible_bounds(node, width, height, *, require_enabled=True):
+    if node is None or (require_enabled and node.get("enabled") != "true"):
         return None
     match = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds", ""))
     if match is None:
@@ -126,6 +126,14 @@ def search_scroll(name, width, height):
     # is not a tappable control; scroll the real visible app and re-read it.
     for attempt in range(9):
         root = snapshot()
+        # Check for system overlays BEFORE returning an app control or scrolling.
+        # Even a disabled overlay can cover valid app coordinates.
+        system_windows = {"android", "com.android.settings", "com.google.android.packageinstaller",
+                          "com.android.packageinstaller", "com.android.permissioncontroller",
+                          "com.google.android.permissioncontroller"}
+        assert not any(n.get("package") in system_windows
+                       and visible_bounds(n, width, height, require_enabled=False) is not None
+                       for n in root.iter("node")), "Refusing app action in system install/permission window"
         node = find(root, name)
         if visible_bounds(node, width, height) is not None:
             return node
@@ -133,8 +141,6 @@ def search_scroll(name, width, height):
             break
         app_nodes = [n for n in root.iter("node") if n.get("package") == PACKAGE]
         assert any(visible_bounds(n, width, height) for n in app_nodes), "No visible Vuelty window to scroll"
-        assert not any(n.get("package") in {"com.android.settings", "com.google.android.packageinstaller", "com.android.packageinstaller"}
-                       and visible_bounds(n, width, height) for n in root.iter("node")), "Refusing to scroll system install/permission window"
         # These were the existing viewport-relative app/dialog coordinates. No
         # additional tap or guessed coordinate is allowed for the control itself.
         x = str(width // 2)
