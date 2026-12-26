@@ -111,15 +111,35 @@ def edit(label, value):
     visible(value)
 
 
+def visible_bounds(node, width, height):
+    if node is None or node.get("enabled") != "true":
+        return None
+    match = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds", ""))
+    if match is None:
+        return None
+    x1, y1, x2, y2 = map(int, match.groups())
+    return (x1, y1, x2, y2) if 0 <= x1 < x2 <= width and 0 <= y1 < y2 <= height else None
+
+
 def search_scroll(name, width, height):
-    for _ in range(8):
-        node = find(snapshot(), name)
-        if node is not None:
+    # Compose can expose off-screen semantics with zero bounds. A label alone
+    # is not a tappable control; scroll the real visible app and re-read it.
+    for attempt in range(9):
+        root = snapshot()
+        node = find(root, name)
+        if visible_bounds(node, width, height) is not None:
             return node
-        # Scroll the visible app/dialog, never the install or permission confirmation surfaces.
+        if attempt == 8:
+            break
+        app_nodes = [n for n in root.iter("node") if n.get("package") == PACKAGE]
+        assert any(visible_bounds(n, width, height) for n in app_nodes), "No visible Vuelty window to scroll"
+        assert not any(n.get("package") in {"com.android.settings", "com.google.android.packageinstaller", "com.android.packageinstaller"}
+                       and visible_bounds(n, width, height) for n in root.iter("node")), "Refusing to scroll system install/permission window"
+        # These were the existing viewport-relative app/dialog coordinates. No
+        # additional tap or guessed coordinate is allowed for the control itself.
         x = str(width // 2)
         shell("input", "swipe", x, str(height * 70 // 100), x, str(height * 40 // 100), "450")
-    raise AssertionError(f"Not found after scrolling: {name}")
+    raise AssertionError(f"Not visible after bounded scrolling: {name}")
 
 
 def installed_identity():
