@@ -100,24 +100,40 @@ final class EngineCompanionDistribution {
     static boolean verifyFreshTemporary(Context caller,boolean explicitUserAction,File candidate) {
         return candidate!=null && verifyCandidate(caller,explicitUserAction,candidate);
     }
+    // Emit only fixed archive classifications for a fresh explicitly selected download,
+    // never periodic status inspection, a file path, package details or exception text.
+    private enum ArchiveStep { PRECONDITIONS, BASE_IDENTITY, PATH_AND_SIZE, DIGEST, PACKAGE_PARSE,
+        MANIFEST_SCOPE, APK_OR_SERVICE_TRUST, CURRENT_FENCE, FINAL_DIGEST }
+    private enum ArchiveCategory { REJECTED, PACKAGE_LOOKUP, IO, CRYPTO, RUNTIME }
+    private static boolean rejectFresh(File temporary, ArchiveStep step, ArchiveCategory category) {
+        if (temporary != null) android.util.Log.w("VueltyEngineDownload",
+                "archive="+step.name()+" category="+category.name());
+        return false;
+    }
     private static boolean verifyCandidate(Context caller,boolean explicitUserAction,File temporary) {
+        ArchiveStep step=ArchiveStep.PRECONDITIONS;
         Record record=officialRecord(); EngineCompanionTrust.ReleasePin approved=EngineCompanionTrust.officialRelease();
         if (!explicitUserAction || !samePin(record,approved) || caller==null || Build.VERSION.SDK_INT<30
                 || !EngineCompanionTrust.supportsAbi(Build.SUPPORTED_ABIS)
-                || Looper.myLooper()==Looper.getMainLooper()) return false;
+                || Looper.myLooper()==Looper.getMainLooper()) return rejectFresh(temporary,step,ArchiveCategory.REJECTED);
         try {
+            step=ArchiveStep.BASE_IDENTITY;
             PackageManager pm=caller.getPackageManager();
             PackageInfo base=pm.getPackageInfo(caller.getPackageName(),PackageManager.GET_SIGNING_CERTIFICATES);
             Set<String> baseSigners=signers(base);
             if (base.applicationInfo==null || (base.applicationInfo.flags & ApplicationInfo.FLAG_DEBUGGABLE)!=0
-                    || !mayStage(explicitUserAction,base.packageName,baseSigners,record,approved)) return false;
+                    || !mayStage(explicitUserAction,base.packageName,baseSigners,record,approved)) return rejectFresh(temporary,step,ArchiveCategory.REJECTED);
+            step=ArchiveStep.PATH_AND_SIZE;
             File target=expectedStagedPath(caller.getCacheDir(),record);
-            if (temporary!=null && !isFreshTemporary(target,temporary)) return false;
+            if (temporary!=null && !isFreshTemporary(target,temporary)) return rejectFresh(temporary,step,ArchiveCategory.REJECTED);
             File expected=temporary==null?target:temporary;
-            if (!Files.isRegularFile(expected.toPath(),LinkOption.NOFOLLOW_LINKS) || expected.length()!=record.bytes) return false;
+            if (!Files.isRegularFile(expected.toPath(),LinkOption.NOFOLLOW_LINKS) || expected.length()!=record.bytes) return rejectFresh(temporary,step,ArchiveCategory.REJECTED);
+            step=ArchiveStep.DIGEST;
             String digest=digest(expected,record.bytes);
+            step=ArchiveStep.PACKAGE_PARSE;
             PackageInfo archive=pm.getPackageArchiveInfo(expected.getAbsolutePath(),PackageManager.GET_SIGNING_CERTIFICATES|PackageManager.GET_SERVICES|PackageManager.GET_PERMISSIONS|PackageManager.GET_ACTIVITIES|PackageManager.GET_RECEIVERS|PackageManager.GET_PROVIDERS);
-            if (archive==null || archive.applicationInfo==null || archive.services==null || archive.services.length!=1) return false;
+            if (archive==null || archive.applicationInfo==null || archive.services==null || archive.services.length!=1) return rejectFresh(temporary,step,ArchiveCategory.REJECTED);
+            step=ArchiveStep.MANIFEST_SCOPE;
             ApplicationInfo app=archive.applicationInfo; ServiceInfo service=archive.services[0];
             boolean isolated=(archive.requestedPermissions==null || archive.requestedPermissions.length==0)
                     && (archive.activities==null || archive.activities.length==0)
@@ -126,14 +142,22 @@ final class EngineCompanionDistribution {
                     && archive.permissions!=null && archive.permissions.length==1
                     && EngineCompanionTrust.ENGINE_PERMISSION.equals(archive.permissions[0].name)
                     && archive.permissions[0].getProtection()==PermissionInfo.PROTECTION_SIGNATURE;
+            if (!isolated) return rejectFresh(temporary,step,ArchiveCategory.REJECTED);
+            step=ArchiveStep.APK_OR_SERVICE_TRUST;
             EngineCompanionTrust.ApkEvidence candidate=new EngineCompanionTrust.ApkEvidence(archive.packageName,archive.getLongVersionCode(),archive.versionName,digest,signers(archive),(app.flags & ApplicationInfo.FLAG_DEBUGGABLE)!=0,archive.splitNames==null || archive.splitNames.length==0);
             EngineCompanionTrust.ServiceEvidence svc=new EngineCompanionTrust.ServiceEvidence(service.packageName,service.name,service.permission,service.exported,service.enabled);
-            if (!matchesArchive(explicitUserAction,base.packageName,baseSigners,record,approved,expected.length(),candidate,svc,isolated)) return false;
+            if (!matchesArchive(explicitUserAction,base.packageName,baseSigners,record,approved,expected.length(),candidate,svc,isolated)) return rejectFresh(temporary,step,ArchiveCategory.REJECTED);
+            step=ArchiveStep.CURRENT_FENCE;
             if (!installedAllowsUpdate(pm,record) || !target.equals(expectedStagedPath(caller.getCacheDir(),record))
-                    || (temporary!=null && !isFreshTemporary(target,temporary))) return false;
-            return Files.isRegularFile(expected.toPath(),LinkOption.NOFOLLOW_LINKS)
-                    && digest(expected,record.bytes).equals(record.pin.apkSha256);
-        } catch (PackageManager.NameNotFoundException | IOException | NoSuchAlgorithmException | RuntimeException e) { return false; }
+                    || (temporary!=null && !isFreshTemporary(target,temporary))) return rejectFresh(temporary,step,ArchiveCategory.REJECTED);
+            step=ArchiveStep.FINAL_DIGEST;
+            if (!Files.isRegularFile(expected.toPath(),LinkOption.NOFOLLOW_LINKS)
+                    || !digest(expected,record.bytes).equals(record.pin.apkSha256)) return rejectFresh(temporary,step,ArchiveCategory.REJECTED);
+            return true;
+        } catch (PackageManager.NameNotFoundException e) { return rejectFresh(temporary,step,ArchiveCategory.PACKAGE_LOOKUP); }
+          catch (IOException e) { return rejectFresh(temporary,step,ArchiveCategory.IO); }
+          catch (NoSuchAlgorithmException e) { return rejectFresh(temporary,step,ArchiveCategory.CRYPTO); }
+          catch (RuntimeException e) { return rejectFresh(temporary,step,ArchiveCategory.RUNTIME); }
     }
     @android.annotation.TargetApi(28)
     private static boolean installedAllowsUpdate(PackageManager pm,Record record) throws NoSuchAlgorithmException {
