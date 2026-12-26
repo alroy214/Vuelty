@@ -1,5 +1,5 @@
 <network-security-config>
-    <!-- This release variant uses the platform TLS stack. Only approved guide and Preview update hosts use system TLS trust. -->
+    <!-- This release variant uses the platform TLS stack. Only approved guide, Preview update, and explicitly selected Qwen model download hosts use system TLS trust. -->
     <base-config cleartextTrafficPermitted="false">
         <trust-anchors />
     </base-config>
@@ -8,6 +8,8 @@
         <domain includeSubdomains="false">api.github.com</domain>
         <domain includeSubdomains="false">github.com</domain>
         <domain includeSubdomains="false">release-assets.githubusercontent.com</domain>
+        <domain includeSubdomains="false">huggingface.co</domain>
+        <domain includeSubdomains="false">us.aws.cdn.hf.co</domain>
         <trust-anchors>
             <certificates src="system" />
         </trust-anchors>

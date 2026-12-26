@@ -45,6 +45,7 @@ jobs:
           common = ET.parse(manifests / "main/AndroidManifest.xml").getroot()
           preview = ET.parse(manifests / "previewDistribution/AndroidManifest.xml").getroot()
           assert common.find("queries") is None, "Common/Stable unexpectedly declares package visibility"
+          assert common.find("application").get(android + "networkSecurityConfig") is None, "Common/Stable unexpectedly selects a Preview trust policy"
           queries = preview.findall("queries")
           assert len(queries) == 1 and len(queries[0]) == 1
           assert queries[0][0].tag == "package" and queries[0][0].attrib == {android + "name": engine}
@@ -60,7 +61,9 @@ jobs:
           normal = {"en.wikivoyage.org", "api.github.com", "github.com", "release-assets.githubusercontent.com"}
           extra = {"huggingface.co", "us.aws.cdn.hf.co"}
           folder = Path("android/app/src/previewDistribution/res/xml")
-          for name, expected in (("preview_guide_network", normal), ("preview_ai_guide_network", normal | extra)):
+          # Both Preview variants permit only the same two explicitly selected Qwen endpoints.
+          # Normal now supports the independent engine/model path; AI policy stays unchanged.
+          for name, expected in (("preview_guide_network", normal | extra), ("preview_ai_guide_network", normal | extra)):
               root = ET.parse(folder / (name + ".xml")).getroot()
               assert root.tag == "network-security-config" and not root.attrib
               assert [child.tag for child in root] == ["base-config", "domain-config"]
@@ -74,7 +77,7 @@ jobs:
               anchors = domain[-1]
               assert not anchors.attrib and len(anchors) == 1 and anchors[0].tag == "certificates"
               assert anchors[0].attrib == {"src": "system"} and len(anchors[0]) == 0
-          print("Strict normal and AI source policies passed; only AI adds the two exact Qwen hosts.")
+          print("Strict normal and AI source policies passed; both allow only the two exact Qwen hosts beyond guide/update.")
           PY
       - name: Build unsigned exact release variant without model weights
         run: |
@@ -105,7 +108,7 @@ jobs:
           assert "EngineCompanionInstallProvider" in manifest, "Compiled engine provider missing"
           resources = dump("resources", apk)
           normal = {"en.wikivoyage.org", "api.github.com", "github.com", "release-assets.githubusercontent.com"}
-          expected = normal | {"huggingface.co", "us.aws.cdn.hf.co"} if runtime == "preview" else normal
+          expected = normal | {"huggingface.co", "us.aws.cdn.hf.co"}
           policy = "preview_ai_guide_network" if runtime == "preview" else "preview_guide_network"
           resource_ids = set(re.findall(r"(?m)^\s*(?:spec )?resource (0x[0-9a-fA-F]+)\s+\S+:xml/" + policy + r":", resources))
           manifest_refs = re.findall(r"(?m)^\s*A: android:networkSecurityConfig(?:\([^)]+\))?=@(0x[0-9a-fA-F]+)\b", manifest)
@@ -151,6 +154,7 @@ jobs:
           assert len(files) == 1, f"Expected exactly one packaged Stable manifest: {files}"
           root = ET.parse(files[0]).getroot()
           assert root.get("package") == "com.vuelty.travel"
+          assert root.find("application").get(android + "networkSecurityConfig") is None, "Stable unexpectedly packages Preview trust policy"
           assert all(not (n.get(android + "name") or "").startswith("com.vuelty.travel.engine.") for n in root.findall("queries/package"))
           assert not any(n.get(android + "name") == "android.permission.QUERY_ALL_PACKAGES" for n in root.findall("uses-permission"))
           assert not any((n.get(android + "name") or "").endswith("EngineCompanionInstallProvider") or (n.get(android + "authorities") or "").endswith(".engine.install") for n in root.findall("application/provider"))
