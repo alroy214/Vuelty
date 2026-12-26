@@ -248,8 +248,8 @@ TRANSFER_PHASES = {
 TRANSFER_REASONS = {
     "DNS", "TIMEOUT", "TLS", "IO", "SECURITY", "INVALID", "STATE", "OTHER",
     "HTTP_AUTH", "HTTP_RATE_LIMIT", "HTTP_NOT_FOUND", "HTTP_SERVER", "HTTP_OTHER",
-    "HTTP_UNAUTHORIZED", "HTTP_FORBIDDEN", "HTTP_QUOTA_EXHAUSTED",
 }
+NORMAL_PREVIEW_HTTP_REASONS = {"HTTP_UNAUTHORIZED", "HTTP_FORBIDDEN", "HTTP_QUOTA_EXHAUSTED"}
 
 
 def fixed_transfer_proof(raw, scope):
@@ -257,7 +257,8 @@ def fixed_transfer_proof(raw, scope):
     pairs = []
     for line in raw.splitlines():
         match = re.fullmatch(r"phase=([A-Z_]+) reason=([A-Z_]+)", line)
-        if match and match[1].startswith(scope + "_") and match[1] in TRANSFER_PHASES and match[2] in TRANSFER_REASONS:
+        if match and match[1].startswith(scope + "_") and match[1] in TRANSFER_PHASES and (match[2] in TRANSFER_REASONS or
+            (match[1] == "PREVIEW_HTTP" and match[2] in NORMAL_PREVIEW_HTTP_REASONS)):
             pairs.append((match[1], match[2]))
     return pairs[-1] if pairs else ("UNOBSERVED", "UNOBSERVED")
 
