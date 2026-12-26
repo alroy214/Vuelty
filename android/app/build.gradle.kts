@@ -83,6 +83,7 @@ android {
         getByName("debug") {
             manifestPlaceholders["vueltyEngineRuntime"] = if (localModelInDebug) "ai" else "normal"
             buildConfigField("boolean", "LOCAL_TRAVEL_ENGINE_AVAILABLE", localModelInDebug.toString())
+            buildConfigField("boolean", "NORMAL_PREVIEW_PUBLIC_GUIDE_ENABLED", "false")
             buildConfigField("boolean", "GOOGLE_CALENDAR_PREVIEW_ENABLED",
                 providers.gradleProperty("vueltyGoogleCalendarPreview").map { (it == "true").toString() }.getOrElse("false"))
         }
@@ -93,6 +94,9 @@ android {
                     if (localModelInRelease) "@xml/preview_ai_guide_network" else "@xml/preview_guide_network"
             }
             buildConfigField("boolean", "LOCAL_TRAVEL_ENGINE_AVAILABLE", localModelInRelease.toString())
+            // Exact slim official Preview only; municipal evidence remains independently disabled.
+            buildConfigField("boolean", "NORMAL_PREVIEW_PUBLIC_GUIDE_ENABLED",
+                (distributionChannel == "preview" && modelRuntime == "none").toString())
         }
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
