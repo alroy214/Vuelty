@@ -74,6 +74,11 @@ class EngineCompanionDownloadTest {
         }
         assertTrue(raced.parentFile!!.isDirectory); assertFalse(raced.exists()); clean(raced)
     }
+    @Test fun unexpectedSiblingInOwnedSlotPreventsPublicationAndIsPreserved() {
+        val r=record(); val final=target(r); val sibling=File(final.parentFile,"foreign")
+        assertThrows(IOException::class.java) { stage(final,r,qualify={ sibling.writeText("keep"); true }) }
+        assertFalse(final.exists()); assertEquals("keep",sibling.readText()); clean(final)
+    }
     @Test fun abortAfterSlotAcquisitionRemovesOnlyOwnEmptySlot() {
         val r=record(); val final=target(r); var acquired=false
         val unrelated=File(final.parentFile!!.parentFile,"other").apply { writeText("keep") }
