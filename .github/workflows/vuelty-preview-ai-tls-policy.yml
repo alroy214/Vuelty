@@ -93,6 +93,13 @@ jobs:
           import os, re, subprocess
           from pathlib import Path
           runtime = os.environ["RUNTIME"]
+          configs = list(Path("android/app/build/generated/source/buildConfig/release").rglob("BuildConfig.java"))
+          assert len(configs) == 1, "Expected exact generated release BuildConfig"
+          values = re.findall(r"public static final boolean NORMAL_PREVIEW_PUBLIC_GUIDE_ENABLED = (true|false);", configs[0].read_text())
+          assert values == (["true"] if runtime == "none" else ["false"]), "Wrong public guide release flag"
+          municipal = Path("android/app/src/release/java/com/vuelty/travel/ParisDaySourceMode.kt").read_text()
+          assert re.search(r"(?m)^internal const val parisDaySourceEnabled = false$", municipal), "Municipal release gate changed"
+          print("Generated exact Preview public guide flag and unchanged false municipal gate verified.")
           apk = Path("android/app/build/outputs/apk/release/app-release-unsigned.apk")
           assert apk.is_file(), "Expected unsigned release APK"
           def dump(*args):
@@ -145,11 +152,16 @@ jobs:
         run: |
           set -euo pipefail
           cd android
-          gradle --no-daemon -PvueltyChannel=stable -PvueltyVersionCode=900 -PvueltyModelRuntime=none :app:processReleaseManifestForPackage
+          gradle --no-daemon -PvueltyChannel=stable -PvueltyVersionCode=900 -PvueltyModelRuntime=none :app:processReleaseManifestForPackage :app:generateReleaseBuildConfig
           python3 - <<'PY'
           from pathlib import Path
+          import re
           import xml.etree.ElementTree as ET
           android = "{http://schemas.android.com/apk/res/android}"
+          configs = list(Path("app/build/generated/source/buildConfig/release").rglob("BuildConfig.java"))
+          assert len(configs) == 1, "Expected exact generated Stable BuildConfig"
+          values = re.findall(r"public static final boolean NORMAL_PREVIEW_PUBLIC_GUIDE_ENABLED = (true|false);", configs[0].read_text())
+          assert values == ["false"], "Stable accidentally enables public Preview guide"
           files = list(Path("app/build/intermediates/packaged_manifests").rglob("AndroidManifest.xml"))
           assert len(files) == 1, f"Expected exactly one packaged Stable manifest: {files}"
           root = ET.parse(files[0]).getroot()
