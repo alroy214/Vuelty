@@ -4,10 +4,16 @@ on:
   workflow_dispatch:
     inputs:
       run_exact_pair:
-        description: Confirm exact signed normal pair and real engine/model/Ask acceptance on both disposable profiles
+        description: Confirm exact signed normal pair and selected acceptance on both disposable profiles
         type: boolean
         required: true
         default: false
+      acceptance_mode:
+        description: Full existing suite by default; OTA-only is restricted to exact Normal1220 to Normal1221
+        type: choice
+        required: true
+        default: full
+        options: [full, ota_only]
       baseline_build:
         description: Exact already-public compatible normal Preview baseline build
         type: string
@@ -56,7 +62,8 @@ jobs:
   signed-standalone:
     if: >-
       github.repository == 'alroy214/Vuelty' && github.event_name == 'workflow_dispatch' &&
-      github.ref == 'refs/heads/main' && github.run_attempt == '1' && inputs.run_exact_pair
+      github.ref == 'refs/heads/main' && github.run_attempt == '1' && inputs.run_exact_pair &&
+      (inputs.acceptance_mode == 'full' || inputs.acceptance_mode == 'ota_only')
     needs: syntax
     runs-on: ubuntu-latest
     timeout-minutes: 75
@@ -65,6 +72,7 @@ jobs:
       matrix:
         profile: [phone, tablet]
     env:
+      ACCEPTANCE_MODE: ${{ inputs.acceptance_mode }}
       BASE_BUILD: ${{ inputs.baseline_build }}
       TARGET_BUILD: ${{ inputs.target_build }}
       TARGET_SOURCE: ${{ inputs.target_source }}
@@ -88,7 +96,7 @@ jobs:
         run: |
           set -euo pipefail
           export PATH="$ANDROID_HOME/build-tools/35.0.0:$PATH"
-          python3 scripts/vuelty_signed_standalone_acceptance.py --step preflight \
+          python3 scripts/vuelty_signed_standalone_acceptance.py --step preflight --mode "$ACCEPTANCE_MODE" \
             --assets "$RUNNER_TEMP/vuelty-standalone-acceptance" --baseline-build "$BASE_BUILD" --target-build "$TARGET_BUILD" \
             --target-source "$TARGET_SOURCE" --baseline-sha256 "$BASE_SHA" --target-sha256 "$TARGET_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Enable disposable emulator hardware acceleration
@@ -96,7 +104,7 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Actual OTA, engine installation, Qwen consent and offline Ask
+      - name: Actual native OTA and explicitly selected acceptance
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -105,13 +113,17 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -memory 4608
           script: >-
-            python3 scripts/vuelty_signed_standalone_acceptance.py --step ui --profile '${{ matrix.profile }}'
+            python3 scripts/vuelty_signed_standalone_acceptance.py --step ui --mode "$ACCEPTANCE_MODE" --profile '${{ matrix.profile }}'
             --assets "$RUNNER_TEMP/vuelty-standalone-acceptance" --baseline-build "$BASE_BUILD" --target-build "$TARGET_BUILD"
             --target-source "$TARGET_SOURCE" --baseline-sha256 "$BASE_SHA" --target-sha256 "$TARGET_SHA"
       - name: Record acceptance boundaries
         if: success()
         run: |
-          echo 'Actual signed normal in-app OTA, engine-2 separate install, optional Qwen download, and disconnected main Ask on disposable emulator only. Physical devices and online-search consent remain separate.' >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$ACCEPTANCE_MODE" == ota_only ]]; then
+            echo 'Actual signed Normal1220 to Normal1221 in-app OTA, unchanged UID/install time, and retained calendar/language on disposable emulator only. No engine/model installation or guide search performed. Physical devices remain separate.' >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'Actual signed normal in-app OTA, engine-2 separate install, optional Qwen download, and disconnected main Ask on disposable emulator only. Physical devices and online-search consent remain separate.' >> "$GITHUB_STEP_SUMMARY"
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: failure()
         with:
