@@ -1021,7 +1021,7 @@ private fun AssistantPlanSummary(workspace: CalendarWorkspace, day: LocalDate, p
     else Text(stringResource(R.string.calendar_assistant_events, events.size, events.count(Event::locked)))
     val window = plan.requestedWindow
     // A plain empty-day response should offer the next action, not an entire midnight-to-midnight gap.
-    if (window == null && plan.requestedBreakMinutes == null && plan.datedClock == null &&
+    if (events.isEmpty() && window == null && plan.requestedBreakMinutes == null && plan.datedClock == null &&
         plan.options.isEmpty()) {
         when {
             workspace.trip.destinations.isBlank() -> Text(stringResource(R.string.calendar_assistant_week_no_destination))
