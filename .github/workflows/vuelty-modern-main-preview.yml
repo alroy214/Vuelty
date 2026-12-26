@@ -22,6 +22,11 @@ on:
         required: true
         type: boolean
         default: false
+      bootstrap_normal_index:
+        description: "One-time metadata-only Normal1221 bootstrap (separate owner approval)"
+        required: true
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -37,12 +42,147 @@ env:
   RETIRED_ANDROID_WORKFLOW_BLOB: f285fcf4c9e8c5af6f5ea798b3047a48e019e508
 
 jobs:
+  bootstrap-normal-index:
+    # One-time metadata-only initialization, never runs any builder or signer.
+    if: >-
+      github.repository == 'alroy214/Vuelty' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == 'alroy214' && github.triggering_actor == 'alroy214' &&
+      github.run_attempt == '1' && inputs.bootstrap_normal_index
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: write
+    env:
+      RELEASE_BUILD: '1221'
+      VERSION_CODE: '1224'
+      SOURCE_VERSION: '0.3.0'
+      SOURCE_SHA: 81da3df830803fd9fa7fd041ffcd25a9205caf6b
+      PREVIEW_VARIANT: normal
+      APK_PREFIX: Vuelty-Preview
+      APK_SHA: c49aa7d262044dbc9fac4c9e5bef881afa6b265464ca832043603162f0c90887
+      CERT_SHA: 5ed9ec9592fec30042bae9b576120d7052b0acdf487f5d33d40b97830fe440fa
+      SUM_SHA: dc1a9f417c2ecfc464091b528e743d6481837c937f8554f0ffa82fe822b702e6
+    steps:
+      - name: Require exact owner approval and dedicated feed protection
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VUELTY_BOOTSTRAP_APPROVED: ${{ vars.VUELTY_NORMAL_INDEX_BOOTSTRAP_REVIEWED_SHA }}
+          APPROVED_FEED_RULE_ID: ${{ vars.VUELTY_NORMAL_INDEX_BOOTSTRAP_RULE_ID }}
+          INPUT_BUILD: ${{ inputs.preview_build }}
+          INPUT_VARIANT: ${{ inputs.preview_variant }}
+          PUBLISH_PREVIEW: ${{ inputs.publish_preview }}
+          PUBLISH_INDEX: ${{ inputs.publish_normal_index }}
+        run: |
+          set -euo pipefail
+          [[ "$INPUT_BUILD" == 1221 && "$INPUT_VARIANT" == normal && "$PUBLISH_PREVIEW" == false && "$PUBLISH_INDEX" == false ]]
+          [[ "$GITHUB_SHA" == "$GITHUB_WORKFLOW_SHA" && "$VUELTY_BOOTSTRAP_APPROVED" == "$GITHUB_SHA" ]]
+          [[ "$APPROVED_FEED_RULE_ID" =~ ^[1-9][0-9]*$ ]]
+          repo="repos/$GITHUB_REPOSITORY"
+          [[ $(gh api "$repo/git/ref/heads/main" --jq .object.sha) == "$GITHUB_SHA" ]]
+          # Fail closed if GitHub cannot verify the separately approved active protection for this exact ref.
+          gh api "$repo/rules/branches/preview-release-feed" | jq -e --argjson id "$APPROVED_FEED_RULE_ID" '
+            type == "array" and
+            any(.[]; .ruleset_id == $id and .ruleset_source_type == "Repository" and .type == "deletion") and
+            any(.[]; .ruleset_id == $id and .ruleset_source_type == "Repository" and .type == "non_fast_forward")' >/dev/null
+          gh api "$repo/git/matching-refs/heads/preview-release-feed" | jq -e 'type == "array" and length == 0' >/dev/null
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+        with:
+          cmdline-tools-version: '15859902'
+          packages: 'build-tools;35.0.0'
+      - name: Download exact already-published Normal1221 (no new signing or release)
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d "$RUNNER_TEMP/vuelty-bootstrap.XXXXXXXX")
+          mkdir "$tmp/signed"
+          printf 'BOOTSTRAP_DIR=%s\n' "$tmp" >> "$GITHUB_ENV"
+          root='https://github.com/alroy214/Vuelty/releases/download/main-preview-1221'
+          apk='Vuelty-Preview-v0.3.0-build-1221.apk'
+          # The existing public release may redirect to GitHub's release CDN;
+          # no credentials are sent, and both byte digests are fixed independently.
+          curl --proto '=https' --proto-redir '=https' --silent --show-error --fail --location --max-redirs 3 --max-time 60 --max-filesize 8499151 --output "$tmp/signed/$apk" "$root/$apk"
+          curl --proto '=https' --proto-redir '=https' --silent --show-error --fail --location --max-redirs 3 --max-time 15 --max-filesize 103 --output "$tmp/signed/SHA256SUMS.txt" "$root/SHA256SUMS.txt"
+          [[ $(wc -c < "$tmp/signed/$apk") == 8499151 && $(wc -c < "$tmp/signed/SHA256SUMS.txt") == 103 ]]
+          [[ $(sha256sum "$tmp/signed/$apk" | cut -d' ' -f1) == "$APK_SHA" && $(sha256sum "$tmp/signed/SHA256SUMS.txt" | cut -d' ' -f1) == "$SUM_SHA" ]]
+      - name: Verify historical APK signature, manifest and canonical checksum
+        run: |
+          set -euo pipefail
+          cd "$BOOTSTRAP_DIR/signed"
+          apk="${APK_PREFIX}-v${SOURCE_VERSION}-build-${RELEASE_BUILD}.apk"
+          [[ $(find . -mindepth 1 | wc -l) -eq 2 && -f "$apk" && ! -L "$apk" ]]
+          [[ -f SHA256SUMS.txt && ! -L SHA256SUMS.txt ]]
+          printf '%s  %s\n' "$APK_SHA" "$apk" | cmp - SHA256SUMS.txt
+          sha256sum --strict -c SHA256SUMS.txt
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          certs=$("$tools/apksigner" verify --verbose --print-certs "$apk")
+          grep -Fx 'Verified using v2 scheme (APK Signature Scheme v2): true' <<< "$certs"
+          mapfile -t pins < <(sed -n 's/^Signer #[0-9]\+ certificate SHA-256 digest: //p' <<< "$certs")
+          [[ ${#pins[@]} -eq 1 && ${pins[0],,} == "$CERT_SHA" ]]
+          badging=$("$tools/aapt" dump badging "$apk")
+          [[ "$(sed -n '/^package: /p' <<< "$badging")" == "package: name='com.vuelty.travel.preview' versionCode='$VERSION_CODE' versionName='$SOURCE_VERSION-preview'"* ]]
+          ! grep -Fq 'application-debuggable' <<< "$badging"
+          python3 - "$apk" "$PREVIEW_VARIANT" "$tools/aapt" <<'PY'
+          import re, subprocess, sys, zipfile
+          apk, variant, aapt = sys.argv[1:]
+          if variant not in ("normal", "ai"):
+              raise SystemExit("Unexpected runtime variant")
+          tree = subprocess.check_output([aapt, "dump", "xmltree", apk, "AndroidManifest.xml"], text=True)
+          marker_blocks = [block for block in re.findall(r"(?m)^ *E: meta-data[^\n]*\n((?:[ \t]*A:[^\n]*\n)*)", tree)
+                           if re.search(r'android:name(?:\([^)]*\))?="com\.vuelty\.travel\.LOCAL_TRAVEL_ENGINE"', block)]
+          if len(marker_blocks) != 1 or not re.search(r'android:value(?:\([^)]*\))?="' + variant + r'"', marker_blocks[0]):
+              raise SystemExit("Unexpected manifest runtime marker")
+          with zipfile.ZipFile(apk) as archive:
+              entries = archive.namelist()
+              if any(n.lower().endswith((".litertlm", ".tflite", ".gguf", ".safetensors")) for n in entries):
+                  raise SystemExit("Unexpected bundled model weights")
+              if variant == "normal" and any("litertlm" in n.lower() for n in entries):
+                  raise SystemExit("Normal APK contains engine")
+              if variant == "ai" and "lib/arm64-v8a/liblitertlm_jni.so" not in entries:
+                  raise SystemExit("AI APK missing ARM64 engine")
+          PY
+      - name: Create exact one-file orphan ref, confirm immutable public readback once
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VUELTY_BOOTSTRAP_APPROVED: ${{ vars.VUELTY_NORMAL_INDEX_BOOTSTRAP_REVIEWED_SHA }}
+          APPROVED_FEED_RULE_ID: ${{ vars.VUELTY_NORMAL_INDEX_BOOTSTRAP_RULE_ID }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          [[ "$GITHUB_SHA" == "$GITHUB_WORKFLOW_SHA" && "$VUELTY_BOOTSTRAP_APPROVED" == "$GITHUB_SHA" ]]
+          [[ $(gh api "$repo/git/ref/heads/main" --jq .object.sha) == "$GITHUB_SHA" ]]
+          gh api "$repo/rules/branches/preview-release-feed" | jq -e --argjson id "$APPROVED_FEED_RULE_ID" '
+            type == "array" and
+            any(.[]; .ruleset_id == $id and .ruleset_source_type == "Repository" and .type == "deletion") and
+            any(.[]; .ruleset_id == $id and .ruleset_source_type == "Repository" and .type == "non_fast_forward")' >/dev/null
+          release_id=$(gh api "$repo/releases/tags/main-preview-1221" --jq .id)
+          [[ "$release_id" =~ ^[1-9][0-9]*$ ]]
+          cd "$BOOTSTRAP_DIR"
+          gh api "$repo/contents/scripts/vuelty_normal_index_publisher.py?ref=$GITHUB_SHA" > helper.json
+          jq -e '.type == "file" and .path == "scripts/vuelty_normal_index_publisher.py" and .encoding == "base64" and (.sha | test("^[a-f0-9]{40}$")) and (.size > 0 and .size <= 65536)' helper.json >/dev/null
+          jq -r .content helper.json | base64 --decode > helper.py
+          [[ $(git hash-object helper.py) == $(jq -r .sha helper.json) ]]
+          receipt=$(python3 helper.py --bootstrap --release-id "$release_id" --build 1221 --source "$SOURCE_SHA" --version "$SOURCE_VERSION" --apk-sha "$APK_SHA" --certificate "$CERT_SHA" --workflow-sha "$GITHUB_WORKFLOW_SHA")
+          [[ "$receipt" =~ ^COMMITTED\ [a-f0-9]{40}\ [a-f0-9]{64}$ ]]
+          status=$(curl --proto '=https' --silent --show-error --fail --max-time 10 --max-filesize 65536 --max-redirs 0 --output public-index.json --write-out '%{http_code}' 'https://raw.githubusercontent.com/alroy214/Vuelty/preview-release-feed/normal-preview-index-v1.json')
+          [[ "$status" == 200 ]]
+          python3 helper.py --confirm-readback --receipt "$receipt" --public-file public-index.json --workflow-sha "$GITHUB_WORKFLOW_SHA"
+          echo 'Exact Normal1221 index initialization confirmed. No APK built, signed, or republished.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Remove temporary public asset files
+        if: always()
+        run: |
+          if [[ "$BOOTSTRAP_DIR" == "$RUNNER_TEMP"/vuelty-bootstrap.* && -d "$BOOTSTRAP_DIR" ]]; then rm -rf -- "$BOOTSTRAP_DIR"; fi
+
   build:
     if: >-
       github.repository == 'alroy214/Vuelty' &&
       github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/main' &&
-      github.run_attempt == '1'
+      github.run_attempt == '1' && !inputs.bootstrap_normal_index
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
