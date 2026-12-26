@@ -9,6 +9,7 @@ import hashlib
 import json
 import re
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -144,7 +145,9 @@ def publish(call, expected_parent, payload, *, bootstrap=False, recheck=lambda: 
     require(ref_tip(call) == expected_parent, "Feed parent changed")
     old_tree, old = tree_at(call, expected_parent)
     if not transition(old, payload, bootstrap):
-        return "UNCHANGED"
+        recheck()
+        require(ref_tip(call) == expected_parent and tree_at(call, expected_parent)[1] == old, "Feed changed before unchanged receipt")
+        return f"UNCHANGED {expected_parent} {sha(old)}"
     blob = call("POST", REPO+"/git/blobs", {"content":base64.b64encode(payload).decode("ascii"), "encoding":"base64"})
     require(blob.get("sha") == git_blob_sha(payload), "New index blob mismatch")
     tree = call("POST", REPO+"/git/trees", {"base_tree":old_tree, "tree":[{"path":FILE, "mode":"100644", "type":"blob", "sha":blob["sha"]}]})
@@ -161,7 +164,33 @@ def publish(call, expected_parent, payload, *, bootstrap=False, recheck=lambda: 
     changed = call("PATCH", REPO+"/git/refs/heads/preview-release-feed", {"sha":new,"force":False})
     require(changed.get("ref") == REF and changed.get("object", {}).get("sha") == new, "Feed CAS unconfirmed")
     require(ref_tip(call) == new and tree_at(call, new)[1] == payload, "Feed readback mismatch")
-    return "COMMITTED"
+    return f"COMMITTED {new} {sha(payload)}"
+
+
+def verify_public_readback(call, receipt, public_bytes):
+    match = re.fullmatch(r"(COMMITTED|UNCHANGED) ([a-f0-9]{40}) ([a-f0-9]{64})", receipt)
+    require(match is not None, "Invalid immutable index receipt")
+    commit, digest = match[2], match[3]
+    require(ref_tip(call) == commit, "Feed moved after publisher receipt")
+    _, expected = tree_at(call, commit)  # Immutable commit, never mutable ref lookup.
+    require(isinstance(expected, bytes) and sha(expected) == digest, "Immutable index payload digest mismatch")
+    read_index(expected)
+    require(isinstance(public_bytes, bytes) and len(public_bytes) <= 65536 and public_bytes == expected, "Public readback does not match exact index receipt")
+    require(ref_tip(call) == commit, "Feed moved during public readback")
+
+
+def confirm_readback():
+    parser = argparse.ArgumentParser(description="Read-only exact public index confirmation")
+    parser.add_argument("--receipt", required=True)
+    parser.add_argument("--public-file", type=Path, required=True)
+    parser.add_argument("--workflow-sha", required=True)
+    args = parser.parse_args(sys.argv[2:])
+    require(GIT_SHA.fullmatch(args.workflow_sha), "Exact reviewed workflow required")
+    require(api("GET", REPO+"/git/ref/heads/main").get("object",{}).get("sha") == args.workflow_sha, "Protected main changed")
+    path = args.public_file
+    require(path.is_file() and not path.is_symlink() and 0 < path.stat().st_size <= 65536, "Invalid public readback file")
+    verify_public_readback(api, args.receipt, path.read_bytes())
+    print("PUBLIC_READBACK_CONFIRMED")
 
 
 def main():
@@ -206,4 +235,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:2] == ["--confirm-readback"]:
+        confirm_readback()
+    else:
+        main()
