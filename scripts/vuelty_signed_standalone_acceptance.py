@@ -137,7 +137,9 @@ def report_engine_state(state):
     print(f"Engine download stage: {state}; airplane={airplane} default={default}", flush=True)
 
 
-def wait_engine_ready():
+def wait_engine_ready(*, unpublished_diagnostic=False):
+    # Only the nonpublic diagnostic lane observes the product's full 600-second deadline.
+    timeout = 630 if unpublished_diagnostic else 360
     last = "TAP_SENT"
     observed_progress = False
     report_engine_state(last)
@@ -155,7 +157,7 @@ def wait_engine_ready():
         return True if state == "READY" else None
 
     try:
-        ui.wait("Engine verified. Ready to install.", observed, timeout=360)
+        ui.wait("Engine verified. Ready to install.", observed, timeout=timeout)
     except AssertionError:
         report_engine_state(last)
         print(f"Engine download failure: progress_observed={observed_progress}", flush=True)
