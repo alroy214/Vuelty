@@ -141,6 +141,31 @@ class CalendarLocaleUiTest {
                     compose.onNodeWithTag("calendar-grid-date-$second").assertIsSelected()
                     grid.performTouchInput { if (rtl) swipeLeft() else swipeRight() }
                     compose.onNodeWithTag("calendar-grid-date-$start").assertIsSelected()
+                    val staysRail = compose.onNodeWithTag("calendar-grid-stays")
+                    staysRail.performTouchInput { if (rtl) swipeRight() else swipeLeft() }
+                    compose.onNodeWithTag("calendar-grid-date-$second").assertIsSelected()
+                    staysRail.performTouchInput { if (rtl) swipeLeft() else swipeRight() }
+                    compose.onNodeWithTag("calendar-grid-date-$start").assertIsSelected()
+                    val navigation = compose.onNodeWithTag("calendar-week-navigation")
+                    navigation.performTouchInput { if (rtl) swipeRight() else swipeLeft() }
+                    compose.onNodeWithTag("calendar-grid-date-$second").assertIsSelected()
+                    navigation.performTouchInput { if (rtl) swipeLeft() else swipeRight() }
+                    compose.onNodeWithTag("calendar-grid-date-$start").assertIsSelected()
+                    compose.onNodeWithTag("calendar-grid-date-$start").performClick()
+                    val dayBody = compose.onNodeWithTag("calendar-day-body")
+                    dayBody.performTouchInput { if (rtl) swipeRight() else swipeLeft() }
+                    val tomorrow = start.plusDays(1)
+                    compose.onNodeWithTag("calendar-date-jump").performClick()
+                    compose.onNodeWithTag("calendar-date-option-$tomorrow").assertIsSelected().performClick()
+                    dayBody.performTouchInput { swipeUp() }
+                    compose.onNodeWithTag("calendar-date-jump").performClick()
+                    compose.onNodeWithTag("calendar-date-option-$tomorrow").assertIsSelected().performClick()
+                    dayBody.performTouchInput { if (rtl) swipeLeft() else swipeRight() }
+                    compose.onNodeWithTag("calendar-date-jump").performClick()
+                    compose.onNodeWithTag("calendar-date-option-$start").assertIsSelected().performClick()
+                    dayBody.performTouchInput { if (rtl) swipeLeft() else swipeRight() }
+                    compose.onNodeWithTag("calendar-date-jump").performClick()
+                    compose.onNodeWithTag("calendar-date-option-$start").assertIsSelected().performClick()
                     assertEquals(original, dao.trip(trip.id))
                     assertEquals(listOf(event), dao.events(trip.id))
                 }
