@@ -25,6 +25,7 @@ internal data class VueltyPreviewOffer(
     val checksums: VueltyReleaseAsset,
     val notes: String? = null,
     val runtime: VueltyPreviewRuntime = VueltyPreviewRuntime.Normal,
+    val atomCandidate: Boolean = false,
 )
 
 /** Feed selection only. Android still has to validate installed package, version and signer. */
