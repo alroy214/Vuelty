@@ -13,6 +13,7 @@ import vuelty_signed_server_upgrade_ui as ui
 
 ISO = re.compile(r'\d{4}-\d{2}-\d{2}$')
 SLOT = re.compile(r'Add event at (\d{4}-\d{2}-\d{2}) (\d{2}:\d{2})$')
+SLOT_1223 = re.compile(r'calendar-grid-slot-(\d{4}-\d{2}-\d{2})-(\d{2}:\d{2})$')
 BOUNDS = re.compile(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]$')
 PIN = 'f50eafe034470b1054b54ad725d36de53bebb6675b92486f176174f9103b7536'
 PIN_1223 = 'b8defc8dc8c0e34c31154b3c5fa03de23fe290719de50492022eb7bf8ca3c0da'
@@ -100,7 +101,17 @@ def main():
     def slots(root):
         groups = defaultdict(dict)
         for n in nodes(root):
-            m = SLOT.fullmatch(n.get('content-desc', ''))
+            if args.exact_normal1223:
+                m = SLOT_1223.fullmatch(n.get('resource-id', ''))
+                if m and (n.get('clickable') != 'true' or n.get('enabled') != 'true'):
+                    continue
+                if m:
+                    d = date.fromisoformat(m[1])
+                    label = f"Add event on {d.strftime('%A, %B')} {d.day}, {d.year} at {m[2]}"
+                    if n.get('content-desc') != label:
+                        raise Blocked('candidate slot tag and accessible date disagree')
+            else:
+                m = SLOT.fullmatch(n.get('content-desc', ''))
             if m:
                 try:
                     bounds = box(n)
@@ -146,7 +157,10 @@ def main():
         return x, y, X, Y
 
     def rail_box(root):
-        rail = [n for n in nodes(root) if n.get('content-desc') == 'Stays' and not n.get('text')]
+        if args.exact_normal1223:
+            rail = [n for n in nodes(root) if n.get('resource-id') == 'calendar-grid-stays']
+        else:
+            rail = [n for n in nodes(root) if n.get('content-desc') == 'Stays' and not n.get('text')]
         if len(rail) != 1:
             raise Blocked('Stays rail not unambiguous')
         x, _, X, _ = grid_box(root)
@@ -218,7 +232,10 @@ def main():
         _, _, _, bottom = nav_box(root)
         candidates = []
         for n in nodes(root):
-            if n.get('scrollable') != 'true':
+            if args.exact_normal1223:
+                if n.get('resource-id') != 'calendar-day-body':
+                    continue
+            elif n.get('scrollable') != 'true':
                 continue
             try:
                 x, y, X, Y = box(n)
@@ -253,7 +270,22 @@ def main():
         ui.adb('install', str(args.apk))
         ui.assert_installed_bytes(expected_pin)
         ui.launch()
-        capture('first-launch')
+        initial = capture('first-launch')
+        if args.exact_normal1223 and not any(nodes(initial)):
+            system = [n for n in initial.iter('node') if n.get('package') == 'android']
+            title = [n for n in system if n.get('resource-id') == 'android:id/alertTitle'
+                     and n.get('text') == "Pixel Launcher isn't responding"]
+            close = [n for n in system if n.get('resource-id') == 'android:id/aerr_close'
+                     and n.get('text') == 'Close app']
+            wait = [n for n in system if n.get('resource-id') == 'android:id/aerr_wait'
+                    and n.get('text') == 'Wait']
+            if len(title) != 1 or len(close) != 1 or len(wait) != 1:
+                raise Blocked('candidate launch obstructed by unknown non-app surface')
+            ui.tap(close[0])
+            ui.launch()
+            ui.wait('candidate app after one launcher-overlay recovery',
+                    lambda r: r if any(nodes(r)) else None, timeout=20)
+            capture('first-launch-after-launcher-recovery')
         fixture_date = ui.make_fixture(width, height, open_editor=open_editor)
         if fixture_date != fixture['start'].isoformat():
             raise Blocked('fixture event date differs from trip start')
