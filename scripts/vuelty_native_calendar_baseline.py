@@ -21,6 +21,54 @@ PIN_1223 = 'b8defc8dc8c0e34c31154b3c5fa03de23fe290719de50492022eb7bf8ca3c0da'
 class Blocked(AssertionError):
     pass
 
+def candidate_day_date(root, package, start):
+    """Resolve the signed 1223 Day title from its exact native semantics tags."""
+    owned = [n for n in root.iter('node') if n.get('package') == package]
+
+    def exact_tag(tag):
+        matches = [n for n in owned if n.get('resource-id') == tag]
+        return matches[0] if len(matches) == 1 else None
+
+    def labels(parent):
+        return [n for n in parent.iter('node') if n.get('package') == package
+                and n.get('text', '').strip()]
+
+    def bounds(node):
+        match = BOUNDS.fullmatch(node.get('bounds', ''))
+        if not match:
+            return None
+        x, y, X, Y = map(int, match.groups())
+        return (x, y, X, Y) if 0 <= x < X and 0 <= y < Y else None
+
+    def inside(child, parent):
+        a, b = bounds(child), bounds(parent)
+        return bool(a and b and b[0] <= a[0] < a[2] <= b[2]
+                    and b[1] <= a[1] < a[3] <= b[3])
+
+    nav = exact_tag('calendar-week-navigation')
+    title = exact_tag('calendar-date-jump')
+    mode = exact_tag('calendar-view-mode')
+    if nav is None or title is None or mode is None or title not in nav.iter('node'):
+        return None
+    if any(n.get('enabled') != 'true' for n in (nav, title, mode)):
+        return None
+    if title.get('clickable') != 'true' or mode.get('clickable') != 'true':
+        return None
+    modes, titles = labels(mode), labels(title)
+    if (len(modes) != 1 or modes[0].get('text') != 'View: Day details'
+            or not inside(modes[0], mode)):
+        return None
+    if (len(titles) != 1 or not inside(titles[0], title)
+            or not inside(titles[0], nav)):
+        return None
+    # The text's real bounds fit the tagged navigation/title, unlike the
+    # smaller Previous/Next icons. Never match an unrelated day-body label.
+    display = titles[0].get('text', '').strip()
+    allowed = [start + timedelta(days=offset) for offset in range(21)]
+    matches = [d for d in allowed if display == f'{d.strftime("%b")} {d.day}']
+    return tuple(matches) if len(matches) == 1 else None
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--profile', required=True, choices=['phone', 'tablet'])
@@ -209,6 +257,8 @@ def main():
         raise Blocked('grid reset exhausted')
 
     def day_date(root):
+        if args.exact_normal1223:
+            return candidate_day_date(root, ui.PACKAGE, fixture['start'])
         # Date title must be inside the actual native navigation row, not any
         # unrelated event or day label elsewhere on screen.
         x, y, X, Y = nav_box(root)
@@ -308,6 +358,8 @@ def main():
         tap('View: Calendar')
         tap('Day details')
         day0 = ui.wait('native Day title date', day_date, timeout=12)
+        if args.exact_normal1223 and day0 != (anchor[0],):
+            raise Blocked('candidate Day title does not match the selected grid anchor')
         tap('Next dates')
         day1 = (day0[0] + timedelta(days=1),)
         expect(day_date, day1, 'Day explicit next')
