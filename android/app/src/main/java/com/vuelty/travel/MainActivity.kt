@@ -719,7 +719,7 @@ class MainActivity:ComponentActivity(){
                     if (view == CalendarDisplay.MONTH && resolvedSurface != "month") {
                         CalendarRangeOverview(
                             gridDays.first(), gridDays.last(), day, trip.start..trip.end, events, stays, labels,
-                            multiMonth = resolvedSurface == "long", modifier = Modifier.weight(1f), onPage = ::page,
+                            multiMonth = resolvedSurface == "long", modifier = Modifier.weight(1f), onPage = { delta -> pageFromSurface(delta) },
                         ) { selectedDate ->
                             day = selectedDate
                             openDayDetail()
@@ -732,7 +732,7 @@ class MainActivity:ComponentActivity(){
                             stays,
                             labels,
                             Modifier.weight(1f),
-                            onPage = ::page,
+                            onPage = { delta -> pageFromSurface(delta) },
                         ) { selectedDate ->
                             day = selectedDate
                             openDayDetail()
@@ -749,7 +749,7 @@ class MainActivity:ComponentActivity(){
                                 }
                             }
                             CalendarWeekAgenda(week, day, events, calendarLocale, Modifier.weight(1f),
-                                arrivals = arrivals, stays = stays, onPage = ::page, overnight = workspace.plannedOvernight,
+                                arrivals = arrivals, stays = stays, onPage = { delta -> pageFromSurface(delta) }, overnight = workspace.plannedOvernight,
                                 revision = revision, onOpenDay = {
                                     day = it
                                     openDayDetail()
