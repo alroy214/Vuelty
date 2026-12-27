@@ -8,6 +8,8 @@ import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.Locales
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
@@ -168,6 +170,53 @@ class CalendarLocaleUiTest {
                     compose.onNodeWithTag("calendar-date-option-$start").assertIsSelected().performClick()
                     assertEquals(original, dao.trip(trip.id))
                     assertEquals(listOf(event), dao.events(trip.id))
+                }
+            } finally { db.close() }
+        }
+    }
+
+    @Test
+    fun sevenDayRangeKeepsDatesAndOnlyTripSlotsEditable() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        for (length in listOf(4, 7)) {
+            val start = LocalDate.of(2026, 12, 22)
+            val end = start.plusDays(length.toLong() - 1)
+            val trip = Trip("neutral-grid-$length", "Calendar fixture", "Kyoto, Japan", start, end)
+            val db = Room.inMemoryDatabaseBuilder(context, TravelDatabase::class.java).build()
+            try {
+                val dao = db.travelDao()
+                val row = TripRow(trip.id, trip.title, trip.destinations, start.toString(), end.toString(),
+                    trip.travelers, trip.budget, trip.currency, trip.interests, trip.pace, false)
+                dao.create(row, emptyList(), emptyList())
+                val repo = TripRepository(dao)
+                ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+                    scenario.onActivity { activity ->
+                        activity.setContent {
+                            DeviceConfigurationOverride(DeviceConfigurationOverride.Locales(LocaleList("en-US"))) {
+                                MaterialTheme { TripCalendar(activity, repo, trip, onTrips = {}) }
+                            }
+                        }
+                    }
+                    compose.waitUntil(12_000) {
+                        compose.onAllNodes(hasTestTag("calendar-grid-dates")).fetchSemanticsNodes().isNotEmpty()
+                    }
+                    compose.onNodeWithTag("calendar-date-range").performClick()
+                    compose.onNodeWithTag("calendar-range-7").performClick()
+                    for (offset in 0L..6L) {
+                        val date = start.plusDays(offset)
+                        val header = compose.onNodeWithTag("calendar-grid-date-$date").assertIsDisplayed()
+                        val slot = compose.onNodeWithContentDescription("Add event at $date 10:00")
+                        if (date <= end) {
+                            header.assertIsEnabled()
+                            slot.assertExists()
+                        } else {
+                            header.assertIsNotEnabled()
+                            slot.assertDoesNotExist()
+                        }
+                    }
+                    compose.onNodeWithTag("calendar-grid-date-${start.plusDays(7)}").assertDoesNotExist()
+                    assertEquals(row, dao.trip(trip.id))
+                    assertTrue(dao.events(trip.id).isEmpty())
                 }
             } finally { db.close() }
         }
