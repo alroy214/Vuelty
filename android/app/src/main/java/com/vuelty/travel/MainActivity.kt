@@ -1305,8 +1305,7 @@ private fun CompactScheduleActions(
                         Modifier.width(colWidth).fillMaxHeight()
                             .padding(horizontal = 3.dp, vertical = 2.dp)
                             .clip(RoundedCornerShape(8.dp))
-                            .background(if (selected) MaterialTheme.colorScheme.primaryContainer else if (!withinTrip)
-                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f) else Color.Transparent)
+                            .background(if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
                             .selectable(selected, enabled = withinTrip, role = Role.Tab, onClick = { onDay(d) })
                             .semantics { contentDescription = description }
                             .testTag("calendar-grid-date-$d"),
@@ -1374,13 +1373,14 @@ private fun CompactScheduleActions(
                 }
                 days.forEachIndexed{dayIndex,d->
                     val withinTrip = d in trip.start..trip.end
-                    val columnBackground = if (withinTrip) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
-                    Box(Modifier.width(colWidth).height(hourHeight*hours).background(columnBackground)
+                    Box(Modifier.width(colWidth).height(hourHeight*hours)
                         .border(.5.dp,MaterialTheme.colorScheme.outlineVariant)){
                         Column {
                             repeat(hours*2){slot->
                                 val t=LocalTime.of(firstHour+slot/2,(slot%2)*30)
-                                Box(Modifier.fillMaxWidth().height(hourHeight/2).clickable(enabled=withinTrip){onSlot(d,t)}.semantics{contentDescription="Add event at $d $t"}){
+                                val slotAction = if (withinTrip) Modifier.clickable{onSlot(d,t)}
+                                    .semantics{contentDescription="Add event at $d $t"} else Modifier
+                                Box(Modifier.fillMaxWidth().height(hourHeight/2).then(slotAction)){
                                     HorizontalDivider(color=if(slot%2==0)MaterialTheme.colorScheme.outlineVariant else MaterialTheme.colorScheme.outlineVariant.copy(alpha=.35f),thickness=.5.dp)
                                 }
                             }
