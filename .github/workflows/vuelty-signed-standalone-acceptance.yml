@@ -9,7 +9,7 @@ on:
         required: true
         default: false
       acceptance_mode:
-        description: Full existing suite by default; OTA-only is restricted to exact Normal1221 to Normal1222
+        description: Full existing suite by default; OTA-only is restricted to exact Normal1223 to Normal1224
         type: choice
         required: true
         default: full
@@ -90,7 +90,7 @@ jobs:
         with:
           cmdline-tools-version: '15859902'
           packages: 'build-tools;35.0.0'
-      - name: Verify exact public normal pair and engine immutable receipt before boot
+      - name: Verify exact public normal pair and selected-mode receipt before boot
         env:
           VUELTY_RELEASE_FEED_TOKEN: ${{ github.token }} # Existing metadata-only read token
         run: |
@@ -120,7 +120,7 @@ jobs:
         if: success()
         run: |
           if [[ "$ACCEPTANCE_MODE" == ota_only ]]; then
-            echo 'Actual signed Normal1221 to Normal1222 in-app OTA, unchanged UID/install time, and retained calendar/language on disposable emulator only. No engine/model installation or guide search performed. Physical devices remain separate.' >> "$GITHUB_STEP_SUMMARY"
+            echo 'Actual signed Normal1223 to Normal1224 in-app OTA, unchanged UID/install time, and retained calendar/language on disposable emulator only. No engine/model installation or guide search performed. Physical devices remain separate.' >> "$GITHUB_STEP_SUMMARY"
           else
             echo 'Actual signed normal in-app OTA, engine-2 separate install, optional Qwen download, and disconnected main Ask on disposable emulator only. Physical devices and online-search consent remain separate.' >> "$GITHUB_STEP_SUMMARY"
           fi

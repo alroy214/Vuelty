@@ -34,8 +34,20 @@ class AcceptanceGuards(unittest.TestCase):
         self.assertFalse(acceptance.ota_only(self.pair()))
         args = self.ota_pair()
         acceptance.require_pair(args)
-        for field, value in (("mode", "skip"), ("baseline_build", 1220),
-                             ("target_build", 1223), ("baseline_sha256", "1" * 64),
+        self.assertEqual(acceptance.OTA_ONLY_BASE_SOURCE,
+                         "83ec5d3019e303121625fd19cb2ad40298f01292")
+        self.assertEqual(acceptance.OTA_ONLY_PAIR, (1223, 1224,
+            "b8defc8dc8c0e34c31154b3c5fa03de23fe290719de50492022eb7bf8ca3c0da",
+            "4bd3b03256b78e941ecb03291462fd53a7978a3a353af4594337aa39f5cfdda8",
+            "2fe3468d37a1caa9ccca33a4d451f78a15e4558a"))
+        old = SimpleNamespace(mode="ota_only", baseline_build=1221, target_build=1222,
+            baseline_sha256="c49aa7d262044dbc9fac4c9e5bef881afa6b265464ca832043603162f0c90887",
+            target_sha256="f50eafe034470b1054b54ad725d36de53bebb6675b92486f176174f9103b7536",
+            target_source="5aedfa15651b68ef4335d32f3ad3ae1f56d6b73b")
+        with self.assertRaises(ValueError):
+            acceptance.require_pair(old)
+        for field, value in (("mode", "skip"), ("baseline_build", 1222),
+                             ("target_build", 1225), ("baseline_sha256", "1" * 64),
                              ("target_sha256", "2" * 64), ("target_source", "3" * 40)):
             bad = self.ota_pair()
             setattr(bad, field, value)
