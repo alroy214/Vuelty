@@ -119,34 +119,69 @@ def verify_engine_bytes():
         require(apk.stat().st_size == ENGINE_BYTES and ui.digest(apk) == ENGINE_SHA, "Installed engine differs from the official V3 receipt")
 
 
+COMPONENT_COPY = {
+    "legacy": {
+        "manager": "AI & offline", "heading": "On-device engine",
+        "error": "Could not complete the engine action. Try again.",
+        "invalid": "The saved engine file is invalid.",
+        "blocked": "The engine cannot be installed on this device.",
+        "unreleased": "A separate signed engine is not available yet. You can still download the model below.",
+        "ready": "Engine verified. Ready to install.", "checking": "Checking engine…",
+        "available": "Engine available.", "progress": r"Downloading engine… [0-9]{1,2}%",
+        "download": r"Download engine \(.*\)", "install": "Install engine", "installed": "Verified engine installed.",
+        "model_invalid": "The model file cannot be used.", "model_checking": "Checking model…",
+        "model_saved": "Model file stored on this device. The engine is separate.",
+    },
+    "offline_ai": {
+        "manager": "AI", "heading": "Questions without internet",
+        "error": "Action failed. Try again.",
+        "invalid": "The downloaded file is invalid.",
+        "blocked": "Offline AI support cannot be installed on this device.",
+        "unreleased": "Support for offline questions is not available yet. You can still download Qwen.",
+        "ready": "Download ready to install.", "checking": "Checking availability…",
+        "available": "Offline AI support is available to download.", "progress": r"Downloading AI support… [0-9]{1,2}%",
+        "download": r"Download AI support \(.*\)", "install": "Install AI support", "installed": "Offline AI support is installed.",
+        "model_invalid": "The downloaded Qwen file cannot be used.", "model_checking": "Checking Qwen…",
+        "model_saved": "Qwen is saved on this device. Offline AI support is also required.",
+    },
+}
+
+
 def component_manager(width, height):
     ui.home_settings()
     ui.tap(ui.search_scroll("On-device model", width, height))
-    ui.visible("AI & offline")
-    ui.search_scroll("On-device engine", width, height)
+    def observed(root):
+        matches = [kind for kind, labels in COMPONENT_COPY.items()
+                   if ui.find(root, labels["manager"]) is not None]
+        return matches[0] if len(matches) == 1 else None
+    kind = ui.wait("one exact reviewed AI manager heading", observed)
+    labels = COMPONENT_COPY[kind]
+    ui.search_scroll(labels["heading"], width, height)
+    print(f"Component copy schema: {kind}", flush=True)
+    return labels
 
 
-def engine_download_state(root):
+def engine_download_state(root, labels=COMPONENT_COPY["legacy"]):
     # Match only exact English labels from the reviewed signed engine card;
     # never emit raw UI text, IDs, URLs, logcat, or network dumps.
     for state, label in (
-        ("ERROR", "Could not complete the engine action. Try again."),
-        ("INVALID_STAGED", "The saved engine file is invalid."),
-        ("BLOCKED", "The engine cannot be installed on this device."),
-        ("NOT_RELEASED", "A separate signed engine is not available yet. You can still download the model below."),
+        ("ERROR", labels["error"]),
+        ("INVALID_STAGED", labels["invalid"]),
+        ("BLOCKED", labels["blocked"]),
+        ("NOT_RELEASED", labels["unreleased"]),
     ):
         if ui.find(root, label) is not None:
             return state
-    if ui.find(root, "Engine verified. Ready to install.") is not None:
+    if ui.find(root, labels["ready"]) is not None:
         return "READY"
-    if any(n.get("package") == ui.PACKAGE and re.fullmatch(r"Downloading engine… [0-9]{1,2}%", n.get("text", ""))
+    if any(n.get("package") == ui.PACKAGE and re.fullmatch(labels["progress"], n.get("text", ""))
            for n in root.iter("node")):
         return "DOWNLOADING"
-    if ui.find(root, "Checking engine…") is not None:
+    if ui.find(root, labels["checking"]) is not None:
         return "CHECKING"
-    if ui.find(root, "Engine available.") is not None:
+    if ui.find(root, labels["available"]) is not None:
         return "AVAILABLE"
-    if ui.find(root, "AI & offline") is None:
+    if ui.find(root, labels["manager"]) is None:
         return "MANAGER_NOT_VISIBLE"
     return "UNCLASSIFIED"
 
@@ -159,7 +194,7 @@ def report_engine_state(state):
     print(f"Engine download stage: {state}; airplane={airplane} default={default}", flush=True)
 
 
-def wait_engine_ready(*, unpublished_diagnostic=False):
+def wait_engine_ready(*, unpublished_diagnostic=False, labels=COMPONENT_COPY["legacy"]):
     # Only the nonpublic diagnostic lane observes the product's full 600-second deadline.
     timeout = 630 if unpublished_diagnostic else 360
     last = "TAP_SENT"
@@ -168,7 +203,7 @@ def wait_engine_ready(*, unpublished_diagnostic=False):
 
     def observed(root):
         nonlocal last, observed_progress
-        state = engine_download_state(root)
+        state = engine_download_state(root, labels)
         if state != last:
             last = state
             report_engine_state(state)
@@ -179,7 +214,7 @@ def wait_engine_ready(*, unpublished_diagnostic=False):
         return True if state == "READY" else None
 
     try:
-        ui.wait("Engine verified. Ready to install.", observed, timeout=timeout)
+        ui.wait(labels["ready"], observed, timeout=timeout)
     except AssertionError:
         report_engine_state(last)
         print(f"Engine download failure: progress_observed={observed_progress}", flush=True)
@@ -187,13 +222,13 @@ def wait_engine_ready(*, unpublished_diagnostic=False):
     print(f"Engine download verified-ready UI: progress_observed={observed_progress}", flush=True)
 
 
-def qwen_download_state(root):
+def qwen_download_state(root, labels=COMPONENT_COPY["legacy"]):
     # Exact labels from the signed normal component manager. No raw UI or network details.
     if ui.find(root, "Qwen could not be saved or removed. Check free space and the connection, then try again.") is not None:
         return "ERROR"
-    if ui.find(root, "The model file cannot be used.") is not None:
+    if ui.find(root, labels["model_invalid"]) is not None:
         return "INVALID"
-    saved = ui.find(root, "Model file stored on this device. The engine is separate.") is not None
+    saved = ui.find(root, labels["model_saved"]) is not None
     remove = ui.find(root, "Remove Qwen file") is not None
     if saved and remove:
         return "READY"
@@ -219,11 +254,11 @@ def qwen_download_state(root):
         if percent < 99:
             return "DOWNLOADING_75_98"
         return "DOWNLOADING_99"
-    if ui.find(root, "Checking model…") is not None:
+    if ui.find(root, labels["model_checking"]) is not None:
         return "CHECKING"
     if ui.find(root, "Download Qwen") is not None:
         return "AVAILABLE"
-    if ui.find(root, "AI & offline") is None:
+    if ui.find(root, labels["manager"]) is None:
         return "MANAGER_NOT_VISIBLE"
     return "UNCLASSIFIED"
 
@@ -274,7 +309,7 @@ def report_transfer_proof(scope):
     print(f"{scope} transfer proof: phase={phase} reason={reason}", flush=True)
 
 
-def wait_qwen_ready():
+def wait_qwen_ready(labels=COMPONENT_COPY["legacy"]):
     # Match QwenModelDownload's existing 30-minute ceiling, within this 75-minute job.
     # An actual terminal error fails immediately; no second tap or reconnect.
     last = "TAP_SENT"
@@ -282,7 +317,7 @@ def wait_qwen_ready():
 
     def observed(root):
         nonlocal last
-        state = qwen_download_state(root)
+        state = qwen_download_state(root, labels)
         if state != last:
             last = state
             report_qwen_state(state)
@@ -336,14 +371,14 @@ def wait_standalone_baseline_home():
 
 
 def choose_engine(width, height):
-    component_manager(width, height)
-    ui.search_scroll("Engine available.", width, height)
+    labels = component_manager(width, height)
+    ui.search_scroll(labels["available"], width, height)
     no_engine()
-    action = ui.wait("explicit engine download button", lambda root: ui.unique(n for n in root.iter("node") if n.get("package") == ui.PACKAGE and n.get("enabled") == "true" and re.fullmatch(r"Download engine \(.*\)", n.get("text", ""))))
+    action = ui.wait("explicit engine download button", lambda root: ui.unique(n for n in root.iter("node") if n.get("package") == ui.PACKAGE and n.get("enabled") == "true" and re.fullmatch(labels["download"], n.get("text", ""))))
     ui.tap(action)
-    wait_engine_ready()
+    wait_engine_ready(labels=labels)
     no_engine()  # Download must not install the separate package.
-    ui.tap(ui.search_scroll("Install engine", width, height))
+    ui.tap(ui.search_scroll(labels["install"], width, height))
     # Baseline updater already granted Vuelty unknown-source consent. If not, preserve explicit action.
     def next_action(root):
         permission = ui.find(root, "Allow installation")
@@ -360,7 +395,7 @@ def choose_engine(width, height):
         ui.tap(node)
         ui.tap(ui.visible("Allow from this source", "com.android.settings"))
         ui.key("KEYCODE_BACK")
-        ui.tap(ui.search_scroll("Install engine", width, height))
+        ui.tap(ui.search_scroll(labels["install"], width, height))
         stage, node = ui.wait("engine installer after explicit permission", next_action, timeout=120)
     require(stage == "install", "No exact engine Android install confirmation")
     ui.tap(node)
@@ -377,14 +412,14 @@ def choose_engine(width, height):
         return None
     ui.tap(ui.wait("exact separate engine successful install and Done", done))
     ui.reset_activity()
-    component_manager(width, height)
-    ui.search_scroll("Verified engine installed.", width, height)
+    require(component_manager(width, height) == labels, "Component UI schema changed after install")
+    ui.search_scroll(labels["installed"], width, height)
     ui.search_scroll("Download Qwen", width, height)
     require(ui.find(ui.snapshot(), "Remove Qwen file") is None, "Unexpected pre-existing Qwen")
     ui.tap(ui.visible("Download Qwen"))
-    wait_qwen_ready()
+    wait_qwen_ready(labels=labels)
     ui.visible("Remove Qwen file")
-    ui.visible("Model file stored on this device. The engine is separate.")
+    ui.visible(labels["model_saved"])
     ui.tap(ui.visible("Done"))
     ui.visible("Language and appearance")
     ui.tap(ui.visible("Done"))
