@@ -225,7 +225,7 @@ class OriginalLocalScheduleUiTest {
                     CalendarSnapshot(2, listOf(event.copy(start = LocalTime.of(11, 0)), protected)), emptySet()))
                 assertNull(repository.originalLocalSchedule(trip.id, event.id, 0))
                 withCalendar(repository, protected.title) {
-                    compose.onNodeWithText("Protected calendar event").assertIsDisplayed()
+                    compose.onNodeWithText(context.getString(R.string.trip_calendar_locked)).assertIsDisplayed()
                     compose.onNodeWithTag("calendar-event-edit").assertDoesNotExist()
                     compose.onNodeWithTag("event-completion-open").assertDoesNotExist()
                     compose.onNodeWithText("Delete").assertIsDisplayed()

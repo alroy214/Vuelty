@@ -39,6 +39,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.Role
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -176,7 +177,7 @@ class MainActivity:ComponentActivity(){
         )
     }
 }
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable fun TripCalendar(ctx: Context, repository: TripRepository, trip: Trip, onBackupRestored: () -> Unit = {}, onTrips: () -> Unit){
     val model:CalendarViewModel=viewModel(key="calendar:"+trip.id,factory=CalendarViewModel.factory(trip.id,repository))
     val ui by model.state.collectAsStateWithLifecycle()
@@ -330,6 +331,8 @@ class MainActivity:ComponentActivity(){
     fun page(delta: Long) {
         day = pageTarget(delta)
     }
+    val calendarRtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+    val pageFromSurface by rememberUpdatedState<(Long) -> Unit> { page(it) }
     fun openMap(location:String){
         try{ctx.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("geo:0,0?q="+Uri.encode(location))))}
         catch(e:Exception){notice="No navigation application is available."}
@@ -549,7 +552,8 @@ class MainActivity:ComponentActivity(){
                 Modifier.fillMaxWidth().navigationBarsPadding().height(54.dp).selectableGroup(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                listOf("Schedule", "Stays", "Places", "Import").forEachIndexed { index, label ->
+                listOf(label("Schedule", "יומן", "Calendario"), label("Stays", "לינה", "Alojamientos"),
+                    label("Places", "מקומות", "Lugares"), label("Import", "ייבוא", "Importar")).forEachIndexed { index, label ->
                     val selected = tab == index
                     val foreground = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     Box(
@@ -580,7 +584,9 @@ class MainActivity:ComponentActivity(){
             }
         }
     }){padding->
-        Column(Modifier.fillMaxSize().padding(padding)){
+        Column(Modifier.fillMaxSize().padding(padding).then(
+            if (tab == 0) Modifier.semantics { testTagsAsResourceId = true } else Modifier
+        )){
             if(tab!=0){
                 Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=4.dp),verticalAlignment=Alignment.CenterVertically){
                     IconButton(onClick=onTrips,enabled=!busy){Icon(Icons.Default.ArrowBack,"Your trips")};Text(trip.title,fontSize=20.sp,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
@@ -616,11 +622,13 @@ class MainActivity:ComponentActivity(){
                                     })
                             }
                         }
-                        FilledTonalIconButton(onClick={newEvent()},modifier=Modifier.size(40.dp)){Icon(Icons.Default.Add,"Add event")}
+                        FilledTonalIconButton(onClick={newEvent()},modifier=Modifier.size(40.dp)){Icon(Icons.Default.Add,stringResource(R.string.trip_calendar_add_event))}
                     }
                     HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
-                    Row(Modifier.fillMaxWidth().height(42.dp).padding(horizontal=4.dp),verticalAlignment=Alignment.CenterVertically){
-                        IconButton(onClick={page(-1)},enabled=pageTarget(-1)!=day,modifier=Modifier.size(36.dp)){Icon(Icons.Default.ChevronLeft,"Previous dates",Modifier.size(20.dp))}
+                    Row(Modifier.fillMaxWidth().height(42.dp).padding(horizontal=4.dp)
+                        .testTag("calendar-week-navigation").pageFromCalendarSurface(calendarRtl) { pageFromSurface(it) },
+                        verticalAlignment=Alignment.CenterVertically){
+                        IconButton(onClick={page(-1)},enabled=pageTarget(-1)!=day,modifier=Modifier.size(36.dp)){Icon(Icons.Default.ChevronLeft,stringResource(R.string.calendar_previous_dates),Modifier.size(20.dp))}
                         Row(
                             Modifier.weight(1f).fillMaxHeight().testTag("calendar-date-jump")
                                 .clickable(role = Role.Button, onClickLabel = stringResource(R.string.calendar_jump_to_date)) {
@@ -641,9 +649,9 @@ class MainActivity:ComponentActivity(){
                             )
                             Icon(Icons.Default.ArrowDropDown, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        IconButton(onClick={page(1)},enabled=pageTarget(1)!=day,modifier=Modifier.size(36.dp)){Icon(Icons.Default.ChevronRight,"Next dates",Modifier.size(20.dp))}
-                        IconButton(onClick={sheet="History:undo"},enabled=ui.canUndo&&!busy,modifier=Modifier.size(36.dp)){Icon(Icons.Default.Undo,"Undo",Modifier.size(18.dp))}
-                        IconButton(onClick={sheet="History:redo"},enabled=ui.canRedo&&!busy,modifier=Modifier.size(36.dp)){Icon(Icons.Default.Redo,"Redo",Modifier.size(18.dp))}
+                        IconButton(onClick={page(1)},enabled=pageTarget(1)!=day,modifier=Modifier.size(36.dp)){Icon(Icons.Default.ChevronRight,stringResource(R.string.calendar_next_dates),Modifier.size(20.dp))}
+                        IconButton(onClick={sheet="History:undo"},enabled=ui.canUndo&&!busy,modifier=Modifier.size(36.dp)){Icon(Icons.Default.Undo,stringResource(R.string.trip_calendar_undo),Modifier.size(18.dp))}
+                        IconButton(onClick={sheet="History:redo"},enabled=ui.canRedo&&!busy,modifier=Modifier.size(36.dp)){Icon(Icons.Default.Redo,stringResource(R.string.trip_calendar_redo),Modifier.size(18.dp))}
                     }
                     Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp),
                         verticalAlignment = Alignment.CenterVertically) {
@@ -711,7 +719,7 @@ class MainActivity:ComponentActivity(){
                     if (view == CalendarDisplay.MONTH && resolvedSurface != "month") {
                         CalendarRangeOverview(
                             gridDays.first(), gridDays.last(), day, trip.start..trip.end, events, stays, labels,
-                            multiMonth = resolvedSurface == "long", modifier = Modifier.weight(1f), onPage = ::page,
+                            multiMonth = resolvedSurface == "long", modifier = Modifier.weight(1f), onPage = { delta -> pageFromSurface(delta) },
                         ) { selectedDate ->
                             day = selectedDate
                             openDayDetail()
@@ -724,7 +732,7 @@ class MainActivity:ComponentActivity(){
                             stays,
                             labels,
                             Modifier.weight(1f),
-                            onPage = ::page,
+                            onPage = { delta -> pageFromSurface(delta) },
                         ) { selectedDate ->
                             day = selectedDate
                             openDayDetail()
@@ -741,7 +749,7 @@ class MainActivity:ComponentActivity(){
                                 }
                             }
                             CalendarWeekAgenda(week, day, events, calendarLocale, Modifier.weight(1f),
-                                arrivals = arrivals, stays = stays, onPage = ::page, overnight = workspace.plannedOvernight,
+                                arrivals = arrivals, stays = stays, onPage = { delta -> pageFromSurface(delta) }, overnight = workspace.plannedOvernight,
                                 revision = revision, onOpenDay = {
                                     day = it
                                     openDayDetail()
@@ -754,7 +762,9 @@ class MainActivity:ComponentActivity(){
                                 })
                         }
                     } else if (view == CalendarDisplay.DAY) {
-                        Column(Modifier.weight(1f).padding(horizontal=10.dp).verticalScroll(rememberScrollState())){
+                        Column(Modifier.weight(1f).fillMaxWidth().testTag("calendar-day-body")
+                            .pageFromCalendarSurface(calendarRtl) { pageFromSurface(it) }
+                            .padding(horizontal=10.dp).verticalScroll(rememberScrollState())){
                             Text(labels.longDay(day),fontSize=14.sp,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.padding(vertical=10.dp))
                             val dayStays = stays.filter { day >= it.checkIn && day < it.checkOut }
                             dayStays.forEach { stay ->
@@ -946,16 +956,16 @@ class MainActivity:ComponentActivity(){
                 busy, { model.applyOvernightTiming(it, repository) }, ::closeDetail)
         } else ModalBottomSheet(onDismissRequest=::closeDetail){
             Column(Modifier.fillMaxWidth().padding(20.dp).navigationBarsPadding()){
-                Text(e.category.name,color=e.category.tint());Text(e.title,fontSize=26.sp,fontWeight=FontWeight.Bold)
+                Text(eventCategoryLabel(e.category),color=e.category.tint());Text(e.title,fontSize=26.sp,fontWeight=FontWeight.Bold)
                 val hasTimingRecord = e.id in workspace.eventsWithTimingRecord
                 val canRecordCompletion = routeDetailHebrew == null && !workspace.trip.demo &&
                     !hasTimingRecord && canRecordEventCompletion(e)
                 if (!hasTimingRecord) {
                     if (canRecordCompletion) Text(eventCompletionText(CompletionLabel.CURRENT, e.date, e.start,
                         e.end ?: eventCompletionText(CompletionLabel.CURRENT_UNKNOWN)))
-                    else Text(e.date.toString() + " · " + e.start + " – " + (e.end ?: "End unknown"))
+                    else Text(labels.fullDate(e.date) + " · " + e.start + " – " + (e.end ?: stringResource(R.string.trip_calendar_unknown_end)))
                 }
-                Text(e.location)
+                if (e.location.isNotBlank()) Text(e.location)
                 if (hasTimingRecord) {
                     var timing by remember(repository, trip.id, e, snapshot.revision) { mutableStateOf<TravelInterval?>(null) }
                     var checked by remember(repository, trip.id, e, snapshot.revision) { mutableStateOf(false) }
@@ -1008,7 +1018,7 @@ class MainActivity:ComponentActivity(){
                 if (canRecordCompletion) {
                     EventCompletionEntry(repository, trip.id, e, snapshot.revision)
                 }
-                if(e.locked)Text("Protected calendar event",color=MaterialTheme.colorScheme.onSurfaceVariant)
+                if(e.locked)Text(stringResource(R.string.trip_calendar_locked),color=MaterialTheme.colorScheme.onSurfaceVariant)
                 val paired = e.id in reviewedParisWalkPairIds(e.date)
                 if ((paired || isNantesReviewedEvent(e.id) || reviewedVenueForEventId(e.id)?.eventId(e.date) == e.id) && e.notes.isNotBlank()) {
                     Text(stringResource(R.string.itinerary_saved_visit_source_heading), fontWeight = FontWeight.SemiBold)
@@ -1026,8 +1036,6 @@ class MainActivity:ComponentActivity(){
                         }
                         Text(stringResource(label))
                     }
-                } else {
-                    Text("No authentic ticket attached",Modifier.padding(vertical=14.dp),color=MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if (fromRoute != null) {
                     // Route detail is read-only; ordinary calendar detail still exposes actions.
@@ -1293,14 +1301,16 @@ private fun CompactScheduleActions(
                     val selected = withinTrip && d == selectedDay
                     val fullDate = labels.fullDate(d)
                     val count = arrivalCounts[d] ?: 0
-                    val description = if (count > 0) stringResource(R.string.calendar_grid_date_arrivals, fullDate, count)
-                        else fullDate
+                    val description = when {
+                        !withinTrip -> stringResource(R.string.calendar_outside_trip, fullDate)
+                        count > 0 -> stringResource(R.string.calendar_grid_date_arrivals, fullDate, count)
+                        else -> fullDate
+                    }
                     Column(
                         Modifier.width(colWidth).fillMaxHeight()
                             .padding(horizontal = 3.dp, vertical = 2.dp)
                             .clip(RoundedCornerShape(8.dp))
-                            .background(if (selected) MaterialTheme.colorScheme.primaryContainer else if (!withinTrip)
-                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f) else Color.Transparent)
+                            .background(if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
                             .selectable(selected, enabled = withinTrip, role = Role.Tab, onClick = { onDay(d) })
                             .semantics { contentDescription = description }
                             .testTag("calendar-grid-date-$d"),
@@ -1322,8 +1332,10 @@ private fun CompactScheduleActions(
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth().height(30.dp).background(MaterialTheme.colorScheme.background),verticalAlignment=Alignment.CenterVertically){
-                Box(Modifier.width(rail),contentAlignment=Alignment.Center){Icon(Icons.Default.Hotel,"Stays",Modifier.size(15.dp),tint=MaterialTheme.colorScheme.onSurfaceVariant)}
+            Row(Modifier.fillMaxWidth().height(30.dp).background(MaterialTheme.colorScheme.background)
+                .testTag("calendar-grid-stays").pageFromCalendarSurface(rtl) { currentPage(it) },
+                verticalAlignment=Alignment.CenterVertically){
+                Box(Modifier.width(rail),contentAlignment=Alignment.Center){Icon(Icons.Default.Hotel,stringResource(R.string.calendar_stays_label),Modifier.size(15.dp),tint=MaterialTheme.colorScheme.onSurfaceVariant)}
                 var i=0
                 while(i<days.size){
                     val d=days[i]
@@ -1366,13 +1378,16 @@ private fun CompactScheduleActions(
                 }
                 days.forEachIndexed{dayIndex,d->
                     val withinTrip = d in trip.start..trip.end
-                    val columnBackground = if (withinTrip) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
-                    Box(Modifier.width(colWidth).height(hourHeight*hours).background(columnBackground)
+                    Box(Modifier.width(colWidth).height(hourHeight*hours)
                         .border(.5.dp,MaterialTheme.colorScheme.outlineVariant)){
                         Column {
                             repeat(hours*2){slot->
                                 val t=LocalTime.of(firstHour+slot/2,(slot%2)*30)
-                                Box(Modifier.fillMaxWidth().height(hourHeight/2).clickable(enabled=withinTrip){onSlot(d,t)}.semantics{contentDescription="Add event at $d $t"}){
+                                val slotLabel = stringResource(R.string.calendar_slot_add_event, labels.fullDate(d), t.toString())
+                                val slotAction = if (withinTrip) Modifier.clickable{onSlot(d,t)}
+                                    .testTag("calendar-grid-slot-$d-$t")
+                                    .semantics{contentDescription=slotLabel} else Modifier
+                                Box(Modifier.fillMaxWidth().height(hourHeight/2).then(slotAction)){
                                     HorizontalDivider(color=if(slot%2==0)MaterialTheme.colorScheme.outlineVariant else MaterialTheme.colorScheme.outlineVariant.copy(alpha=.35f),thickness=.5.dp)
                                 }
                             }
@@ -1516,17 +1531,17 @@ private fun CompactScheduleActions(
                 .verticalScroll(rememberScrollState()).padding(16.dp),
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Event editor", fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text(stringResource(R.string.trip_calendar_event_editor), fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 TextButton(onClick = onClose) { Text(stringResource(android.R.string.cancel)) }
             }
             OutlinedTextField(
-                title, { title = it }, label = { Text("Title") }, singleLine = true,
+                title, { title = it }, label = { Text(stringResource(R.string.trip_calendar_event_title)) }, singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { editorFocus.clearFocus(); editorKeyboard?.hide() }),
                 modifier = Modifier.fillMaxWidth().testTag("event-edit-title"),
             )
             OutlinedTextField(
-                date, { date = it }, label = { Text("Date (YYYY-MM-DD)") },
+                date, { date = it }, label = { Text(stringResource(R.string.trip_calendar_event_date)) },
                 modifier = Modifier.fillMaxWidth().testTag("event-edit-date"),
                 trailingIcon = {
                     IconButton(onClick = { picker = EventPickerField.DATE }, enabled = !e.locked,
@@ -1537,7 +1552,7 @@ private fun CompactScheduleActions(
             )
             Row {
                 OutlinedTextField(
-                    start, { start = it }, label = { Text("Start") },
+                    start, { start = it }, label = { Text(stringResource(R.string.trip_calendar_event_start)) },
                     modifier = Modifier.weight(1f).testTag("event-edit-start"),
                     trailingIcon = {
                         IconButton(onClick = { picker = EventPickerField.START }, enabled = !e.locked,
@@ -1548,7 +1563,7 @@ private fun CompactScheduleActions(
                 )
                 Spacer(Modifier.width(8.dp))
                 OutlinedTextField(
-                    end, { end = it }, label = { Text("End (optional)") },
+                    end, { end = it }, label = { Text(stringResource(R.string.trip_calendar_event_end)) },
                     modifier = Modifier.weight(1f).testTag("event-edit-end"),
                     trailingIcon = {
                         IconButton(onClick = { picker = EventPickerField.END }, enabled = !e.locked,
@@ -1564,11 +1579,12 @@ private fun CompactScheduleActions(
                     modifier = Modifier.align(Alignment.End).testTag("event-edit-clear-end"),
                 ) { Text(stringResource(R.string.event_clear_optional_end)) }
             }
-            Row(Modifier.horizontalScroll(rememberScrollState())){Category.entries.forEach{c->FilterChip(category==c,{category=c},{Text(c.name)});Spacer(Modifier.width(4.dp))}}
-            OutlinedTextField(location,{location=it},label={Text("Location")},modifier=Modifier.fillMaxWidth())
-            OutlinedTextField(notes,{notes=it},label={Text("Notes")},modifier=Modifier.fillMaxWidth())
-            if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
-            Button(onClick={if(draft==null)error="Check date and time formats." else{val problem=validate(draft,events);if(problem!=null)error=problem else onSave(draft)}},modifier=Modifier.fillMaxWidth().padding(top=12.dp)){Text("Save event")}
+            Row(Modifier.horizontalScroll(rememberScrollState())){Category.entries.forEach{c->FilterChip(category==c,{category=c},{Text(eventCategoryLabel(c))});Spacer(Modifier.width(4.dp))}}
+            OutlinedTextField(location,{location=it},label={Text(stringResource(R.string.trip_calendar_event_location))},modifier=Modifier.fillMaxWidth())
+            OutlinedTextField(notes,{notes=it},label={Text(stringResource(R.string.trip_calendar_event_notes))},modifier=Modifier.fillMaxWidth())
+            if(error.isNotBlank())Text(localizedTravelEditorMessage(error),color=MaterialTheme.colorScheme.error)
+            val invalidEventTime = stringResource(R.string.trip_calendar_invalid_time)
+            Button(onClick={if(draft==null)error=invalidEventTime else{val problem=validate(draft,events);if(problem!=null)error=problem else onSave(draft)}},modifier=Modifier.fillMaxWidth().padding(top=12.dp)){Text(stringResource(R.string.trip_calendar_event_save))}
         }
     }
     picker?.let { field ->
@@ -1588,3 +1604,13 @@ private fun CompactScheduleActions(
         )
     }
 }
+
+@Composable
+private fun eventCategoryLabel(category: Category): String = stringResource(when (category) {
+    Category.STAY -> R.string.trip_calendar_category_stay
+    Category.TRANSIT -> R.string.trip_calendar_category_transit
+    Category.SIGHTSEEING -> R.string.trip_calendar_category_sightseeing
+    Category.FOOD -> R.string.trip_calendar_category_food
+    Category.SOCIAL -> R.string.trip_calendar_category_social
+    Category.OTHER -> R.string.trip_calendar_category_other
+})

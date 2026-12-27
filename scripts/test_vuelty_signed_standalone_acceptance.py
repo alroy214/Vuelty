@@ -187,6 +187,48 @@ class AcceptanceGuards(unittest.TestCase):
                 acceptance.wait_qwen_ready()
             proof.assert_called_once_with("QWEN")
 
+    def test_component_copy_schemas_keep_exact_state_labels_separate(self):
+        def root(*labels, package=acceptance.ui.PACKAGE):
+            result = ET.Element("hierarchy")
+            for label in labels:
+                ET.SubElement(result, "node", {"package": package, "text": label})
+            return result
+        for kind, schema in acceptance.COMPONENT_COPY.items():
+            with self.subTest(kind=kind):
+                self.assertEqual(acceptance.engine_download_state(root(schema["ready"]), schema), "READY")
+                self.assertEqual(acceptance.engine_download_state(root(schema["error"], schema["ready"]), schema), "ERROR")
+                self.assertEqual(acceptance.engine_download_state(root(schema["available"]), schema), "AVAILABLE")
+                self.assertEqual(acceptance.qwen_download_state(root(schema["model_saved"], "Remove Qwen file"), schema), "READY")
+                self.assertEqual(acceptance.qwen_download_state(root(schema["model_saved"]), schema), "PARTIAL_READY_LABELS")
+                self.assertEqual(acceptance.qwen_download_state(root(schema["model_invalid"], schema["model_saved"], "Remove Qwen file"), schema), "INVALID")
+                self.assertEqual(acceptance.engine_download_state(root(schema["ready"], package="android"), schema), "MANAGER_NOT_VISIBLE")
+                self.assertEqual(acceptance.qwen_download_state(root(schema["model_saved"], "Remove Qwen file", package="android"), schema), "MANAGER_NOT_VISIBLE")
+                other = acceptance.COMPONENT_COPY["legacy" if kind == "offline_ai" else "offline_ai"]
+                self.assertEqual(acceptance.engine_download_state(root(schema["manager"], other["ready"]), schema), "UNCLASSIFIED")
+                self.assertEqual(acceptance.qwen_download_state(root(schema["manager"], other["model_saved"], "Remove Qwen file"), schema), "PARTIAL_READY_LABELS")
+
+    def test_component_manager_requires_one_reviewed_title_and_exact_heading(self):
+        ui = acceptance.ui
+        def root(*labels):
+            result = ET.Element("hierarchy")
+            for label in labels:
+                ET.SubElement(result, "node", {"package": ui.PACKAGE, "text": label})
+            return result
+        for kind, schema in acceptance.COMPONENT_COPY.items():
+            with self.subTest(kind=kind), patch.object(ui, "home_settings"), patch.object(ui, "search_scroll", return_value="control") as seek, patch.object(ui, "tap") as tap, patch.object(ui, "wait", side_effect=lambda _label, predicate: predicate(root(schema["manager"]))):
+                self.assertEqual(acceptance.component_manager(900, 1200), schema)
+                self.assertEqual([call.args for call in seek.call_args_list], [("On-device model", 900, 1200), (schema["heading"], 900, 1200)])
+                tap.assert_called_once_with("control")
+        for ambiguous in (root("Unreviewed"), root("AI", "AI & offline"), root("AI", "AI")):
+            def fail(_label, predicate):
+                self.assertIsNone(predicate(ambiguous))
+                raise AssertionError("ambiguous manager")
+            with patch.object(ui, "home_settings"), patch.object(ui, "search_scroll", return_value="control") as seek, patch.object(ui, "tap") as tap, patch.object(ui, "wait", side_effect=fail):
+                with self.assertRaisesRegex(AssertionError, "ambiguous manager"):
+                    acceptance.component_manager(900, 1200)
+                seek.assert_called_once_with("On-device model", 900, 1200)
+                tap.assert_called_once_with("control")
+
     def test_transfer_proof_is_exact_finite_and_scoped_to_current_app_process(self):
         raw = "\n".join(("phase=QWEN_ORIGIN_CONNECT reason=DNS",
             "phase=PREVIEW_HTTP reason=HTTP_RATE_LIMIT",

@@ -1,7 +1,6 @@
 package com.vuelty.travel
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,7 +26,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -43,7 +41,6 @@ import java.time.LocalDate
 import java.time.format.TextStyle
 import java.time.format.DateTimeFormatter
 import java.time.temporal.WeekFields
-import kotlin.math.abs
 
 @Composable
 internal fun CalendarMonthOverview(
@@ -207,23 +204,9 @@ internal fun CalendarRangeOverview(
     }
 }
 
-/** Horizontal paging shares the same date bounds as the header arrows. */
+/** Every calendar view uses the same guarded horizontal gesture as the hourly grid. */
 internal fun Modifier.calendarBodyPaging(onPage: (Long) -> Unit): Modifier = composed {
     val currentPage = rememberUpdatedState(onPage)
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    this.pointerInput(rtl) {
-        var distance = 0f
-        val threshold = 56.dp.toPx()
-        detectHorizontalDragGestures(
-            onDragStart = { distance = 0f },
-            onDragEnd = {
-                if (abs(distance) >= threshold) {
-                    currentPage.value(if ((distance < 0f) != rtl) 1L else -1L)
-                }
-            },
-        ) { change, amount ->
-            change.consume()
-            distance += amount
-        }
-    }
+    this.pageFromCalendarSurface(rtl) { currentPage.value(it) }
 }

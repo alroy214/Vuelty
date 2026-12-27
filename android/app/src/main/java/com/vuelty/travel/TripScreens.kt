@@ -72,7 +72,7 @@ internal fun TripHome(
                         }
                     }
                 }
-                if(error.isNotBlank()){Text(error,color=MaterialTheme.colorScheme.error);TextButton(onClick={model.refresh()},enabled=!busy){Text(stringResource(R.string.trip_home_retry))}}
+                if(error.isNotBlank()){Text(localizedTravelEditorMessage(error),color=MaterialTheme.colorScheme.error);TextButton(onClick={model.refresh()},enabled=!busy){Text(stringResource(R.string.trip_home_retry))}}
                 if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
                 if(trips!=null){
                     Button(onClick={model.newTrip()}, enabled=!busy, modifier=Modifier.fillMaxWidth().testTag("trip-home-create")) {
@@ -134,9 +134,9 @@ internal fun TripHome(
         TripEditor(trip,busy,onDismiss={model.dismissDraft()},onSave={model.save(it)},externalError=error)
     }
     deleting?.let{trip->
-        AlertDialog(onDismissRequest={model.dismissDelete()},title={Text("Delete "+trip.title+"?")},text={Column{Text("This permanently deletes the local trip, its events and accommodation. It does not cancel external reservations.");if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)}},
-            confirmButton={TextButton(enabled=!busy,onClick={model.deleteConfirmed()}){Text("Delete")}},
-            dismissButton={TextButton(enabled=!busy,onClick={model.dismissDelete()}){Text("Cancel")}})
+        AlertDialog(onDismissRequest={model.dismissDelete()},title={Text(stringResource(R.string.trip_delete_title, trip.title))},text={Column{Text(stringResource(R.string.trip_delete_body));if(error.isNotBlank())Text(localizedTravelEditorMessage(error),color=MaterialTheme.colorScheme.error)}},
+            confirmButton={TextButton(enabled=!busy,onClick={model.deleteConfirmed()}){Text(stringResource(R.string.trip_home_delete))}},
+            dismissButton={TextButton(enabled=!busy,onClick={model.dismissDelete()}){Text(stringResource(android.R.string.cancel))}})
     }
 }
 
@@ -175,6 +175,7 @@ internal fun TripDestinationField(destination: String, enabled: Boolean, onDesti
     var showPreferences by rememberSaveable(trip.id) { mutableStateOf(trip.title.isNotBlank()) }
     var dateField by rememberSaveable(trip.id) { mutableStateOf<TripDateField?>(null) }
     var error by rememberSaveable(trip.id){mutableStateOf("")}
+    val invalidTripFields = stringResource(R.string.trip_editor_invalid_dates_travelers)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -185,14 +186,14 @@ internal fun TripDestinationField(destination: String, enabled: Boolean, onDesti
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Plan your trip", fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text(stringResource(R.string.trip_editor_title), fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 TextButton(onClick = onDismiss, enabled = !busy, modifier = Modifier.testTag("trip-editor-cancel")) {
                     Text(stringResource(android.R.string.cancel))
                 }
             }
             TripDestinationField(destinations, enabled = !busy) { destinations = it }
             OutlinedTextField(
-                title, { title = it }, label = { Text("Trip name") }, modifier = Modifier.fillMaxWidth(),
+                title, { title = it }, label = { Text(stringResource(R.string.trip_editor_name)) }, modifier = Modifier.fillMaxWidth(),
                 supportingText = if (title.isBlank()) {
                     { Text(stringResource(R.string.trip_name_default_destination)) }
                 } else null,
@@ -211,15 +212,19 @@ internal fun TripDestinationField(destination: String, enabled: Boolean, onDesti
                 Icon(if (showPreferences) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null)
             }
             if (showPreferences) {
-                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){OutlinedTextField(travelers,{travelers=it},label={Text("Travelers")},modifier=Modifier.weight(1f));OutlinedTextField(currency,{currency=it.uppercase(Locale.ROOT)},label={Text("Currency")},modifier=Modifier.weight(1f))}
-                OutlinedTextField(budget,{budget=it},label={Text("Budget (optional)")},modifier=Modifier.fillMaxWidth())
-                OutlinedTextField(interests,{interests=it},label={Text("Interests (optional)")},modifier=Modifier.fillMaxWidth())
-                Text("Travel pace")
+                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){OutlinedTextField(travelers,{travelers=it},label={Text(stringResource(R.string.trip_editor_travelers))},modifier=Modifier.weight(1f));OutlinedTextField(currency,{currency=it.uppercase(Locale.ROOT)},label={Text(stringResource(R.string.trip_editor_currency))},modifier=Modifier.weight(1f))}
+                OutlinedTextField(budget,{budget=it},label={Text(stringResource(R.string.trip_editor_budget))},modifier=Modifier.fillMaxWidth())
+                OutlinedTextField(interests,{interests=it},label={Text(stringResource(R.string.trip_editor_interests))},modifier=Modifier.fillMaxWidth())
+                Text(stringResource(R.string.trip_editor_pace))
                 Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                    listOf("Relaxed","Balanced","Intensive","Social","Custom").forEach{p->FilterChip(selected=pace==p,onClick={pace=p},label={Text(p)})}
+                    listOf("Relaxed" to R.string.trip_editor_pace_relaxed, "Balanced" to R.string.trip_editor_pace_balanced,
+                        "Intensive" to R.string.trip_editor_pace_intensive, "Social" to R.string.trip_editor_pace_social,
+                        "Custom" to R.string.trip_editor_pace_custom).forEach{(p,label)->
+                        FilterChip(selected=pace==p,onClick={pace=p},label={Text(stringResource(label))})
+                    }
                 }
             }
-            if(error.isNotBlank()||externalError.isNotBlank())Text(error.ifBlank{externalError},color=MaterialTheme.colorScheme.error)
+            if(error.isNotBlank()||externalError.isNotBlank())Text(localizedTravelEditorMessage(error.ifBlank{externalError}),color=MaterialTheme.colorScheme.error)
             Button(enabled=!busy,onClick={
                 val destination = destinations.trim()
                 val candidate = runCatching {
@@ -230,9 +235,9 @@ internal fun TripDestinationField(destination: String, enabled: Boolean, onDesti
                         interests = interests.trim(), pace = pace,
                     )
                 }.getOrNull()
-                if(candidate==null)error="Check the dates and number of travelers."
+                if(candidate==null)error=invalidTripFields
                 else {error=validateTrip(candidate).orEmpty();if(error.isEmpty())onSave(candidate)}
-            },modifier=Modifier.fillMaxWidth()){Text(if(busy)"Saving…" else "Open trip calendar")}
+            },modifier=Modifier.fillMaxWidth()){Text(stringResource(if(busy) R.string.trip_editor_saving else R.string.trip_editor_save))}
         }
     }
     dateField?.let { field ->
@@ -247,6 +252,8 @@ internal fun TripDestinationField(destination: String, enabled: Boolean, onDesti
 private enum class TripDateField(val label: Int, val pickLabel: Int) {
     Start(R.string.trip_setup_start, R.string.trip_setup_pick_start),
     End(R.string.trip_setup_end, R.string.trip_setup_pick_end),
+    CheckIn(R.string.stay_editor_checkin, R.string.stay_editor_pick_checkin),
+    CheckOut(R.string.stay_editor_checkout, R.string.stay_editor_pick_checkout),
 }
 
 @Composable
@@ -309,19 +316,57 @@ private fun TripDatePicker(
     var address by rememberSaveable(stay.id){mutableStateOf(stay.address)}
     var ref by rememberSaveable(stay.id){mutableStateOf(stay.reference)}
     var error by rememberSaveable(stay.id){mutableStateOf("")}
+    val invalidStayDates = stringResource(R.string.stay_editor_invalid_dates)
+    var dateField by rememberSaveable(stay.id) { mutableStateOf<TripDateField?>(null) }
     ModalBottomSheet(onDismissRequest=onDismiss){
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp).navigationBarsPadding(),verticalArrangement=Arrangement.spacedBy(8.dp)){
-            Text("Accommodation",fontSize=24.sp,fontWeight=FontWeight.Bold)
-            OutlinedTextField(name,{name=it},label={Text("Hotel / hostel name")},modifier=Modifier.fillMaxWidth())
-            OutlinedTextField(start,{start=it},label={Text("Check-in (YYYY-MM-DD)")},modifier=Modifier.fillMaxWidth())
-            OutlinedTextField(end,{end=it},label={Text("Checkout (YYYY-MM-DD)")},modifier=Modifier.fillMaxWidth())
-            OutlinedTextField(address,{address=it},label={Text("Address")},modifier=Modifier.fillMaxWidth())
-            OutlinedTextField(ref,{ref=it},label={Text("Reservation reference (optional)")},modifier=Modifier.fillMaxWidth())
-            if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp).navigationBarsPadding().imePadding(),verticalArrangement=Arrangement.spacedBy(8.dp)){
+            Text(stringResource(R.string.stay_editor_title),fontSize=24.sp,fontWeight=FontWeight.Bold)
+            OutlinedTextField(name,{name=it},label={Text(stringResource(R.string.stay_editor_name))},modifier=Modifier.fillMaxWidth())
+            TripDateInput(TripDateField.CheckIn, start, !busy, { start = it }) { dateField = TripDateField.CheckIn }
+            TripDateInput(TripDateField.CheckOut, end, !busy, { end = it }) { dateField = TripDateField.CheckOut }
+            OutlinedTextField(address,{address=it},label={Text(stringResource(R.string.stay_editor_address))},modifier=Modifier.fillMaxWidth())
+            OutlinedTextField(ref,{ref=it},label={Text(stringResource(R.string.stay_editor_ref))},modifier=Modifier.fillMaxWidth())
+            if(error.isNotBlank())Text(localizedTravelEditorMessage(error),color=MaterialTheme.colorScheme.error)
             Button(enabled=!busy,onClick={
                 val candidate=runCatching{stay.copy(name=name.trim(),checkIn=LocalDate.parse(start),checkOut=LocalDate.parse(end),address=address.trim(),reference=ref.trim())}.getOrNull()
-                if(candidate==null)error="Check dates." else {error=validateStay(candidate,trip,stays).orEmpty();if(error.isEmpty())onSave(candidate)}
-            },modifier=Modifier.fillMaxWidth()){Text("Save stay")}
+                if(candidate==null)error=invalidStayDates else {error=validateStay(candidate,trip,stays).orEmpty();if(error.isEmpty())onSave(candidate)}
+            },modifier=Modifier.fillMaxWidth()){Text(stringResource(R.string.stay_editor_save))}
         }
     }
+    dateField?.let { field ->
+        val draft = if (field == TripDateField.CheckIn) start else end
+        TripDatePicker(field, draft, onDismiss = { dateField = null }) {
+            if (field == TripDateField.CheckIn) start = it.toString() else end = it.toString()
+            dateField = null
+        }
+    }
+}
+
+@Composable
+internal fun localizedTravelEditorMessage(message: String): String {
+    val resource = when (message) {
+        "Enter a trip name." -> R.string.trip_validation_name
+        "Enter at least one destination." -> R.string.trip_validation_destination
+        "End date must not precede the start." -> R.string.trip_validation_end
+        "Enter 1–99 travelers." -> R.string.trip_validation_travelers
+        "Enter a nonnegative budget." -> R.string.trip_validation_budget
+        "Enter a valid three-letter currency." -> R.string.trip_validation_currency
+        "Choose a travel pace." -> R.string.trip_validation_pace
+        "Enter accommodation name." -> R.string.stay_validation_name
+        "Checkout must follow check-in." -> R.string.stay_validation_dates
+        "Stay must be within the trip." -> R.string.stay_validation_within
+        "This stay overlaps an existing stay." -> R.string.stay_validation_overlap
+        "Could not open saved trips. Your original data has not been deleted." -> R.string.trip_error_open
+        "Could not verify the trip save. Refresh before retrying." -> R.string.trip_error_save_check
+        "Could not save trip. Check dates against existing events and stays." -> R.string.trip_error_save
+        "Could not verify trip deletion. Refresh before retrying." -> R.string.trip_error_delete_check
+        "Could not delete trip." -> R.string.trip_error_delete
+        "Could not verify sample trip creation. Refresh before retrying." -> R.string.trip_error_sample_check
+        "Enter a title." -> R.string.trip_calendar_validate_title
+        "End must follow start (overnight support pending)." -> R.string.trip_calendar_validate_end
+        "Possible duplicate. Edit the existing event instead." -> R.string.trip_calendar_validate_duplicate
+        "This overlaps another scheduled event. Choose another time." -> R.string.trip_calendar_validate_overlap
+        else -> null
+    }
+    return if (resource != null) stringResource(resource) else message
 }
