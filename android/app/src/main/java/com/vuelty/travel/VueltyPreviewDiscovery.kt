@@ -18,7 +18,7 @@ internal object VueltyPreviewDiscovery {
     private val checkLock = ReentrantLock()
 
     fun find(installed: VueltyApkIdentity, runtime: VueltyPreviewRuntime = installed.runtime): VueltyPreviewOffer? =
-        checkLock.withLock { findUnlocked(installed, runtime) }
+        checkLock.withLock { findUnlocked(installed, runtime, allowAtomCandidate = true) }
 
     /** Automatic discovery uses only the installed runtime and never starts a duplicate check. */
     fun findAutomatically(
@@ -38,6 +38,7 @@ internal object VueltyPreviewDiscovery {
     private fun findUnlocked(
         installed: VueltyApkIdentity,
         runtime: VueltyPreviewRuntime,
+        allowAtomCandidate: Boolean = false,
         stillEligible: () -> Boolean = { true },
     ): VueltyPreviewOffer? {
         if (installed.applicationId != "com.vuelty.travel.preview" ||
@@ -61,7 +62,19 @@ internal object VueltyPreviewDiscovery {
             conn.setRequestProperty("Accept-Encoding", "identity")
             if (!stillEligible()) return null
             val code = conn.responseCode
-            if (code != 200) throw httpTransferFailure(TransferProofPhase.PREVIEW_HTTP, code)
+            if (code != 200) {
+                val failure = httpTransferFailure(TransferProofPhase.PREVIEW_HTTP, code)
+                if (allowAtomCandidate && atomEligible(installed, runtime, code) && stillEligible()) {
+                    conn.disconnect()
+                    // Candidate discovery never downloads a release asset. Keep passive checks unchanged.
+                    val candidate = try {
+                        VueltyNormalAtomCandidates.fetch(installed.versionCode - versionCodeOffset, stillEligible)
+                    } catch (cancelled: java.util.concurrent.CancellationException) { throw cancelled }
+                    catch (_: Exception) { null }
+                    if (candidate != null && stillEligible()) return atomOffer(candidate)
+                }
+                throw failure
+            }
             phase = TransferProofPhase.PREVIEW_MIME
             val mime = conn.contentType?.substringBefore(';')?.trim()
             if (mime != "application/json" && mime != "application/vnd.github+json") {
@@ -89,6 +102,19 @@ internal object VueltyPreviewDiscovery {
             conn.disconnect()
         }
     }
+
+    internal fun atomEligible(installed: VueltyApkIdentity, runtime: VueltyPreviewRuntime, code: Int): Boolean =
+        code in setOf(401, 403) && installed.applicationId == "com.vuelty.travel.preview" &&
+            installed.runtime == VueltyPreviewRuntime.Normal && runtime == VueltyPreviewRuntime.Normal &&
+            installed.versionCode in 4L..1_000_000_002L &&
+            EngineCompanionTrust.officialBase(installed.applicationId, installed.signerDigests)
+
+    internal fun atomOffer(candidate: VueltyNormalAtomCandidates.Candidate): VueltyPreviewOffer = VueltyPreviewOffer(
+        candidate.build, candidate.version,
+        VueltyReleaseAsset(candidate.apkName, candidate.assetRoot + candidate.apkName, 0),
+        VueltyReleaseAsset("SHA256SUMS.txt", candidate.assetRoot + "SHA256SUMS.txt", 0),
+        runtime = VueltyPreviewRuntime.Normal, atomCandidate = true,
+    )
 
     internal fun select(installed: VueltyApkIdentity, payload: String,
         runtime: VueltyPreviewRuntime = installed.runtime,
