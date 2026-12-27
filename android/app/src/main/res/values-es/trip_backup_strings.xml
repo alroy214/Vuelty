@@ -7,7 +7,8 @@
     <string name="trip_backup_not_selected">No se seleccionó una copia legible. Vuelve a elegir un archivo de copia local.</string>
     <string name="trip_backup_save">Guardar copia del viaje</string>
     <string name="trip_backup_no_picker">No hay un selector de archivos local disponible.</string>
-    <string name="trip_backup_preview">Previsualizar copia del viaje</string>
+    <string name="trip_backup_preview">Abrir copia del viaje</string>
+    <string name="trip_backup_settings_title">Copia y restauración</string>
     <string name="trip_backup_export_title">Guardar copia de este viaje</string>
     <string name="trip_backup_export_disclosure">Incluye el nombre del viaje, los destinos, las fechas y los títulos, categorías y horarios de los planes del calendario. No incluye alojamientos, ubicaciones, notas privadas, entradas ni datos de la cuenta. El archivo no está cifrado.</string>
     <string name="trip_backup_prepare_failed">No se pudo preparar la copia ni elegir dónde guardarla.</string>
