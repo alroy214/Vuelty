@@ -26,7 +26,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
-import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -209,7 +208,5 @@ internal fun CalendarRangeOverview(
 internal fun Modifier.calendarBodyPaging(onPage: (Long) -> Unit): Modifier = composed {
     val currentPage = rememberUpdatedState(onPage)
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    // Overview bodies have no event drag or resize ownership. Recognize horizontal intent
-    // before their scrolling children can consume it; vertical movement remains unconsumed.
-    this.pageFromCalendarSurface(rtl, PointerEventPass.Initial) { currentPage.value(it) }
+    this.pageFromCalendarSurface(rtl) { currentPage.value(it) }
 }
