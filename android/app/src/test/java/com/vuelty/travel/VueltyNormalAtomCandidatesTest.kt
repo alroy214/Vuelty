@@ -23,7 +23,7 @@ class VueltyNormalAtomCandidatesTest {
         <updated>2026-12-26T08:43:31+02:00</updated>
         ${entries.joinToString("\n")}
         </feed>
-    """.trimIndent()
+    """.trimIndent().trimStart()
     private val normal = entry("main-preview-1221", "Vuelty Preview 0.3.0 (1221, normal)")
     private fun parse(xml: String, installed: Long = 1220) = VueltyNormalAtomCandidates.parse(installed, xml.encodeToByteArray())
 
