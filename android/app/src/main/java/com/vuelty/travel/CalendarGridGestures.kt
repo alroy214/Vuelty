@@ -3,6 +3,7 @@ package com.vuelty.travel
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
@@ -16,14 +17,21 @@ internal fun calendarSwipePage(distance: Float, rtl: Boolean): Long =
  * slow/held event drags and resize, vertical scrolling, and multi-touch zoom retain ownership.
  */
 internal fun Modifier.pageFromCalendarSurface(rtl: Boolean, onPage: (Long) -> Unit): Modifier =
-    pointerInput(rtl) {
+    pageFromCalendarSurface(rtl, PointerEventPass.Main, onPage)
+
+internal fun Modifier.pageFromCalendarSurface(
+    rtl: Boolean,
+    pass: PointerEventPass,
+    onPage: (Long) -> Unit,
+): Modifier =
+    pointerInput(rtl, pass) {
         val finishDistance = 48.dp.toPx()
         awaitEachGesture {
-            val first = awaitFirstDown(requireUnconsumed = false)
+            val first = awaitFirstDown(requireUnconsumed = false, pass = pass)
             var horizontal = false
             var distance = 0f
             while (true) {
-                val event = awaitPointerEvent()
+                val event = awaitPointerEvent(pass)
                 val change = event.changes.firstOrNull { it.id == first.id } ?: break
                 if (event.changes.any { it.id != first.id && it.pressed }) break
                 if (!change.pressed) {
