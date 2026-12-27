@@ -42,6 +42,7 @@ internal fun TripHome(
     options: VueltyAppearanceBindings? = null,
 ) {
     var appearanceOpen by rememberSaveable { mutableStateOf(false) }
+    var backupWorking by remember { mutableStateOf(false) }
     val labels = rememberCalendarDisplayDates()
     val model:TripHomeViewModel=viewModel(factory=TripHomeViewModel.factory(context,repository))
     val ui by model.state.collectAsStateWithLifecycle()
@@ -119,16 +120,25 @@ internal fun TripHome(
                         }
                     }
                 }
-                // Keep restoration feedback mounted while refreshing the list.
                 if (trips != null) {
-                    TripBackupEntry(null, repository, onRestored = model::refresh, enabled = !busy)
                     TextButton(onClick={model.createSample()}, enabled=!busy){Text(stringResource(R.string.trip_home_optional_sample))}
                 }
             }
         }
     }
     if (appearanceOpen && options != null) {
-        VueltyAppearanceDialog(options, dismiss = { appearanceOpen = false })
+        VueltyAppearanceDialog(
+            options,
+            backupEntry = {
+                // Keep the picker and restoration feedback mounted throughout the refresh.
+                TripBackupEntry(
+                    null, repository, onRestored = model::refresh, enabled = trips != null && !busy,
+                    onWorkingChanged = { backupWorking = it },
+                )
+            },
+            dismissEnabled = !backupWorking,
+            dismiss = { appearanceOpen = false },
+        )
     }
     draft?.let{trip->
         TripEditor(trip,busy,onDismiss={model.dismissDraft()},onSave={model.save(it)},externalError=error)
