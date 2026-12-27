@@ -102,11 +102,11 @@ class TripBackupUiTest {
                 assertFalse(bytes.toString(Charsets.ISO_8859_1).contains("private-"))
                 assertFalse(bytes.toString(Charsets.ISO_8859_1).contains("provider-event-ID"))
 
-                compose.onNodeWithText("Preview trip backup").performClick()
+                compose.onNodeWithText("Open trip backup").performClick()
                 awaitText("No readable backup was selected. Choose a local backup file again.")
                 assertEquals(listOf(id), dao.trips().map { it.id })
                 assertEquals(0L, dao.trip(id)?.revision)
-                compose.onNodeWithText("Preview trip backup").performClick()
+                compose.onNodeWithText("Open trip backup").performClick()
                 awaitText("Trip backup preview")
                 awaitText("$day 17:00 · Plan de prueba")
                 compose.onNodeWithText("Close preview").performClick()
