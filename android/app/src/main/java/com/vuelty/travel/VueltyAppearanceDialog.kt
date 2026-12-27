@@ -61,14 +61,22 @@ internal data class VueltyAppearanceBindings(
 )
 
 @Composable
-internal fun VueltyAppearanceDialog(bindings: VueltyAppearanceBindings, dismiss: () -> Unit) {
+internal fun VueltyAppearanceDialog(
+    bindings: VueltyAppearanceBindings,
+    backupEntry: (@Composable () -> Unit)? = null,
+    dismissEnabled: Boolean = true,
+    dismiss: () -> Unit,
+) {
     var aiSettingsOpen by remember { mutableStateOf(false) }
     Dialog(
-        onDismissRequest = dismiss,
+        onDismissRequest = { if (dismissEnabled) dismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            VueltyAppearanceScreen(bindings, dismiss, openAiSettings = { aiSettingsOpen = true })
+            VueltyAppearanceScreen(
+                bindings, dismiss, backupEntry = backupEntry, dismissEnabled = dismissEnabled,
+                openAiSettings = { aiSettingsOpen = true },
+            )
         }
     }
     if (aiSettingsOpen) AiOfflineSettingsDialog { aiSettingsOpen = false }
@@ -78,6 +86,8 @@ internal fun VueltyAppearanceDialog(bindings: VueltyAppearanceBindings, dismiss:
 internal fun VueltyAppearanceScreen(
     bindings: VueltyAppearanceBindings,
     dismiss: () -> Unit,
+    backupEntry: (@Composable () -> Unit)? = null,
+    dismissEnabled: Boolean = true,
     openAiSettings: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -94,7 +104,7 @@ internal fun VueltyAppearanceScreen(
         ) {
             Text(stringResource(R.string.appearance_title),
                 style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
-            TextButton(onClick = dismiss, modifier = Modifier.testTag("appearance-settings-done")) {
+            TextButton(onClick = dismiss, enabled = dismissEnabled, modifier = Modifier.testTag("appearance-settings-done")) {
                 Text(stringResource(R.string.appearance_done))
             }
         }
@@ -106,9 +116,11 @@ internal fun VueltyAppearanceScreen(
                     .verticalScroll(vertical).padding(horizontal = 16.dp, vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                AppearanceLanguageCard(bindings.languageOptions, bindings.activeLanguage) {
-                    dismiss()
-                    bindings.selectLanguage(it)
+                AppearanceLanguageCard(bindings.languageOptions, bindings.activeLanguage, enabled = dismissEnabled) {
+                    if (dismissEnabled) {
+                        dismiss()
+                        bindings.selectLanguage(it)
+                    }
                 }
                 AppearancePanel(
                     state = bindings.settings,
@@ -126,6 +138,15 @@ internal fun VueltyAppearanceScreen(
                                 modifier = Modifier.testTag("appearance-ai-settings-open")) {
                                 Text(stringResource(R.string.local_model_open))
                             }
+                        }
+                    }
+                }
+                if (backupEntry != null) {
+                    OutlinedCard(Modifier.fillMaxWidth().testTag("appearance-backup-card")) {
+                        Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                            Text(stringResource(R.string.trip_backup_settings_title),
+                                style = MaterialTheme.typography.titleSmall)
+                            backupEntry()
                         }
                     }
                 }
@@ -152,6 +173,7 @@ internal fun VueltyAppearanceScreen(
 private fun AppearanceLanguageCard(
     options: List<VueltyAppearanceOption>,
     activeKey: String,
+    enabled: Boolean = true,
     select: (String) -> Unit,
 ) {
     val current = options.firstOrNull { it.key == activeKey }
@@ -168,7 +190,7 @@ private fun AppearanceLanguageCard(
             Text(stringResource(R.string.appearance_language_title),
                 style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
             Box {
-                FilledTonalButton(onClick = { expanded = true },
+                FilledTonalButton(onClick = { expanded = true }, enabled = enabled,
                     modifier = Modifier.testTag("appearance-language-picker")) {
                     Text(selectedLabel)
                     Icon(Icons.Default.ArrowDropDown, contentDescription = null)
@@ -179,6 +201,7 @@ private fun AppearanceLanguageCard(
                         val chosen = option.key == current.key
                         DropdownMenuItem(
                             text = { Text(appearanceLanguageLabel(option)) },
+                            enabled = enabled,
                             trailingIcon = if (chosen) ({ Icon(Icons.Default.Check, contentDescription = null) }) else null,
                             onClick = {
                                 expanded = false
