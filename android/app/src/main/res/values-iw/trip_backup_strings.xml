@@ -7,7 +7,8 @@
     <string name="trip_backup_not_selected">לא נבחר גיבוי שניתן לקרוא. בחר שוב קובץ גיבוי מקומי.</string>
     <string name="trip_backup_save">שמירת גיבוי טיול</string>
     <string name="trip_backup_no_picker">אין בורר קבצים מקומי זמין.</string>
-    <string name="trip_backup_preview">תצוגה מקדימה של הגיבוי</string>
+    <string name="trip_backup_preview">פתיחת גיבוי טיול</string>
+    <string name="trip_backup_settings_title">גיבוי ושחזור</string>
     <string name="trip_backup_export_title">לשמור גיבוי לטיול הזה?</string>
     <string name="trip_backup_export_disclosure">הגיבוי כולל את שם הטיול, היעדים, התאריכים והשמות, הקטגוריות והשעות של התוכניות ביומן. הוא לא כולל מקומות לינה, מיקומים, הערות פרטיות, כרטיסים או נתוני חשבון. הקובץ אינו מוצפן.</string>
     <string name="trip_backup_prepare_failed">לא ניתן להכין את הגיבוי או לבחור מיקום לשמירתו.</string>
