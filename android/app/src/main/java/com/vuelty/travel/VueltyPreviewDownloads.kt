@@ -52,8 +52,8 @@ internal object VueltyPreviewDownloads {
         val checksumUri = updateStage(VueltyUpdateStage.ChecksumUrl) { startUri(offer, offer.checksums) }
         val apkUri = updateStage(VueltyUpdateStage.ApkUrl) { startUri(offer, offer.apk) }
         val checksum = updateStage(VueltyUpdateStage.ChecksumTransport) {
-            readAsset(checksumUri, offer.checksums.size, checkpoint, VueltyUpdateStage.ChecksumRedirect) { body ->
-                val bytes = ByteArray(offer.checksums.size.toInt())
+            readAsset(checksumUri, offer.checksums.size, 8192L, checkpoint, VueltyUpdateStage.ChecksumRedirect) { body, size ->
+                val bytes = ByteArray(size.toInt())
                 var offset = 0
                 while (offset < bytes.size) {
                     checkpoint()
@@ -70,8 +70,8 @@ internal object VueltyPreviewDownloads {
             }
         }
         return updateStage(VueltyUpdateStage.ApkTransport) {
-            readAsset(apkUri, offer.apk.size, checkpoint, VueltyUpdateStage.ApkRedirect) { body ->
-                VueltyStagedPreview.stage(body, privateCache, offer.apk.size, checksum, checkpoint, onBytesWritten)
+            readAsset(apkUri, offer.apk.size, 128L * 1024 * 1024, checkpoint, VueltyUpdateStage.ApkRedirect) { body, size ->
+                VueltyStagedPreview.stage(body, privateCache, size, checksum, checkpoint, onBytesWritten)
             }
         }
     }
@@ -80,11 +80,11 @@ internal object VueltyPreviewDownloads {
         require(offer.build in 1L..999999999L && version.matches(offer.version))
         val name = when (asset) {
             offer.checksums -> {
-                require(asset.size in 1L..8192L)
+                require(if (offer.atomCandidate) offer.runtime == VueltyPreviewRuntime.Normal && asset.size == 0L else asset.size in 1L..8192L)
                 "SHA256SUMS.txt"
             }
             offer.apk -> {
-                require(asset.size in 1L..(128L * 1024 * 1024))
+                require(if (offer.atomCandidate) offer.runtime == VueltyPreviewRuntime.Normal && asset.size == 0L else asset.size in 1L..(128L * 1024 * 1024))
                 offer.runtime.apkName(offer.version, offer.build)
             }
             else -> throw IllegalArgumentException("Unknown Preview asset")
@@ -112,8 +112,8 @@ internal object VueltyPreviewDownloads {
             }
     }
 
-    private fun <T> readAsset(start: URI, expectedSize: Long, checkpoint: () -> Unit,
-        redirectStage: VueltyUpdateStage, consume: (InputStream) -> T,
+    private fun <T> readAsset(start: URI, expectedSize: Long, maximumSize: Long, checkpoint: () -> Unit,
+        redirectStage: VueltyUpdateStage, consume: (InputStream, Long) -> T,
     ): T {
         var target = start
         repeat(2) { hop ->
@@ -134,10 +134,16 @@ internal object VueltyPreviewDownloads {
                             throw IOException("Unexpected Preview content encoding")
                         }
                         val declared = connection.getHeaderField("Content-Length")
-                        if (declared != null && declared.toLongOrNull() != expectedSize) {
-                            throw IOException("Unexpected Preview content length")
+                        val size = if (expectedSize == 0L) {
+                            // Atom only: discover the bounded exact length at the explicit download tap.
+                            val candidateLength = declared?.toLongOrNull() ?: throw IOException("Missing Preview content length")
+                            if (candidateLength !in 1L..maximumSize) throw IOException("Invalid Preview content length")
+                            candidateLength
+                        } else {
+                            if (declared != null && declared.toLongOrNull() != expectedSize) throw IOException("Unexpected Preview content length")
+                            expectedSize
                         }
-                        return connection.inputStream.use(consume)
+                        return connection.inputStream.use { consume(it, size) }
                     }
                     301, 302, 303, 307, 308 -> {
                         if (hop != 0) throw VueltyUpdateFailure(redirectStage)
