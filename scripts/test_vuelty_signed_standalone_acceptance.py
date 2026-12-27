@@ -34,8 +34,8 @@ class AcceptanceGuards(unittest.TestCase):
         self.assertFalse(acceptance.ota_only(self.pair()))
         args = self.ota_pair()
         acceptance.require_pair(args)
-        for field, value in (("mode", "skip"), ("baseline_build", 1219),
-                             ("target_build", 1222), ("baseline_sha256", "1" * 64),
+        for field, value in (("mode", "skip"), ("baseline_build", 1220),
+                             ("target_build", 1223), ("baseline_sha256", "1" * 64),
                              ("target_sha256", "2" * 64), ("target_source", "3" * 40)):
             bad = self.ota_pair()
             setattr(bad, field, value)
@@ -70,7 +70,7 @@ class AcceptanceGuards(unittest.TestCase):
                 mock(ui, "assert_effective_display")
                 mock(acceptance, "wait_online_network_ready")
                 adb = mock(ui, "adb", return_value="Success")
-                mock(ui, "installed_identity", side_effect=[(1223, 42)] + [(1224, 42)] * 4)
+                mock(ui, "installed_identity", side_effect=[(args.baseline_build + 3, 42)] + [(args.target_build + 3, 42)] * 4)
                 mock(ui, "first_install_time", return_value="unchanged")
                 installed_bytes = mock(ui, "assert_installed_bytes")
                 mock(ui, "launch")
@@ -84,7 +84,7 @@ class AcceptanceGuards(unittest.TestCase):
                 offline_ask = mock(acceptance, "offline_ask")
                 verify_engine = mock(acceptance, "verify_engine_bytes")
                 acceptance.exercise(args)
-                adb.assert_called_once_with("install", str(args.assets / acceptance.normal(1220)[3]))
+                adb.assert_called_once_with("install", str(args.assets / acceptance.normal(args.baseline_build)[3]))
                 updater.assert_called_once()
                 self.assertEqual(installed_bytes.call_args_list[0].args, (args.baseline_sha256,))
                 self.assertEqual(installed_bytes.call_args_list[1].args, (args.target_sha256,))
