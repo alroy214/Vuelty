@@ -170,6 +170,36 @@ class CalendarLocaleUiTest {
                     dayBody.performTouchInput { if (rtl) swipeLeft() else swipeRight() }
                     compose.onNodeWithTag("calendar-date-jump").performClick()
                     compose.onNodeWithTag("calendar-date-option-$start").assertIsSelected().performClick()
+                    // Whole-body paging must work in every calendar presentation, not only titles.
+                    fun assertSelectedDate(expected: LocalDate) {
+                        compose.onNodeWithTag("calendar-date-jump").performClick()
+                        compose.onNodeWithTag("calendar-date-option-$expected").assertIsSelected().performClick()
+                    }
+                    for ((mode, tag, nextDate) in listOf(
+                        Triple("agenda", "calendar-week-agenda", second),
+                        Triple("compact", "calendar-range-compact", second),
+                        Triple("long", "calendar-range-long", second),
+                        Triple("month", "calendar-month-overview", end),
+                    )) {
+                        compose.onNodeWithTag("calendar-view-mode").performClick()
+                        compose.onNodeWithTag("calendar-view-$mode").performClick()
+                        val body = compose.onNodeWithTag(tag).assertIsDisplayed()
+                        assertSelectedDate(start)
+                        body.performTouchInput {
+                            val y = height * 0.55f
+                            swipe(Offset(width * (if (rtl) 0.15f else 0.85f), y),
+                                Offset(width * (if (rtl) 0.85f else 0.15f), y), durationMillis = 220L)
+                        }
+                        assertSelectedDate(nextDate)
+                        body.performTouchInput { swipeUp() }
+                        assertSelectedDate(nextDate)
+                        body.performTouchInput {
+                            val y = height * 0.55f
+                            swipe(Offset(width * (if (rtl) 0.85f else 0.15f), y),
+                                Offset(width * (if (rtl) 0.15f else 0.85f), y), durationMillis = 500L)
+                        }
+                        assertSelectedDate(start)
+                    }
                     assertEquals(original, dao.trip(trip.id))
                     assertEquals(listOf(event), dao.events(trip.id))
                 }
