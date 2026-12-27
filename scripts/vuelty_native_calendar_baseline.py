@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Signed Normal1222, black-box calendar baseline. Disposable emulator only."""
+"""Signed Normal1222 baseline or exact Normal1223 regression. Disposable emulator only."""
 import argparse
 from collections import defaultdict
 from datetime import date, timedelta
@@ -15,6 +15,7 @@ ISO = re.compile(r'\d{4}-\d{2}-\d{2}$')
 SLOT = re.compile(r'Add event at (\d{4}-\d{2}-\d{2}) (\d{2}:\d{2})$')
 BOUNDS = re.compile(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]$')
 PIN = 'f50eafe034470b1054b54ad725d36de53bebb6675b92486f176174f9103b7536'
+PIN_1223 = 'b8defc8dc8c0e34c31154b3c5fa03de23fe290719de50492022eb7bf8ca3c0da'
 
 class Blocked(AssertionError):
     pass
@@ -24,7 +25,9 @@ def main():
     parser.add_argument('--profile', required=True, choices=['phone', 'tablet'])
     parser.add_argument('--apk', required=True, type=pathlib.Path)
     parser.add_argument('--out', required=True, type=pathlib.Path)
+    parser.add_argument('--exact-normal1223', action='store_true')
     args = parser.parse_args()
+    expected_pin = PIN_1223 if args.exact_normal1223 else PIN
     args.out.mkdir(parents=True, exist_ok=True)
     width, height, density = ui.display_profile(args.profile)
     results, fixture = [], {}
@@ -239,14 +242,16 @@ def main():
         if f'package:{ui.PACKAGE}' in ui.shell('pm','list','packages',ui.PACKAGE).splitlines():
             raise Blocked('baseline package was already installed')
         safe_emulator = True
-        if ui.digest(args.apk) != PIN:
-            raise Blocked('signed baseline digest differs')
+        if args.exact_normal1223 and args.apk.stat().st_size != 8552399:
+            raise Blocked('signed candidate size differs')
+        if ui.digest(args.apk) != expected_pin:
+            raise Blocked('signed audit digest differs')
         ui.shell('wm', 'size', f'{width}x{height}')
         ui.shell('wm', 'density', str(density))
         ui.assert_effective_display('size', f'{width}x{height}')
         ui.assert_effective_display('density', str(density))
         ui.adb('install', str(args.apk))
-        ui.assert_installed_bytes(PIN)
+        ui.assert_installed_bytes(expected_pin)
         ui.launch()
         capture('first-launch')
         fixture_date = ui.make_fixture(width, height, open_editor=open_editor)
