@@ -330,6 +330,8 @@ class MainActivity:ComponentActivity(){
     fun page(delta: Long) {
         day = pageTarget(delta)
     }
+    val calendarRtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+    val pageFromSurface by rememberUpdatedState<(Long) -> Unit> { page(it) }
     fun openMap(location:String){
         try{ctx.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("geo:0,0?q="+Uri.encode(location))))}
         catch(e:Exception){notice="No navigation application is available."}
@@ -619,7 +621,9 @@ class MainActivity:ComponentActivity(){
                         FilledTonalIconButton(onClick={newEvent()},modifier=Modifier.size(40.dp)){Icon(Icons.Default.Add,"Add event")}
                     }
                     HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
-                    Row(Modifier.fillMaxWidth().height(42.dp).padding(horizontal=4.dp),verticalAlignment=Alignment.CenterVertically){
+                    Row(Modifier.fillMaxWidth().height(42.dp).padding(horizontal=4.dp)
+                        .testTag("calendar-week-navigation").pageFromCalendarSurface(calendarRtl) { pageFromSurface(it) },
+                        verticalAlignment=Alignment.CenterVertically){
                         IconButton(onClick={page(-1)},enabled=pageTarget(-1)!=day,modifier=Modifier.size(36.dp)){Icon(Icons.Default.ChevronLeft,"Previous dates",Modifier.size(20.dp))}
                         Row(
                             Modifier.weight(1f).fillMaxHeight().testTag("calendar-date-jump")
@@ -754,7 +758,9 @@ class MainActivity:ComponentActivity(){
                                 })
                         }
                     } else if (view == CalendarDisplay.DAY) {
-                        Column(Modifier.weight(1f).padding(horizontal=10.dp).verticalScroll(rememberScrollState())){
+                        Column(Modifier.weight(1f).fillMaxWidth().testTag("calendar-day-body")
+                            .pageFromCalendarSurface(calendarRtl) { pageFromSurface(it) }
+                            .padding(horizontal=10.dp).verticalScroll(rememberScrollState())){
                             Text(labels.longDay(day),fontSize=14.sp,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.padding(vertical=10.dp))
                             val dayStays = stays.filter { day >= it.checkIn && day < it.checkOut }
                             dayStays.forEach { stay ->
@@ -1322,7 +1328,9 @@ private fun CompactScheduleActions(
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth().height(30.dp).background(MaterialTheme.colorScheme.background),verticalAlignment=Alignment.CenterVertically){
+            Row(Modifier.fillMaxWidth().height(30.dp).background(MaterialTheme.colorScheme.background)
+                .testTag("calendar-grid-stays").pageFromCalendarSurface(rtl) { currentPage(it) },
+                verticalAlignment=Alignment.CenterVertically){
                 Box(Modifier.width(rail),contentAlignment=Alignment.Center){Icon(Icons.Default.Hotel,"Stays",Modifier.size(15.dp),tint=MaterialTheme.colorScheme.onSurfaceVariant)}
                 var i=0
                 while(i<days.size){
