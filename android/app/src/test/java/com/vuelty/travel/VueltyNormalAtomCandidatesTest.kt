@@ -55,4 +55,32 @@ class VueltyNormalAtomCandidatesTest {
         assertNull(parse(feed(*Array(21) { normal })))
         assertNull(parse(feed(normal).replace("http://www.w3.org/2005/Atom", "http://evil.invalid")))
     }
+    @Test fun candidateEligibilityIsNormalManualAuthorizationFailureOnly() {
+        val signer = "5ed9ec9592fec30042bae9b576120d7052b0acdf487f5d33d40b97830fe440fa"
+        val installed = VueltyApkIdentity("com.vuelty.travel.preview", "0.3.0-preview", 1223, setOf(signer))
+        fun eligible(code: Int, identity: VueltyApkIdentity = installed, runtime: VueltyPreviewRuntime = VueltyPreviewRuntime.Normal) =
+            VueltyPreviewDiscovery.atomEligible(identity, runtime, code)
+        assertEquals(true, eligible(401))
+        assertEquals(true, eligible(403))
+        for (code in listOf(200, 302, 404, 429, 500)) assertEquals(false, eligible(code))
+        assertEquals(false, eligible(403, runtime = VueltyPreviewRuntime.Ai))
+        assertEquals(false, eligible(403, installed.copy(runtime = VueltyPreviewRuntime.Ai)))
+        assertEquals(false, eligible(403, installed.copy(signerDigests = setOf("0".repeat(64)))))
+    }
+    @Test fun candidateHasExactAssetUrlsAndPrimaryStillRejectsUnknownLengths() {
+        val candidate = requireNotNull(parse(feed(normal)))
+        val offer = VueltyPreviewDiscovery.atomOffer(candidate)
+        assertEquals(true, offer.atomCandidate)
+        assertEquals(0L, offer.apk.size)
+        assertEquals(0L, offer.checksums.size)
+        assertEquals(candidate.assetRoot + candidate.apkName, VueltyPreviewDownloads.startUri(offer, offer.apk).toString())
+        assertEquals(candidate.assetRoot + "SHA256SUMS.txt", VueltyPreviewDownloads.startUri(offer, offer.checksums).toString())
+        val primary = offer.copy(atomCandidate = false)
+        assertEquals(true, runCatching { VueltyPreviewDownloads.startUri(primary, primary.apk) }.isFailure)
+        val forged = offer.copy(apk = offer.apk.copy(downloadUrl = "https://evil.invalid/file.apk"))
+        assertEquals(true, runCatching { VueltyPreviewDownloads.startUri(forged, forged.apk) }.isFailure)
+        assertNull(VueltyPreviewDownloads.assetRedirect("https://evil.invalid/github-production-release-asset-123/file"))
+        assertNull(VueltyPreviewDownloads.assetRedirect("http://release-assets.githubusercontent.com/github-production-release-asset-123/file"))
+        assertEquals("https://release-assets.githubusercontent.com/github-production-release-asset-123/file", VueltyPreviewDownloads.assetRedirect("https://release-assets.githubusercontent.com/github-production-release-asset-123/file").toString())
+    }
 }
