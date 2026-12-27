@@ -18,10 +18,10 @@ internal class VueltyPreviewPackages(private val context: Context) {
             ?: throw IOException("Installed Preview signing identity unavailable")
 
     @Suppress("DEPRECATION")
-    fun archive(apk: File): VueltyApkIdentity? {
+    fun archive(apk: File, requireExplicitNormal: Boolean = false): VueltyApkIdentity? {
         if (!apk.isFile) return null
         val info = manager.getPackageArchiveInfo(apk.absolutePath, signingFlags()) ?: return null
-        return identity(info)
+        return identity(info, requireExplicitNormal)
     }
 
     /** Blocking. Caller must publish busy state and call only after the user's explicit download tap. */
@@ -44,7 +44,7 @@ internal class VueltyPreviewPackages(private val context: Context) {
         try {
             checkActive()
             val candidate = updateStage(VueltyUpdateStage.ArchiveIdentity) {
-                archive(apk) ?: throw IOException("Preview archive unavailable")
+                archive(apk, requireExplicitNormal = offer.atomCandidate) ?: throw IOException("Preview archive unavailable")
             }
             val latest = updateStage(VueltyUpdateStage.InstalledIdentity) { installed() }
             if (offer.runtime != (requestedRuntime ?: latest.runtime)) {
@@ -67,7 +67,7 @@ internal class VueltyPreviewPackages(private val context: Context) {
     }
 
     @Suppress("DEPRECATION")
-    private fun identity(info: PackageInfo): VueltyApkIdentity? {
+    private fun identity(info: PackageInfo, requireExplicitNormal: Boolean = false): VueltyApkIdentity? {
         val name = info.versionName ?: return null
         val code = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
         val signatures = if (Build.VERSION.SDK_INT >= 28) {
@@ -81,7 +81,9 @@ internal class VueltyPreviewPackages(private val context: Context) {
                 "%02x".format(it.toInt() and 0xff)
             }
         }.toSet()
-        val runtime = when (info.applicationInfo?.metaData?.get("com.vuelty.travel.LOCAL_TRAVEL_ENGINE")) {
+        val marker = info.applicationInfo?.metaData?.get("com.vuelty.travel.LOCAL_TRAVEL_ENGINE")
+        if (requireExplicitNormal && marker != "normal") return null
+        val runtime = when (marker) {
             null, "normal" -> VueltyPreviewRuntime.Normal
             "ai" -> VueltyPreviewRuntime.Ai
             else -> return null

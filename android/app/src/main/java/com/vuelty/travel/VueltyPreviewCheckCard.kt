@@ -215,7 +215,14 @@ internal fun VueltyPreviewCheckCard(
                 is PreviewCheckStatus.Downloading -> stringResource(R.string.preview_update_downloading)
                 is PreviewCheckStatus.Ready -> stringResource(R.string.preview_update_verified)
                 is PreviewCheckStatus.DownloadFailed -> stringResource(current.stage?.messageResource() ?: R.string.preview_update_download_error)
-                is PreviewCheckStatus.Available -> stringResource(R.string.preview_update_found, current.offer.version)
+                is PreviewCheckStatus.Available -> if (current.offer.atomCandidate) {
+                    val version = "\u2066" + current.offer.version + "\u2069"
+                    when (context.resources.configuration.locales[0].language) {
+                        "he", "iw" -> "גרסת ניסיון זמינה לבדיקה: $version. תאומת לאחר ההורדה."
+                        "es" -> "Posible actualización $version. Se verificará tras la descarga."
+                        else -> "Update candidate $version. Verified after download."
+                    }
+                } else stringResource(R.string.preview_update_found, current.offer.version)
             }
             if (result != null) {
                 Text(result, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
@@ -251,7 +258,7 @@ internal fun VueltyPreviewCheckCard(
                                 try {
                                     val verified = withContext(Dispatchers.IO) {
                                         download(available, { ensureActive() }) { written ->
-                                            progress.value = (100 * written / available.apk.size).toInt().coerceIn(0, 99)
+                                            if (!available.atomCandidate) progress.value = (100 * written / available.apk.size).toInt().coerceIn(0, 99)
                                         }.also { pending = it }
                                     }
                                     staged[0] = verified
