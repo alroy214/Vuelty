@@ -8,6 +8,8 @@ import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.Locales
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertContentDescriptionContains
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
@@ -205,12 +207,12 @@ class CalendarLocaleUiTest {
                     for (offset in 0L..6L) {
                         val date = start.plusDays(offset)
                         val header = compose.onNodeWithTag("calendar-grid-date-$date").assertIsDisplayed()
-                        val slot = compose.onNodeWithContentDescription("Add event at $date 10:00")
+                        val slot = compose.onNodeWithTag("calendar-grid-slot-$date-10:00")
                         if (date <= end) {
                             header.assertIsEnabled()
-                            slot.assertExists()
+                            slot.assertExists().assertHasClickAction()
                         } else {
-                            header.assertIsNotEnabled()
+                            header.assertIsNotEnabled().assertContentDescriptionContains("Outside this trip", substring = true)
                             slot.assertDoesNotExist()
                         }
                     }
