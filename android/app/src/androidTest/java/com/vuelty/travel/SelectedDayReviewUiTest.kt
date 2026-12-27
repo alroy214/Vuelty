@@ -102,13 +102,13 @@ class SelectedDayReviewUiTest {
                         val target = "calendar-hour-option-$hour"
                         compose.onNodeWithTag("calendar-hour-options").performScrollToNode(hasTestTag(target))
                         compose.onNodeWithTag(target).performClick()
-                        compose.onNodeWithContentDescription("Add event at $day $time").assertIsDisplayed()
-                        compose.onNodeWithContentDescription("Add event at $day $time")
+                        compose.onNodeWithTag("calendar-grid-slot-$day-$time").assertIsDisplayed()
+                        compose.onNodeWithTag("calendar-grid-slot-$day-$time")
                             .performScrollTo().assertIsDisplayed()
                         selectView("day")
                         awaitText("No events").assertIsDisplayed()
                         selectView("grid")
-                        compose.onNodeWithContentDescription("Add event at $day $time")
+                        compose.onNodeWithTag("calendar-grid-slot-$day-$time")
                             .assertIsDisplayed()
                     }
                     assertEquals(emptyList<EventRow>(), dao.events(trip.id))
@@ -137,7 +137,7 @@ class SelectedDayReviewUiTest {
                     try {
                         awaitText("Dec 11 – Dec 12").assertIsDisplayed()
                         fun openEditor() {
-                            compose.onNodeWithContentDescription("Add event at $day 23:30")
+                            compose.onNodeWithTag("calendar-grid-slot-$day-23:30")
                                 .performScrollTo().assertIsDisplayed().performClick()
                             awaitText("Event editor").assertIsDisplayed()
                             compose.onNodeWithText("Live preview").assertDoesNotExist()
@@ -281,7 +281,7 @@ class SelectedDayReviewUiTest {
                 }) {
                     awaitText("Dec 11 – Dec 12").assertIsDisplayed()
                     fun openLateSlot() {
-                        compose.onNodeWithContentDescription("Add event at $day 23:30")
+                        compose.onNodeWithTag("calendar-grid-slot-$day-23:30")
                             .performScrollTo().assertIsDisplayed().performClick()
                         awaitText("Event editor").assertIsDisplayed()
                         compose.onNodeWithTag("event-edit-start").performScrollTo()
@@ -917,7 +917,7 @@ class SelectedDayReviewUiTest {
                     }
                     fun dragEnd() {
                         var halfHourHeight = 0f
-                        compose.onNodeWithContentDescription("Add event at $day 13:00", useUnmergedTree = true)
+                        compose.onNodeWithTag("calendar-grid-slot-$day-13:00", useUnmergedTree = true)
                             .performTouchInput { halfHourHeight = height.toFloat() }
                         handle.performTouchInput {
                             down(center)
@@ -2391,7 +2391,7 @@ class SelectedDayReviewUiTest {
                     compose.onNodeWithTag("calendar-hour-options")
                         .performScrollToNode(hasTestTag("calendar-hour-option-16"))
                     compose.onNodeWithTag("calendar-hour-option-16").performClick()
-                    val afternoon = compose.onNodeWithContentDescription("Add event at $bookingDate 16:30")
+                    val afternoon = compose.onNodeWithTag("calendar-grid-slot-$bookingDate-16:30")
                     val body = compose.onNodeWithTag("calendar-grid-body")
                     fun afternoonOffset(): Float = afternoon.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top -
                         body.fetchSemanticsNode().boundsInRoot.top
