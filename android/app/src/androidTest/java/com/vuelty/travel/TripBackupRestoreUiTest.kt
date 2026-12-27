@@ -13,8 +13,12 @@ import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
+import com.alroy.foundation.appearance.PersonalPalette
 import androidx.compose.ui.test.performClick
 import androidx.core.app.ActivityOptionsCompat
 import androidx.lifecycle.ViewModel
@@ -30,6 +34,7 @@ import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -43,7 +48,7 @@ import org.junit.runner.RunWith
 class TripBackupRestoreUiTest {
     @get:Rule val compose = createEmptyComposeRule()
 
-    @Test fun previewAndCancelAreReadOnlyThenConfirmationRestoresToANewTripFromHome() {
+    @Test fun settingsPreviewAndCancelAreReadOnlyThenConfirmationRestoresToANewTrip() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val resolver = context.contentResolver
         val fixtureId = UUID.randomUUID()
@@ -61,6 +66,7 @@ class TripBackupRestoreUiTest {
         val refreshStarted = CountDownLatch(1)
         val releaseRefresh = CountDownLatch(1)
         val holdRefresh = AtomicBoolean(true)
+        val pickerLaunches = AtomicInteger(0)
         try {
             checkNotNull(resolver.openOutputStream(picked)).use { it.write(TripBackupCodec.encode(backup)) }
             val dao = database.travelDao()
@@ -93,7 +99,11 @@ class TripBackupRestoreUiTest {
                         check(request.type == "application/octet-stream")
                         check(request.hasCategory(Intent.CATEGORY_OPENABLE))
                         check(request.getBooleanExtra(Intent.EXTRA_LOCAL_ONLY, false))
-                        dispatchResult(requestCode, Activity.RESULT_OK, Intent().setData(picked))
+                        if (pickerLaunches.incrementAndGet() == 1) {
+                            dispatchResult(requestCode, Activity.RESULT_CANCELED, null)
+                        } else {
+                            dispatchResult(requestCode, Activity.RESULT_OK, Intent().setData(picked))
+                        }
                     }
                 }
             }
@@ -109,7 +119,13 @@ class TripBackupRestoreUiTest {
                     activity.setContent {
                         MaterialTheme {
                             CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
-                                TripHome(activity, repository)
+                                TripHome(activity, repository, VueltyAppearanceBindings(
+                                    settings = AppearancePreferences(activity).settings,
+                                    change = { error("No appearance change expected") },
+                                    personalPalette = PersonalPalette(colors = emptyList(), add = {}, remove = {}),
+                                    languageOptions = listOf(VueltyAppearanceOption("en", R.string.appearance_language_english)),
+                                    activeLanguage = "en", selectLanguage = { error("No language change expected") },
+                                ))
                             }
                         }
                     }
@@ -118,15 +134,35 @@ class TripBackupRestoreUiTest {
                     compose.waitUntil(12_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().size == count }
                 }
                 fun review() {
-                    compose.onNodeWithText("Preview trip backup").performClick()
+                    compose.onNodeWithText("Open trip backup").performScrollTo().performClick()
                     awaitCount("Trip backup preview")
                     awaitCount(context.getString(R.string.trip_backup_plan_counts, 1, 1))
                     compose.onNodeWithText("Review restore").performClick()
                     awaitCount("Restore as a new trip?")
                     awaitCount(context.getString(R.string.trip_backup_restore_disclosure, 1))
                 }
+                fun openSettings() {
+                    compose.onNodeWithTag("appearance-open").performClick()
+                    compose.onNodeWithTag("appearance-backup-card").performScrollTo()
+                    awaitCount("Backup & restore")
+                    awaitCount("Open trip backup")
+                }
+                fun closeSettings() {
+                    compose.onNodeWithTag("appearance-settings-done").performClick()
+                    awaitCount("Open trip backup", 0)
+                }
                 awaitCount("Your trips")
-                awaitCount("Preview trip backup")
+                compose.waitUntil(12_000) {
+                    compose.onAllNodesWithTag("trip-home-create").fetchSemanticsNodes().size == 1
+                }
+                awaitCount("Open trip backup", 0)
+                awaitCount("Preview trip backup", 0)
+                openSettings()
+                assertEquals(0, pickerLaunches.get())
+                assertTrue(dao.trips().isEmpty())
+                compose.onNodeWithText("Open trip backup").performScrollTo().performClick()
+                assertEquals(1, pickerLaunches.get())
+                awaitCount("Trip backup preview", 0)
                 assertTrue(dao.trips().isEmpty())
                 review()
                 assertTrue(dao.trips().isEmpty())
@@ -144,17 +180,24 @@ class TripBackupRestoreUiTest {
                 } finally {
                     releaseRefresh.countDown()
                 }
-                awaitCount(title)
                 awaitCount(completion)
+                closeSettings()
+                awaitCount(title)
+                assertEquals(3, pickerLaunches.get())
                 val first = dao.trips().single()
                 val saved = dao.events(first.id).single()
                 assertFalse(saved.locked)
                 assertEquals("Local plan", saved.title)
 
+                openSettings()
+                assertEquals(3, pickerLaunches.get())
                 review()
                 assertEquals(listOf(first), dao.trips())
                 compose.onNodeWithText("Create new trip").performClick()
+                awaitCount(completion)
+                closeSettings()
                 awaitCount(title, 2)
+                assertEquals(4, pickerLaunches.get())
                 val second = dao.trips().single { it.id != first.id }
                 assertEquals(first, dao.trip(first.id))
                 assertEquals(listOf(saved), dao.events(first.id))

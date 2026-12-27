@@ -29,6 +29,7 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun TripBackupEntry(
     tripId: String?, repository: TripRepository, onRestored: () -> Unit, enabled: Boolean = true,
+    onWorkingChanged: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -42,6 +43,7 @@ internal fun TripBackupEntry(
     fun work(@StringRes error: Int, action: suspend () -> Unit) {
         status = null
         busy = true
+        onWorkingChanged(true)
         scope.launch {
             try {
                 action()
@@ -51,6 +53,7 @@ internal fun TripBackupEntry(
                 status = error
             } finally {
                 busy = false
+                onWorkingChanged(false)
             }
         }
     }

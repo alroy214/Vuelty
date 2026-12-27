@@ -7,7 +7,8 @@
     <string name="trip_backup_not_selected">No readable backup was selected. Choose a local backup file again.</string>
     <string name="trip_backup_save">Save trip backup</string>
     <string name="trip_backup_no_picker">No local file picker is available.</string>
-    <string name="trip_backup_preview">Preview trip backup</string>
+    <string name="trip_backup_preview">Open trip backup</string>
+    <string name="trip_backup_settings_title">Backup &amp; restore</string>
     <string name="trip_backup_export_title">Save this trip’s backup</string>
     <string name="trip_backup_export_disclosure">Includes trip name, destinations, dates and calendar plan titles, categories and times. Does not include stays, locations, private notes, tickets or account data. The file is not encrypted.</string>
     <string name="trip_backup_prepare_failed">Could not prepare or choose a location for this backup.</string>
