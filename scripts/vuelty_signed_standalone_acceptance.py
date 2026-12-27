@@ -24,11 +24,11 @@ ENGINE_MANIFEST_SHA = "6c96fc979adbb9fb01949ee921f337ea9bd37fa45766a07b1fd77a5c2
 ENGINE_BYTES = 49199222
 CHOICE = "Use offline AI"
 INSTALLERS = ("com.google.android.packageinstaller", "com.android.packageinstaller")
-OTA_ONLY_BASE_SOURCE = "75c4094cdf09a233ed3770b1dc141215915b8876"
-OTA_ONLY_PAIR = (1220, 1221,
-    "305566c129f677b748dca05e289e2969a96dea1463e0c475dab7a7497dd96d6e",
+OTA_ONLY_BASE_SOURCE = "81da3df830803fd9fa7fd041ffcd25a9205caf6b"
+OTA_ONLY_PAIR = (1221, 1222,
     "c49aa7d262044dbc9fac4c9e5bef881afa6b265464ca832043603162f0c90887",
-    "81da3df830803fd9fa7fd041ffcd25a9205caf6b")
+    "f50eafe034470b1054b54ad725d36de53bebb6675b92486f176174f9103b7536",
+    "5aedfa15651b68ef4335d32f3ad3ae1f56d6b73b")
 
 
 def ota_only(args):
@@ -49,7 +49,7 @@ def require_pair(args):
     if ota_only(args):
         require((args.baseline_build, args.target_build, args.baseline_sha256,
                  args.target_sha256, args.target_source) == OTA_ONLY_PAIR,
-                "OTA-only mode requires exact reviewed Normal1220 to Normal1221 pair")
+                "OTA-only mode requires exact reviewed Normal1221 to Normal1222 pair")
 
 
 def exact_public_release(feed, tag):
@@ -95,7 +95,7 @@ def preflight(args):
         size = packaging(args.assets / variant[3], "normal")
         print(f"Signed model/engine-free normal {build}: {size} bytes", flush=True)
     if ota_only(args):
-        print("Exact public Normal1220/1221 sources and official normal APKs verified; no installation yet.", flush=True)
+        print("Exact public Normal1221/1222 sources and official normal APKs verified; no installation yet.", flush=True)
     else:
         print("Exact public source, official normal APKs and engine-2 immutable receipt verified; no installation yet.", flush=True)
 
@@ -508,7 +508,7 @@ def exercise(args):
     print("Verified native signed OTA, exact installed base, original UID/install time, and retained calendar/language", flush=True)
     no_engine()
     if ota_only(args):
-        print(f"PASS {args.profile}: actual signed Normal1220 to Normal1221 OTA, retained calendar/language/UID/install time; no engine or model install or guide search performed. Emulator only.", flush=True)
+        print(f"PASS {args.profile}: actual signed Normal1221 to Normal1222 OTA, retained calendar/language/UID/install time; no engine or model install or guide search performed. Emulator only.", flush=True)
         return
     choose_engine(width, height)
     offline_ask(width, height)
