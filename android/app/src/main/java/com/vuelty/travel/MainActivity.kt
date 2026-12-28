@@ -258,7 +258,7 @@ class MainActivity:ComponentActivity(){
         if(date !in trip.start..trip.end){notice="Choose a date inside your trip.";return}
         edit=Event(title="",date=date,start=time,end=time.plusHours(1).takeIf{it>time},category=Category.SIGHTSEEING)
     }
-    val span = (if (view == CalendarDisplay.WEEK) 7 else calendarPageSpan(windowDays, view == CalendarDisplay.FOUR_DAYS)).toLong()
+    val span = calendarPageSpan(windowDays, view == CalendarDisplay.FOUR_DAYS).toLong()
     // A window is a trip-anchored page, not a rolling range around the selected day.
     fun windowAnchor(date: LocalDate): LocalDate {
         val offset = date.coerceIn(trip.start, trip.end).toEpochDay() - trip.start.toEpochDay()
@@ -322,7 +322,7 @@ class MainActivity:ComponentActivity(){
     }
     fun pageTarget(delta: Long): LocalDate = when (view) {
         CalendarDisplay.DAY -> day.plusDays(delta).coerceIn(trip.start, trip.end)
-        CalendarDisplay.FOUR_DAYS, CalendarDisplay.WEEK -> windowStart.plusDays(delta * if (view == CalendarDisplay.WEEK) 7L else span)
+        CalendarDisplay.FOUR_DAYS, CalendarDisplay.WEEK -> windowStart.plusDays(delta * span)
             .coerceIn(trip.start, lastWindowStart).let { if (it == windowStart) day else it }
         CalendarDisplay.MONTH -> if (resolvedSurface == "month") stepCalendarMonth(trip.start, trip.end, day, delta)
             else windowStart.plusDays(delta * span).coerceIn(trip.start, lastWindowStart)
@@ -332,7 +332,7 @@ class MainActivity:ComponentActivity(){
         day = pageTarget(delta)
     }
     val calendarRtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
-    val pageFromSurface by rememberUpdatedState<(Long) -> Unit> { page(it) }
+    val pageFromSurface by rememberUpdatedState<(Long) -> Unit> { page(it) } fun pageWeek(delta: Long) { val lastWeekStart = trip.start.plusDays(((trip.end.toEpochDay() - trip.start.toEpochDay()) / 7) * 7); if ((delta > 0 && windowStart >= lastWeekStart) || (delta < 0 && windowStart <= trip.start)) return; val target = windowStart.plusDays(delta * 7).coerceIn(trip.start, lastWeekStart); if (target != windowStart) { windowDays = 7; rangeExplicit = true; day = target } } val pageWeekFromSurface by rememberUpdatedState<(Long) -> Unit> { pageWeek(it) }
     fun openMap(location:String){
         try{ctx.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("geo:0,0?q="+Uri.encode(location))))}
         catch(e:Exception){notice="No navigation application is available."}
@@ -626,7 +626,7 @@ class MainActivity:ComponentActivity(){
                     }
                     HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
                     Row(Modifier.fillMaxWidth().height(42.dp).padding(horizontal=4.dp)
-                        .testTag("calendar-week-navigation").pageFromCalendarSurface(calendarRtl) { pageFromSurface(it) },
+                        .testTag("calendar-week-navigation").pageFromCalendarSurface(calendarRtl) { if (view == CalendarDisplay.WEEK) pageWeekFromSurface(it) else pageFromSurface(it) },
                         verticalAlignment=Alignment.CenterVertically){
                         IconButton(onClick={page(-1)},enabled=pageTarget(-1)!=day,modifier=Modifier.size(36.dp)){Icon(Icons.Default.ChevronLeft,stringResource(R.string.calendar_previous_dates),Modifier.size(20.dp))}
                         Row(
@@ -749,7 +749,7 @@ class MainActivity:ComponentActivity(){
                                 }
                             }
                             CalendarWeekAgenda(week, day, events, calendarLocale, Modifier.weight(1f),
-                                arrivals = arrivals, stays = stays, onPage = { delta -> pageFromSurface(delta) }, overnight = workspace.plannedOvernight,
+                                arrivals = arrivals, stays = stays, onPage = { delta -> pageWeekFromSurface(delta) }, overnight = workspace.plannedOvernight,
                                 revision = revision, onOpenDay = {
                                     day = it
                                     openDayDetail()
