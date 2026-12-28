@@ -1183,7 +1183,21 @@ class SelectedDayReviewUiTest {
                         assertEquals(0, ignRequests.get())
                         val monceauCheck = hasText(context.getString(R.string.itinerary_monceau_walk_check)) and
                             hasClickAction()
-                        compose.onNodeWithTag("selected-day-review-list").performScrollToNode(monceauCheck)
+                        val monceauList = compose.onNodeWithTag("selected-day-review-list")
+                        val monceauButton = compose.onNode(monceauCheck)
+                        compose.waitUntil(timeoutMillis = 12_000) { monceauList.isDisplayed() }
+                        // As in chooseReview, use touch instead of the lazy descendant scan,
+                        // which can observe stale semantics off the UI thread during remeasure.
+                        if (!monceauButton.isDisplayed()) monceauList.performScrollToIndex(0)
+                        var swipes = 0
+                        while (!monceauButton.isDisplayed() && swipes < 12) {
+                            monceauList.performTouchInput {
+                                swipeUp(startY = height * 0.80f, endY = height * 0.32f, durationMillis = 500)
+                            }
+                            compose.waitForIdle()
+                            swipes++
+                        }
+                        monceauButton.assertIsDisplayed()
                         compose.onNode(monceauCheck).performScrollTo().assertIsDisplayed()
                         // Resolve a fresh node after lazy scrolling and invoke its action on the UI thread.
                         compose.onNode(monceauCheck).performSemanticsAction(SemanticsActions.OnClick)
