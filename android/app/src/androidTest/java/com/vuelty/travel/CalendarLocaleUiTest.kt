@@ -139,11 +139,31 @@ class CalendarLocaleUiTest {
                     val second = start.plusDays(7)
                     compose.onNodeWithTag("calendar-grid-date-$second").assertIsSelected()
                     compose.onNodeWithTag("calendar-grid-date-$end").assertIsDisplayed()
+                    // Return before the vertical-scroll check so the original event is still in view.
+                    grid.performTouchInput { if (rtl) swipeLeft() else swipeRight() }
+                    compose.onNodeWithTag("calendar-grid-date-$start").assertIsSelected()
+                    val returnedBounds = grid.fetchSemanticsNode().boundsInRoot
+                    val returnedCard = compose.onNodeWithText("Gesture anchor").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                    val naturalFrom = Offset(returnedCard.center.x - returnedBounds.left, returnedCard.center.y - returnedBounds.top)
+                    grid.performTouchInput {
+                        val targetX = width * (if (rtl) 0.95f else 0.05f)
+                        val diagonal = minOf(kotlin.math.abs(targetX - naturalFrom.x) * 0.32f, height * 0.12f)
+                        val targetY = naturalFrom.y + if (naturalFrom.y < height / 2f) diagonal else -diagonal
+                        swipe(start = naturalFrom, end = Offset(targetX, targetY), durationMillis = 650L)
+                    }
+                    compose.onNodeWithTag("calendar-grid-date-$second").assertIsSelected()
                     grid.performTouchInput { if (rtl) swipeRight() else swipeLeft() }
                     compose.onNodeWithTag("calendar-grid-date-$second").assertIsSelected()
                     grid.performTouchInput { swipeUp() }
                     compose.onNodeWithTag("calendar-grid-date-$second").assertIsSelected()
-                    grid.performTouchInput { if (rtl) swipeLeft() else swipeRight() }
+                    // A natural, mildly diagonal reverse across the body must page only once.
+                    grid.performTouchInput {
+                        val fromX = width * (if (rtl) 0.85f else 0.15f)
+                        val toX = width * (if (rtl) 0.15f else 0.85f)
+                        val y = height * 0.5f
+                        val dy = minOf(kotlin.math.abs(toX - fromX) * 0.30f, height * 0.15f)
+                        swipe(Offset(fromX, y), Offset(toX, y + dy), durationMillis = 650L)
+                    }
                     compose.onNodeWithTag("calendar-grid-date-$start").assertIsSelected()
                     val staysRail = compose.onNodeWithTag("calendar-grid-stays")
                     staysRail.performTouchInput { if (rtl) swipeRight() else swipeLeft() }

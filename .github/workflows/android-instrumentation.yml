@@ -9,6 +9,18 @@ on:
       - 'android/app/src/androidTest/**'
       - 'android/app/src/main/java/com/vuelty/travel/TripRepository.kt'
       - 'android/app/src/main/java/com/vuelty/travel/CalendarWorkspaceRepository.kt'
+      - 'android/app/src/main/**'
+      - 'android/app/src/debug/**'
+      - 'android/app/src/previewDistribution/**'
+      - 'android/app/src/withoutTravelModel/**'
+      - 'android/engine-companion/src/main/aidl/**'
+      - 'android/**/*.gradle'
+      - 'android/**/*.gradle.kts'
+      - 'android/**/gradle.properties'
+      - 'android/**/gradlew'
+      - 'android/**/gradlew.bat'
+      - 'android/**/gradle/**'
+      - 'android/app/lint.xml'
       - '.github/workflows/android-instrumentation.yml'
 permissions:
   contents: read
@@ -21,6 +33,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2 # Include both parents for the exact PR merge comparison.
       - name: Provision pinned shared preferences
         working-directory: .
         run: bash scripts/bootstrap-shared-preferences.sh
@@ -45,6 +59,7 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2
         env:
+          VUELTY_PERSISTENCE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           VUELTY_PROVE_EMBEDDED_ASK: ${{ github.event_name == 'pull_request' && (github.head_ref == 'review/unified-ask-offline-settings' || github.head_ref == 'fix/schedule-seven-day-arbitrary-range') }}
         with:
           api-level: 35

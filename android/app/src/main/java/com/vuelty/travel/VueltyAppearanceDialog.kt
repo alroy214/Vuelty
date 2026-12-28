@@ -1,5 +1,9 @@
 package com.vuelty.travel
 
+import android.graphics.Rect
+import android.view.View
+import android.view.ViewTreeObserver
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,6 +14,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.padding
@@ -29,6 +34,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.selected
@@ -60,6 +67,72 @@ internal data class VueltyAppearanceBindings(
     val selectLanguage: (String) -> Unit,
 )
 
+private data class SettingsResidualInsets(
+    val left: Int = 0,
+    val top: Int = 0,
+    val right: Int = 0,
+    val bottom: Int = 0,
+)
+
+/** Native dialog measurement can extend beyond its actual visible frame on edge-to-edge devices. */
+private fun settingsResidualInsets(view: View): SettingsResidualInsets? {
+    val root = view.rootView
+    if (!root.isAttachedToWindow || root.width <= 0 || root.height <= 0) return null
+    val origin = IntArray(2).also(root::getLocationOnScreen)
+    val bounds = Rect(origin[0], origin[1], origin[0] + root.width, origin[1] + root.height)
+    val visible = Rect().also(root::getWindowVisibleDisplayFrame)
+    if (visible.isEmpty || !visible.intersect(bounds)) return null
+    return SettingsResidualInsets(
+        left = visible.left - bounds.left,
+        top = visible.top - bounds.top,
+        right = bounds.right - visible.right,
+        bottom = bounds.bottom - visible.bottom,
+    )
+}
+
+@Composable
+private fun rememberSettingsDialogInsets(): WindowInsets {
+    val view = LocalView.current
+    var residual by remember(view) { mutableStateOf(SettingsResidualInsets()) }
+    DisposableEffect(view) {
+        fun refresh() {
+            val measured = settingsResidualInsets(view)
+            if (measured != null && measured != residual) residual = measured
+        }
+        var observer: ViewTreeObserver? = null
+        val globalLayout = ViewTreeObserver.OnGlobalLayoutListener { refresh() }
+        fun unbind() {
+            observer?.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(globalLayout)
+            observer = null
+        }
+        fun bind() {
+            val current = view.viewTreeObserver
+            if (observer !== current) {
+                unbind()
+                current.addOnGlobalLayoutListener(globalLayout)
+                observer = current
+            }
+            refresh()
+        }
+        val attachment = object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) { bind() }
+            override fun onViewDetachedFromWindow(v: View) { unbind() }
+        }
+        val layout = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> refresh() }
+        view.addOnAttachStateChangeListener(attachment)
+        view.addOnLayoutChangeListener(layout)
+        if (view.isAttachedToWindow) bind()
+        onDispose {
+            view.removeOnAttachStateChangeListener(attachment)
+            view.removeOnLayoutChangeListener(layout)
+            unbind()
+        }
+    }
+    return remember(residual) {
+        WindowInsets(residual.left, residual.top, residual.right, residual.bottom)
+    }
+}
+
 @Composable
 internal fun VueltyAppearanceDialog(
     bindings: VueltyAppearanceBindings,
@@ -75,6 +148,7 @@ internal fun VueltyAppearanceDialog(
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             VueltyAppearanceScreen(
                 bindings, dismiss, backupEntry = backupEntry, dismissEnabled = dismissEnabled,
+                nativeInsets = rememberSettingsDialogInsets(),
                 openAiSettings = { aiSettingsOpen = true },
             )
         }
@@ -88,13 +162,14 @@ internal fun VueltyAppearanceScreen(
     dismiss: () -> Unit,
     backupEntry: (@Composable () -> Unit)? = null,
     dismissEnabled: Boolean = true,
+    nativeInsets: WindowInsets = WindowInsets(0, 0, 0, 0),
     openAiSettings: () -> Unit,
 ) {
     val context = LocalContext.current
     val appContext = context.applicationContext
     val vertical = rememberScrollState()
     Column(
-        Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)
+        Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.union(nativeInsets))
             .testTag("appearance-settings-screen"),
     ) {
         Row(

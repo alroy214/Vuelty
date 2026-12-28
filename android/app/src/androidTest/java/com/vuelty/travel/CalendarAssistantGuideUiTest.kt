@@ -350,7 +350,7 @@ class CalendarAssistantGuideUiTest {
         exerciseGuideActivity(findFreeSlot = false)
 
     @Test fun guideActivityFindsAFreeSlotWithoutMovingABookingOrWritingBeforeApply() =
-        exerciseGuideActivity(findFreeSlot = true)
+        exerciseGuideActivity(findFreeSlot = true, diagnoseFreeSlot = true)
 
     @Test fun guidePairCancelsThenAppliesBothWithoutANewGuideReadDuringReview() =
         exerciseGuideActivity(findFreeSlot = true, pair = true)
@@ -897,7 +897,7 @@ class CalendarAssistantGuideUiTest {
         findFreeSlot: Boolean, pair: Boolean = false, stale: Boolean = false, reverseSelect: Boolean = false,
         askWindow: Boolean = false, suggest: Boolean = false, travelBuffer: Boolean = false, dated: Boolean = false,
         stagedBreak: Boolean = false, combined: Boolean = false, delayed: Boolean = false, handoff: Boolean = false,
-        comparePace: Boolean = false,
+        comparePace: Boolean = false, diagnoseFreeSlot: Boolean = false,
     ) {
         val target = InstrumentationRegistry.getInstrumentation().targetContext
         val date = LocalDate.of(2026, 12, 15)
@@ -961,10 +961,20 @@ class CalendarAssistantGuideUiTest {
                         }
                     }
                 }
-                fun await(value: String) {
-                    compose.waitUntil(10_000) { compose.onAllNodesWithText(value).fetchSemanticsNodes().isNotEmpty() }
+                fun waitFor(stage: String, condition: () -> Boolean) {
+                    try {
+                        compose.waitUntil(10_000) { condition() }
+                    } catch (failure: androidx.compose.ui.test.ComposeTimeoutException) {
+                        if (diagnoseFreeSlot) {
+                            android.util.Log.i("GuideActivityQA", "stage=$stage providerCalls=${calls.get()}")
+                        }
+                        throw failure
+                    }
                 }
-                compose.waitUntil(10_000) {
+                fun await(value: String, stage: String = "other-ui") {
+                    waitFor(stage) { compose.onAllNodesWithText(value).fetchSemanticsNodes().isNotEmpty() }
+                }
+                waitFor("assistant-open") {
                     compose.onAllNodes(androidx.compose.ui.test.hasTestTag("calendar-assistant-open"))
                         .fetchSemanticsNodes().isNotEmpty()
                 }
@@ -1008,7 +1018,7 @@ class CalendarAssistantGuideUiTest {
                 input.performImeAction()
                 val search = target.getString(R.string.travel_guide_find_activities)
                 fun review(expectedReads: Int) {
-                    await(search)
+                    await(search, "find-activities")
                     if (askWindow) {
                         await(target.getString(R.string.travel_guide_day_window_floor, "10:15"))
                         await(target.getString(R.string.travel_guide_day_window_duration, 45L))
@@ -1017,12 +1027,12 @@ class CalendarAssistantGuideUiTest {
                     val suggestLabel = target.getString(R.string.travel_guide_day_suggest)
                     if (suggest) compose.onNodeWithText(suggestLabel).assertDoesNotExist()
                     compose.onNodeWithText(search).performScrollTo().performClick()
-                    await("Tel Aviv/Jaffa")
+                    await("Tel Aviv/Jaffa", "destination-results")
                     assertEquals(expectedReads - 1, calls.get())
                     if (suggest) compose.onNodeWithText(suggestLabel).assertDoesNotExist()
                     compose.onNodeWithText("Tel Aviv/Jaffa").performScrollTo().performClick()
-                    await("Jaffa Clock Tower")
-                    await(target.getString(R.string.travel_guide_verify))
+                    await("Jaffa Clock Tower", "activity-listed")
+                    await(target.getString(R.string.travel_guide_verify), "verify-label")
                     assertEquals(expectedReads, calls.get())
                     if (suggest) {
                         await("Third place")
@@ -1086,7 +1096,7 @@ class CalendarAssistantGuideUiTest {
                     }
                     val review = target.getString(if (pair) R.string.travel_guide_plan_review_two
                         else R.string.travel_guide_plan_review)
-                    await(review)
+                    await(review, "review-control")
                     compose.onNodeWithText(review).assertIsNotEnabled()
                     if (findFreeSlot) {
                         if (!pair) compose.onNodeWithText(target.getString(R.string.travel_guide_plan_find_slot))
@@ -1114,7 +1124,7 @@ class CalendarAssistantGuideUiTest {
                         }
                     }
                     compose.onNodeWithText(review).performClick()
-                    await(target.getString(R.string.travel_guide_plan_unverified))
+                    await(target.getString(R.string.travel_guide_plan_unverified), "unverified-review")
                     assertEquals(originalEvents, dao.events(trip.id))
                     assertEquals(0L, dao.trip(trip.id)?.revision)
                     assertEquals(expectedReads, calls.get())
@@ -1194,7 +1204,7 @@ class CalendarAssistantGuideUiTest {
                 }
                 val apply = target.getString(R.string.calendar_assistant_apply)
                 compose.onNodeWithText(apply).performScrollTo().performClick()
-                compose.waitUntil(10_000) { dao.trip(trip.id)?.revision == 1L }
+                waitFor("apply-revision") { dao.trip(trip.id)?.revision == 1L }
                 val persisted = dao.events(trip.id)
                 if (newer != null) {
                     await("Newer appointment")
