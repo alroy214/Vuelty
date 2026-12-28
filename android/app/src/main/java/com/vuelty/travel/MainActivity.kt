@@ -332,7 +332,7 @@ class MainActivity:ComponentActivity(){
         day = pageTarget(delta)
     }
     val calendarRtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
-    val pageFromSurface by rememberUpdatedState<(Long) -> Unit> { page(it) }
+    val pageFromSurface by rememberUpdatedState<(Long) -> Unit> { page(it) }; fun pageWeek(delta: Long) { val target = windowStart.plusDays(delta * 7); if (target < trip.start || target > lastWindowStart) { page(delta); return }; windowDays = 7; rangeExplicit = true; day = target }; val pageWeekFromSurface by rememberUpdatedState<(Long) -> Unit> { pageWeek(it) }
     fun openMap(location:String){
         try{ctx.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("geo:0,0?q="+Uri.encode(location))))}
         catch(e:Exception){notice="No navigation application is available."}
@@ -626,7 +626,7 @@ class MainActivity:ComponentActivity(){
                     }
                     HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
                     Row(Modifier.fillMaxWidth().height(42.dp).padding(horizontal=4.dp)
-                        .testTag("calendar-week-navigation").pageFromCalendarSurface(calendarRtl) { pageFromSurface(it) },
+                        .testTag("calendar-week-navigation").pageFromCalendarSurface(calendarRtl) { if (view == CalendarDisplay.WEEK) pageWeekFromSurface(it) else pageFromSurface(it) },
                         verticalAlignment=Alignment.CenterVertically){
                         IconButton(onClick={page(-1)},enabled=pageTarget(-1)!=day,modifier=Modifier.size(36.dp)){Icon(Icons.Default.ChevronLeft,stringResource(R.string.calendar_previous_dates),Modifier.size(20.dp))}
                         Row(
@@ -749,7 +749,7 @@ class MainActivity:ComponentActivity(){
                                 }
                             }
                             CalendarWeekAgenda(week, day, events, calendarLocale, Modifier.weight(1f),
-                                arrivals = arrivals, stays = stays, onPage = { delta -> pageFromSurface(delta) }, overnight = workspace.plannedOvernight,
+                                arrivals = arrivals, stays = stays, onPage = { delta -> pageWeekFromSurface(delta) }, overnight = workspace.plannedOvernight,
                                 revision = revision, onOpenDay = {
                                     day = it
                                     openDayDetail()
