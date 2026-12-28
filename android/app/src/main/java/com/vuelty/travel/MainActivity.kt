@@ -332,7 +332,7 @@ class MainActivity:ComponentActivity(){
         day = pageTarget(delta)
     }
     val calendarRtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
-    val pageFromSurface by rememberUpdatedState<(Long) -> Unit> { page(it) } fun pageWeek(delta: Long) { val lastWeekStart = trip.start.plusDays(((trip.end.toEpochDay() - trip.start.toEpochDay()) / 7) * 7); if ((delta > 0 && windowStart >= lastWeekStart) || (delta < 0 && windowStart <= trip.start)) return; val target = windowStart.plusDays(delta * 7).coerceIn(trip.start, lastWeekStart); if (target != windowStart) { windowDays = 7; rangeExplicit = true; day = target } } val pageWeekFromSurface by rememberUpdatedState<(Long) -> Unit> { pageWeek(it) }
+    val pageFromSurface by rememberUpdatedState<(Long) -> Unit> { page(it) }; fun pageWeek(delta: Long) { val lastWeekStart = trip.start.plusDays(((trip.end.toEpochDay() - trip.start.toEpochDay()) / 7) * 7); if ((delta > 0 && windowStart >= lastWeekStart) || (delta < 0 && windowStart <= trip.start)) return; val target = windowStart.plusDays(delta * 7).coerceIn(trip.start, lastWeekStart); if (target != windowStart) { windowDays = 7; rangeExplicit = true; day = target } }; val pageWeekFromSurface by rememberUpdatedState<(Long) -> Unit> { pageWeek(it) }
     fun openMap(location:String){
         try{ctx.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("geo:0,0?q="+Uri.encode(location))))}
         catch(e:Exception){notice="No navigation application is available."}
