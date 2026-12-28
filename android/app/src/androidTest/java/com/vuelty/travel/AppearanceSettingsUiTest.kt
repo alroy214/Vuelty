@@ -124,6 +124,35 @@ class AppearanceSettingsUiTest {
                 assertTrue("Physical swipes did not reach actual Settings limit: $remaining px", remaining <= 1f)
                 val bodyBounds = body.fetchSemanticsNode().boundsInRoot
                 Log.i("SettingsViewportQA", "stage=bottom-viewport body=$bodyBounds")
+                var nativeOrigin: IntArray? = null
+                var nativeVisible: Rect? = null
+                if (Build.VERSION.SDK_INT >= 29) {
+                    scenario.onActivity { activity ->
+                        val root = checkNotNull(WindowInspector.getGlobalWindowViews().singleOrNull {
+                            it !== activity.window.decorView && it.isShown && it.hasWindowFocus()
+                        }) { "Expected one real focused Settings Dialog window" }
+                        val origin = IntArray(2).also(root::getLocationOnScreen)
+                        val visible = Rect().also(root::getWindowVisibleDisplayFrame)
+                        val nativeBounds = Rect(origin[0], origin[1], origin[0] + root.width, origin[1] + root.height)
+                        Log.i("SettingsViewportQA", "stage=native-frame root=$nativeBounds visible=$visible")
+                        if (Build.VERSION.SDK_INT >= 30) {
+                            val metrics = activity.windowManager.currentWindowMetrics
+                            val systemBars = metrics.windowInsets.getInsets(WindowInsets.Type.systemBars())
+                            val cutout = metrics.windowInsets.getInsets(WindowInsets.Type.displayCutout())
+                            val bars = metrics.windowInsets.getInsets(
+                                WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout(),
+                            )
+                            val safe = Rect(metrics.bounds).apply {
+                                this.left += bars.left; this.top += bars.top; this.right -= bars.right; this.bottom -= bars.bottom
+                            }
+                            Log.i("SettingsViewportQA", "stage=native-metrics bounds=${metrics.bounds} bars=$systemBars cutout=$cutout safe=$safe")
+                            assertTrue("Dialog and activity safe region do not intersect", visible.intersect(safe))
+                        }
+                        Log.i("SettingsViewportQA", "stage=native-safe visible=$visible")
+                        nativeOrigin = origin
+                        nativeVisible = visible
+                    }
+                }
                 val button = displayed("preview-update-check", "final-update-action").assertIsEnabled()
                     .fetchSemanticsNode()
                 val bottom = displayed("appearance-settings-bottom", "final-bottom-spacer").fetchSemanticsNode()
@@ -144,31 +173,16 @@ class AppearanceSettingsUiTest {
                 Log.i("SettingsViewportQA", "remaining=$remaining body=$bodyBounds button=$buttonRect bottom=$bottomRect")
                 if (Build.VERSION.SDK_INT >= 29) {
                     val inWindow = button.boundsInWindow
-                    scenario.onActivity { activity ->
-                        val root = checkNotNull(WindowInspector.getGlobalWindowViews().singleOrNull {
-                            it !== activity.window.decorView && it.isShown && it.hasWindowFocus()
-                        }) { "Expected one real focused Settings Dialog window" }
-                        val origin = IntArray(2).also(root::getLocationOnScreen)
-                        val visible = Rect().also(root::getWindowVisibleDisplayFrame)
-                        if (Build.VERSION.SDK_INT >= 30) {
-                            val metrics = activity.windowManager.currentWindowMetrics
-                            val bars = metrics.windowInsets.getInsets(
-                                WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout(),
-                            )
-                            val safe = Rect(metrics.bounds).apply {
-                                this.left += bars.left; this.top += bars.top; this.right -= bars.right; this.bottom -= bars.bottom
-                            }
-                            assertTrue("Dialog and activity safe region do not intersect", visible.intersect(safe))
-                        }
-                        val screenLeft = origin[0] + inWindow.left
-                        val screenTop = origin[1] + inWindow.top
-                        val screenRight = origin[0] + inWindow.right
-                        val screenBottom = origin[1] + inWindow.bottom
-                        Log.i("SettingsViewportQA", "safe=$visible last=[$screenLeft,$screenTop,$screenRight,$screenBottom]")
-                        assertTrue("Last action is in obscured system-bar/cutout area: safe=$visible, bottom=$screenBottom",
-                            screenLeft >= visible.left - 1f && screenTop >= visible.top - 1f &&
-                                screenRight <= visible.right + 1f && screenBottom <= visible.bottom + 1f)
-                    }
+                    val origin = checkNotNull(nativeOrigin)
+                    val visible = checkNotNull(nativeVisible)
+                    val screenLeft = origin[0] + inWindow.left
+                    val screenTop = origin[1] + inWindow.top
+                    val screenRight = origin[0] + inWindow.right
+                    val screenBottom = origin[1] + inWindow.bottom
+                    Log.i("SettingsViewportQA", "safe=$visible last=[$screenLeft,$screenTop,$screenRight,$screenBottom]")
+                    assertTrue("Last action is in obscured system-bar/cutout area: safe=$visible, bottom=$screenBottom",
+                        screenLeft >= visible.left - 1f && screenTop >= visible.top - 1f &&
+                            screenRight <= visible.right + 1f && screenBottom <= visible.bottom + 1f)
                 }
                 header.performClick()
                 compose.onNodeWithTag("appearance-settings-screen").assertDoesNotExist()
