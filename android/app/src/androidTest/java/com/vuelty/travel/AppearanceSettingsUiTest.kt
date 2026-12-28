@@ -80,6 +80,17 @@ class AppearanceSettingsUiTest {
     @Test fun actualPortraitSettingsDialogReachesEntireLastUpdateAction() {
         // Real Preview window, including the backup card introduced in 1224.
         assumeTrue("Preview has the final update action", context.packageName == "com.vuelty.travel.preview")
+        fun displayed(tag: String, stage: String = tag) = compose.onNodeWithTag(tag).let { node ->
+            val geometry = runCatching {
+                node.fetchSemanticsNode().let { "size=${it.size} bounds=${it.boundsInRoot}" }
+            }.getOrDefault("geometry-unavailable")
+            Log.i("SettingsViewportQA", "stage=$stage tag=$tag $geometry")
+            try {
+                node.assertIsDisplayed()
+            } catch (failure: AssertionError) {
+                throw AssertionError("SettingsViewportQA stage=$stage tag=$tag $geometry not displayed", failure)
+            }
+        }
         val updates = context.getSharedPreferences("system_updates", 0)
         val hadAutomatic = updates.contains("automatic_update_check")
         val previousAutomatic = updates.getBoolean("automatic_update_check", false)
@@ -93,12 +104,14 @@ class AppearanceSettingsUiTest {
                     assertEquals(Configuration.ORIENTATION_PORTRAIT, activity.resources.configuration.orientation)
                 }
                 compose.onNodeWithTag("appearance-open").performClick()
-                compose.onNodeWithTag("appearance-settings-screen").assertIsDisplayed()
-                val header = compose.onNodeWithTag("appearance-settings-done").assertIsDisplayed()
+                displayed("appearance-settings-screen", "opened-dialog")
+                val header = displayed("appearance-settings-done", "initial-header")
                 val initialHeader = header.fetchSemanticsNode().boundsInRoot
-                val body = compose.onNodeWithTag("appearance-settings-content").assertIsDisplayed()
+                val body = displayed("appearance-settings-content", "initial-body")
                 val range = body.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
                 compose.onNodeWithTag("appearance-backup-card").assertExists()
+                val initialMax = compose.runOnIdle { range.maxValue() }
+                Log.i("SettingsViewportQA", "stage=before-scroll max=$initialMax")
                 repeat(16) {
                     if (compose.runOnIdle { range.maxValue() - range.value() > 1f }) {
                         body.performTouchInput { swipeUp() }
@@ -106,11 +119,14 @@ class AppearanceSettingsUiTest {
                     }
                 }
                 val remaining = compose.runOnIdle { range.maxValue() - range.value() }
+                val finalMax = compose.runOnIdle { range.maxValue() }
+                Log.i("SettingsViewportQA", "stage=after-scroll max=$finalMax remaining=$remaining")
                 assertTrue("Physical swipes did not reach actual Settings limit: $remaining px", remaining <= 1f)
                 val bodyBounds = body.fetchSemanticsNode().boundsInRoot
-                val button = compose.onNodeWithTag("preview-update-check").assertIsDisplayed().assertIsEnabled()
+                Log.i("SettingsViewportQA", "stage=bottom-viewport body=$bodyBounds")
+                val button = displayed("preview-update-check", "final-update-action").assertIsEnabled()
                     .fetchSemanticsNode()
-                val bottom = compose.onNodeWithTag("appearance-settings-bottom").assertIsDisplayed().fetchSemanticsNode()
+                val bottom = displayed("appearance-settings-bottom", "final-bottom-spacer").fetchSemanticsNode()
                 val buttonRect = button.boundsInRoot
                 val bottomRect = bottom.boundsInRoot
                 val buttonSize = button.size
@@ -124,7 +140,7 @@ class AppearanceSettingsUiTest {
                     buttonRect.top >= bodyBounds.top - 1f && buttonRect.bottom <= bodyBounds.bottom + 1f)
                 assertTrue("Bottom spacer clipped: $bottomRect vs $bottomSize",
                     bottomRect.height + 1f >= bottomSize.height && bottomRect.bottom <= bodyBounds.bottom + 1f)
-                assertEquals(initialHeader, header.assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
+                assertEquals(initialHeader, displayed("appearance-settings-done", "final-header").fetchSemanticsNode().boundsInRoot)
                 Log.i("SettingsViewportQA", "remaining=$remaining body=$bodyBounds button=$buttonRect bottom=$bottomRect")
                 if (Build.VERSION.SDK_INT >= 29) {
                     val inWindow = button.boundsInWindow
@@ -156,7 +172,7 @@ class AppearanceSettingsUiTest {
                 }
                 header.performClick()
                 compose.onNodeWithTag("appearance-settings-screen").assertDoesNotExist()
-                compose.onNodeWithTag("appearance-open").assertIsDisplayed()
+                displayed("appearance-open", "closed-dialog")
             }
         } finally {
             check(updates.edit().apply {
