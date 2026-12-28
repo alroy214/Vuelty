@@ -258,7 +258,7 @@ class MainActivity:ComponentActivity(){
         if(date !in trip.start..trip.end){notice="Choose a date inside your trip.";return}
         edit=Event(title="",date=date,start=time,end=time.plusHours(1).takeIf{it>time},category=Category.SIGHTSEEING)
     }
-    val span = calendarPageSpan(windowDays, view == CalendarDisplay.FOUR_DAYS).toLong()
+    val span = (if (view == CalendarDisplay.WEEK) 7 else calendarPageSpan(windowDays, view == CalendarDisplay.FOUR_DAYS)).toLong()
     // A window is a trip-anchored page, not a rolling range around the selected day.
     fun windowAnchor(date: LocalDate): LocalDate {
         val offset = date.coerceIn(trip.start, trip.end).toEpochDay() - trip.start.toEpochDay()
