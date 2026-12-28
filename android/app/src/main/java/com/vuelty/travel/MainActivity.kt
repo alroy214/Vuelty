@@ -322,7 +322,7 @@ class MainActivity:ComponentActivity(){
     }
     fun pageTarget(delta: Long): LocalDate = when (view) {
         CalendarDisplay.DAY -> day.plusDays(delta).coerceIn(trip.start, trip.end)
-        CalendarDisplay.FOUR_DAYS, CalendarDisplay.WEEK -> windowStart.plusDays(delta * span)
+        CalendarDisplay.FOUR_DAYS, CalendarDisplay.WEEK -> windowStart.plusDays(delta * if (view == CalendarDisplay.WEEK) 7L else span)
             .coerceIn(trip.start, lastWindowStart).let { if (it == windowStart) day else it }
         CalendarDisplay.MONTH -> if (resolvedSurface == "month") stepCalendarMonth(trip.start, trip.end, day, delta)
             else windowStart.plusDays(delta * span).coerceIn(trip.start, lastWindowStart)
