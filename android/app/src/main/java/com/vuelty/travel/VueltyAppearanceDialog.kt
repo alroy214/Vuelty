@@ -70,7 +70,7 @@ internal fun VueltyAppearanceDialog(
     var aiSettingsOpen by remember { mutableStateOf(false) }
     Dialog(
         onDismissRequest = { if (dismissEnabled) dismiss() },
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = true),
     ) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             VueltyAppearanceScreen(
