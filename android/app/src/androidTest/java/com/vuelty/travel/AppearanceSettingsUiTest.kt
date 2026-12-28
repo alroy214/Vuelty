@@ -1,9 +1,15 @@
 package com.vuelty.travel
 
 import android.app.LocaleManager
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
+import android.graphics.Rect
+import android.util.Log
 import android.os.Build
 import android.os.LocaleList
 import android.view.View
+import android.view.WindowInsets
+import android.view.inspector.WindowInspector
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
@@ -21,6 +27,7 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import com.alroy.foundation.appearance.PersonalPalette
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -38,6 +45,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -66,6 +74,125 @@ class AppearanceSettingsUiTest {
             compose.onNodeWithTag("appearance-settings-done").assertIsDisplayed().performClick()
             compose.onNodeWithTag("appearance-settings-screen").assertDoesNotExist()
             compose.onNodeWithTag("appearance-open").assertIsDisplayed()
+        }
+    }
+
+    @Test fun actualPortraitSettingsDialogReachesEntireLastUpdateAction() {
+        // Real Preview window, including the backup card introduced in 1224.
+        assumeTrue("Preview has the final update action", context.packageName == "com.vuelty.travel.preview")
+        fun displayed(tag: String, stage: String = tag) = compose.onNodeWithTag(tag).let { node ->
+            val geometry = runCatching {
+                node.fetchSemanticsNode().let { "size=${it.size} bounds=${it.boundsInRoot}" }
+            }.getOrDefault("geometry-unavailable")
+            Log.i("SettingsViewportQA", "stage=$stage tag=$tag $geometry")
+            try {
+                node.assertIsDisplayed()
+            } catch (failure: AssertionError) {
+                throw AssertionError("SettingsViewportQA stage=$stage tag=$tag $geometry not displayed", failure)
+            }
+        }
+        val updates = context.getSharedPreferences("system_updates", 0)
+        val hadAutomatic = updates.contains("automatic_update_check")
+        val previousAutomatic = updates.getBoolean("automatic_update_check", false)
+        // Never initiate network discovery while measuring layout; restore fixture afterward.
+        check(updates.edit().putBoolean("automatic_update_check", false).commit())
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }
+                compose.waitUntil(10_000) { context.resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT }
+                scenario.onActivity { activity ->
+                    assertEquals(Configuration.ORIENTATION_PORTRAIT, activity.resources.configuration.orientation)
+                }
+                compose.onNodeWithTag("appearance-open").performClick()
+                displayed("appearance-settings-screen", "opened-dialog")
+                val header = displayed("appearance-settings-done", "initial-header")
+                val initialHeader = header.fetchSemanticsNode().boundsInRoot
+                val body = displayed("appearance-settings-content", "initial-body")
+                val range = body.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+                compose.onNodeWithTag("appearance-backup-card").assertExists()
+                val initialMax = compose.runOnIdle { range.maxValue() }
+                Log.i("SettingsViewportQA", "stage=before-scroll max=$initialMax")
+                repeat(16) {
+                    if (compose.runOnIdle { range.maxValue() - range.value() > 1f }) {
+                        body.performTouchInput { swipeUp() }
+                        compose.waitForIdle()
+                    }
+                }
+                val remaining = compose.runOnIdle { range.maxValue() - range.value() }
+                val finalMax = compose.runOnIdle { range.maxValue() }
+                Log.i("SettingsViewportQA", "stage=after-scroll max=$finalMax remaining=$remaining")
+                assertTrue("Physical swipes did not reach actual Settings limit: $remaining px", remaining <= 1f)
+                val bodyBounds = body.fetchSemanticsNode().boundsInRoot
+                Log.i("SettingsViewportQA", "stage=bottom-viewport body=$bodyBounds")
+                var nativeOrigin: IntArray? = null
+                var nativeVisible: Rect? = null
+                if (Build.VERSION.SDK_INT >= 29) {
+                    scenario.onActivity { activity ->
+                        val root = checkNotNull(WindowInspector.getGlobalWindowViews().singleOrNull {
+                            it !== activity.window.decorView && it.isShown && it.hasWindowFocus()
+                        }) { "Expected one real focused Settings Dialog window" }
+                        val origin = IntArray(2).also(root::getLocationOnScreen)
+                        val visible = Rect().also(root::getWindowVisibleDisplayFrame)
+                        val nativeBounds = Rect(origin[0], origin[1], origin[0] + root.width, origin[1] + root.height)
+                        Log.i("SettingsViewportQA", "stage=native-frame root=$nativeBounds visible=$visible")
+                        if (Build.VERSION.SDK_INT >= 30) {
+                            val metrics = activity.windowManager.currentWindowMetrics
+                            val systemBars = metrics.windowInsets.getInsets(WindowInsets.Type.systemBars())
+                            val cutout = metrics.windowInsets.getInsets(WindowInsets.Type.displayCutout())
+                            val bars = metrics.windowInsets.getInsets(
+                                WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout(),
+                            )
+                            val safe = Rect(metrics.bounds).apply {
+                                this.left += bars.left; this.top += bars.top; this.right -= bars.right; this.bottom -= bars.bottom
+                            }
+                            Log.i("SettingsViewportQA", "stage=native-metrics bounds=${metrics.bounds} bars=$systemBars cutout=$cutout safe=$safe")
+                            assertTrue("Dialog and activity safe region do not intersect", visible.intersect(safe))
+                        }
+                        Log.i("SettingsViewportQA", "stage=native-safe visible=$visible")
+                        nativeOrigin = origin
+                        nativeVisible = visible
+                    }
+                }
+                val button = displayed("preview-update-check", "final-update-action").assertIsEnabled()
+                    .fetchSemanticsNode()
+                val bottom = displayed("appearance-settings-bottom", "final-bottom-spacer").fetchSemanticsNode()
+                val buttonRect = button.boundsInRoot
+                val bottomRect = bottom.boundsInRoot
+                val buttonSize = button.size
+                val bottomSize = bottom.size
+                // assertIsDisplayed allows a clipped sliver; require actual complete bounds.
+                assertTrue("Last update action vertically clipped: $buttonRect vs $buttonSize",
+                    buttonRect.height + 1f >= buttonSize.height)
+                assertTrue("Last update action horizontally clipped: $buttonRect vs $buttonSize",
+                    buttonRect.width + 1f >= buttonSize.width)
+                assertTrue("Last action outside scroll viewport: $buttonRect vs $bodyBounds",
+                    buttonRect.top >= bodyBounds.top - 1f && buttonRect.bottom <= bodyBounds.bottom + 1f)
+                assertTrue("Bottom spacer clipped: $bottomRect vs $bottomSize",
+                    bottomRect.height + 1f >= bottomSize.height && bottomRect.bottom <= bodyBounds.bottom + 1f)
+                assertEquals(initialHeader, displayed("appearance-settings-done", "final-header").fetchSemanticsNode().boundsInRoot)
+                Log.i("SettingsViewportQA", "remaining=$remaining body=$bodyBounds button=$buttonRect bottom=$bottomRect")
+                if (Build.VERSION.SDK_INT >= 29) {
+                    val inWindow = button.boundsInWindow
+                    val origin = checkNotNull(nativeOrigin)
+                    val visible = checkNotNull(nativeVisible)
+                    val screenLeft = origin[0] + inWindow.left
+                    val screenTop = origin[1] + inWindow.top
+                    val screenRight = origin[0] + inWindow.right
+                    val screenBottom = origin[1] + inWindow.bottom
+                    Log.i("SettingsViewportQA", "safe=$visible last=[$screenLeft,$screenTop,$screenRight,$screenBottom]")
+                    assertTrue("Last action is in obscured system-bar/cutout area: safe=$visible, bottom=$screenBottom",
+                        screenLeft >= visible.left - 1f && screenTop >= visible.top - 1f &&
+                            screenRight <= visible.right + 1f && screenBottom <= visible.bottom + 1f)
+                }
+                header.performClick()
+                compose.onNodeWithTag("appearance-settings-screen").assertDoesNotExist()
+                displayed("appearance-open", "closed-dialog")
+            }
+        } finally {
+            check(updates.edit().apply {
+                if (hadAutomatic) putBoolean("automatic_update_check", previousAutomatic)
+                else remove("automatic_update_check")
+            }.commit())
         }
     }
 
