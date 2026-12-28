@@ -140,7 +140,7 @@ class AppearanceSettingsUiTest {
                                 WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout(),
                             )
                             val safe = Rect(metrics.bounds).apply {
-                                left += bars.left; top += bars.top; right -= bars.right; bottom -= bars.bottom
+                                this.left += bars.left; this.top += bars.top; this.right -= bars.right; this.bottom -= bars.bottom
                             }
                             assertTrue("Dialog and activity safe region do not intersect", visible.intersect(safe))
                         }
