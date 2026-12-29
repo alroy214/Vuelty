@@ -7,6 +7,11 @@ on:
         type: boolean
         required: false
         default: false
+      focused_linked_refresh_ui:
+        description: 'Run only linked-refresh Room and change-review UI fixtures (isolated sync branch only)'
+        type: boolean
+        required: false
+        default: false
   pull_request:
     paths:
       - 'android/shared-preferences.rev'
@@ -59,7 +64,13 @@ jobs:
       - name: Check instrumentation command syntax
         run: |
           bash -n scripts/vuelty_persistence_instrumentation.sh
-          if [ "${{ github.event_name == 'workflow_dispatch' && inputs.focused_linked_refresh == true }}" = true ]; then
+          original="${{ github.event_name == 'workflow_dispatch' && inputs.focused_linked_refresh == true }}"
+          ui="${{ github.event_name == 'workflow_dispatch' && inputs.focused_linked_refresh_ui == true }}"
+          if [ "$original" = true ] && [ "$ui" = true ]; then
+            echo 'Choose only one focused diagnostic mode.'
+            exit 1
+          fi
+          if [ "$original" = true ] || [ "$ui" = true ]; then
             test "$GITHUB_REF" = refs/heads/review/vuelty-sync-saf
             bash -n scripts/vuelty_linked_refresh_focused.sh
           fi
@@ -71,6 +82,7 @@ jobs:
       - uses: reactivecircus/android-emulator-runner@v2
         env:
           VUELTY_FOCUSED_LINKED_REFRESH: ${{ github.event_name == 'workflow_dispatch' && inputs.focused_linked_refresh == true }}
+          VUELTY_FOCUSED_LINKED_REFRESH_UI: ${{ github.event_name == 'workflow_dispatch' && inputs.focused_linked_refresh_ui == true }}
           VUELTY_PERSISTENCE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           VUELTY_PROVE_EMBEDDED_ASK: ${{ github.event_name == 'pull_request' && (github.head_ref == 'review/unified-ask-offline-settings' || github.head_ref == 'fix/schedule-seven-day-arbitrary-range') }}
         with:
@@ -79,7 +91,7 @@ jobs:
           target: google_apis
           disable-animations: true
           script: >-
-            bash -euo pipefail -c 'if [ "$VUELTY_FOCUSED_LINKED_REFRESH" = true ]; then bash scripts/vuelty_linked_refresh_focused.sh; else bash scripts/vuelty_persistence_instrumentation.sh; fi'
+            bash -euo pipefail -c 'if [ "$VUELTY_FOCUSED_LINKED_REFRESH" = true ] && [ "$VUELTY_FOCUSED_LINKED_REFRESH_UI" = true ]; then exit 1; elif [ "$VUELTY_FOCUSED_LINKED_REFRESH" = true ] || [ "$VUELTY_FOCUSED_LINKED_REFRESH_UI" = true ]; then bash scripts/vuelty_linked_refresh_focused.sh; else bash scripts/vuelty_persistence_instrumentation.sh; fi'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
