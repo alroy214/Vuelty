@@ -163,4 +163,90 @@ class TripSyncCanonicalRoomTest {
             assertEquals(raw(lockedEvent,true),dao.event(id,lockedEvent.eventUid))
         }
     }
+
+    @Test fun confirmedUnlockedAndCandidatePrecisionNeverBecomeEditableCalendarRows() {
+        open().withFixture { db ->
+            val dao=db.travelDao();val repo=TripRepository(dao);create(dao)
+            val confirmed=event("confirmed-unlocked",4,"Confirmed",status=DriveSyncStatus.CONFIRMED)
+                .copy(timePrecision=DriveSyncPrecision.CONFIRMED)
+            val candidate=event("candidate-precision",5,"Candidate").copy(timePrecision=DriveSyncPrecision.CANDIDATE)
+            stage(repo,listOf(legacy,lockedEvent),listOf(legacy,lockedEvent,confirmed,candidate))
+            val review=repo.prepareCanonicalSync(id) as TripSyncCanonicalReview.Ready
+            assertFalse(review.changesCalendar)
+            assertEquals(TripSyncCanonicalResult.COMMITTED,repo.commitReviewedCanonicalSync(id,review.approvalKey))
+            assertEquals(2L,dao.trip(id)!!.revision)
+            assertEquals(raw(lockedEvent,true),dao.event(id,lockedEvent.eventUid))
+            assertNull(dao.event(id,confirmed.eventUid))
+            assertNull(dao.event(id,candidate.eventUid))
+            val current=repo.canonicalSync(id) as TripSyncCanonicalRead.Current
+            assertEquals(setOf(legacy,lockedEvent,confirmed,candidate),current.workbook.core.events.toSet())
+            assertEquals(TripSyncProjection.PROJECTED_EVENT,current.projection["EVENT" to lockedEvent.eventUid])
+            assertEquals(TripSyncProjection.PENDING_PROTECTION,current.projection["EVENT" to confirmed.eventUid])
+            assertEquals(TripSyncProjection.PENDING_CANDIDATE,current.projection["EVENT" to candidate.eventUid])
+        }
+    }
+
+    @Test fun secondReviewedCanonicalUpdateUsesExactPriorProjectionAndRollsBackReplacement() {
+        open().withFixture { db ->
+            val dao=db.travelDao();val repo=TripRepository(dao);create(dao)
+            stage(repo,listOf(legacy,lockedEvent),listOf(legacy,lockedEvent,added,conditional))
+            val firstReview=repo.prepareCanonicalSync(id) as TripSyncCanonicalReview.Ready
+            assertEquals(TripSyncCanonicalResult.COMMITTED,repo.commitReviewedCanonicalSync(id,firstReview.approvalKey))
+            val firstState=checkNotNull(dao.syncCanonicalState(id))
+            val firstRows=dao.syncCanonicalRows(id)
+            val visible=repo.calendar(id)
+            assertTrue(repo.persist(id,CalendarSnapshot(visible.revision+1,visible.events.map {
+                if(it.id==added.eventUid)it.copy(title="Ordinary local edit")else it
+            })))
+            assertEquals(TripSyncCanonicalRead.Stale,repo.canonicalSync(id))
+            val context=checkNotNull(repo.canonicalContinuation(id))
+            assertEquals("Ordinary local edit",context.local.core.events.single { it.eventUid==added.eventUid }.title)
+            val anchor=checkNotNull(repo.syncAnchor(id))
+            val base=TripSyncIntegration.Base(binding,context.base)
+            val local=TripSyncIntegration.Local(anchor.trip.revision,context.local)
+            val changedBudget=context.base.extras.budget.map { row ->
+                row.copy(fields=row.fields+("unit_price" to "5.5"),revision=row.revision+1)
+            }
+            val remote=TripSyncIntegration.Remote(binding.selectedFileId,binding.format,"second-token",
+                context.base.copy(extras=context.base.extras.copy(budget=changedBudget)))
+            val stale=local.copy(workbook=context.base)
+            assertNull(repo.prepareSyncDraftReview(anchor,binding,base,stale,remote))
+            val review=checkNotNull(repo.prepareSyncDraftReview(anchor,binding,base,local,remote))
+            assertEquals(context.priorKey,review.priorCanonicalKey)
+            assertNotEquals(firstReview.approvalKey,review.approvalKey)
+            assertEquals(TripSyncDraftResult.INVALID,repo.stageReviewedSyncDraft(anchor,binding,base,local,remote,firstReview.approvalKey))
+            assertEquals(TripSyncDraftResult.STAGED,repo.stageReviewedSyncDraft(anchor,binding,base,local,remote,review.approvalKey))
+            assertEquals(firstState,dao.syncCanonicalState(id))
+            assertEquals(firstRows,dao.syncCanonicalRows(id))
+            assertEquals(TripSyncCanonicalResult.BLOCKED,repo.commitReviewedCanonicalSync(id,firstReview.approvalKey))
+            val second=repo.prepareCanonicalSync(id) as TripSyncCanonicalReview.Ready
+            val reserved=dao.trip(id)!!.revision
+            db.openHelper.writableDatabase.execSQL("CREATE TRIGGER fail_replacement BEFORE INSERT ON trip_sync_canonical_rows BEGIN SELECT RAISE(ABORT,'synthetic replacement failure'); END")
+            assertTrue(runCatching { repo.commitReviewedCanonicalSync(id,second.approvalKey) }.isFailure)
+            assertEquals(reserved,dao.trip(id)!!.revision)
+            assertEquals(firstState,dao.syncCanonicalState(id))
+            assertEquals(firstRows,dao.syncCanonicalRows(id))
+            assertEquals(TripSyncPersistence.WAITING,dao.syncJournal(id)!!.state)
+            db.openHelper.writableDatabase.execSQL("DROP TRIGGER fail_replacement")
+            assertEquals(TripSyncCanonicalResult.COMMITTED,repo.commitReviewedCanonicalSync(id,second.approvalKey))
+            val current=repo.canonicalSync(id) as TripSyncCanonicalRead.Current
+            assertEquals("Ordinary local edit",current.workbook.core.events.single { it.eventUid==added.eventUid }.title)
+            assertEquals("5.5",current.workbook.extras.budget.single().fields["unit_price"])
+            assertEquals(TripSyncCanonical.WAITING_REMOTE,current.state.state)
+            assertEquals(TripSyncCanonicalResult.ALREADY_COMMITTED,repo.commitReviewedCanonicalSync(id,second.approvalKey))
+            assertNull(repo.canonicalContinuation(id)) // prior remote write must be resolved first
+        }
+    }
+
+    @Test fun changedLegacyStayCannotBeGuessedDuringContinuation() {
+        open().withFixture { db ->
+            val dao=db.travelDao();val repo=TripRepository(dao);create(dao)
+            stage(repo,listOf(legacy,lockedEvent),listOf(legacy,lockedEvent,added))
+            val firstReview=repo.prepareCanonicalSync(id) as TripSyncCanonicalReview.Ready
+            assertEquals(TripSyncCanonicalResult.COMMITTED,repo.commitReviewedCanonicalSync(id,firstReview.approvalKey))
+            dao.upsertStay(dao.stays(id).single().copy(reference="Changed private legacy reference"))
+            assertEquals(TripSyncCanonicalRead.Stale,repo.canonicalSync(id))
+            assertNull(repo.canonicalContinuation(id))
+        }
+    }
 }
