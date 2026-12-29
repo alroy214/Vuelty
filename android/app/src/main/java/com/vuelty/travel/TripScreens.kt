@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -42,6 +43,8 @@ internal fun TripHome(
     options: VueltyAppearanceBindings? = null,
 ) {
     var appearanceOpen by rememberSaveable { mutableStateOf(false) }
+    var languageTripUid by rememberSaveable { mutableStateOf<String?>(null) }
+    val itineraryLocale = LocalConfiguration.current.locales[0].toLanguageTag()
     var backupWorking by remember { mutableStateOf(false) }
     val labels = rememberCalendarDisplayDates()
     val model:TripHomeViewModel=viewModel(factory=TripHomeViewModel.factory(context,repository))
@@ -108,6 +111,13 @@ internal fun TripHome(
                                                 leadingIcon = { Icon(Icons.Default.Edit, null) },
                                                 onClick = { optionsOpen = false; model.editDraft(trip) },
                                             )
+                                            if (itineraryLanguageFeatureAvailable()) {
+                                                DropdownMenuItem(
+                                                    text = { Text(itineraryLanguageLabels(itineraryLocale).title) },
+                                                    onClick = { optionsOpen = false; languageTripUid = trip.id },
+                                                    modifier = Modifier.testTag("trip-itinerary-sub-language"),
+                                                )
+                                            }
                                             DropdownMenuItem(
                                                 text = { Text(stringResource(R.string.trip_home_delete)) },
                                                 leadingIcon = { Icon(Icons.Default.Delete, null) },
@@ -124,6 +134,11 @@ internal fun TripHome(
                     TextButton(onClick={model.createSample()}, enabled=!busy){Text(stringResource(R.string.trip_home_optional_sample))}
                 }
             }
+        }
+    }
+    if (itineraryLanguageFeatureAvailable()) {
+        trips?.firstOrNull { it.id == languageTripUid }?.let { languageTrip ->
+            key(languageTrip.id) { ItineraryLanguageTripEntry(context, repository, languageTrip) { languageTripUid = null } }
         }
     }
     if (appearanceOpen && options != null) {
