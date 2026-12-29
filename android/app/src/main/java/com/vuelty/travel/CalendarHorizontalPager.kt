@@ -12,13 +12,13 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.temporal.ChronoUnit
 import kotlin.math.abs
 import kotlin.math.min
 
-/** Shared hourly-grid zoom, so paging does not reset the grid scale. */
 internal val LocalCalendarGridZoom =
     compositionLocalOf<MutableFloatState> { mutableFloatStateOf(1f) }
 
@@ -43,15 +43,16 @@ internal fun calendarPagerCurrentPage(
     end: LocalDate,
     span: Long,
 ): Int {
-    val clamped = day.coerceIn(start, end)
+    val clampedDay = day.coerceIn(start, end)
+    val pageCount = calendarPagerPageCount(kind, start, end, span)
     val page = when (kind) {
-        CalendarPagerKind.DAY -> ChronoUnit.DAYS.between(start, clamped)
+        CalendarPagerKind.DAY -> ChronoUnit.DAYS.between(start, clampedDay)
         CalendarPagerKind.MONTH ->
-            ChronoUnit.MONTHS.between(YearMonth.from(start), YearMonth.from(clamped))
+            ChronoUnit.MONTHS.between(YearMonth.from(start), YearMonth.from(clampedDay))
         CalendarPagerKind.WINDOW ->
-            ChronoUnit.DAYS.between(start, clamped) / span.coerceAtLeast(1)
+            ChronoUnit.DAYS.between(start, clampedDay) / span.coerceAtLeast(1)
     }
-    return page.toInt().coerceIn(0, calendarPagerPageCount(kind, start, end, span) - 1)
+    return page.toInt().coerceIn(0, pageCount - 1)
 }
 
 internal fun calendarPagerDayForPage(
@@ -63,20 +64,38 @@ internal fun calendarPagerDayForPage(
     span: Long,
 ): LocalDate = when (kind) {
     CalendarPagerKind.DAY -> start.plusDays(page.toLong())
-    CalendarPagerKind.MONTH -> {
-        val month = YearMonth.from(start).plusMonths(page.toLong())
+    CalendarPagerKind.MONTH -> YearMonth.from(start).plusMonths(page.toLong()).let { month ->
         month.atDay(min(day.dayOfMonth, month.lengthOfMonth()))
     }
     CalendarPagerKind.WINDOW -> start.plusDays(page.toLong() * span.coerceAtLeast(1))
 }.coerceIn(start, end)
 
 /**
- * Official Compose [HorizontalPager] for every calendar surface. Pages are the
- * same trip-anchored windows (or days / months) the calendar already used, and
- * each page renders the existing surface unchanged, so there is no design
- * change: only the swipe itself is now the platform pager instead of a custom
- * drag detector. External day changes (arrows, date jump) scroll the pager to
- * match; a settled swipe reports its page day back through [onDayChange].
+ * Day to publish when the pager settles, or null when the settled page is
+ * already the selected one. Comparing pages (not days) keeps a selected day
+ * inside a multi-day window from being reset to the window start, while
+ * swiping away and back still publishes because the latest page is read.
+ */
+internal fun calendarPagerSettledDayOrNull(
+    kind: CalendarPagerKind,
+    settledPage: Int,
+    day: LocalDate,
+    start: LocalDate,
+    end: LocalDate,
+    span: Long,
+): LocalDate? = if (settledPage == calendarPagerCurrentPage(kind, day, start, end, span)) {
+    null
+} else {
+    calendarPagerDayForPage(kind, settledPage, day, start, end, span)
+}
+
+/**
+ * The one calendar pager for every surface (default four-day grid, week,
+ * month, agenda and day detail), using the official Compose HorizontalPager
+ * the way open-source pager samples do: the pager owns the horizontal
+ * gesture, the neighbouring page is pre-composed so it follows the finger
+ * from the first pixel, and the selected day is published only once a page
+ * settles. External day changes animate the pager and never fight a swipe.
  */
 @Composable
 internal fun CalendarHorizontalPager(
@@ -92,32 +111,42 @@ internal fun CalendarHorizontalPager(
 ) {
     val pageCount = calendarPagerPageCount(kind, tripStart, tripEnd, span)
     val currentPage = calendarPagerCurrentPage(kind, day, tripStart, tripEnd, span)
+    val latestDay by rememberUpdatedState(day)
+    val latestTripStart by rememberUpdatedState(tripStart)
+    val latestTripEnd by rememberUpdatedState(tripEnd)
+    val latestSpan by rememberUpdatedState(span)
+    val latestKind by rememberUpdatedState(kind)
+    val latestOnDayChange by rememberUpdatedState(onDayChange)
     key(pagerKey) {
         val pagerState = rememberPagerState(initialPage = currentPage) { pageCount }
-        val latestDay by rememberUpdatedState(day)
-        val latestCurrentPage by rememberUpdatedState(currentPage)
-        val latestOnDayChange by rememberUpdatedState(onDayChange)
         LaunchedEffect(pagerState) {
             snapshotFlow { pagerState.settledPage }.collect { settledPage ->
-                if (settledPage != latestCurrentPage) {
-                    latestOnDayChange(
-                        calendarPagerDayForPage(
-                            kind, settledPage, latestDay, tripStart, tripEnd, span,
-                        ),
-                    )
-                }
+                calendarPagerSettledDayOrNull(
+                    kind = latestKind,
+                    settledPage = settledPage,
+                    day = latestDay,
+                    start = latestTripStart,
+                    end = latestTripEnd,
+                    span = latestSpan,
+                )?.let(latestOnDayChange)
             }
         }
-        LaunchedEffect(currentPage) {
-            if (pagerState.currentPage != currentPage && !pagerState.isScrollInProgress) {
-                if (abs(pagerState.currentPage - currentPage) == 1) {
-                    pagerState.animateScrollToPage(currentPage)
-                } else {
+        LaunchedEffect(currentPage, pagerState) {
+            if (!pagerState.isScrollInProgress && pagerState.settledPage != currentPage) {
+                if (abs(pagerState.settledPage - currentPage) > 1) {
                     pagerState.scrollToPage(currentPage)
+                } else {
+                    pagerState.animateScrollToPage(currentPage)
                 }
             }
         }
-        HorizontalPager(state = pagerState, modifier = modifier) { page ->
+        HorizontalPager(
+            state = pagerState,
+            modifier = modifier,
+            userScrollEnabled = true,
+            pageSpacing = 0.dp,
+            beyondViewportPageCount = 1,
+        ) { page ->
             content(calendarPagerDayForPage(kind, page, day, tripStart, tripEnd, span))
         }
     }

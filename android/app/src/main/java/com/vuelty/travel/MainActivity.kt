@@ -1353,10 +1353,10 @@ private fun CompactScheduleActions(
             HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
             Row(Modifier.weight(1f).fillMaxWidth().testTag("calendar-grid-body").pointerInput(Unit){
                 awaitEachGesture{
-                    awaitFirstDown(requireUnconsumed=false)
+                    awaitFirstDown(requireUnconsumed=false, pass=androidx.compose.ui.input.pointer.PointerEventPass.Initial)
                     var focalY: Float? = null
                     do{
-                        val event=awaitPointerEvent()
+                        val event=awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
                         if(event.changes.count{it.pressed}>=2){
                             val centroid = event.calculateCentroid()
                             if (centroid != Offset.Unspecified) {
