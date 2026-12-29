@@ -80,6 +80,46 @@ abstract class TravelDao {
     @Query("DELETE FROM metadata WHERE SUBSTR(`key`,1,LENGTH(:prefix))=:prefix")
     protected abstract fun deleteMetaPrefix(prefix:String):Int
 
+    @Query("SELECT * FROM trip_sync_journal WHERE tripId=:tripId")
+    internal abstract fun syncJournal(tripId: String): TripSyncJournalRow?
+    @Query("SELECT * FROM trip_sync_draft_rows WHERE tripId=:tripId ORDER BY section,rowUid")
+    internal abstract fun syncDraftRows(tripId: String): List<TripSyncDraftRow>
+    @Insert(onConflict=OnConflictStrategy.ABORT)
+    internal abstract fun insertSyncJournal(row: TripSyncJournalRow)
+    @Insert(onConflict=OnConflictStrategy.ABORT)
+    internal abstract fun insertSyncDraftRows(rows: List<TripSyncDraftRow>)
+
+    @Transaction internal open fun readSyncAnchor(tripId: String): TripSyncAnchor? {
+        val current=trip(tripId)?.takeUnless { it.demo } ?: return null
+        return TripSyncAnchor(current,events(tripId),stays(tripId))
+    }
+
+    /** Durable review draft only. The revision CAS and all cells commit together or roll back. */
+    @Transaction internal open fun stageSyncDraft(anchor: TripSyncAnchor,
+        proposal: TripSyncIntegration.Proposal): TripSyncDraftResult {
+        val prepared=try { TripSyncPersistence.prepare(anchor,proposal) }
+            catch (_: RuntimeException) { return TripSyncDraftResult.INVALID }
+        val current=readSyncAnchor(anchor.trip.id) ?: return TripSyncDraftResult.STALE
+        val existing=syncJournal(anchor.trip.id)
+        if(existing!=null) {
+            val stored=TripSyncStoredDraft(existing,syncDraftRows(anchor.trip.id))
+            return if(stored==prepared && TripSyncPersistence.read(current,stored) is TripSyncDraftRead.Waiting)
+                TripSyncDraftResult.ALREADY_STAGED else TripSyncDraftResult.CONFLICT
+        }
+        if(current!=anchor || advance(anchor.trip.id,anchor.trip.revision,prepared.journal.reservedRevision)!=1)
+            return TripSyncDraftResult.STALE
+        // Do not catch errors here: Room must roll back the CAS and both insertions as one transaction.
+        insertSyncJournal(prepared.journal)
+        insertSyncDraftRows(prepared.rows)
+        return TripSyncDraftResult.STAGED
+    }
+
+    @Transaction internal open fun readSyncDraft(tripId: String): TripSyncDraftRead {
+        val journal=syncJournal(tripId) ?: return TripSyncDraftRead.Absent
+        val anchor=readSyncAnchor(tripId) ?: return TripSyncDraftRead.Stale
+        return TripSyncPersistence.read(anchor,TripSyncStoredDraft(journal,syncDraftRows(tripId)))
+    }
+
     @Transaction open fun create(row:TripRow,events:List<EventRow>,stays:List<StayRow>){
         insertTrip(row)
         if(events.isNotEmpty())upsertEvents(events)
@@ -722,7 +762,8 @@ abstract class TravelDao {
         return true
     }
 }
-@Database(entities=[TripRow::class,EventRow::class,StayRow::class,MetaRow::class],version=2,exportSchema=true)
+@Database(entities=[TripRow::class,EventRow::class,StayRow::class,MetaRow::class,
+    TripSyncJournalRow::class,TripSyncDraftRow::class],version=3,exportSchema=true)
 abstract class TravelDatabase:RoomDatabase(){
     abstract fun travelDao():TravelDao
     companion object{
@@ -732,10 +773,24 @@ abstract class TravelDatabase:RoomDatabase(){
                 db.execSQL("ALTER TABLE events ADD COLUMN travelTiming TEXT")
             }
         }
+        internal val MIGRATION_2_3=object:Migration(2,3){
+            override fun migrate(db:SupportSQLiteDatabase){
+                db.execSQL("CREATE TABLE IF NOT EXISTS trip_sync_journal (tripId TEXT NOT NULL PRIMARY KEY, " +
+                    "selectedFileId TEXT NOT NULL, format TEXT NOT NULL, selectionNonce TEXT NOT NULL, " +
+                    "reviewKey TEXT NOT NULL, anchorHash TEXT NOT NULL, sourceRevision INTEGER NOT NULL, " +
+                    "reservedRevision INTEGER NOT NULL, remoteVersion TEXT NOT NULL, localFingerprint TEXT NOT NULL, " +
+                    "remoteFingerprint TEXT NOT NULL, baseFingerprint TEXT NOT NULL, mergedFingerprint TEXT NOT NULL, " +
+                    "payloadHash TEXT NOT NULL, needsLocalWrite INTEGER NOT NULL, needsRemoteWrite INTEGER NOT NULL, " +
+                    "state TEXT NOT NULL, FOREIGN KEY(tripId) REFERENCES trips(id) ON UPDATE NO ACTION ON DELETE CASCADE)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS trip_sync_draft_rows (tripId TEXT NOT NULL, " +
+                    "section TEXT NOT NULL, rowUid TEXT NOT NULL, cells TEXT NOT NULL, PRIMARY KEY(tripId,section,rowUid), " +
+                    "FOREIGN KEY(tripId) REFERENCES trip_sync_journal(tripId) ON UPDATE NO ACTION ON DELETE CASCADE)")
+            }
+        }
         @Volatile private var instance:TravelDatabase?=null
         fun get(context:Context):TravelDatabase=instance?:synchronized(this){
             instance?:Room.databaseBuilder(context.applicationContext,TravelDatabase::class.java,"vuelty.db")
-                .addMigrations(MIGRATION_1_2).build().also{instance=it}
+                .addMigrations(MIGRATION_1_2,MIGRATION_2_3).build().also{instance=it}
         }
     }
 }
@@ -751,6 +806,19 @@ class TripRepository internal constructor(
         runCatching { ticketStores?.removeOrphans(trips.map { it.id }) }
     }
     fun calendar(id:String)=dao.readCalendar(id)
+    // Source-only sync draft API. Does not project into calendar rows or perform transport.
+    internal fun syncAnchor(tripId: String): TripSyncAnchor? = dao.readSyncAnchor(tripId)
+    internal fun syncDraft(tripId: String): TripSyncDraftRead = dao.readSyncDraft(tripId)
+    internal fun stageReviewedSyncDraft(anchor: TripSyncAnchor, binding: TripSyncIntegration.Binding,
+        base: TripSyncIntegration.Base, local: TripSyncIntegration.Local,
+        remote: TripSyncIntegration.Remote, approvedReviewKey: String): TripSyncDraftResult {
+        if(anchor.trip.revision!=local.tripRevision || anchor.trip.id!=binding.tripUid) return TripSyncDraftResult.STALE
+        val review=TripSyncIntegration.review(binding,anchor.trip.revision,base,local,remote)
+        val proposal=(review as? TripSyncIntegration.Review.Required)?.proposal ?: return TripSyncDraftResult.INVALID
+        if(proposal.reviewKey!=approvedReviewKey) return TripSyncDraftResult.INVALID
+        return dao.stageSyncDraft(anchor,proposal)
+    }
+
     // Null means the event itself does not exist, distinct from a legacy event without timing.
     internal fun tripBackup(id: String): TripBackupV1? {
         val snapshot = dao.readIcsExportRows(id) ?: return null
