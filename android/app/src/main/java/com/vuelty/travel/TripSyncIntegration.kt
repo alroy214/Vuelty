@@ -8,7 +8,7 @@ import java.security.MessageDigest
  * file writer, or calendar callback is invoked. All real effects are intentionally absent.
  */
 internal object TripSyncIntegration {
-    enum class Format { GOOGLE_SHEETS, XLSX }
+    enum class Format { GOOGLE_SHEETS, XLSX, CSV }
     data class Binding(val tripUid: String, val selectedFileId: String, val format: Format,
         val selectionNonce: String)
     data class Workbook(val core: DriveSyncSnapshot, val extras: TripSyncExtras.Snapshot)
