@@ -133,4 +133,49 @@ class TripSyncExtrasTest {
         assertThrows(RuntimeException::class.java) { TripSyncExtras.validate(
             snapshot(checklist=listOf(x.copy(tripUid="foreign")))) }
     }
+
+    @Test fun disjointValidTableInputsCannotExceedRowBounds() {
+        val l=List(260) { check("l-$it") }
+        val r=List(260) { check("r-$it") }
+        val p=TripSyncExtras.merge(Kind.CHECK,trip,emptyList(),l,r)
+        assertEquals("WORKBOOK_LIMIT",p.blockReason)
+        assertEquals(520,p.conflicts.size)
+        assertTrue(p.rows.isEmpty() && p.localWrites.isEmpty() && p.remoteWrites.isEmpty())
+    }
+
+    @Test fun crossTableUnionCannotExceedAggregateRows() {
+        val b=snapshot().copy(budget=emptyList())
+        val l=b.copy(checklist=List(260) { check("l-$it") })
+        val r=b.copy(budget=List(260) { budget().copy(uid="r-$it") })
+        val p=TripSyncExtras.mergeWorkbook(b,l,r,b.first,b.last,"ALL")
+        assertEquals("WORKBOOK_LIMIT",p.blockReason)
+        assertFalse(p.canApply)
+        assertTrue(p.tables.values.all { it.rows.isEmpty() && it.localWrites.isEmpty() && it.remoteWrites.isEmpty() })
+    }
+
+    @Test fun crossTableUnionCannotExceedAggregateEncodedChars() {
+        val b=snapshot().copy(budget=emptyList())
+        val notes="x".repeat(8192)
+        val text="y".repeat(8192)
+        val l=b.copy(checklist=List(130) { check("l-$it").edit("notes" to notes) })
+        val r=b.copy(budget=List(130) { budget().copy(uid="r-$it").edit("title" to text) })
+        val p=TripSyncExtras.mergeWorkbook(b,l,r,b.first,b.last,"ALL")
+        assertEquals("WORKBOOK_LIMIT",p.blockReason)
+        assertFalse(p.canApply)
+        assertTrue(p.tables.values.all { it.localWrites.isEmpty() && it.remoteWrites.isEmpty() })
+    }
+
+    @Test fun selectedStayOverlapBlocksWholeWorkbookWrites() {
+        val b=snapshot().copy(budget=emptyList())
+        val l=b.copy(stays=listOf(stay("left","ALT_A")),checklist=listOf(check()))
+        val r=b.copy(stays=listOf(stay("right","ALL")))
+        val p=TripSyncExtras.mergeWorkbook(b,l,r,b.first,b.last,"ALT_A")
+        assertEquals("OVERLAPPING_STAYS",p.blockReason)
+        assertEquals(listOf("left" to "right"),p.stayOverlaps)
+        assertFalse(p.canApply)
+        assertTrue(p.tables.values.all { it.localWrites.isEmpty() && it.remoteWrites.isEmpty() })
+        val alternative=TripSyncExtras.mergeWorkbook(b,l,r,b.first,b.last,"ALT_B")
+        assertTrue(alternative.canApply)
+        assertEquals(2,alternative.tables.getValue(Kind.STAY).rows.size)
+    }
 }
