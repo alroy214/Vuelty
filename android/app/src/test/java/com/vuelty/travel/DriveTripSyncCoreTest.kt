@@ -183,4 +183,36 @@ class DriveTripSyncCoreTest {
         assertEquals(DriveSyncConflictKind.REVISION_EXHAUSTED,
             plan(snapshot(last), snapshot(last), snapshot(altered)).conflicts.single().kind)
     }
+
+    @Test fun independentBudgetAmountAndCurrencyChangesRequireJointReview() {
+        val base = trip.copy(budgetAmount = java.math.BigDecimal("100"), currency = "EUR")
+        val left = base.copy(budgetAmount = java.math.BigDecimal("200"))
+        val right = base.copy(currency = "USD")
+        val result = plan(snapshot(metadata = base), snapshot(metadata = left), snapshot(metadata = right))
+        assertNull(result.trip)
+        assertEquals(setOf("budget_money"), result.tripConflict!!.fields)
+        assertFalse(result.tripNeedsLocalWrite || result.tripNeedsRemoteWrite)
+    }
+
+    @Test fun validInputsCannotProduceAnOversizedMergedRowUnion() {
+        val left = List(260) { event.copy(eventUid = "left-$it") }
+        val right = List(260) { event.copy(eventUid = "right-$it") }
+        val result = plan(snapshot(), DriveSyncSnapshot(trip,left), DriveSyncSnapshot(trip,right))
+        assertNull(result.trip)
+        assertEquals(setOf("workbook_limits"),result.tripConflict!!.fields)
+        assertTrue(result.candidates.isEmpty())
+        assertEquals(520,result.conflicts.size)
+        assertTrue(result.conflicts.all { it.kind == DriveSyncConflictKind.WORKBOOK_LIMIT })
+    }
+
+    @Test fun validInputsCannotProduceAnOversizedMergedByteUnion() {
+        val notes = "x".repeat(4096)
+        val left = List(245) { event.copy(eventUid = "left-$it",notes=notes) }
+        val right = List(245) { event.copy(eventUid = "right-$it",notes=notes) }
+        val result = plan(snapshot(), DriveSyncSnapshot(trip,left), DriveSyncSnapshot(trip,right))
+        assertNull(result.trip)
+        assertEquals(setOf("workbook_limits"),result.tripConflict!!.fields)
+        assertTrue(result.candidates.isEmpty())
+        assertEquals(490,result.conflicts.size)
+    }
 }
