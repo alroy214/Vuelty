@@ -22,6 +22,7 @@ class TripWorkbookXlsxTest {
         assertEquals("Edited",result.workbook.core.events.single().title)
         assertEquals("5.25",result.workbook.extras.budget.single().fields["unit_price"])
         assertEquals(read.identity,exported.previous)
+        assertTrue(exported.formulaCachesMayBeStale)
         assertEquals(exported.replacementSha256,result.identity.contentSha256)
         assertThrows(RuntimeException::class.java) {
             TripWorkbookXlsx.export(read.identity,binding,"different-token",bytes,updated)

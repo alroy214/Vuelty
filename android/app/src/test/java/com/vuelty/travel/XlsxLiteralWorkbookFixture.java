@@ -55,10 +55,19 @@ final class XlsxLiteralWorkbookFixture {
             String data=i<5?ownSheet(name,ownFormula&&i==1):"<worksheet xmlns=\""+S+"\"><sheetData><row r=\"1\"><c r=\"A1\" s=\"1\">"+(humanFormula&&i==5?"<f>SUM(Budget!F2:F2)</f><v>2</v>":"<v>9</v>")+"</c></row></sheetData></worksheet>";
             p.put("xl/"+path,bytes(data));
         }
-        p.put("xl/workbook.xml",bytes(book.append("</sheets></workbook>").toString()));
+        p.put("xl/workbook.xml",bytes(book.append("</sheets><calcPr calcMode=\"auto\" fullCalcOnLoad=\"1\"/></workbook>").toString()));
         rels.append("<Relationship Id=\"style\" Type=\""+R+"/styles\" Target=\"styles.xml\"/>");
         p.put("xl/_rels/workbook.xml.rels",bytes(rels.append("</Relationships>").toString()));
         p.put("xl/styles.xml",bytes("<styleSheet xmlns=\""+S+"\"><cellXfs count=\"2\"><xf/><xf/></cellXfs></styleSheet>"));
+        String base="application/vnd.openxmlformats-officedocument.";
+        StringBuilder types=new StringBuilder("<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/>");
+        for(String part:p.keySet()){
+            String content=part.equals("xl/workbook.xml")?base+"spreadsheetml.sheet.main+xml":
+                part.equals("xl/styles.xml")?base+"spreadsheetml.styles+xml":
+                part.startsWith("xl/worksheets/")?base+"spreadsheetml.worksheet+xml":null;
+            if(content!=null)types.append("<Override PartName=\"/").append(part).append("\" ContentType=\"").append(content).append("\"/>");
+        }
+        p.put("[Content_Types].xml",bytes(types.append("</Types>").toString()));
         return p;
     }
     private static byte[] zip(Map<String,byte[]> parts)throws IOException {
@@ -140,11 +149,89 @@ final class XlsxLiteralWorkbookFixture {
         Map<String,byte[]> oversized=fixture(false,false);oversized.put("xl/large.xml",new byte[XlsxLiteralWorkbook.MAX_PART+1]);
         reject(()->XlsxLiteralWorkbook.read(zip(oversized)),"ZIP expansion");
     }
+    private static void replace(Map<String,byte[]> p,String part,String from,String to) {
+        String content=new String(p.get(part),StandardCharsets.UTF_8);
+        check(content.contains(from),"fixture substring "+from);
+        p.put(part,bytes(content.replace(from,to)));
+    }
+    static void strictRawTypesAndStableRows()throws Exception{
+        Map<String,byte[]> textNumber=fixture(false,false);
+        replace(textNumber,"xl/worksheets/sheet4.xml","<c r=\"G2\" s=\"1\" t=\"n\"><v>4.5</v></c>",
+            "<c r=\"G2\" s=\"1\" t=\"inlineStr\"><is><t>4.5</t></is></c>");
+        reject(()->XlsxLiteralWorkbook.read(zip(textNumber)),"text amount");
+        Map<String,byte[]> overPrecision=fixture(false,false);
+        replace(overPrecision,"xl/worksheets/sheet4.xml","<v>4.5</v>","<v>1234567890123456</v>");
+        reject(()->XlsxLiteralWorkbook.read(zip(overPrecision)),"lossy Excel numeric precision");
+        Map<String,byte[]> textBool=fixture(false,false);
+        replace(textBool,"xl/worksheets/sheet2.xml","<c r=\"S2\" s=\"1\" t=\"b\"><v>1</v></c>",
+            "<c r=\"S2\" s=\"1\" t=\"inlineStr\"><is><t>true</t></is></c>");
+        reject(()->XlsxLiteralWorkbook.read(zip(textBool)),"text boolean");
+        Map<String,byte[]> numericId=fixture(false,false);
+        replace(numericId,"xl/worksheets/sheet4.xml","<c r=\"C2\" s=\"1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">b1</t></is></c>",
+            "<c r=\"C2\" s=\"1\" t=\"n\"><v>123</v></c>");
+        reject(()->XlsxLiteralWorkbook.read(zip(numericId)),"numeric UID");
+        Map<String,byte[]> numericDate=fixture(false,false);
+        replace(numericDate,"xl/worksheets/sheet1.xml","<c r=\"C2\" s=\"1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">2031-06-01</t></is></c>",
+            "<c r=\"C2\" s=\"1\" t=\"n\"><v>48000</v></c>");
+        reject(()->XlsxLiteralWorkbook.read(zip(numericDate)),"numeric date");
+        byte[] original=zip(fixture(true,false));XlsxLiteralWorkbook.Parsed p=XlsxLiteralWorkbook.read(original);
+        check(p.dependentFormulaOrName,"formula dependency");
+        reject(()->XlsxLiteralWorkbook.rewrite(original,p.sourceSha256,update(p,"Budget",2,"new-id",false)),"same-size UID replacement");
+        check(Arrays.equals(original,XlsxLiteralWorkbook.rewrite(original,p.sourceSha256,p.tables)),"unchanged bytes preserved");
+        byte[] plain=zip(fixture(false,false));XlsxLiteralWorkbook.Parsed q=XlsxLiteralWorkbook.read(plain);
+        byte[] grown=XlsxLiteralWorkbook.rewrite(plain,q.sourceSha256,update(q,"Budget",2,"b2",true));
+        XlsxLiteralWorkbook.Parsed g=XlsxLiteralWorkbook.read(grown);
+        Map<String,XlsxLiteralWorkbook.Table> reordered=new LinkedHashMap<>(g.tables);
+        XlsxLiteralWorkbook.Table budget=reordered.get("Budget");
+        List<List<String>> rows=new ArrayList<>(budget.rows);Collections.reverse(rows);
+        reordered.put("Budget",new XlsxLiteralWorkbook.Table(budget.header,rows));
+        reject(()->XlsxLiteralWorkbook.rewrite(grown,g.sourceSha256,reordered),"row reorder");
+        Map<String,byte[]> manual=fixture(true,false);
+        replace(manual,"xl/workbook.xml","calcMode=\"auto\"","calcMode=\"manual\"");
+        byte[] manualBytes=zip(manual);XlsxLiteralWorkbook.Parsed m=XlsxLiteralWorkbook.read(manualBytes);
+        reject(()->XlsxLiteralWorkbook.rewrite(manualBytes,m.sourceSha256,update(m,"Budget",6,"6.25",false)),"manual recalc");
+    }
+    static void strictPackageAndFormulaSafety()throws Exception{
+        Map<String,byte[]> upper=fixture(false,false);
+        upper.put("xl/worksheets/_rels/sheet6.xml.RELS",bytes("<Relationships xmlns=\""+P+"\"><Relationship Id=\"x\" Type=\""+R+"/hyperlink\" TargetMode=\"External\" Target=\"https://invalid.example\"/></Relationships>"));
+        reject(()->XlsxLiteralWorkbook.read(zip(upper)),"upper-case relationship");
+        Map<String,byte[]> badRoot=fixture(false,false);
+        replace(badRoot,"_rels/.rels",R+"/officeDocument",R+"/worksheet");
+        reject(()->XlsxLiteralWorkbook.read(zip(badRoot)),"invalid root relationship");
+        Map<String,byte[]> badNamespace=fixture(false,false);
+        replace(badNamespace,"_rels/.rels",P,"urn:fake");
+        reject(()->XlsxLiteralWorkbook.read(zip(badNamespace)),"relationship namespace");
+        Map<String,byte[]> defaultMacro=fixture(false,false);
+        replace(defaultMacro,"[Content_Types].xml","</Types>","<Default Extension=\"bin\" ContentType=\"application/vnd.ms-excel.sheet.macroEnabled.12\"/></Types>");
+        reject(()->XlsxLiteralWorkbook.read(zip(defaultMacro)),"macro default");
+        Map<String,byte[]> overrideMacro=fixture(false,false);
+        replace(overrideMacro,"[Content_Types].xml","application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml","application/vnd.ms-excel.sheet.macroEnabled.main+xml");
+        reject(()->XlsxLiteralWorkbook.read(zip(overrideMacro)),"macro override");
+        for(String formula:Arrays.asList("_xlfn.WEBSERVICE(&quot;https://example.invalid&quot;)","CMD|' /C calc'!A0",
+            "UNKNOWNFUNC(A1)","'[External.xlsx]Sheet'!A1","'Unknown sheet'!A1")){
+            Map<String,byte[]> p=fixture(true,false);
+            replace(p,"xl/worksheets/sheet6.xml","SUM(Budget!F2:F2)",formula);
+            reject(()->XlsxLiteralWorkbook.read(zip(p)),"unsafe formula "+formula);
+        }
+        Map<String,byte[]> validation=fixture(true,false);
+        replace(validation,"xl/worksheets/sheet6.xml","</worksheet>",
+            "<dataValidations count=\"1\"><dataValidation type=\"custom\" sqref=\"A1\"><formula1>_xlfn.WEBSERVICE(&quot;https://example.invalid&quot;)</formula1></dataValidation></dataValidations></worksheet>");
+        reject(()->XlsxLiteralWorkbook.read(zip(validation)),"validation formula");
+        Map<String,byte[]> cf=fixture(true,false);
+        replace(cf,"xl/worksheets/sheet6.xml","</worksheet>",
+            "<conditionalFormatting sqref=\"A1\"><cfRule type=\"expression\" priority=\"1\"><formula>UNKNOWNFUNC(A1)</formula></cfRule></conditionalFormatting></worksheet>");
+        reject(()->XlsxLiteralWorkbook.read(zip(cf)),"conditional formatting formula");
+        Map<String,byte[]> safe=fixture(true,false);
+        replace(safe,"xl/worksheets/sheet6.xml","SUM(Budget!F2:F2)","IFERROR(SUM(Budget!F2:F2),0)");
+        XlsxLiteralWorkbook.read(zip(safe));
+    }
     static byte[] syntheticWorkbook()throws IOException { return zip(fixture(true,false)); }
     public static void main(String[] args)throws Exception{
         sameShapeRoundTripPreservesHumanParts();
         safePlainAppendAndRemoval();
         rejectsUnsafeFormats();
-        System.out.println("XLSX Java synthetic checks PASS: same-shape roundtrip/unchanged parts, plain append/removal, stale SHA/unsafe variants.");
+        strictRawTypesAndStableRows();
+        strictPackageAndFormulaSafety();
+        System.out.println("XLSX Java synthetic checks PASS: strict raw cell types, stable rows, safe package/formulas, same-shape and plain resize, unchanged parts.");
     }
 }

@@ -10,4 +10,11 @@ public final class XlsxLiteralWorkbookTest {
     @Test public void unsafeContainersAreRejected()throws Exception{
         XlsxLiteralWorkbookFixture.rejectsUnsafeFormats();
     }
+
+    @Test public void strictRawTypesAndStableRows()throws Exception{
+        XlsxLiteralWorkbookFixture.strictRawTypesAndStableRows();
+    }
+    @Test public void strictPackageAndFormulaSafety()throws Exception{
+        XlsxLiteralWorkbookFixture.strictPackageAndFormulaSafety();
+    }
 }
