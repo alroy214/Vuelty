@@ -34,6 +34,7 @@ internal fun ItinerarySubLanguageControl(
     onSelect: (ItineraryLanguage?) -> Unit,
     onCreateOrRefresh: (ItineraryLanguage) -> Unit,
     modifier: Modifier = Modifier,
+    showAction: Boolean = true,
 ) {
     val labels = itineraryLanguageLabels(appLocale)
     var expanded by remember { mutableStateOf(false) }
@@ -61,7 +62,7 @@ internal fun ItinerarySubLanguageControl(
                 modifier = Modifier.testTag("itinerary-sub-language-suggested")) { Text(suggestion.nativeLabel()) }
         }
         when (offer.state) {
-            ItineraryLanguageState.CREATE, ItineraryLanguageState.STALE -> if (selected != null) {
+            ItineraryLanguageState.CREATE, ItineraryLanguageState.STALE -> if (showAction && selected != null) {
                 Button(onClick = { onCreateOrRefresh(selected) }, enabled = !busy,
                     modifier = Modifier.fillMaxWidth().testTag("itinerary-sub-language-convert")) {
                     Text(if (offer.state == ItineraryLanguageState.STALE) labels.refresh else labels.create)
