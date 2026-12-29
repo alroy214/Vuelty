@@ -470,6 +470,10 @@ final class XlsxLiteralWorkbook {
             if(ref.lookingAt()){
                 int n=ref.end();
                 require(n==f.length()||!Character.isLetterOrDigit(f.charAt(n))&&f.charAt(n)!='_'&&f.charAt(n)!='.',"Ambiguous cell reference");
+                String address=ref.group().replace("$","").toUpperCase(Locale.ROOT);
+                int split=0;while(split<address.length()&&address.charAt(split)>='A'&&address.charAt(split)<='Z')split++;
+                require(split>0&&col(address.substring(0,split))<16384&&
+                    Integer.parseInt(address.substring(split))<=1048576,"Out-of-grid formula reference");
                 i=n;continue;
             }
             Matcher number=NUMBER.matcher(f);number.region(i,f.length());
