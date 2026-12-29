@@ -22,11 +22,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
-
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-
-
+import androidx.compose.ui.composed
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -34,7 +34,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import java.text.NumberFormat
 import java.time.LocalDate
@@ -50,6 +50,7 @@ internal fun CalendarMonthOverview(
     stays: List<Stay>,
     labels: CalendarDisplayDates,
     modifier: Modifier = Modifier,
+    onPage: (Long) -> Unit,
     onSelect: (LocalDate) -> Unit,
 ) {
     val eventsPerDay = remember(events) { events.groupingBy(Event::date).eachCount() }
@@ -59,6 +60,7 @@ internal fun CalendarMonthOverview(
     }
     Column(
         modifier.fillMaxWidth().testTag("calendar-month-overview")
+            .calendarBodyPaging(onPage)
             .verticalScroll(rememberScrollState()).padding(horizontal = 8.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -150,6 +152,7 @@ internal fun CalendarRangeOverview(
     labels: CalendarDisplayDates,
     multiMonth: Boolean,
     modifier: Modifier = Modifier,
+    onPage: (Long) -> Unit,
     onSelect: (LocalDate) -> Unit,
 ) {
     val eventsPerDay = remember(events) { events.groupingBy(Event::date).eachCount() }
@@ -166,7 +169,7 @@ internal fun CalendarRangeOverview(
     // Same-range recomposition and configuration recreation retain their scroll.
     val rangeScroll = key(start, end, multiMonth) { rememberLazyListState() }
     LazyColumn(modifier.fillMaxWidth().testTag(if (multiMonth) "calendar-range-long" else "calendar-range-compact")
-        .padding(horizontal = 8.dp), state = rangeScroll,
+        .calendarBodyPaging(onPage).padding(horizontal = 8.dp), state = rangeScroll,
         verticalArrangement = Arrangement.spacedBy(4.dp)) {
         sections.forEach { (first, last) ->
             if (multiMonth) item(key = "month:$first") {
@@ -201,3 +204,9 @@ internal fun CalendarRangeOverview(
     }
 }
 
+/** Every calendar view uses the same guarded horizontal gesture as the hourly grid. */
+internal fun Modifier.calendarBodyPaging(onPage: (Long) -> Unit): Modifier = composed {
+    val currentPage = rememberUpdatedState(onPage)
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    this.pageFromCalendarSurface(rtl) { currentPage.value(it) }
+}
