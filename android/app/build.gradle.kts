@@ -31,6 +31,17 @@ require(modelRuntime != "preview" || distributionChannel == "preview") {
 val localModelInDebug = modelRuntime != "none"
 val localModelInRelease = localModelInDebug && distributionChannel == "preview"
 
+// Explicit, reviewed build-only opt-in. No auth or network call at configuration/build time.
+// Debug keeps the existing Google selected-file support. Signed Normal remains default-off.
+val googleDrivePreviewInput = providers.gradleProperty("vueltyGoogleDrivePreview").orElse("false").get()
+require(googleDrivePreviewInput in setOf("false", "true")) {
+    "Use true or false for the Google Drive Preview option."
+}
+val googleDriveInRelease = googleDrivePreviewInput == "true"
+require(!googleDriveInRelease || (distributionChannel == "preview" && modelRuntime == "none")) {
+    "Google Drive opt-in is limited to the slim Normal Preview distribution."
+}
+
 val preferencesRevision = rootProject.file("shared-preferences.rev").readText().trim()
 require(preferencesRevision.matches(Regex("[0-9a-f]{40}"))) { "Invalid shared preferences revision" }
 val sharedSource = rootProject.file(".gradle/vuelty-preferences/$preferencesRevision/shared")
@@ -78,6 +89,13 @@ android {
     sourceSets.getByName("release").java.srcDir(
         if (localModelInRelease) "src/localTravelModel/java" else "src/withoutTravelModel/java",
     )
+    // One implementation shared by Debug and the explicitly reviewed release variant.
+    // Move the existing files (do not leave duplicate declarations in debug/release).
+    sourceSets.getByName("debug").java.srcDir("src/googleDrive/java")
+    sourceSets.getByName("release").java.srcDir(
+        if (googleDriveInRelease) "src/googleDrive/java" else "src/withoutGoogleDrive/java",
+    )
+    if (googleDriveInRelease) sourceSets.getByName("release").res.srcDir("src/googleDriveRelease/res")
     buildFeatures { compose = true; buildConfig = true; aidl = true }
     buildTypes {
         getByName("debug") {
@@ -91,7 +109,9 @@ android {
             manifestPlaceholders["vueltyEngineRuntime"] = if (localModelInRelease) "ai" else "normal"
             if (distributionChannel == "preview") {
                 manifestPlaceholders["vueltyPreviewNetworkPolicy"] =
-                    if (localModelInRelease) "@xml/preview_ai_guide_network" else "@xml/preview_guide_network"
+                    if (localModelInRelease) "@xml/preview_ai_guide_network"
+                    else if (googleDriveInRelease) "@xml/preview_guide_google_drive_network"
+                    else "@xml/preview_guide_network"
             }
             buildConfigField("boolean", "LOCAL_TRAVEL_ENGINE_AVAILABLE", localModelInRelease.toString())
             // Exact slim official Preview only; municipal evidence remains independently disabled.
@@ -121,6 +141,7 @@ dependencies {
     implementation("androidx.compose.material:material-icons-core")
     implementation("androidx.compose.ui:ui-tooling-preview")
     debugImplementation("com.google.android.gms:play-services-auth:22.0.0")
+    if (googleDriveInRelease) releaseImplementation("com.google.android.gms:play-services-auth:22.0.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
     androidTestImplementation(platform("androidx.compose:compose-bom:2024.12.01"))
