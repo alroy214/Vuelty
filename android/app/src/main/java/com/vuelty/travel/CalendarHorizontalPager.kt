@@ -193,7 +193,7 @@ internal fun CalendarHorizontalPager(
     tripEnd: LocalDate,
     span: Long,
     kind: CalendarPagerKind,
-    pagerKey: String,
+    pagerKey: Any,
     modifier: Modifier = Modifier,
     onDayChange: (LocalDate) -> Unit,
     content: @Composable (LocalDate) -> Unit,
@@ -364,4 +364,34 @@ internal fun CalendarHorizontalPager(
             ) { Text("Next >") }
         }
     }
+}
+
+// Original page-math helpers, kept for existing callers and tests.
+internal fun calendarPagerCurrentPage(
+    kind: CalendarPagerKind,
+    day: LocalDate,
+    start: LocalDate,
+    end: LocalDate,
+    span: Long,
+): Int = calendarPagerPageIndexForDate(kind, start, end, span, day)
+
+internal fun calendarPagerDayForPage(
+    kind: CalendarPagerKind,
+    page: Int,
+    day: LocalDate,
+    start: LocalDate,
+    end: LocalDate,
+    span: Long,
+): LocalDate = calendarPagerPageDayForIndex(kind, start, end, span, page, day)
+
+internal fun calendarPagerSettledDayOrNull(
+    kind: CalendarPagerKind,
+    settledPage: Int,
+    day: LocalDate,
+    start: LocalDate,
+    end: LocalDate,
+    span: Long,
+): LocalDate? {
+    val settledDay = calendarPagerDayForPage(kind, settledPage, day, start, end, span)
+    return settledDay.takeIf { it != day }
 }
