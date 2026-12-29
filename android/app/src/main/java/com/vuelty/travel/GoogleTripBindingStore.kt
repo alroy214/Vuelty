@@ -1,5 +1,6 @@
 package com.vuelty.travel
 
+import android.content.Context
 import android.util.AtomicFile
 import org.json.JSONArray
 import org.json.JSONObject
@@ -13,6 +14,16 @@ import java.io.IOException
 internal class GoogleTripBindingStore(directory:File) {
     private val file=AtomicFile(File(directory,"google-trip-bindings-v1.json"))
     internal enum class Save { SAVED, ALREADY_SAVED, STALE, CONFLICT, WAITING_REMOTE }
+
+    /** A local observation is not authorization or proof of current remote contents.
+     * Recovery always requires an explicit fresh exact selected-file read. */
+    internal sealed interface LocalEvidence {
+        data class Matched(val binding:GoogleTripReadContract.Binding):LocalEvidence
+        data object NoLink:LocalEvidence
+        data class ReconnectRequired(val prior:GoogleTripReadContract.Binding?):LocalEvidence
+        data object WaitingRemote:LocalEvidence
+        data object Blocked:LocalEvidence
+    }
 
     private fun decode(row:JSONObject)=GoogleTripReadContract.Binding(
         row.getString("accountKey"),row.getString("fileId"),GoogleTripReadContract.Mime.valueOf(row.getString("mime")),
@@ -51,9 +62,55 @@ internal class GoogleTripBindingStore(directory:File) {
             require(list.map { it.tripUid }.distinct().size==list.size&&list.map { it.fileId }.distinct().size==list.size)
         }
     }
-    fun lookup(tripUid:String):GoogleTripReadContract.Binding?=synchronized(lock){
+    // Raw lookup retained for storage fixture assertions; never use as connection evidence.
+    internal fun lookup(tripUid:String):GoogleTripReadContract.Binding?=synchronized(lock){
         loadAll().singleOrNull{it.tripUid==tripUid}
     }
+    /** Re-read actual Room evidence every time. Missing/corrupt/stale metadata never enables
+     * an authenticated connection, and no raw binding escapes a mismatched identity. */
+    fun localEvidence(tripUid:String,repo:TripRepository):LocalEvidence=synchronized(lock){
+        try {
+            val prior=loadAll().singleOrNull { it.tripUid==tripUid }
+            when(val read=repo.canonicalSync(tripUid)){
+                TripSyncCanonicalRead.Missing -> if(prior==null)LocalEvidence.NoLink else LocalEvidence.Blocked
+                is TripSyncCanonicalRead.Current -> {
+                    val state=read.state
+                    when {
+                        state.tripId!=tripUid -> LocalEvidence.Blocked
+                        state.state==TripSyncCanonical.WAITING_REMOTE||state.needsRemoteWrite ->
+                            LocalEvidence.WaitingRemote
+                        state.state!=TripSyncCanonical.LOCAL_ONLY -> LocalEvidence.Blocked
+                        !GOOGLE_FILE_ID.matches(state.selectedFileId) -> LocalEvidence.Blocked
+                        prior==null -> LocalEvidence.ReconnectRequired(null)
+                        !sameIdentity(state,prior) -> LocalEvidence.Blocked
+                        state.remoteVersion!=prior.observedVersion() -> LocalEvidence.ReconnectRequired(prior)
+                        else -> LocalEvidence.Matched(prior)
+                    }
+                }
+                else -> LocalEvidence.Blocked
+            }
+        } catch (_:Exception) {
+            LocalEvidence.Blocked
+        }
+    }
+
+    private fun sameIdentity(state:TripSyncCanonicalState,binding:GoogleTripReadContract.Binding):Boolean {
+        val identity=binding.canonicalBinding()
+        return state.tripId==binding.tripUid&&state.selectedFileId==identity.selectedFileId&&
+            state.format==identity.format.name&&state.selectionNonce==identity.selectionNonce
+    }
+
+    private fun verifySnapshot(snapshot:GoogleTripReadContract.Snapshot,repo:TripRepository):Save?{
+        val next=snapshot.binding
+        val state=(repo.canonicalSync(next.tripUid) as? TripSyncCanonicalRead.Current)?.state ?:return Save.STALE
+        if(state.state==TripSyncCanonical.WAITING_REMOTE||state.needsRemoteWrite)return Save.WAITING_REMOTE
+        if(state.state!=TripSyncCanonical.LOCAL_ONLY||!sameIdentity(state,next)||
+            state.remoteVersion!=next.observedVersion()||
+            state.payloadHash!=TripSyncPersistence.payloadHash(TripSyncPersistence.encode(snapshot.workbook)))
+            return Save.STALE
+        return null
+    }
+
     private fun store(rows:List<GoogleTripReadContract.Binding>){
         require(rows.size<=MAX_BINDINGS)
         val array=JSONArray(); rows.sortedBy { it.tripUid }.forEach { array.put(encode(it)) }
@@ -69,29 +126,32 @@ internal class GoogleTripBindingStore(directory:File) {
     fun recordAfterLocalCommit(expected:GoogleTripReadContract.Binding?,snapshot:GoogleTripReadContract.Snapshot,
         repo:TripRepository):Save=synchronized(lock){
         val next=snapshot.binding
-        val current=repo.canonicalSync(next.tripUid) as? TripSyncCanonicalRead.Current ?:return@synchronized Save.STALE
-        if(current.state.state==TripSyncCanonical.WAITING_REMOTE||current.state.needsRemoteWrite)
-            return@synchronized Save.WAITING_REMOTE
-        val identity=next.canonicalBinding()
-        if(current.state.state!=TripSyncCanonical.LOCAL_ONLY||current.state.tripId!=next.tripUid||
-            current.state.selectedFileId!=identity.selectedFileId||current.state.format!=identity.format.name||
-            current.state.selectionNonce!=identity.selectionNonce||current.state.remoteVersion!=next.observedVersion()||
-            current.state.payloadHash!=TripSyncPersistence.payloadHash(TripSyncPersistence.encode(snapshot.workbook)))
-            return@synchronized Save.STALE
+        verifySnapshot(snapshot,repo)?.let { return@synchronized it }
         val all=loadAll()
         val prior=all.singleOrNull { it.tripUid==next.tripUid }
-        if(prior==next)return@synchronized Save.ALREADY_SAVED
+        if(prior==next)return@synchronized (verifySnapshot(snapshot,repo)?:Save.ALREADY_SAVED)
         if(prior!=expected)return@synchronized Save.STALE
         if(all.any { it.fileId==next.fileId&&it.tripUid!=next.tripUid })return@synchronized Save.CONFLICT
         if(prior!=null&&(prior.accountKey!=next.accountKey||prior.fileId!=next.fileId||prior.mime!=next.mime||
             prior.selectionNonce!=next.selectionNonce||next.version.toLong()<=prior.version.toLong()))
             return@synchronized Save.CONFLICT
         val target=all.filterNot{it.tripUid==next.tripUid}+next
+        verifySnapshot(snapshot,repo)?.let { return@synchronized it }
         store(target)
         check(loadAll().single { it.tripUid==next.tripUid }==next)
-        Save.SAVED
+        // Cross-store commit is not atomic. A concurrent Room revision may invalidate this
+        // file; never report a successful binding then. Subsequent localEvidence revalidates.
+        verifySnapshot(snapshot,repo)?:Save.SAVED
     }
     companion object{
+        /** Production entry: Android's private no-backup directory only; never SAF/shared
+         * storage, cache, or backup-enabled filesDir. File constructor remains for fixtures. */
+        fun forApp(context:Context):GoogleTripBindingStore {
+            val directory=context.applicationContext.noBackupFilesDir
+            check(directory.isDirectory)
+            return GoogleTripBindingStore(directory)
+        }
+        private val GOOGLE_FILE_ID=Regex("gdrive-[0-9a-f]{64}")
         private val lock=Any()
         private const val MAX_BYTES=256_000
         private const val MAX_BINDINGS=256
