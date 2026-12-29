@@ -19,7 +19,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: "8.13" }
       - name: Bootstrap Gradle wrapper
-        run: gradle --no-daemon -p android wrapper --gradle-version 8.13
+        run: mkdir -p /tmp/wrap && gradle --no-daemon -p /tmp/wrap wrapper --gradle-version 8.13 && cp -r /tmp/wrap/gradlew /tmp/wrap/gradle android/
       - name: Build debug APK
         run: gradle --no-daemon -p android :app:assembleDebug
       - name: Screenshot calendar on emulator
