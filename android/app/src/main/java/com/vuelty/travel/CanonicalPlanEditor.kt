@@ -6,10 +6,10 @@ import java.nio.charset.StandardCharsets
 /** Canonical v4 UI boundary. A proposal is not a Room write, a booking, or a provider operation. */
 internal enum class CanonicalPlanKind { TRIP, EVENT, STAY, BUDGET, CHECK }
 internal data class CanonicalPlanAnchor(val tripUid: String, val revision: Long, val commitKey: String,
-    val payloadHash: String, val projectionHash: String) {
+    val payloadHash: String, val projectionHash: String, val metadataFingerprint: String) {
     companion object {
         fun from(current: TripSyncCanonicalRead.Current) = current.state.let {
-            CanonicalPlanAnchor(it.tripId, it.committedRevision, it.localCommitKey, it.payloadHash, it.projectionHash)
+            CanonicalPlanAnchor(it.tripId, it.committedRevision, it.localCommitKey, it.payloadHash, it.projectionHash, it.metadataFingerprint)
         }
     }
 }
@@ -148,7 +148,8 @@ internal object CanonicalPlanEditor {
         val protected=when(changed) {
             is CanonicalPlanChange.Trip -> changed.before.selectedScenario != changed.after.selectedScenario ||
                 changed.before.startDate != changed.after.startDate || changed.before.endDate != changed.after.endDate
-            is CanonicalPlanChange.Event -> listOfNotNull(changed.before,changed.after).any { it.locked || it.status==DriveSyncStatus.CONFIRMED }
+            is CanonicalPlanChange.Event -> listOfNotNull(changed.before,changed.after).any { it.locked || it.status==DriveSyncStatus.CONFIRMED } ||
+                (changed.before?.status in setOf(DriveSyncStatus.CANDIDATE,DriveSyncStatus.CONDITIONAL) && changed.after.status==DriveSyncStatus.PLAN)
             is CanonicalPlanChange.Extra -> listOfNotNull(changed.before,changed.after).any { it.protected }
         } || form.deletionRequested
         return CanonicalPlanReview.Ready(CanonicalPlanProposal(CanonicalPlanAnchor.from(current),changed,replacement,changes,protected,form.deletionRequested))
