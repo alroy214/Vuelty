@@ -232,7 +232,7 @@ internal data class DriveSyncEvent(val tripUid: String, val eventUid: String, va
 internal data class DriveSyncSnapshot(val trip: DriveSyncTrip, val events: List<DriveSyncEvent>)
 
 internal enum class DriveSyncConflictKind { BOTH_CHANGED, MISSING_ROW, ID_COLLISION, PROTECTED_CHANGE,
-    EXPLICIT_TOMBSTONE, INVALID_COMBINATION, REVISION_EXHAUSTED, STALE_REVISION, TRIP_RANGE_CHANGED }
+    EXPLICIT_TOMBSTONE, INVALID_COMBINATION, REVISION_EXHAUSTED, STALE_REVISION, TRIP_RANGE_CHANGED, WORKBOOK_LIMIT }
 internal data class DriveSyncEventConflict(val eventUid: String, val kind: DriveSyncConflictKind,
     val fields: Set<String>, val base: DriveSyncEvent?, val local: DriveSyncEvent?, val remote: DriveSyncEvent?)
 internal data class DriveSyncCandidate(val row: DriveSyncEvent, val needsLocalWrite: Boolean,
@@ -310,6 +310,35 @@ internal object DriveTripSyncMerge {
             // Cosmetic revision differences alone do not trigger synchronization loops.
             candidates += DriveSyncCandidate(merged.copy(revision = revision), diffLeft, diffRight, semanticChange)
         }
+        // Validate the whole candidate workbook, not just each independently valid input.
+        // Keep conflict rows accounted for using their largest original representation.
+        val union = b.keys + l.keys + r.keys
+        val candidateById = candidates.associateBy { it.row.eventUid }
+        val rowChars = union.sumOf { id ->
+            listOfNotNull(b[id], l[id], r[id], candidateById[id]?.row).maxOf { row ->
+                DriveTripSyncSchema.encodeEvent(row).sumOf { it.length.toLong() }
+            }
+        }
+        val tripChars = listOfNotNull(base.trip, local.trip, remote.trip, chosenTrip).maxOf {
+            DriveTripSyncSchema.encodeTrip(it).sumOf { cell -> cell.length.toLong() }
+        }
+        val exceedsBounds = union.size > DriveTripSyncSchema.MAX_EVENTS ||
+            rowChars + tripChars > DriveTripSyncSchema.MAX_TABLE_CHARS
+        val invalidCombined = chosenTrip != null && runCatching {
+            DriveTripSyncSchema.validate(DriveSyncSnapshot(chosenTrip, candidates.map { it.row }))
+        }.isFailure
+        if (exceedsBounds || invalidCombined) {
+            val field = if (exceedsBounds) "workbook_limits" else "workbook_combination"
+            tripConflicts += field
+            for (candidate in candidates) {
+                val id = candidate.row.eventUid
+                conflicts += DriveSyncEventConflict(id,
+                    if (exceedsBounds) DriveSyncConflictKind.WORKBOOK_LIMIT else DriveSyncConflictKind.INVALID_COMBINATION,
+                    setOf(field), b[id], l[id], r[id])
+            }
+            return DriveSyncMergePlan(null, DriveSyncTripConflict(tripConflicts, base.trip, local.trip, remote.trip),
+                false, false, false, emptyList(), conflicts)
+        }
         return DriveSyncMergePlan(chosenTrip,
             if (tripConflicts.isEmpty()) null else DriveSyncTripConflict(tripConflicts, base.trip, local.trip, remote.trip),
             chosenTrip != null && !chosenTrip.sameContent(local.trip),
@@ -326,13 +355,16 @@ internal object DriveTripSyncMerge {
 
     private fun mergeTrip(b: DriveSyncTrip, l: DriveSyncTrip, r: DriveSyncTrip, f: MutableSet<String>): DriveSyncTrip {
         fun <T> p(name: String, a: T, x: T, y: T) = pick(name, a, x, y, f)
+        // A money amount is meaningless without its currency: never combine independent edits.
+        val budget = p("budget_money", b.budgetAmount to b.currency,
+            l.budgetAmount to l.currency, r.budgetAmount to r.currency)
         return b.copy(title = p("title", b.title, l.title, r.title),
             startDate = p("start_date", b.startDate, l.startDate, r.startDate),
             endDate = p("end_date", b.endDate, l.endDate, r.endDate),
             destination = p("destination", b.destination, l.destination, r.destination),
             travelerCount = p("traveler_count", b.travelerCount, l.travelerCount, r.travelerCount),
-            budgetAmount = p("budget_amount", b.budgetAmount, l.budgetAmount, r.budgetAmount),
-            currency = p("currency", b.currency, l.currency, r.currency),
+            budgetAmount = budget.first,
+            currency = budget.second,
             selectedScenario = p("selected_scenario", b.selectedScenario, l.selectedScenario, r.selectedScenario))
     }
 
