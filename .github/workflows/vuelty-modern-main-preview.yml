@@ -23,7 +23,7 @@ concurrency:
   group: vuelty-signed-preview-global
   cancel-in-progress: false
 env:
-  SOURCE_SHA: a76465639a1866565ad0088989362e9946b1b43a
+  SOURCE_SHA: 975871a72a3d7985e1d8a7269dbc191d244ac879
   SOURCE_VERSION: '0.3.0'
   PREVIEW_VARIANT: ${{ inputs.preview_variant }}
   APK_PREFIX: ${{ inputs.preview_variant == 'ai' && 'Vuelty-Preview-AI' || 'Vuelty-Preview' }}
