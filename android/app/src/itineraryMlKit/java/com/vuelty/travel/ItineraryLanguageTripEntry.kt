@@ -32,9 +32,31 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** Only the explicitly opted-in Preview review source set sees this entry. */
 internal fun itineraryLanguageFeatureAvailable() = true
+
+/** React to canonical trip table changes while TripHome is mounted, never polling. */
+@Composable internal fun ItineraryLanguageCacheCleanup(context: Context) {
+    LaunchedEffect(context) {
+        val db = TravelDatabase.get(context)
+        val store = PrivateItineraryLanguageStore(File(context.noBackupFilesDir, "itinerary-language"))
+        try {
+            db.invalidationTracker.createFlow("trips", emitInitialState = true).collect {
+                withContext(Dispatchers.IO) {
+                    // Full DAO query; never treat a filtered or failed read as an empty live set.
+                    try { store.pruneForLiveTrips(db.travelDao().trips().map { it.id }.toSet()) }
+                    catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { /* Private cache remains bounded on every write. */ }
+                }
+            }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { /* No canonical data is touched on failure. */ }
+    }
+}
 // Do not change these gates until official unmodified badge, disclaimer, listing and merged manifest are verified.
 private val tripLanguagePresentation = ItineraryMlKitPresentationGate()
 @Composable private fun officialTripLanguageBadge(): Painter? = null
@@ -95,7 +117,24 @@ internal fun ItineraryLanguageTripEntry(context: Context, repository: TripReposi
     var modelState by remember(trip.id) { mutableStateOf<ItineraryMlKitModels?>(null) }
     var sourceOpen by remember(trip.id) { mutableStateOf(false) }
     val badge = officialTripLanguageBadge()
-    suspend fun reload() { state = loadTripLanguage(context, repository, trip.id, store, appLocale) }
+    val reloadLock = remember(trip.id) { Mutex() }
+    var observationHealthy by remember(trip.id) { mutableStateOf(false) }
+    var suppressedSource by remember(trip.id) { mutableStateOf<ItinerarySourceKey?>(null) }
+    var lastObservedSource by remember(trip.id) { mutableStateOf<ItinerarySourceKey?>(null) }
+    suspend fun reload(explicitCreated: ItinerarySourceKey? = null) = reloadLock.withLock {
+        val before = lastObservedSource
+        val latest = loadTripLanguage(context, repository, trip.id, store, appLocale)
+        val changed = before != null && before != latest.source.identity
+        if (changed) { suppressedSource = latest.source.identity; modelState = null }
+        if (explicitCreated == latest.source.identity && !changed) suppressedSource = null
+        val derived = translationForObservedSnapshot(before, latest.source.identity, latest.derived,
+            observationHealthy && latest.eligible && suppressedSource != latest.source.identity)
+        val safeOffer = if (derived == null && latest.offer.state == ItineraryLanguageState.READY) {
+            latest.offer.copy(state = if (latest.eligible && observationHealthy) ItineraryLanguageState.STALE else ItineraryLanguageState.UNAVAILABLE)
+        } else latest.offer
+        lastObservedSource = latest.source.identity
+        state = latest.copy(derived = derived, offer = safeOffer)
+    }
     fun runAction(action: suspend () -> Unit) {
         if (busy) return
         busy = true; error = false
@@ -106,11 +145,24 @@ internal fun ItineraryLanguageTripEntry(context: Context, repository: TripReposi
             finally { busy = false }
         }
     }
-    LaunchedEffect(trip.id) {
+    // Room delivers committed table invalidations only while this dialog is mounted. No timers, resume refresh, provider calls or downloads.
+    LaunchedEffect(trip.id, context) {
+        var first = true
         busy = true
-        try { reload() } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { error = true }
-        finally { busy = false }
+        try {
+            TravelDatabase.get(context).invalidationTracker.createFlow("trips", "events", "metadata", emitInitialState = true).collect {
+                observationHealthy = true
+                try { reload() }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) {
+                    // Missing/deleted or unreadable snapshot cannot retain previously translated rows.
+                    observationHealthy = false; state = null; modelState = null; error = true
+                }
+                finally { if (first) { first = false; busy = false } }
+            }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { observationHealthy = false; state = null; modelState = null; error = true }
+        finally { if (first) busy = false }
     }
     fun choose(choice: ItineraryTripLanguageChoice) = runAction {
         withContext(Dispatchers.IO) { store.saveChoice(trip.id, choice) }
@@ -121,7 +173,7 @@ internal fun ItineraryLanguageTripEntry(context: Context, repository: TripReposi
         consentOpen = false; reload()
     }
     fun convert(view: LanguageTripView, target: ItineraryLanguage) = runAction {
-        check(tripLanguagePresentation.ready && badge != null && view.choice.target == target)
+        check(observationHealthy && tripLanguagePresentation.ready && badge != null && view.choice.target == target)
         // The only provider path: explicit button; check current snapshot before every operation.
         val result = withContext(Dispatchers.IO) { view.translator.prepareModelsOnTap(target, false) }
         modelState = result
@@ -132,7 +184,7 @@ internal fun ItineraryLanguageTripEntry(context: Context, repository: TripReposi
                 }
             }
             error = translated !is ItineraryLanguageResult.Ready
-            reload()
+            reload(if (translated is ItineraryLanguageResult.Ready) translated.value.key.source else null)
         } else if (result == ItineraryMlKitModels.SOURCE_CHANGED) { error = true; reload() }
         else if (result == ItineraryMlKitModels.UNAVAILABLE) error = true
     }
@@ -159,22 +211,25 @@ internal fun ItineraryLanguageTripEntry(context: Context, repository: TripReposi
                     onSelect = { choose(view.choice.copy(target = it)) }, onCreateOrRefresh = { convert(view, it) }, showAction = false)
                 Text(labels.convertScope, style = MaterialTheme.typography.bodySmall)
                 val target = view.choice.target
-                if (tripLanguagePresentation.ready && badge != null && target != null && target != view.choice.original) {
+                if (observationHealthy && tripLanguagePresentation.ready && badge != null && target != null && target != view.choice.original) {
                     if (!view.eligible && view.source.fragments.isNotEmpty()) {
                         TextButton(onClick = { consentOpen = true }, enabled = !busy) { Text(itineraryMlKitLabels(appLocale).allow) }
                     } else if (view.eligible) {
                         TextButton(enabled = !busy, onClick = { runAction {
+                            suppressedSource = view.source.identity
+                            state = view.copy(derived = null, eligible = false, offer = view.offer.copy(state = ItineraryLanguageState.UNAVAILABLE))
                             withContext(Dispatchers.IO) { store.saveConsent(view.owner, false) }; modelState = null; reload()
                         } }) { Text(labels.disable) }
                         if (view.derived == null) ItineraryMlKitAction(appLocale, tripLanguagePresentation, modelState, busy,
                             onTranslate = { convert(view, target) }, onConfirmedDownload = { runAction {
+                                check(observationHealthy)
                                 modelState = withContext(Dispatchers.IO) { view.translator.prepareModelsOnTap(target, true) }
                             } })
                     }
                 }
                 if (target != null && target != view.choice.original && !tripLanguagePresentation.ready) Text(labels.unavailable)
                 val originalLanguage = view.choice.original ?: ItineraryLanguage.fromTag(appLocale)
-                val derived = view.derived
+                val derived = view.derived.takeIf { observationHealthy && view.eligible && suppressedSource != view.source.identity }
                 if (derived != null) ItineraryMlKitAttributedBlock(appLocale, tripLanguagePresentation, badge,
                     original = { ItineraryLanguageRows(view.snapshot, view.source, null, originalLanguage, labels) },
                     translated = { ItineraryLanguageRows(view.snapshot, view.source, derived, target, labels) })
