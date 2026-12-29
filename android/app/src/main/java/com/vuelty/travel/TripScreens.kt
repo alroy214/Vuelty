@@ -55,6 +55,7 @@ internal fun TripHome(
     val deleting=ui.deleting
     val error=ui.error
     val busy=ui.busy
+    if (itineraryLanguageFeatureAvailable()) ItineraryLanguageCacheCleanup(context)
     LaunchedEffect(model){model.load()}
     val current=active
     if(current!=null){
