@@ -100,15 +100,15 @@ class TripCalendarSyncPlanTest {
         assertEquals(TripCalendarPlan.NoOp, plan(base, remote))
         val edited = base.copy(title = "Synthetic edit", revision = 2L)
         assertEquals(eventId(base), eventId(edited))
-        val patch = request(plan(edited, remote, TripCalendarMergeDecision(edited, remote.etag)))
+        val patch = request(plan(edited, remote, TripCalendarMergeDecision(edited, remote.etag, baseEvent = base)))
         assertEquals(TripCalendarHttpMethod.PATCH, patch.method)
         assertEquals(remote.etag, patch.headers["If-Match"])
         assertEquals(edited.title, patch.body["summary"])
         assertFalse(patch.body.containsKey("id"))
         assertEquals(TripCalendarPlan.Review(TripCalendarReviewReason.REMOTE_CHANGED),
-            plan(edited, remote.copy(etag = "\"v2\""), TripCalendarMergeDecision(edited, remote.etag)))
+            plan(edited, remote.copy(etag = "\"v2\""), TripCalendarMergeDecision(edited, remote.etag, baseEvent = base)))
         assertEquals(TripCalendarPlan.Review(TripCalendarReviewReason.REMOTE_MISSING),
-            plan(edited, absent(edited), TripCalendarMergeDecision(edited, remote.etag)))
+            plan(edited, absent(edited), TripCalendarMergeDecision(edited, remote.etag, baseEvent = base)))
         assertEquals(TripCalendarPlan.Review(TripCalendarReviewReason.STALE_LOCAL), plan(edited, remote, TripCalendarMergeDecision(base, remote.etag)))
     }
 
@@ -120,11 +120,11 @@ class TripCalendarSyncPlanTest {
         val tombstone = base.copy(deleted = true)
         val remote = present(base)
         assertEquals(TripCalendarPlan.Review(TripCalendarReviewReason.TOMBSTONE), plan(tombstone, remote))
-        val d = request(plan(tombstone, remote, TripCalendarMergeDecision(tombstone, remote.etag, deletionApproved = true)))
+        val d = request(plan(tombstone, remote, TripCalendarMergeDecision(tombstone, remote.etag, deletionApproved = true, baseEvent = base)))
         assertEquals(TripCalendarHttpMethod.DELETE, d.method)
         assertEquals(remote.etag, d.headers["If-Match"])
         assertEquals(TripCalendarPlan.Review(TripCalendarReviewReason.PROTECTED),
-            plan(e.copy(deleted = true), present(base), TripCalendarMergeDecision(e.copy(deleted = true), remote.etag, true, true)))
+            plan(e.copy(deleted = true), present(base), TripCalendarMergeDecision(e.copy(deleted = true), remote.etag, true, true, baseEvent = e)))
     }
 
     @Test fun refuseWrongScopeWrongCalendarAndForeignEvent() {
@@ -156,5 +156,85 @@ class TripCalendarSyncPlanTest {
         assertEquals(TripCalendarInboundKind.NEW_EVENT_REVIEW, first.kind)
         assertEquals(first, TripCalendarSyncPlan.inbound(access, userCreated, null, false))
         assertEquals(TripCalendarInboundKind.INVALID_OR_FOREIGN, TripCalendarSyncPlan.inbound(access, remote, null, false).kind)
+    }
+
+    @Test fun acceptedNativeIdMappingSurvivesRepeatedReadsAndNeverCreatesDuplicate() {
+        val base = event()
+        val native = present(base).copy(eventId = "native-google-fixture", marker = null, projectedFields = mapOf("summary" to "Synthetic native event"))
+        val proposal = TripCalendarSyncPlan.inbound(access, native, null, false)
+        assertEquals(TripCalendarInboundKind.NEW_EVENT_REVIEW, proposal.kind)
+        val link = checkNotNull(proposal.proposedImportedLink)
+        assertEquals(proposal.stableLocalCandidate, link.localEventUid)
+        assertEquals(native.eventId, link.remoteEventId)
+        assertEquals(binding, link.binding)
+        assertEquals(proposal, TripCalendarSyncPlan.inbound(access, native, null, false))
+        val imported = base.copy(eventUid = link.localEventUid)
+        // After explicit review, the persistence layer saves this link atomically with its new local row.
+        val linkedRead = TripCalendarSyncPlan.inbound(access, native, null, true, link)
+        assertEquals(TripCalendarInboundKind.NO_CHANGE, linkedRead.kind)
+        assertEquals(imported.eventUid, linkedRead.stableLocalCandidate)
+        assertNull(linkedRead.proposedImportedLink)
+        assertEquals(TripCalendarInboundKind.LINKED_REVIEW, TripCalendarSyncPlan.inbound(access, native, imported.eventUid, false, link).kind)
+        assertEquals(TripCalendarInboundKind.INVALID_OR_FOREIGN, TripCalendarSyncPlan.inbound(access, native, imported.eventUid, false).kind)
+        val decision = TripCalendarMergeDecision(imported, native.etag, baseEvent = imported, importedLink = link)
+        val patch = request(plan(imported, native, decision))
+        assertEquals(TripCalendarHttpMethod.PATCH, patch.method)
+        assertTrue(patch.path.endsWith("/native-google-fixture?eventLabelVersion=1&sendUpdates=none"))
+        assertEquals(native.etag, patch.headers["If-Match"])
+        assertFalse(patch.body.containsKey("id"))
+        val expectedMarker = eventId(imported)
+        val privateProps = (patch.body["extendedProperties"] as Map<*, *>)["private"] as Map<*, *>
+        assertEquals(expectedMarker, privateProps["vueltyEvent"])
+        val stamped = native.copy(marker = expectedMarker, projectedFields = patch.body)
+        assertEquals(TripCalendarPlan.NoOp, plan(imported, stamped, decision))
+        assertEquals(TripCalendarInboundKind.NO_CHANGE, TripCalendarSyncPlan.inbound(access, stamped, imported.eventUid, true, link).kind)
+        assertEquals(TripCalendarInboundKind.CANCELLATION_REVIEW,
+            TripCalendarSyncPlan.inbound(access, native.copy(cancelled = true), imported.eventUid, false, link).kind)
+        assertEquals(TripCalendarPlan.Review(TripCalendarReviewReason.REMOTE_MISSING), plan(imported,
+            TripCalendarEventRead.Absent(binding.calendarId, native.eventId), decision.copy(expectedRemoteEtag = null)))
+        assertEquals(TripCalendarPlan.Review(TripCalendarReviewReason.REMOTE_IDENTITY), plan(imported, native, decision.copy(importedLink = null)))
+        val wrongAccount = binding.copy(accountKey = "b".repeat(64))
+        val foreign = checkNotNull(TripCalendarSyncPlan.inbound(TripCalendarAccess(wrongAccount, wrongAccount, access.grantedScopes), native, null, false).proposedImportedLink)
+        assertNotEquals(link.localEventUid, foreign.localEventUid)
+        assertEquals(TripCalendarPlan.Review(TripCalendarReviewReason.REMOTE_IDENTITY), plan(imported, native, decision.copy(importedLink = foreign)))
+        assertEquals(TripCalendarInboundKind.INVALID_OR_FOREIGN, TripCalendarSyncPlan.inbound(access, native, imported.eventUid, false, foreign).kind)
+        assertEquals(TripCalendarInboundKind.INVALID_OR_FOREIGN, TripCalendarSyncPlan.inbound(access, native.copy(eventId = "../foreign"), null, false).kind)
+        assertThrows(IllegalArgumentException::class.java) { TripCalendarImportedLink(binding, "gcal-forged", native.eventId) }
+    }
+
+    @Test fun candidatesNeedCanonicalReviewedStatusTransitionRegardlessOfDefaultPreference() {
+        for (status in listOf("CANDIDATE", "CONDITIONAL")) {
+            val candidate = event().copy(status = status, includeDefault = true)
+            assertEquals(TripCalendarPlan.Review(TripCalendarReviewReason.NOT_SCHEDULED), plan(candidate))
+            assertEquals(TripCalendarPlan.Review(TripCalendarReviewReason.NOT_SCHEDULED),
+                plan(candidate, decision = TripCalendarMergeDecision(candidate, null, statusTransitionApproved = true)))
+            val scheduled = candidate.copy(status = "PLAN", revision = 2L)
+            val decision = TripCalendarMergeDecision(scheduled, null, baseEvent = candidate)
+            assertEquals(TripCalendarPlan.Review(TripCalendarReviewReason.STATUS_TRANSITION), plan(scheduled, decision = decision))
+            assertEquals(TripCalendarHttpMethod.POST, request(plan(scheduled, decision = decision.copy(statusTransitionApproved = true))).method)
+        }
+    }
+
+    @Test fun confirmedUnlockedRowsNeedProtectionApprovalEvenOnStatusDowngradeOrDeletion() {
+        val confirmed = event().copy(status = "CONFIRMED", timePrecision = "CONFIRMED", locked = false)
+        assertEquals(TripCalendarPlan.Review(TripCalendarReviewReason.PROTECTED), plan(confirmed))
+        val create = request(plan(confirmed, decision = TripCalendarMergeDecision(confirmed, null, protectedApproved = true)))
+        val remote = present(event()).copy(projectedFields = create.body - "id")
+        // No change may be echoed without protected approval, but equal confirmed copies are no-ops.
+        assertEquals(TripCalendarPlan.NoOp, plan(confirmed, remote))
+        val changed = confirmed.copy(title = "Synthetic replacement", revision = 2L)
+        val d = TripCalendarMergeDecision(changed, remote.etag, baseEvent = confirmed)
+        assertEquals(TripCalendarPlan.Review(TripCalendarReviewReason.PROTECTED), plan(changed, remote, d))
+        assertEquals(TripCalendarHttpMethod.PATCH, request(plan(changed, remote, d.copy(protectedApproved = true))).method)
+        val downgraded = changed.copy(status = "PLAN")
+        assertEquals(TripCalendarPlan.Review(TripCalendarReviewReason.PROTECTED), plan(downgraded, remote, d.copy(event = downgraded)))
+        assertEquals(TripCalendarPlan.Review(TripCalendarReviewReason.PROTECTED),
+            plan(downgraded, remote, d.copy(event = downgraded, baseEvent = event())))
+        val tombstone = confirmed.copy(deleted = true, revision = 2L)
+        val delete = TripCalendarMergeDecision(tombstone, remote.etag, deletionApproved = true, baseEvent = confirmed)
+        assertEquals(TripCalendarPlan.Review(TripCalendarReviewReason.PROTECTED), plan(tombstone, remote, delete))
+        assertEquals(TripCalendarHttpMethod.DELETE, request(plan(tombstone, remote, delete.copy(protectedApproved = true))).method)
+        assertEquals(TripCalendarPlan.Review(TripCalendarReviewReason.BASE_REQUIRED),
+            plan(tombstone, remote, delete.copy(protectedApproved = true, baseEvent = null)))
     }
 }
