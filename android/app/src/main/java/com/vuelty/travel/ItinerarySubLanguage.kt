@@ -6,7 +6,12 @@ import java.util.Locale
 internal enum class ItineraryLanguage(val tag: String) {
     ENGLISH("en"), HEBREW("he"), SPANISH("es");
     companion object {
-        fun fromTag(tag: String) = entries.firstOrNull { it.tag == Locale.forLanguageTag(tag).language }
+        fun fromTag(tag: String): ItineraryLanguage? {
+            // Android/Java may expose the historic ISO code iw even for a BCP-47 he tag.
+            val language = Locale.forLanguageTag(tag.replace('_', '-')).language.lowercase(Locale.ROOT)
+            val canonical = if (language == "iw") "he" else language
+            return entries.firstOrNull { it.tag == canonical }
+        }
     }
 }
 
@@ -150,4 +155,13 @@ internal fun itineraryLanguageLabels(appLocale: String): ItineraryLanguageLabels
         "Actualizar itinerario en este idioma", "Traducción no disponible", "Itinerario actualizado", "No hay texto apto para traducir")
     else -> ItineraryLanguageLabels("Secondary language", "Original", "Create/convert itinerary in this language",
         "Refresh itinerary in this language", "Translation unavailable", "Itinerary up to date", "No suitable text to translate")
+}
+
+/** A new observed source never inherits an old derived result, even if an exact cache for it happens to exist.
+ * Initial opening may reuse an exact cache; subsequent mismatches require an explicit user action.
+ */
+internal fun translationForObservedSnapshot(previous: ItinerarySourceKey?, latest: ItinerarySourceKey,
+    candidate: ItineraryTranslation?, eligible: Boolean): ItineraryTranslation? {
+    if (!eligible || (previous != null && previous != latest)) return null
+    return candidate?.takeIf { it.key.source == latest }
 }
