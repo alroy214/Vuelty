@@ -12,6 +12,11 @@ on:
         type: boolean
         required: false
         default: false
+      unsigned_google_drive_pair:
+        description: 'Compile unsigned Normal OFF/ON and audit exact manifests/dependencies (isolated sync branch only)'
+        type: boolean
+        required: false
+        default: false
   pull_request:
     paths:
       - 'android/shared-preferences.rev'
@@ -40,6 +45,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   persistence:
+    if: github.event_name != 'workflow_dispatch' || inputs.unsigned_google_drive_pair != true
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -103,4 +109,50 @@ jobs:
         with:
           name: embedded-ask-test-results
           path: ${{ runner.temp }}/vuelty-embedded-ask-results/
+          if-no-files-found: ignore
+
+  unsigned-google-drive-pair:
+    if: github.event_name == 'workflow_dispatch' && inputs.unsigned_google_drive_pair == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Refuse mixed mode or wrong branch
+        env:
+          FOCUSED_ORIGINAL: ${{ inputs.focused_linked_refresh }}
+          FOCUSED_UI: ${{ inputs.focused_linked_refresh_ui }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/review/vuelty-sync-saf
+          test "$FOCUSED_ORIGINAL" = false
+          test "$FOCUSED_UI" = false
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact reviewed application source and QA-only changes
+        run: |
+          set -euo pipefail
+          expected=e80afa3035482361211aa0caec720b8084ff9743
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git merge-base --is-ancestor "$expected" HEAD
+          test "$(git diff --name-only "$expected" HEAD)" = $'.github/workflows/android-instrumentation.yml\nscripts/vuelty_google_drive_pair_audit.py\nscripts/vuelty_google_drive_pair_audit.sh'
+          printf 'Reviewed application source: %s\n' "$expected"
+          bash -n scripts/vuelty_google_drive_pair_audit.sh
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+          cache-read-only: true
+      - name: Build and inspect only unsigned Normal off/on
+        run: |
+          bash scripts/bootstrap-shared-preferences.sh
+          bash scripts/vuelty_google_drive_pair_audit.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: google-drive-unsigned-manifest-evidence
+          path: ${{ runner.temp }}/vuelty-google-drive-pair-proof/
           if-no-files-found: ignore
