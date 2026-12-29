@@ -15,7 +15,14 @@ private fun languageHash(value: String) = MessageDigest.getInstance("SHA-256").d
 
 /** An atomic bounded local cache, separate from canonical Room, synced data, and historic exports. */
 internal class PrivateItineraryLanguageStore(private val directory: File) : ItineraryTranslationCache {
-    companion object { private val lock = Any(); private const val MAX_BYTES = 4_000_000L }
+    companion object {
+        private val lock = Any()
+        private const val MAX_BYTES = 4_000_000L
+        internal const val MAX_VIEW_COUNT = 12
+        internal const val MAX_VIEW_BYTES = 12_000_000L
+        private val VIEW = Regex("view-([a-f0-9]{64})-(en|he|es)")
+        private val CHOICE = Regex("choice-([a-f0-9]{64})")
+    }
     private fun file(name: String): File {
         require(!Files.isSymbolicLink(directory.toPath()))
         val value = File(directory, name)
@@ -34,7 +41,7 @@ internal class PrivateItineraryLanguageStore(private val directory: File) : Itin
             }
         }.getOrNull()
     }
-    private fun write(name: String, emit: (DataOutputStream) -> Unit) = synchronized(lock) {
+    private fun write(name: String, beforeCommit: (Long) -> Unit = {}, emit: (DataOutputStream) -> Unit) = synchronized(lock) {
         val target = file(name)
         Files.createDirectories(directory.toPath())
         require(!Files.isSymbolicLink(directory.toPath()))
@@ -43,9 +50,43 @@ internal class PrivateItineraryLanguageStore(private val directory: File) : Itin
             DataOutputStream(Files.newOutputStream(tmp).buffered()).use { output ->
                 output.writeInt(1); emit(output)
             }
-            require(Files.size(tmp) in 1..MAX_BYTES)
+            val bytes = Files.size(tmp)
+            require(bytes in 1..MAX_BYTES)
+            beforeCommit(bytes)
             Files.move(tmp, target.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
         } finally { Files.deleteIfExists(tmp) }
+    }
+    private fun ownedRegularFiles(): List<File> {
+        require(!Files.isSymbolicLink(directory.toPath()))
+        if (!directory.exists()) return emptyList()
+        return checkNotNull(directory.listFiles()).filter { f ->
+            !Files.isSymbolicLink(f.toPath()) && f.isFile && f.canonicalFile.parentFile == directory.canonicalFile
+        }
+    }
+    /** Reserve capacity before replacing a view; evict only exact own derived filenames, oldest write first. */
+    private fun reserveViewCapacity(replacement: String?, incomingBytes: Long) {
+        require(incomingBytes in 0..MAX_VIEW_BYTES)
+        val candidates = ownedRegularFiles().filter { VIEW.matches(it.name) && it.name != replacement }
+            .sortedWith(compareBy<File>({ it.lastModified() }, { it.name })).toMutableList()
+        val incomingCount = if (replacement == null) 0 else 1
+        var bytes = candidates.sumOf { it.length() }
+        while (candidates.size + incomingCount > MAX_VIEW_COUNT || bytes + incomingBytes > MAX_VIEW_BYTES) {
+            val oldest = candidates.removeAt(0)
+            val size = oldest.length()
+            Files.deleteIfExists(file(oldest.name).toPath())
+            bytes -= size
+        }
+    }
+    /** Caller supplies a successful full canonical trip-ID query, not a filtered screen or an error fallback.
+     * Only this app-owned cache and language choices are eligible; no canonical trip, historic export, consent or unknown file is touched.
+     */
+    fun pruneForLiveTrips(liveTripUids: Set<String>) = synchronized(lock) {
+        val live = liveTripUids.map(::languageHash).toSet()
+        for (entry in ownedRegularFiles()) {
+            val ownedHash = (VIEW.matchEntire(entry.name) ?: CHOICE.matchEntire(entry.name))?.groupValues?.get(1)
+            if (ownedHash != null && ownedHash !in live) Files.deleteIfExists(file(entry.name).toPath())
+        }
+        reserveViewCapacity(null, 0)
     }
     private fun tripChoiceName(tripUid: String) = "choice-" + languageHash(tripUid)
     private fun cacheName(tripUid: String, target: ItineraryLanguage) = "view-" + languageHash(tripUid) + "-" + target.tag
@@ -96,7 +137,8 @@ internal class PrivateItineraryLanguageStore(private val directory: File) : Itin
         require(value.key.source.tripUid.length <= 512 && value.prose.size in 1..2000 && value.prose.values.sumOf { it.length } <= 800000)
         require(value.prose.all { (id, text) -> id.eventUid.length <= 512 && id.field.length <= 128 && text.isNotBlank() && text.length <= 16384 && '\u0000' !in text })
         val key = value.key.source
-        write(cacheName(key.tripUid, value.key.target)) { out ->
+        val name = cacheName(key.tripUid, value.key.target)
+        write(name, beforeCommit = { bytes -> reserveViewCapacity(name, bytes) }) { out ->
             out.writeUTF(key.tripUid); out.writeLong(key.revision); out.writeUTF(key.digest); out.writeUTF(value.key.target.tag); out.writeInt(value.prose.size)
             value.prose.entries.sortedWith(compareBy({ it.key.eventUid }, { it.key.field }, { it.key.part })).forEach { (id, text) ->
                 out.writeUTF(id.eventUid); out.writeUTF(id.field); out.writeInt(id.part); out.writeUTF(text)
