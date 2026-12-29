@@ -44,6 +44,7 @@ internal fun TripHome(
     var appearanceOpen by rememberSaveable { mutableStateOf(false) }
     var backupWorking by remember { mutableStateOf(false) }
     var importWorking by remember { mutableStateOf(false) }
+    var refreshBinding by remember { mutableStateOf<GoogleTripReadContract.Binding?>(null) }
     val labels = rememberCalendarDisplayDates()
     val model:TripHomeViewModel=viewModel(factory=TripHomeViewModel.factory(context,repository))
     val ui by model.state.collectAsStateWithLifecycle()
@@ -52,7 +53,7 @@ internal fun TripHome(
     val draft=ui.draft
     val deleting=ui.deleting
     val error=ui.error
-    val busy=ui.busy||importWorking
+    val busy=ui.busy||importWorking||refreshBinding!=null
     LaunchedEffect(model){model.load()}
     val current=active
     if(current!=null){
@@ -83,7 +84,7 @@ internal fun TripHome(
                         Text(stringResource(R.string.trip_home_create))
                     }
                     NewTripImportEntry(context,repository,
-                        enabled=!ui.busy && draft==null && deleting==null && !appearanceOpen,
+                        enabled=!ui.busy && refreshBinding==null && draft==null && deleting==null && !appearanceOpen,
                         onWorkingChanged={importWorking=it},onImported=model::openImportedTrip)
                 }
                 if(!busy&&trips!=null) {
@@ -107,6 +108,13 @@ internal fun TripHome(
                                             Icon(Icons.Default.MoreVert, stringResource(R.string.trip_home_options, trip.title))
                                         }
                                         DropdownMenu(expanded = optionsOpen, onDismissRequest = { optionsOpen = false }) {
+                                            if(optionsOpen&&!trip.demo)GoogleTripLinkedRefreshOption(context,repository,trip.id,
+                                                enabled=!busy&&draft==null&&deleting==null&&!appearanceOpen,
+                                                onSelect={binding->
+                                                    if(!busy&&draft==null&&deleting==null&&!appearanceOpen&&binding.tripUid==trip.id){
+                                                        optionsOpen=false;refreshBinding=binding
+                                                    }
+                                                })
                                             DropdownMenuItem(
                                                 text = { Text(stringResource(R.string.trip_home_edit)) },
                                                 leadingIcon = { Icon(Icons.Default.Edit, null) },
@@ -130,6 +138,13 @@ internal fun TripHome(
             }
         }
     }
+    // A refresh hides the lazy list; keep the request and review outside it.
+    refreshBinding?.let { binding -> key(binding.tripUid) {
+        GoogleTripLinkedRefreshEntry(context,repository,binding,
+            enabled=!ui.busy&&!importWorking&&draft==null&&deleting==null&&!appearanceOpen,
+            onFinished={refreshBinding=null},
+            onUpdated={uid->refreshBinding=null;model.openImportedTrip(uid)})
+    }}
     if (appearanceOpen && options != null) {
         VueltyAppearanceDialog(
             options,
