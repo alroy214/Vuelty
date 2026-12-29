@@ -203,9 +203,9 @@ internal fun CalendarHorizontalPager(
         mutableStateOf(rebuiltAlignedPageDay(kind, span, tripStart, tripEnd, day))
     }
     val offsetState = remember(pagerKey, kind, span, tripStart, tripEnd) {
-        Animatable(0f)
+        mutableFloatStateOf(0f)
     }
-    val widthState = remember { mutableIntStateOf(0) }
+    val pendingState = remember { mutableStateOf<Triple<Float, LocalDate?, Float>?>(null) }; val widthState = remember { mutableIntStateOf(0) }
     val pageDay = pageDayState.value
     val previousPageDay =
         rebuiltNeighbourPageDay(kind, span, tripStart, tripEnd, pageDay, -1)
@@ -214,11 +214,11 @@ internal fun CalendarHorizontalPager(
 
     // Follow outside changes (arrows, mode/range switches, date taps in
     // another page) without fighting taps inside the visible page.
-    LaunchedEffect(day, kind, span, tripStart, tripEnd) {
+    LaunchedEffect(pendingState.value) { val pending = pendingState.value ?: return@LaunchedEffect; val anim = Animatable(pending.third); anim.animateTo(pending.first, tween(180)) { offsetState.floatValue = value }; pending.second?.let { pageDayState.value = it; offsetState.floatValue = 0f; latestOnDayChange(it) }; pendingState.value = null }; LaunchedEffect(day, kind, span, tripStart, tripEnd) {
         if (!rebuiltPageContains(kind, span, tripStart, tripEnd, pageDayState.value, day)) {
             pageDayState.value =
                 rebuiltAlignedPageDay(kind, span, tripStart, tripEnd, day)
-            offsetState.snapTo(0f)
+            offsetState.floatValue = 0f
         }
     }
 
@@ -254,7 +254,7 @@ internal fun CalendarHorizontalPager(
                                 released = true
                                 if (locked) {
                                     change.consume()
-                                    val offset = offsetState.value
+                                    val offset = offsetState.floatValue
                                     val target = when {
                                         (offset < -width * 0.15f || velocityX < -900f) &&
                                             nextPageDay != null -> nextPageDay
@@ -267,11 +267,11 @@ internal fun CalendarHorizontalPager(
                                         previousPageDay -> width
                                         else -> 0f
                                     }
-                                    offsetState.animateTo(endOffset, tween(180))
+                                    pendingState.value = Triple(endOffset, target, offset)
                                     if (target != null) {
-                                        pageDayState.value = target
-                                        offsetState.snapTo(0f)
-                                        latestOnDayChange(target)
+                                        // committed by the pending-animation effect
+                                        offsetState.floatValue = 0f
+                                        //
                                     }
                                 }
                                 break
@@ -300,10 +300,10 @@ internal fun CalendarHorizontalPager(
                             ) {
                                 drag *= 0.25f
                             }
-                            offsetState.snapTo(drag.coerceIn(-width, width))
+                            offsetState.floatValue = drag.coerceIn(-width, width)
                         }
-                        if (!locked && offsetState.value != 0f) {
-                            offsetState.animateTo(0f, tween(180))
+                        if (!locked && offsetState.floatValue != 0f) {
+                            pendingState.value = Triple(0f, null, offsetState.floatValue)
                         }
                     }
                 }
@@ -317,13 +317,13 @@ internal fun CalendarHorizontalPager(
                 .width(pageWidth * 3)
                 .offset {
                     IntOffset(
-                        x = -widthPx + offsetState.value.roundToInt(),
+                        x = -widthPx + offsetState.floatValue.roundToInt(),
                         y = 0,
                     )
                 },
         ) {
             Box(Modifier.width(pageWidth).fillMaxHeight()) {
-                if (previousPageDay != null && offsetState.value > 0.5f) {
+                if (previousPageDay != null && offsetState.floatValue > 0.5f) {
                     content(previousPageDay)
                 }
             }
@@ -331,7 +331,7 @@ internal fun CalendarHorizontalPager(
                 content(pageDay)
             }
             Box(Modifier.width(pageWidth).fillMaxHeight()) {
-                if (nextPageDay != null && offsetState.value < -0.5f) {
+                if (nextPageDay != null && offsetState.floatValue < -0.5f) {
                     content(nextPageDay)
                 }
             }
