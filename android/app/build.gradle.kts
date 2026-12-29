@@ -31,6 +31,14 @@ require(modelRuntime != "preview" || distributionChannel == "preview") {
 val localModelInDebug = modelRuntime != "none"
 val localModelInRelease = localModelInDebug && distributionChannel == "preview"
 
+// Source-review opt-in only; never add the translation SDK to ordinary or Stable builds.
+val itineraryMlKitReview = providers.gradleProperty("vueltyItineraryMlKitReview").orElse("false").get()
+require(itineraryMlKitReview in setOf("false", "true")) { "Invalid itinerary translation review flag." }
+require(itineraryMlKitReview != "true" || distributionChannel == "preview") {
+    "The ML Kit review requires an explicit Preview distribution identity."
+}
+val itineraryMlKitEnabled = itineraryMlKitReview == "true"
+
 val preferencesRevision = rootProject.file("shared-preferences.rev").readText().trim()
 require(preferencesRevision.matches(Regex("[0-9a-f]{40}"))) { "Invalid shared preferences revision" }
 val sharedSource = rootProject.file(".gradle/vuelty-preferences/$preferencesRevision/shared")
@@ -47,6 +55,10 @@ kotlin.sourceSets.getByName("main").kotlin.srcDir(appearanceSource)
 
 android {
     sourceSets.getByName("main").java.srcDir(preferencesSource)
+    if (itineraryMlKitEnabled) {
+        sourceSets.getByName("main").java.srcDir("src/itineraryMlKit/java")
+        sourceSets.getByName("test").java.srcDir("src/itineraryMlKitTest/java")
+    }
     // Compile the same validation-only IPC contract as the independent engine, not its runtime.
     sourceSets.getByName("main").aidl.srcDir(rootProject.file("engine-companion/src/main/aidl"))
     // Keep the opt-in distribution APK online without widening Stable or local release builds.
@@ -104,6 +116,7 @@ android {
 }
 ksp { arg("room.schemaLocation", "$projectDir/schemas") }
 dependencies {
+    if (itineraryMlKitEnabled) implementation("com.google.mlkit:translate:17.0.3")
     if (localModelInDebug) debugImplementation("com.google.ai.edge.litertlm:litertlm-android:0.16.1")
     if (localModelInRelease) releaseImplementation("com.google.ai.edge.litertlm:litertlm-android:0.16.1")
     implementation("androidx.room:room-runtime:2.7.2")
