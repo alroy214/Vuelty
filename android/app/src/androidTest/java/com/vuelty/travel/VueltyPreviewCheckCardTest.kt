@@ -306,11 +306,15 @@ class VueltyPreviewCheckCardTest {
             }
             try {
                 compose.onNodeWithTag("preview-update-check").performClick()
+                android.util.Log.i("VueltyUpdaterQa","WAIT_OFFER_START")
                 compose.waitUntil(10_000) {
                     compose.onAllNodesWithTag("preview-update-download").fetchSemanticsNodes().isNotEmpty()
                 }
+                android.util.Log.i("VueltyUpdaterQa","WAIT_OFFER_DONE")
                 compose.onNodeWithTag("preview-update-download").performClick()
+                android.util.Log.i("VueltyUpdaterQa","WAIT_TRANSFER_START")
                 compose.waitUntil(10_000) { entered.get() == 1 }
+                android.util.Log.i("VueltyUpdaterQa","WAIT_TRANSFER_DONE")
                 compose.onNodeWithTag("preview-update-cancel-download").performClick()
                 compose.onNodeWithTag("preview-update-download").assertIsDisplayed()
                 compose.onNodeWithTag("preview-update-install").assertDoesNotExist()
