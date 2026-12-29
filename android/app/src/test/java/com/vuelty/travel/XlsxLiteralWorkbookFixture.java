@@ -208,7 +208,7 @@ final class XlsxLiteralWorkbookFixture {
         replace(overrideMacro,"[Content_Types].xml","application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml","application/vnd.ms-excel.sheet.macroEnabled.main+xml");
         reject(()->XlsxLiteralWorkbook.read(zip(overrideMacro)),"macro override");
         for(String formula:Arrays.asList("_xlfn.WEBSERVICE(&quot;https://example.invalid&quot;)","CMD|' /C calc'!A0",
-            "UNKNOWNFUNC(A1)","'[External.xlsx]Sheet'!A1","'Unknown sheet'!A1")){
+            "UNKNOWNFUNC(A1)","'[External.xlsx]Sheet'!A1","'Unknown sheet'!A1","XFE1","A1048577","$XFE$1")){
             Map<String,byte[]> p=fixture(true,false);
             replace(p,"xl/worksheets/sheet6.xml","SUM(Budget!F2:F2)",formula);
             reject(()->XlsxLiteralWorkbook.read(zip(p)),"unsafe formula "+formula);
@@ -222,7 +222,7 @@ final class XlsxLiteralWorkbookFixture {
             "<conditionalFormatting sqref=\"A1\"><cfRule type=\"expression\" priority=\"1\"><formula>UNKNOWNFUNC(A1)</formula></cfRule></conditionalFormatting></worksheet>");
         reject(()->XlsxLiteralWorkbook.read(zip(cf)),"conditional formatting formula");
         Map<String,byte[]> safe=fixture(true,false);
-        replace(safe,"xl/worksheets/sheet6.xml","SUM(Budget!F2:F2)","IFERROR(SUM(Budget!F2:F2),0)");
+        replace(safe,"xl/worksheets/sheet6.xml","SUM(Budget!F2:F2)","IFERROR(SUM(Budget!F2:F2)+XFD1048576,0)");
         XlsxLiteralWorkbook.read(zip(safe));
     }
     static byte[] syntheticWorkbook()throws IOException { return zip(fixture(true,false)); }
