@@ -64,21 +64,22 @@ class TripSyncPersistenceRoomTest {
 
     private data class Request(val base: TripSyncIntegration.Base,val local: TripSyncIntegration.Local,
         val remote: TripSyncIntegration.Remote,val reviewKey: String)
-    private fun request(): Request {
+    private fun request(repo: TripRepository, anchor: TripSyncAnchor): Request {
         val base=TripSyncIntegration.Base(binding,workbook())
-        val local=TripSyncIntegration.Local(7,workbook())
+        val local=TripSyncIntegration.Local(anchor.trip.revision,workbook())
         val remote=TripSyncIntegration.Remote(binding.selectedFileId,binding.format,"fixture-token",workbook("Changed"))
-        val review=TripSyncIntegration.review(binding,7,base,local,remote) as TripSyncIntegration.Review.Required
-        return Request(base,local,remote,review.proposal.reviewKey)
+        val review=checkNotNull(repo.prepareSyncDraftReview(anchor,binding,base,local,remote))
+        return Request(base,local,remote,review.approvalKey)
     }
 
     @Test fun migrationPreservesOldRowsAndDraftSurvivesReopenWithoutCalendarProjection() {
         createV2Fixture()
-        val req=request()
+        lateinit var req: Request
         var anchor: TripSyncAnchor?=null
         open().use { db ->
             val dao=db.travelDao(); val repo=TripRepository(dao)
             anchor=checkNotNull(repo.syncAnchor(tripId))
+            req=request(repo,anchor!!)
             assertEquals(7L,anchor!!.trip.revision)
             assertEquals("preserved",dao.meta("fixture-meta"))
             assertEquals("Reference",anchor!!.stays.single().reference)
@@ -110,16 +111,20 @@ class TripSyncPersistenceRoomTest {
 
     @Test fun staleAnchorAndStayOnlyChangeFailClosed() {
         createV2Fixture()
-        val req=request()
         open().use { db ->
             val dao=db.travelDao(); val repo=TripRepository(dao)
             val anchor=checkNotNull(repo.syncAnchor(tripId))
+            val req=request(repo,anchor)
             dao.upsertStay(anchor.stays.single().copy(reference="Changed without revision"))
             assertEquals(TripSyncDraftResult.STALE,repo.stageReviewedSyncDraft(anchor,binding,req.base,req.local,req.remote,req.reviewKey))
             assertNull(dao.syncJournal(tripId))
             assertEquals(7L,dao.trip(tripId)!!.revision)
             val fresh=checkNotNull(repo.syncAnchor(tripId))
-            assertEquals(TripSyncDraftResult.STAGED,repo.stageReviewedSyncDraft(fresh,binding,req.base,req.local,req.remote,req.reviewKey))
+            assertEquals(TripSyncDraftResult.INVALID,repo.stageReviewedSyncDraft(fresh,binding,req.base,req.local,req.remote,req.reviewKey))
+            assertNull(repo.prepareSyncDraftReview(anchor,binding,req.base,req.local,req.remote))
+            val newReq=request(repo,fresh)
+            assertNotEquals(req.reviewKey,newReq.reviewKey)
+            assertEquals(TripSyncDraftResult.STAGED,repo.stageReviewedSyncDraft(fresh,binding,newReq.base,newReq.local,newReq.remote,newReq.reviewKey))
             dao.upsertStay(fresh.stays.single().copy(reference="Another stay change"))
             assertEquals(TripSyncDraftRead.Stale,repo.syncDraft(tripId))
         }
@@ -127,14 +132,63 @@ class TripSyncPersistenceRoomTest {
 
     @Test fun deletingTripCascadesJournalAndDraftRows() {
         createV2Fixture()
-        val req=request()
         open().use { db ->
             val dao=db.travelDao(); val repo=TripRepository(dao)
             val anchor=checkNotNull(repo.syncAnchor(tripId))
+            val req=request(repo,anchor)
             assertEquals(TripSyncDraftResult.STAGED,repo.stageReviewedSyncDraft(anchor,binding,req.base,req.local,req.remote,req.reviewKey))
             assertTrue(repo.delete(tripId))
             assertNull(dao.syncJournal(tripId))
             assertTrue(dao.syncDraftRows(tripId).isEmpty())
+        }
+    }
+
+    @Test fun metadataOnlyChangeCannotRebindOldApproval() {
+        createV2Fixture()
+        open().use { db ->
+            val dao=db.travelDao(); val repo=TripRepository(dao)
+            val original=checkNotNull(repo.syncAnchor(tripId))
+            val req=request(repo,original)
+            // A metadata-only change uses the real persisted event-completion key.
+            dao.putMeta(MetaRow(eventCompletionKey(tripId,"fixture-event"),"changed"))
+            val changed=checkNotNull(repo.syncAnchor(tripId))
+            assertEquals(original.trip.revision,changed.trip.revision)
+            assertNotEquals(original.metadataFingerprint,changed.metadataFingerprint)
+            assertEquals(TripSyncDraftResult.STALE,repo.stageReviewedSyncDraft(original,binding,req.base,req.local,req.remote,req.reviewKey))
+            assertEquals(TripSyncDraftResult.INVALID,repo.stageReviewedSyncDraft(changed,binding,req.base,req.local,req.remote,req.reviewKey))
+            val newReq=request(repo,changed)
+            assertNotEquals(req.reviewKey,newReq.reviewKey)
+            assertEquals(TripSyncDraftResult.STAGED,repo.stageReviewedSyncDraft(changed,binding,newReq.base,newReq.local,newReq.remote,newReq.reviewKey))
+            dao.putMeta(MetaRow(plannedOvernightKey(tripId,"fixture-event"),"changed again"))
+            assertEquals(TripSyncDraftRead.Stale,repo.syncDraft(tripId))
+        }
+    }
+
+    @Test fun failureAfterCasRollsBackJournalAndAllDraftRows() {
+        createV2Fixture()
+        open().use { db ->
+            val dao=db.travelDao(); val repo=TripRepository(dao)
+            val anchor=checkNotNull(repo.syncAnchor(tripId)); val req=request(repo,anchor)
+            db.openHelper.writableDatabase.execSQL("CREATE TRIGGER fail_sync_fixture BEFORE INSERT ON trip_sync_draft_rows BEGIN SELECT RAISE(ABORT, 'synthetic draft failure'); END")
+            val failure=runCatching { repo.stageReviewedSyncDraft(anchor,binding,req.base,req.local,req.remote,req.reviewKey) }
+            assertTrue(failure.isFailure)
+            assertEquals(7L,dao.trip(tripId)!!.revision)
+            assertNull(dao.syncJournal(tripId))
+            assertTrue(dao.syncDraftRows(tripId).isEmpty())
+            db.openHelper.writableDatabase.execSQL("DROP TRIGGER fail_sync_fixture")
+            assertEquals(TripSyncDraftResult.STAGED,repo.stageReviewedSyncDraft(anchor,binding,req.base,req.local,req.remote,req.reviewKey))
+        }
+    }
+
+    @Test fun canonicalLocalProjectionIsIncludedInApproval() {
+        createV2Fixture()
+        open().use { db ->
+            val repo=TripRepository(db.travelDao()); val anchor=checkNotNull(repo.syncAnchor(tripId)); val req=request(repo,anchor)
+            val different=req.local.copy(workbook=req.local.workbook.copy(extras=req.local.workbook.extras.copy(
+                checklist=req.local.workbook.extras.checklist.map { it.copy(fields=it.fields+("notes" to "Changed local cell")) })))
+            val review=checkNotNull(repo.prepareSyncDraftReview(anchor,binding,req.base,different,req.remote))
+            assertNotEquals(req.reviewKey,review.approvalKey)
+            assertEquals(TripSyncDraftResult.INVALID,repo.stageReviewedSyncDraft(anchor,binding,req.base,different,req.remote,req.reviewKey))
         }
     }
 }
