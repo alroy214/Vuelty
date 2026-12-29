@@ -59,7 +59,7 @@ internal data class TripCalendarRequestPlan(val method: TripCalendarHttpMethod, 
     val headers: Map<String, String> = emptyMap(), val body: Map<String, Any> = emptyMap())
 
 internal enum class TripCalendarReviewReason { ACCESS_MISMATCH, INVALID_ROW, UNSELECTED_SCENARIO,
-    NOT_SCHEDULED, UNRESOLVED_TIMING, PROTECTED, TOMBSTONE, REMOTE_MISSING, REMOTE_CHANGED,
+    NOT_SCHEDULED, STATUS_TRANSITION, UNRESOLVED_TIMING, PROTECTED, TOMBSTONE, BASE_REQUIRED, REMOTE_MISSING, REMOTE_CHANGED,
     REMOTE_IDENTITY, LABEL_CONFLICT, LABEL_LIMIT, LABELS_NOT_VERIFIED, STALE_LOCAL, EXTERNAL_EVENT }
 
 internal sealed interface TripCalendarPlan {
@@ -78,15 +78,30 @@ internal sealed interface TripCalendarEventRead {
         val defaultEvent: Boolean, val projectedFields: Map<String, Any>) : TripCalendarEventRead
 }
 
-/** Merge decision bound to exact event data/revision and remote read. Protected/destructive actions
- * additionally need separate explicit review; an ordinary automatic reconciliation never grants these. */
+/** Identity of a native Google event, proposed on first import and persisted only together with an
+ * explicitly reviewed local row. Never infer a link from a title or reuse one across trip/accounts. */
+internal data class TripCalendarImportedLink(val binding: TripCalendarSyncBinding, val localEventUid: String,
+    val remoteEventId: String) {
+    init {
+        require(validRemoteId(remoteEventId) && !isVueltyGoogleLinkMarker(remoteEventId))
+        require(localEventUid == importedLocalUid(binding, remoteEventId))
+    }
+    fun matches(active: TripCalendarSyncBinding, localUid: String) = binding == active && localEventUid == localUid
+}
+
+/** Merge decision bound to exact event, persisted base and remote read. Protected/destructive actions
+ * and candidate-to-scheduled transitions additionally need separate explicit review; ordinary
+ * automatic reconciliation never grants them. A persisted imported link is mandatory for Google-origin
+ * rows and must be loaded atomically from canonical state, not manufactured from an inbound guess. */
 internal data class TripCalendarMergeDecision(val event: TripCalendarSyncEvent, val expectedRemoteEtag: String?,
-    val protectedApproved: Boolean = false, val deletionApproved: Boolean = false)
+    val protectedApproved: Boolean = false, val deletionApproved: Boolean = false,
+    val baseEvent: TripCalendarSyncEvent? = null, val statusTransitionApproved: Boolean = false,
+    val importedLink: TripCalendarImportedLink? = null)
 
 internal enum class TripCalendarInboundKind { LINKED_REVIEW, NEW_EVENT_REVIEW, CANCELLATION_REVIEW,
     INVALID_OR_FOREIGN, NO_CHANGE }
 internal data class TripCalendarInboundReview(val kind: TripCalendarInboundKind, val googleEventId: String,
-    val stableLocalCandidate: String? = null)
+    val stableLocalCandidate: String? = null, val proposedImportedLink: TripCalendarImportedLink? = null)
 
 internal object TripCalendarSyncPlan {
     /** Same enum and light palette as VueltyAppearance; linked workbook must validate the same color. */
@@ -121,67 +136,94 @@ internal object TripCalendarSyncPlan {
             mapOf("labelProperties" to mapOf("eventLabels" to merged.map { it.json() })))
     }
 
-    /** Unresolved clocks or inactive alternatives never become guessed all-day events or implicit deletions. */
+    /** Unresolved clocks, unscheduled candidates and inactive alternatives never become guessed events or implicit deletions. */
     fun planEvent(access: TripCalendarAccess, selectedScenario: String, current: TripCalendarSyncEvent,
         decision: TripCalendarMergeDecision, observed: TripCalendarEventRead, observedLabels: TripCalendarLabelRead): TripCalendarPlan {
         if (!access.validFor(current.tripUid) || observed.calendarId != access.stored.calendarId ||
             observedLabels.calendarId != access.stored.calendarId) return review(TripCalendarReviewReason.ACCESS_MISMATCH)
         if (current != decision.event) return review(TripCalendarReviewReason.STALE_LOCAL)
         if (!validRow(current) || !syncKey(selectedScenario)) return review(TripCalendarReviewReason.INVALID_ROW)
-        val id = stableVueltyGoogleEventId(current.tripUid, current.eventUid)
-        if (observed.eventId != id) return review(TripCalendarReviewReason.REMOTE_IDENTITY)
+        val prior = decision.baseEvent
+        if (prior != null && (!validRow(prior) || prior.tripUid != current.tripUid || prior.eventUid != current.eventUid ||
+                prior.revision > current.revision)) return review(TripCalendarReviewReason.STALE_LOCAL)
+        if (prior?.deleted == true && !current.deleted) return review(TripCalendarReviewReason.TOMBSTONE)
+        val marker = stableVueltyGoogleEventId(current.tripUid, current.eventUid)
+        val imported = decision.importedLink
+        if (imported != null && !imported.matches(access.stored, current.eventUid) ||
+            imported == null && current.eventUid.startsWith("gcal-")) return review(TripCalendarReviewReason.REMOTE_IDENTITY)
+        val remoteId = imported?.remoteEventId ?: marker
+        if (observed.eventId != remoteId) return review(TripCalendarReviewReason.REMOTE_IDENTITY)
         val path = eventsPath(access.stored)
+        val eventPath = path + "/" + segment(remoteId)
         val present = observed as? TripCalendarEventRead.Present
-        if (present != null && (present.marker != id || present.hasAttendees || present.recurring || !present.defaultEvent))
-            return review(TripCalendarReviewReason.REMOTE_IDENTITY)
+        if (present != null && ((present.marker != marker && !(imported != null && present.marker == null)) ||
+                present.hasAttendees || present.recurring || !present.defaultEvent)) return review(TripCalendarReviewReason.REMOTE_IDENTITY)
+        // The projection may be older than local state. Protect both versions and any recognized
+        // provider-side Vuelty protection metadata; a status downgrade cannot remove this guard.
+        val remotePrivate = ((present?.projectedFields?.get("extendedProperties") as? Map<*, *>)?.get("private") as? Map<*, *>)
+        val locked = current.locked || prior?.locked == true || remotePrivate?.get("vueltyLocked") == "true"
+        val needsProtection = locked || current.status == "CONFIRMED" || prior?.status == "CONFIRMED" || remotePrivate?.get("vueltyState") == "CONFIRMED"
         if (current.deleted) {
             if (!decision.deletionApproved) return review(TripCalendarReviewReason.TOMBSTONE)
-            if (current.locked) return review(TripCalendarReviewReason.PROTECTED)
+            if (locked || needsProtection && !decision.protectedApproved) return review(TripCalendarReviewReason.PROTECTED)
             if (present == null || present.cancelled) return review(TripCalendarReviewReason.REMOTE_MISSING)
+            if (prior == null) return review(TripCalendarReviewReason.BASE_REQUIRED)
             val tag = matchingEtag(decision, present) ?: return review(TripCalendarReviewReason.REMOTE_CHANGED)
-            return request(TripCalendarHttpMethod.DELETE, "$path/$id?sendUpdates=none", mapOf("If-Match" to tag))
+            return request(TripCalendarHttpMethod.DELETE, eventPath + "?sendUpdates=none", mapOf("If-Match" to tag))
         }
         if (current.scenario != "ALL" && current.scenario != selectedScenario) return review(TripCalendarReviewReason.UNSELECTED_SCENARIO)
-        if (!current.includeDefault && current.status != "CONFIRMED") return review(TripCalendarReviewReason.NOT_SCHEDULED)
+        // includeDefault describes a candidate preference, not a scheduled event or user approval.
+        if (current.status !in setOf("PLAN", "CONFIRMED") || !current.includeDefault && current.status != "CONFIRMED")
+            return review(TripCalendarReviewReason.NOT_SCHEDULED)
+        if ((prior?.status == "CANDIDATE" || prior?.status == "CONDITIONAL" || remotePrivate?.get("vueltyState") == "CANDIDATE" || remotePrivate?.get("vueltyState") == "CONDITIONAL") &&
+            !decision.statusTransitionApproved) return review(TripCalendarReviewReason.STATUS_TRANSITION)
         val start = current.start.resolved() ?: return review(TripCalendarReviewReason.UNRESOLVED_TIMING)
         val end = current.end?.resolved() ?: return review(TripCalendarReviewReason.UNRESOLVED_TIMING)
         if (!end.toInstant().isAfter(start.toInstant())) return review(TripCalendarReviewReason.INVALID_ROW)
         val label = labels(current.tripUid).single { it.name == current.category.name }
         if (observedLabels.labels.count { sameLabel(it, label) } != 1 || observedLabels.labels.count { it.id == label.id } != 1)
             return review(TripCalendarReviewReason.LABELS_NOT_VERIFIED)
-        val desired = eventFields(current, id, label.id, start, end)
+        val desired = eventFields(current, marker, label.id, start, end)
         if (present != null && !present.cancelled && present.projectedFields == desired) return TripCalendarPlan.NoOp
-        if (current.locked && !decision.protectedApproved) return review(TripCalendarReviewReason.PROTECTED)
+        if (needsProtection && !decision.protectedApproved) return review(TripCalendarReviewReason.PROTECTED)
         if (present == null) {
-            if (decision.expectedRemoteEtag != null) return review(TripCalendarReviewReason.REMOTE_MISSING)
-            return request(TripCalendarHttpMethod.POST, "$path?eventLabelVersion=1&sendUpdates=none", body = desired + ("id" to id))
+            // A native Google row already exists by definition of its accepted link. A missing GET
+            // result is a reconciliation conflict, never create another event under a derived id.
+            if (imported != null || decision.expectedRemoteEtag != null) return review(TripCalendarReviewReason.REMOTE_MISSING)
+            return request(TripCalendarHttpMethod.POST, path + "?eventLabelVersion=1&sendUpdates=none", body = desired + ("id" to marker))
         }
         if (present.cancelled) return review(TripCalendarReviewReason.REMOTE_CHANGED)
+        if (prior == null) return review(TripCalendarReviewReason.BASE_REQUIRED)
         val tag = matchingEtag(decision, present) ?: return review(TripCalendarReviewReason.REMOTE_CHANGED)
-        return request(TripCalendarHttpMethod.PATCH, "$path/$id?eventLabelVersion=1&sendUpdates=none", mapOf("If-Match" to tag), desired)
+        return request(TripCalendarHttpMethod.PATCH, eventPath + "?eventLabelVersion=1&sendUpdates=none", mapOf("If-Match" to tag), desired)
     }
 
-    /** Only an exact bound ordinary event is eligible for reconciliation; user-created events are
-     * review candidates, with repeatable identity, never unconditionally inserted into Room. */
+    /** Native Google-created rows are proposed once by stable identity. When their explicitly
+     * accepted link is present, repeated reads resolve to the SAME local event, even before marker
+     * stamping. The merge layer still reviews cancellation/protected changes; nothing writes here. */
     fun inbound(access: TripCalendarAccess, observed: TripCalendarEventRead.Present,
-        knownEventUid: String?, sameAsBase: Boolean): TripCalendarInboundReview {
-        fun result(kind: TripCalendarInboundKind, candidate: String? = null) = TripCalendarInboundReview(kind, observed.eventId, candidate)
+        knownEventUid: String?, sameAsBase: Boolean, importedLink: TripCalendarImportedLink? = null): TripCalendarInboundReview {
+        fun result(kind: TripCalendarInboundKind, candidate: String? = null, proposedLink: TripCalendarImportedLink? = null) =
+            TripCalendarInboundReview(kind, observed.eventId, candidate, proposedLink)
         if (!access.validFor(access.stored.tripUid) || observed.calendarId != access.stored.calendarId ||
             !validRemoteId(observed.eventId) || observed.hasAttendees || observed.recurring || !observed.defaultEvent)
             return result(TripCalendarInboundKind.INVALID_OR_FOREIGN)
-        if (knownEventUid != null) {
-            if (!syncKey(knownEventUid)) return result(TripCalendarInboundKind.INVALID_OR_FOREIGN)
-            val expected = stableVueltyGoogleEventId(access.stored.tripUid, knownEventUid)
-            if (observed.eventId != expected || observed.marker != expected && !observed.cancelled)
+        val localUid = knownEventUid ?: importedLink?.localEventUid
+        if (localUid != null) {
+            if (!syncKey(localUid) || importedLink != null && !importedLink.matches(access.stored, localUid) ||
+                importedLink == null && localUid.startsWith("gcal-")) return result(TripCalendarInboundKind.INVALID_OR_FOREIGN)
+            val marker = stableVueltyGoogleEventId(access.stored.tripUid, localUid)
+            val expectedRemoteId = importedLink?.remoteEventId ?: marker
+            if (observed.eventId != expectedRemoteId ||
+                observed.marker != marker && !(observed.marker == null && (observed.cancelled || importedLink != null)))
                 return result(TripCalendarInboundKind.INVALID_OR_FOREIGN)
             return result(if (observed.cancelled) TripCalendarInboundKind.CANCELLATION_REVIEW
-                else if (sameAsBase) TripCalendarInboundKind.NO_CHANGE else TripCalendarInboundKind.LINKED_REVIEW, knownEventUid)
+                else if (sameAsBase) TripCalendarInboundKind.NO_CHANGE else TripCalendarInboundKind.LINKED_REVIEW, localUid)
         }
         if (observed.marker != null || isVueltyGoogleLinkMarker(observed.eventId) || observed.cancelled)
             return result(TripCalendarInboundKind.INVALID_OR_FOREIGN)
-        // The real import must persist a reversible Google-id <-> local-id link atomically with the row.
-        return result(TripCalendarInboundKind.NEW_EVENT_REVIEW,
-            "gcal-" + UUID.nameUUIDFromBytes((access.stored.calendarId + "\u0000" + observed.eventId).toByteArray(Charsets.UTF_8)))
+        val link = TripCalendarImportedLink(access.stored, importedLocalUid(access.stored, observed.eventId), observed.eventId)
+        return result(TripCalendarInboundKind.NEW_EVENT_REVIEW, link.localEventUid, link)
     }
 
     /** Pure list request; caller must verify all pages and persist the nextSyncToken atomically.
@@ -224,6 +266,8 @@ internal object TripCalendarSyncPlan {
 
 private fun syncKey(value: String) = Regex("[A-Za-z0-9][A-Za-z0-9_.:@-]{0,127}").matches(value)
 private fun validEtag(value: String) = value.length in 3..256 && value.first() == '"' && value.last() == '"' && value.none(Char::isISOControl)
-private fun validRemoteId(value: String) = value.isNotBlank() && value.length <= 1024 && value.none { it.isISOControl() || it.isWhitespace() }
+private fun validRemoteId(value: String) = Regex("[A-Za-z0-9_-]{1,1024}").matches(value)
+private fun importedLocalUid(binding: TripCalendarSyncBinding, remoteId: String) = "gcal-" + UUID.nameUUIDFromBytes(
+    listOf(binding.tripUid, binding.accountKey, binding.calendarId, remoteId).joinToString("\u0000").toByteArray(Charsets.UTF_8))
 private fun bounded(value: String, size: Int) = value.length <= size && value.none { it.isISOControl() && it != '\n' && it != '\t' }
 private fun segment(value: String) = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
