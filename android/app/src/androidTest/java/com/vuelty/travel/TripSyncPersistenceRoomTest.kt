@@ -43,6 +43,9 @@ class TripSyncPersistenceRoomTest {
 
     @After fun cleanup() { context.deleteDatabase(dbName) }
 
+    private inline fun <R> TravelDatabase.withFixture(block: (TravelDatabase) -> R): R =
+        try { block(this) } finally { close() }
+
     private fun open()=Room.databaseBuilder(context,TravelDatabase::class.java,dbName)
         .addMigrations(TravelDatabase.MIGRATION_1_2,TravelDatabase.MIGRATION_2_3).build()
 
@@ -76,7 +79,7 @@ class TripSyncPersistenceRoomTest {
         createV2Fixture()
         lateinit var req: Request
         var anchor: TripSyncAnchor?=null
-        open().use { db ->
+        open().withFixture { db ->
             val dao=db.travelDao(); val repo=TripRepository(dao)
             anchor=checkNotNull(repo.syncAnchor(tripId))
             req=request(repo,anchor!!)
@@ -93,7 +96,7 @@ class TripSyncPersistenceRoomTest {
             assertEquals("Hotel",dao.stays(tripId).single().name)
             assertEquals("preserved",dao.meta("fixture-meta"))
         }
-        open().use { db ->
+        open().withFixture { db ->
             val dao=db.travelDao(); val repo=TripRepository(dao)
             val waiting=repo.syncDraft(tripId) as TripSyncDraftRead.Waiting
             assertEquals(TripSyncPersistence.WAITING,waiting.journal.state)
@@ -111,7 +114,7 @@ class TripSyncPersistenceRoomTest {
 
     @Test fun staleAnchorAndStayOnlyChangeFailClosed() {
         createV2Fixture()
-        open().use { db ->
+        open().withFixture { db ->
             val dao=db.travelDao(); val repo=TripRepository(dao)
             val anchor=checkNotNull(repo.syncAnchor(tripId))
             val req=request(repo,anchor)
@@ -132,7 +135,7 @@ class TripSyncPersistenceRoomTest {
 
     @Test fun deletingTripCascadesJournalAndDraftRows() {
         createV2Fixture()
-        open().use { db ->
+        open().withFixture { db ->
             val dao=db.travelDao(); val repo=TripRepository(dao)
             val anchor=checkNotNull(repo.syncAnchor(tripId))
             val req=request(repo,anchor)
@@ -145,7 +148,7 @@ class TripSyncPersistenceRoomTest {
 
     @Test fun metadataOnlyChangeCannotRebindOldApproval() {
         createV2Fixture()
-        open().use { db ->
+        open().withFixture { db ->
             val dao=db.travelDao(); val repo=TripRepository(dao)
             val original=checkNotNull(repo.syncAnchor(tripId))
             val req=request(repo,original)
@@ -166,7 +169,7 @@ class TripSyncPersistenceRoomTest {
 
     @Test fun failureAfterCasRollsBackJournalAndAllDraftRows() {
         createV2Fixture()
-        open().use { db ->
+        open().withFixture { db ->
             val dao=db.travelDao(); val repo=TripRepository(dao)
             val anchor=checkNotNull(repo.syncAnchor(tripId)); val req=request(repo,anchor)
             db.openHelper.writableDatabase.execSQL("CREATE TRIGGER fail_sync_fixture BEFORE INSERT ON trip_sync_draft_rows BEGIN SELECT RAISE(ABORT, 'synthetic draft failure'); END")
@@ -182,7 +185,7 @@ class TripSyncPersistenceRoomTest {
 
     @Test fun canonicalLocalProjectionIsIncludedInApproval() {
         createV2Fixture()
-        open().use { db ->
+        open().withFixture { db ->
             val repo=TripRepository(db.travelDao()); val anchor=checkNotNull(repo.syncAnchor(tripId)); val req=request(repo,anchor)
             val different=req.local.copy(workbook=req.local.workbook.copy(extras=req.local.workbook.extras.copy(
                 checklist=req.local.workbook.extras.checklist.map { it.copy(fields=it.fields+("notes" to "Changed local cell")) })))
