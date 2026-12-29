@@ -27,7 +27,11 @@ internal data class TripSyncJournalRow(
         childColumns=["tripId"],onDelete=ForeignKey.CASCADE)])
 internal data class TripSyncDraftRow(val tripId: String, val section: String, val rowUid: String, val cells: String)
 
-internal data class TripSyncAnchor(val trip: TripRow, val events: List<EventRow>, val stays: List<StayRow>)
+internal data class TripSyncAnchor(val trip: TripRow, val events: List<EventRow>, val stays: List<StayRow>,
+    val metadataFingerprint: String)
+internal data class TripSyncDraftReview internal constructor(val originalAnchorHash: String,
+    val originalRevision: Long, val localProjectionFingerprint: String,
+    val proposal: TripSyncIntegration.Proposal, val approvalKey: String)
 internal data class TripSyncStoredDraft(val journal: TripSyncJournalRow,val rows: List<TripSyncDraftRow>)
 internal enum class TripSyncDraftResult { STAGED, ALREADY_STAGED, STALE, CONFLICT, INVALID }
 internal sealed interface TripSyncDraftRead {
@@ -67,7 +71,29 @@ internal object TripSyncPersistence {
             e.start,e.end,e.category,e.location,e.notes,e.locked.toString(),e.travelTiming)) }
         anchor.stays.sortedBy(StayRow::id).forEach { s -> addAll(listOf("STAY",s.tripId,s.id,s.name,
             s.checkIn,s.checkOut,s.address,s.reference)) }
+        add("ROOM_METADATA"); add(anchor.metadataFingerprint)
     })
+
+    /** Metadata is read in the same Room transaction. Only its digest leaves the DAO.
+     * Conservatively includes unknown metadata so a newly introduced source cannot silently
+     * evade the review gate. External stores are not captured, hence the draft remains WAITING. */
+    fun metadataFingerprint(rows: List<MetaRow>): String = digest(rows.sortedBy(MetaRow::key)
+        .flatMap { listOf(it.key,it.value) })
+
+    private fun approvalKey(anchorHash: String, revision: Long, proposal: TripSyncIntegration.Proposal): String =
+        digest(listOf("vuelty-sync-anchor-review/1",anchorHash,revision.toString(),proposal.localFingerprint,
+            proposal.reviewKey))
+
+    fun review(anchor: TripSyncAnchor, binding: TripSyncIntegration.Binding,
+        base: TripSyncIntegration.Base, local: TripSyncIntegration.Local,
+        remote: TripSyncIntegration.Remote): TripSyncDraftReview? {
+        if(anchor.trip.demo || anchor.trip.revision!=local.tripRevision || anchor.trip.id!=binding.tripUid) return null
+        val result=TripSyncIntegration.review(binding,anchor.trip.revision,base,local,remote)
+        val proposal=(result as? TripSyncIntegration.Review.Required)?.proposal ?: return null
+        val hash=anchorHash(anchor)
+        return TripSyncDraftReview(hash,anchor.trip.revision,proposal.localFingerprint,proposal,
+            approvalKey(hash,anchor.trip.revision,proposal))
+    }
 
     fun encode(workbook: TripSyncIntegration.Workbook): List<TripSyncDraftRow> {
         DriveTripSyncSchema.validate(workbook.core)
@@ -125,7 +151,11 @@ internal object TripSyncPersistence {
         return TripSyncIntegration.Workbook(core,extras)
     }
 
-    fun prepare(anchor: TripSyncAnchor, proposal: TripSyncIntegration.Proposal): TripSyncStoredDraft {
+    fun prepare(anchor: TripSyncAnchor, reviewed: TripSyncDraftReview): TripSyncStoredDraft {
+        val proposal=reviewed.proposal
+        require(reviewed.originalAnchorHash==anchorHash(anchor) && reviewed.originalRevision==anchor.trip.revision &&
+            reviewed.localProjectionFingerprint==proposal.localFingerprint &&
+            reviewed.approvalKey==approvalKey(reviewed.originalAnchorHash,reviewed.originalRevision,proposal))
         require(!anchor.trip.demo && anchor.trip.revision in 0L until Long.MAX_VALUE)
         require(anchor.trip.id==proposal.binding.tripUid && anchor.trip.revision==proposal.localRevision)
         require(listOf(proposal.reviewKey,proposal.localFingerprint,proposal.remoteFingerprint,
@@ -133,7 +163,7 @@ internal object TripSyncPersistence {
         val rows=encode(proposal.merged)
         require(rows.all { it.tripId==anchor.trip.id })
         val journal=TripSyncJournalRow(anchor.trip.id,proposal.binding.selectedFileId,proposal.binding.format.name,
-            proposal.binding.selectionNonce,proposal.reviewKey,anchorHash(anchor),anchor.trip.revision,
+            proposal.binding.selectionNonce,reviewed.approvalKey,reviewed.originalAnchorHash,anchor.trip.revision,
             anchor.trip.revision+1,proposal.remoteVersion,proposal.localFingerprint,proposal.remoteFingerprint,
             proposal.baseFingerprint,proposal.mergedFingerprint,payloadHash(rows),proposal.needsLocalWrite,
             proposal.needsRemoteWrite,WAITING)

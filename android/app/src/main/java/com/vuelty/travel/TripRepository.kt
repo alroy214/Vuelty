@@ -62,7 +62,7 @@ abstract class TravelDao {
     protected abstract fun updateReviewedVisitTimes(
         tripId: String, eventId: String, start: String, end: String, notes: String, timing: String,
     ): Int
-    @Query("SELECT * FROM stays WHERE tripId=:id ORDER BY checkIn") abstract fun stays(id:String):List<StayRow>
+    @Query("SELECT * FROM stays WHERE tripId=:id ORDER BY checkIn,id") abstract fun stays(id:String):List<StayRow>
     @Insert abstract fun insertTrip(row:TripRow)
     @Update abstract fun updateTrip(row:TripRow):Int
     @Upsert abstract fun upsertEvents(rows:List<EventRow>)
@@ -91,13 +91,14 @@ abstract class TravelDao {
 
     @Transaction internal open fun readSyncAnchor(tripId: String): TripSyncAnchor? {
         val current=trip(tripId)?.takeUnless { it.demo } ?: return null
-        return TripSyncAnchor(current,events(tripId),stays(tripId))
+        return TripSyncAnchor(current,events(tripId),stays(tripId),
+            TripSyncPersistence.metadataFingerprint(metadataWithPrefix("")))
     }
 
     /** Durable review draft only. The revision CAS and all cells commit together or roll back. */
     @Transaction internal open fun stageSyncDraft(anchor: TripSyncAnchor,
-        proposal: TripSyncIntegration.Proposal): TripSyncDraftResult {
-        val prepared=try { TripSyncPersistence.prepare(anchor,proposal) }
+        reviewed: TripSyncDraftReview): TripSyncDraftResult {
+        val prepared=try { TripSyncPersistence.prepare(anchor,reviewed) }
             catch (_: RuntimeException) { return TripSyncDraftResult.INVALID }
         val current=readSyncAnchor(anchor.trip.id) ?: return TripSyncDraftResult.STALE
         val existing=syncJournal(anchor.trip.id)
@@ -809,14 +810,22 @@ class TripRepository internal constructor(
     // Source-only sync draft API. Does not project into calendar rows or perform transport.
     internal fun syncAnchor(tripId: String): TripSyncAnchor? = dao.readSyncAnchor(tripId)
     internal fun syncDraft(tripId: String): TripSyncDraftRead = dao.readSyncDraft(tripId)
+    internal fun prepareSyncDraftReview(anchor: TripSyncAnchor, binding: TripSyncIntegration.Binding,
+        base: TripSyncIntegration.Base, local: TripSyncIntegration.Local,
+        remote: TripSyncIntegration.Remote): TripSyncDraftReview? {
+        if(dao.readSyncAnchor(anchor.trip.id)!=anchor) return null
+        return TripSyncPersistence.review(anchor,binding,base,local,remote)
+    }
+
     internal fun stageReviewedSyncDraft(anchor: TripSyncAnchor, binding: TripSyncIntegration.Binding,
         base: TripSyncIntegration.Base, local: TripSyncIntegration.Local,
         remote: TripSyncIntegration.Remote, approvedReviewKey: String): TripSyncDraftResult {
         if(anchor.trip.revision!=local.tripRevision || anchor.trip.id!=binding.tripUid) return TripSyncDraftResult.STALE
-        val review=TripSyncIntegration.review(binding,anchor.trip.revision,base,local,remote)
-        val proposal=(review as? TripSyncIntegration.Review.Required)?.proposal ?: return TripSyncDraftResult.INVALID
-        if(proposal.reviewKey!=approvedReviewKey) return TripSyncDraftResult.INVALID
-        return dao.stageSyncDraft(anchor,proposal)
+        // Recompute the anchored key from the original anchor and canonical local projection.
+        // DAO validates the live anchor again within its CAS transaction; an exact retry is safe.
+        val reviewed=TripSyncPersistence.review(anchor,binding,base,local,remote) ?: return TripSyncDraftResult.INVALID
+        if(reviewed.approvalKey!=approvedReviewKey) return TripSyncDraftResult.INVALID
+        return dao.stageSyncDraft(anchor,reviewed)
     }
 
     // Null means the event itself does not exist, distinct from a legacy event without timing.
