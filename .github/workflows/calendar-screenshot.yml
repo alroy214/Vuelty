@@ -20,6 +20,8 @@ jobs:
         with: { gradle-version: "8.13" }
       - name: Bootstrap Gradle wrapper
         run: mkdir -p /tmp/wrap && touch /tmp/wrap/settings.gradle && gradle --no-daemon -p /tmp/wrap wrapper --gradle-version 8.13 && cp -r /tmp/wrap/gradlew /tmp/wrap/gradle android/
+      - name: Bootstrap shared preferences
+        run: bash scripts/bootstrap-shared-preferences.sh
       - name: Build debug APK
         run: gradle --no-daemon -p android :app:assembleDebug
       - name: Screenshot calendar on emulator
