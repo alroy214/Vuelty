@@ -163,6 +163,20 @@ internal object TripSyncIntegration {
             baseHash,merged,mergedHash,key,localWrite,remoteWrite))
     }
 
+    /** First import only: an empty canonical workbook is still a real trip creation.
+     * The ordinary synchronization review continues to return NoChange for equal workbooks. */
+    fun reviewNewEmpty(binding:Binding, remote:Remote): Proposal? {
+        if(!validBinding(binding)||!validRemote(remote)||remote.selectedFileId!=binding.selectedFileId||
+            remote.format!=binding.format)return null
+        val w=try { validWorkbook(remote.workbook) } catch(_:RuntimeException){return null}
+        if(w.core.trip.tripUid!=binding.tripUid||w.core.events.isNotEmpty()||
+            TripSyncExtras.Kind.entries.any { w.extras.rows(it).isNotEmpty() }||!bounded(w))return null
+        val hash=fingerprint(w)
+        val key=digest(listOf("new-empty-trip/1",binding.tripUid,binding.selectedFileId,binding.format.name,
+            binding.selectionNonce,remote.versionToken,hash))
+        return Proposal(binding,0,hash,remote.versionToken,hash,hash,w,hash,key,true,false)
+    }
+
     /** Review is tied to exact file, trip-level revision, base, remote token and all encoded cells.
      * Adapter must then durably enqueue before any conditional write; there is deliberately no writer. */
     fun stage(approvedReviewKey: String, previous: Proposal, binding: Binding, base: Base,

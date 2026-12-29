@@ -43,6 +43,7 @@ internal fun TripHome(
 ) {
     var appearanceOpen by rememberSaveable { mutableStateOf(false) }
     var backupWorking by remember { mutableStateOf(false) }
+    var importWorking by remember { mutableStateOf(false) }
     val labels = rememberCalendarDisplayDates()
     val model:TripHomeViewModel=viewModel(factory=TripHomeViewModel.factory(context,repository))
     val ui by model.state.collectAsStateWithLifecycle()
@@ -51,7 +52,7 @@ internal fun TripHome(
     val draft=ui.draft
     val deleting=ui.deleting
     val error=ui.error
-    val busy=ui.busy
+    val busy=ui.busy||importWorking
     LaunchedEffect(model){model.load()}
     val current=active
     if(current!=null){
@@ -68,7 +69,7 @@ internal fun TripHome(
                 Row(Modifier.fillMaxWidth().padding(vertical=14.dp),verticalAlignment=Alignment.CenterVertically){
                     Column(Modifier.weight(1f)){Text("vuelty.",fontSize=29.sp,fontWeight=FontWeight.Bold);Text(stringResource(R.string.trip_home_heading),color=MaterialTheme.colorScheme.onSurfaceVariant)}
                     if (options != null) {
-                        IconButton(onClick = { appearanceOpen = true }, modifier = Modifier.testTag("appearance-open")) {
+                        IconButton(onClick = { appearanceOpen = true }, enabled = !busy, modifier = Modifier.testTag("appearance-open")) {
                             Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.appearance_open))
                         }
                     }
@@ -81,6 +82,9 @@ internal fun TripHome(
                         Spacer(Modifier.width(8.dp))
                         Text(stringResource(R.string.trip_home_create))
                     }
+                    NewTripImportEntry(context,repository,
+                        enabled=!ui.busy && draft==null && deleting==null && !appearanceOpen,
+                        onWorkingChanged={importWorking=it},onImported=model::openImportedTrip)
                 }
                 if(!busy&&trips!=null) {
                     if(trips.orEmpty().isEmpty())Text(stringResource(R.string.trip_home_empty),Modifier.padding(vertical=18.dp))

@@ -101,6 +101,18 @@ internal object TripSyncPersistence {
             priorCanonicalKey,canonicalLocalPayloadHash)
     }
 
+    /** An exact absent-trip synthetic anchor is constructed only by the DAO's new-trip transaction.
+     * Empty canonical books require a distinct initial-creation approval, not an ordinary sync edit. */
+    fun reviewNewEmpty(anchor:TripSyncAnchor,binding:TripSyncIntegration.Binding,
+        remote:TripSyncIntegration.Remote):TripSyncDraftReview? {
+        if(anchor.trip.demo||anchor.trip.revision!=0L||anchor.trip.id!=binding.tripUid||
+            anchor.events.isNotEmpty()||anchor.stays.isNotEmpty())return null
+        val proposal=TripSyncIntegration.reviewNewEmpty(binding,remote)?:return null
+        val hash=anchorHash(anchor)
+        return TripSyncDraftReview(hash,0,proposal.localFingerprint,proposal,
+            approvalKey(hash,0,proposal,null,null))
+    }
+
     fun encode(workbook: TripSyncIntegration.Workbook): List<TripSyncDraftRow> {
         DriveTripSyncSchema.validate(workbook.core)
         val extras=TripSyncExtras.validate(workbook.extras)

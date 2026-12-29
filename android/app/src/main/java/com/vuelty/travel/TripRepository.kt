@@ -91,6 +91,46 @@ abstract class TravelDao {
     @Insert(onConflict=OnConflictStrategy.ABORT)
     internal abstract fun insertSyncDraftRows(rows: List<TripSyncDraftRow>)
 
+    @Query("SELECT EXISTS(SELECT 1 FROM trip_sync_journal WHERE selectedFileId=:fileId AND tripId!=:tripId UNION ALL SELECT 1 FROM trip_sync_canonical WHERE selectedFileId=:fileId AND tripId!=:tripId)")
+    internal abstract fun syncFileAlreadyBoundElsewhere(fileId: String,tripId: String): Boolean
+
+    /** Read-only preview of the exact workbook UID. No placeholder trip or journal is inserted. */
+    @Transaction internal open fun previewNewTripImport(binding: TripSyncIntegration.Binding,
+        remote: TripSyncIntegration.Remote): NewTripImportReview? {
+        val t=remote.workbook.core.trip
+        if(t.tripUid!=binding.tripUid || trip(t.tripUid)!=null || syncFileAlreadyBoundElsewhere(binding.selectedFileId,t.tripUid))
+            return null
+        val model=Trip(id=t.tripUid,title=t.title,destinations=t.destination,start=t.startDate,end=t.endDate,
+            travelers=t.travelerCount,budget=t.budgetAmount?.toPlainString().orEmpty(),currency=t.currency)
+        if(validateTrip(model)!=null)return null
+        val anchor=TripSyncAnchor(model.row(),emptyList(),emptyList(),
+            TripSyncPersistence.metadataFingerprint(metadataWithPrefix("")))
+        val empty=TripSyncIntegration.Workbook(DriveSyncSnapshot(t,emptyList()),
+            TripSyncExtras.Snapshot(t.tripUid,t.startDate,t.endDate,emptyList(),emptyList(),emptyList()))
+        val draft=TripSyncPersistence.review(anchor,binding,TripSyncIntegration.Base(binding,empty),
+            TripSyncIntegration.Local(0,empty),remote)
+            ?: TripSyncPersistence.reviewNewEmpty(anchor,binding,remote) ?: return null
+        val stored=TripSyncPersistence.prepare(anchor,draft)
+        val reserved=anchor.copy(trip=anchor.trip.copy(revision=stored.journal.reservedRevision))
+        val projection=TripSyncCanonical.review(reserved,stored,
+            syncProtectedIds(reserved, draft.proposal.merged)) as? TripSyncCanonicalReview.Ready ?: return null
+        return NewTripImportReview(binding,remote,anchor,draft,projection)
+    }
+
+    /** Single transaction: only a fresh preview of an absent exact UID/file may create.
+     * Any unexpected failure throws; Room rolls back the trip and all journal/calendar/canonical rows. */
+    @Transaction internal open fun commitNewTripImport(binding: TripSyncIntegration.Binding,
+        remote: TripSyncIntegration.Remote,approvedKey: String): TripSyncCanonicalResult {
+        val review=previewNewTripImport(binding,remote) ?: return TripSyncCanonicalResult.STALE
+        if(review.approvalKey!=approvedKey)return TripSyncCanonicalResult.INVALID
+        insertTrip(review.anchor.trip)
+        check(stageSyncDraft(review.anchor,review.draft)==TripSyncDraftResult.STAGED)
+        val current=reviewCanonicalSync(binding.tripUid) as? TripSyncCanonicalReview.Ready
+        check(current==review.projection)
+        check(commitCanonicalSync(binding.tripUid,review.projection.approvalKey)==TripSyncCanonicalResult.COMMITTED)
+        return TripSyncCanonicalResult.COMMITTED
+    }
+
     @Transaction internal open fun readSyncAnchor(tripId: String): TripSyncAnchor? {
         val current=trip(tripId)?.takeUnless { it.demo } ?: return null
         return TripSyncAnchor(current,events(tripId),stays(tripId),
@@ -103,6 +143,8 @@ abstract class TravelDao {
         val prepared=try { TripSyncPersistence.prepare(anchor,reviewed) }
             catch (_: RuntimeException) { return TripSyncDraftResult.INVALID }
         val current=readSyncAnchor(anchor.trip.id) ?: return TripSyncDraftResult.STALE
+        if(syncFileAlreadyBoundElsewhere(prepared.journal.selectedFileId,anchor.trip.id))
+            return TripSyncDraftResult.CONFLICT
         val existing=syncJournal(anchor.trip.id)
         if(existing!=null) {
             val stored=TripSyncStoredDraft(existing,syncDraftRows(anchor.trip.id))
@@ -174,24 +216,31 @@ abstract class TravelDao {
         }else if(journal.priorCanonicalKey!=null)return TripSyncCanonicalReview.Blocked("MISSING_PRIOR_CANONICAL")
         val waiting=TripSyncPersistence.read(anchor,stored) as? TripSyncDraftRead.Waiting
             ?: return TripSyncCanonicalReview.Blocked("STALE_DRAFT")
-        val candidateIds=anchor.events.map { it.id }.toSet()+waiting.workbook.core.events.map { it.eventUid }
+        return TripSyncCanonical.review(anchor,stored,syncProtectedIds(anchor,waiting.workbook))
+    }
+
+    private fun syncProtectedIds(anchor: TripSyncAnchor,workbook: TripSyncIntegration.Workbook): Set<String> {
+        val tripId=anchor.trip.id
+        val candidateIds=anchor.events.map { it.id }.toSet()+workbook.core.events.map { it.eventUid }
         val protected=candidateIds.filter { id ->
             meta(eventCompletionKey(tripId,id))!=null || meta(originalLocalScheduleKey(tripId,id))!=null ||
                 meta(plannedOvernightKey(tripId,id))!=null
         }.toSet()
         // Unknown Room metadata or external stores may be relevant to an event edit. No raw
         // metadata leaves this transaction. Unknown metadata conservatively blocks legacy edits.
-        val knownPrefixes=listOf(ConfirmedDayZone.tripPrefix(tripId),eventCompletionPrefix(tripId),
-            originalLocalSchedulePrefix(tripId),plannedOvernightPrefix(tripId))
+        val knownPrefixes=(trips().map(TripRow::id)+tripId).distinct().flatMap { ownerTripId ->
+            listOf(ConfirmedDayZone.tripPrefix(ownerTripId),eventCompletionPrefix(ownerTripId),
+                originalLocalSchedulePrefix(ownerTripId),plannedOvernightPrefix(ownerTripId))
+        }
         val unknownMeta=metadataWithPrefix("").any { row ->
             row.key!="legacy-import" && knownPrefixes.none { row.key.startsWith(it) }
         }
-        val zoneConflicts=waiting.workbook.core.events.filter { row ->
+        val zoneConflicts=workbook.core.events.filter { row ->
             val saved=meta(ConfirmedDayZone.key(tripId,row.start.date))
             saved!=null && ConfirmedDayZone.parse(saved)!=row.start.zone
         }.map { it.eventUid }
         val metadataProtected=if(unknownMeta)candidateIds else protected+zoneConflicts
-        return TripSyncCanonical.review(anchor,stored,metadataProtected)
+        return metadataProtected
     }
 
     /** Reviewed local commit. Nested existing calendar/timing transactions run inside this
@@ -933,6 +982,12 @@ class TripRepository internal constructor(
     }
     fun calendar(id:String)=dao.readCalendar(id)
     // Source-only sync draft API. Does not project into calendar rows or perform transport.
+    internal fun prepareNewTripImport(binding: TripSyncIntegration.Binding,remote: TripSyncIntegration.Remote) =
+        dao.previewNewTripImport(binding,remote)
+
+    internal fun commitReviewedNewTripImport(binding: TripSyncIntegration.Binding,remote: TripSyncIntegration.Remote,
+        approvedKey: String): TripSyncCanonicalResult = dao.commitNewTripImport(binding,remote,approvedKey)
+
     internal fun syncAnchor(tripId: String): TripSyncAnchor? = dao.readSyncAnchor(tripId)
     internal fun syncDraft(tripId: String): TripSyncDraftRead = dao.readSyncDraft(tripId)
     internal fun canonicalSync(tripId: String): TripSyncCanonicalRead = dao.readCanonicalSync(tripId)
@@ -958,7 +1013,8 @@ class TripRepository internal constructor(
     internal fun prepareSyncDraftReview(anchor: TripSyncAnchor, binding: TripSyncIntegration.Binding,
         base: TripSyncIntegration.Base, local: TripSyncIntegration.Local,
         remote: TripSyncIntegration.Remote): TripSyncDraftReview? {
-        if(dao.readSyncAnchor(anchor.trip.id)!=anchor) return null
+        if(dao.readSyncAnchor(anchor.trip.id)!=anchor ||
+            dao.syncFileAlreadyBoundElsewhere(binding.selectedFileId,anchor.trip.id)) return null
         return draftReviewWithContinuation(anchor,binding,base,local,remote)
     }
 

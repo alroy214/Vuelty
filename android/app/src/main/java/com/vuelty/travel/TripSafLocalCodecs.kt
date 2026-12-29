@@ -9,6 +9,9 @@ internal object TripSafLocalCodecs {
         override val fileFormat = TripDocumentFormat.XLSX
         override val bindingFormat = TripSyncIntegration.Format.XLSX
 
+        override fun decodeUnbound(bytes:ByteArray):TripSyncIntegration.Workbook =
+            TripWorkbookXlsx.decodeUnbound(bytes)
+
         override fun decode(binding: TripSyncIntegration.Binding, observedVersion: String,
             bytes: ByteArray): TripSyncIntegration.Workbook =
             TripWorkbookXlsx.read(binding, observedVersion, bytes).workbook
@@ -25,6 +28,8 @@ internal object TripSafLocalCodecs {
         override val bindingFormat = TripSyncIntegration.Format.CSV
         private val stableKey = Regex("[A-Za-z0-9][A-Za-z0-9_.:@-]{0,127}")
         private val fileId = Regex("[A-Za-z0-9_-]{1,200}")
+
+        override fun decodeUnbound(bytes:ByteArray):TripSyncIntegration.Workbook = TripSyncCsv.decode(bytes)
 
         override fun decode(binding: TripSyncIntegration.Binding, observedVersion: String,
             bytes: ByteArray): TripSyncIntegration.Workbook {

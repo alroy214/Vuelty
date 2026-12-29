@@ -128,6 +128,7 @@ internal class TripSafDocuments(private val context:Context,private val resolver
 internal interface TripLocalDocumentCodec {
     val fileFormat:TripDocumentFormat
     val bindingFormat:TripSyncIntegration.Format
+    fun decodeUnbound(bytes:ByteArray):TripSyncIntegration.Workbook? = null
     fun decode(binding:TripSyncIntegration.Binding,observedVersion:String,bytes:ByteArray):TripSyncIntegration.Workbook
     fun encodeFromTemplate(binding:TripSyncIntegration.Binding,observedVersion:String,source:ByteArray,
         replacement:TripSyncIntegration.Workbook):ByteArray
@@ -144,12 +145,35 @@ internal class TripSafImportExport(private val documents:TripSafDocuments,privat
         val draft:TripSyncDraftReview,internal val anchor:TripSyncAnchor,internal val binding:TripSyncIntegration.Binding,
         internal val base:TripSyncIntegration.Base,internal val local:TripSyncIntegration.Local,
         internal val remote:TripSyncIntegration.Remote)
+    internal class NewImport internal constructor(val source:TripSafDocuments.Source,val review:NewTripImportReview)
     internal class ExportReview internal constructor(val source:TripSafDocuments.Source,
         val tripId:String,val expectedRevision:Long,val expectedPayloadHash:String,
         val approvalKey:String,internal val bytes:ByteArray,internal val contentSha256:String)
 
     private fun binding(source:TripSafDocuments.Source,tripId:String,codec:TripLocalDocumentCodec,nonce:String=source.selectionNonce)=
         TripSyncIntegration.Binding(tripId,source.selectedFileId,codec.bindingFormat,nonce)
+
+    /** No preexisting placeholder trip and no write during document inspection. */
+    fun prepareNewImport(source:TripSafDocuments.Source):NewImport? {
+        if(!documents.unchanged(source))return null
+        val codec=codecs[source.format]?:return null
+        val bytes=source.bytes()
+        val discovered=codec.decodeUnbound(bytes)?:return null
+        val bound=binding(source,discovered.core.trip.tripUid,codec)
+        val remote=TripSyncIntegration.Remote(bound.selectedFileId,bound.format,source.sourceVersion,
+            codec.decode(bound,source.sourceVersion,bytes))
+        if(remote.workbook!=discovered)return null
+        return repo.prepareNewTripImport(bound,remote)?.let { NewImport(source,it) }
+    }
+
+    /** Explicitly confirm the displayed preview, including pending/nonprojected rows. */
+    fun commitReviewedNewImport(selection:NewImport,approvalKey:String):TripSyncCanonicalResult {
+        if(approvalKey!=selection.review.approvalKey || !documents.unchanged(selection.source))
+            return TripSyncCanonicalResult.STALE
+        val fresh=prepareNewImport(selection.source)?.review ?: return TripSyncCanonicalResult.STALE
+        if(fresh.approvalKey!=approvalKey)return TripSyncCanonicalResult.STALE
+        return repo.commitReviewedNewTripImport(fresh.binding,fresh.remote,approvalKey)
+    }
 
     /** An actual reviewed canonical continuation, not a guessed representation of legacy rows.
      * Initial empty-trip import is distinct; nonempty legacy conversion waits for its own review UI. */

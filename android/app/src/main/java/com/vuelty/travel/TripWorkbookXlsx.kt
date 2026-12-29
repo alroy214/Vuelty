@@ -19,17 +19,26 @@ internal object TripWorkbookXlsx {
     fun read(binding: TripSyncIntegration.Binding, observedRemoteVersion: String, content: ByteArray): Read {
         validateBinding(binding,observedRemoteVersion)
         val parsed=XlsxLiteralWorkbook.read(content)
+        val workbook=decodeTables(parsed)
+        require(workbook.core.trip.tripUid==binding.tripUid)
+        return Read(Identity(binding,observedRemoteVersion,parsed.sourceSha256),workbook,parsed.dependentFormulaOrName)
+    }
+
+    /** Discover identity through the exact same bounded typed parser, not a guessed cell. */
+    fun decodeUnbound(content: ByteArray): TripSyncIntegration.Workbook =
+        decodeTables(XlsxLiteralWorkbook.read(content))
+
+    private fun decodeTables(parsed: XlsxLiteralWorkbook.Parsed): TripSyncIntegration.Workbook {
         val trip=parsed.tables.getValue("Trip")
         val events=parsed.tables.getValue("Vuelty Sync")
         val core=DriveTripSyncSchema.decode(trip.header,trip.rows.single(),events.header,events.rows)
-        require(core.trip.tripUid==binding.tripUid)
         fun rows(name: String,kind: TripSyncExtras.Kind): List<TripSyncExtras.Row> {
             val table=parsed.tables.getValue(name)
             return TripSyncExtras.decode(kind,table.header,table.rows)
         }
         val extras=TripSyncExtras.validate(TripSyncExtras.Snapshot(core.trip.tripUid,core.trip.startDate,core.trip.endDate,
             rows("Stays",TripSyncExtras.Kind.STAY),rows("Budget",TripSyncExtras.Kind.BUDGET),rows("Checklist",TripSyncExtras.Kind.CHECK)))
-        return Read(Identity(binding,observedRemoteVersion,parsed.sourceSha256),TripSyncIntegration.Workbook(core,extras),parsed.dependentFormulaOrName)
+        return TripSyncIntegration.Workbook(core,extras)
     }
 
     private fun tables(workbook: TripSyncIntegration.Workbook): Map<String,XlsxLiteralWorkbook.Table> {
