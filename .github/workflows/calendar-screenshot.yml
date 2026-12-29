@@ -18,6 +18,8 @@ jobs:
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: "8.13" }
+      - name: Bootstrap Gradle wrapper
+        run: gradle --no-daemon -p android wrapper --gradle-version 8.13
       - name: Build debug APK
         run: gradle --no-daemon -p android :app:assembleDebug
       - name: Screenshot calendar on emulator
