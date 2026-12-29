@@ -1,0 +1,231 @@
+package com.vuelty.travel
+
+import android.accounts.Account
+import android.accounts.AccountManager
+import android.app.Activity
+import android.content.Context
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import com.google.android.gms.auth.api.identity.AuthorizationResult
+import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.AccountPicker
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+@Composable
+internal fun GoogleTripLinkedRefreshOption(context:Context,repository:TripRepository,tripUid:String,
+    enabled:Boolean,onSelect:(GoogleTripReadContract.Binding)->Unit) {
+    val language=LocalConfiguration.current.locales[0].language
+    fun word(en:String,he:String,es:String)=when(language){"iw","he"->he;"es"->es;else->en}
+    // Local only, no provider client and no account chooser on composition.
+    val evidence by produceState<GoogleTripBindingStore.LocalEvidence?>(null,repository,tripUid){
+        value=withContext(Dispatchers.IO){
+            try{GoogleTripBindingStore.forApp(context).localEvidence(tripUid,repository)}
+            catch(c:CancellationException){throw c}catch(_:Exception){null}
+        }
+    }
+    val selected=evidence
+    when(selected){
+        is GoogleTripBindingStore.LocalEvidence.Matched -> DropdownMenuItem(
+            text={Text(word("Refresh from Google","רענון מ-Google","Actualizar desde Google"))},
+            modifier=Modifier.testTag("trip-google-refresh-option"),
+            enabled=enabled,onClick={if(enabled&&evidence==selected)onSelect(selected.binding)})
+        is GoogleTripBindingStore.LocalEvidence.ReconnectRequired -> DropdownMenuItem(
+            text={Text(word("Google connection needs review","יש לבדוק את החיבור לגוגל","Revisa la conexión de Google"))},
+            enabled=false,onClick={})
+        else->Unit
+    }
+}
+
+private enum class RefreshStep { INTRO,ACCOUNT,CONSENT,AUTHORIZING,RESOLUTION,READING,REVIEW,COMMITTING,RESULT }
+
+/** Dialog lives outside the trip list. Explicit action at each external/commit step;
+ * no account token, selected email, or in-flight operation survives disposal. */
+@Composable
+internal fun GoogleTripLinkedRefreshEntry(context:Context,repository:TripRepository,binding:GoogleTripReadContract.Binding,
+    enabled:Boolean,onFinished:()->Unit,onUpdated:(String)->Unit,
+    store:GoogleTripBindingStore=remember(context){GoogleTripBindingStore.forApp(context)}) {
+    val language=LocalConfiguration.current.locales[0].language
+    fun word(en:String,he:String,es:String)=when(language){"iw","he"->he;"es"->es;else->en}
+    val scope=rememberCoroutineScope()
+    val latestEnabled by rememberUpdatedState(enabled)
+    val latestFinished by rememberUpdatedState(onFinished)
+    val latestUpdated by rememberUpdatedState(onUpdated)
+    val coordinator=remember(repository,store){GoogleTripLinkedRefresh(repository,store)}
+    fun client()=Identity.getAuthorizationClient(context)
+    var step by remember { mutableStateOf(RefreshStep.INTRO) }
+    var pending by remember { mutableStateOf<GoogleTripPickerAuthorization?>(null) }
+    var accountLabel by remember { mutableStateOf<String?>(null) }
+    var review by remember { mutableStateOf<GoogleTripLinkedRefresh.Read.Review?>(null) }
+    var generation by remember { mutableLongStateOf(0L) }
+    var disposed by remember { mutableStateOf(false) }
+    var cancelRead by remember { mutableStateOf(false) }
+    var resultMessage by remember { mutableStateOf("") }
+    var updated by remember { mutableStateOf(false) }
+    val readError=word("Could not refresh the linked file. Check your connection and choose the original account and file.",
+        "לא ניתן לרענן את הקובץ המקושר. בדוק את החיבור ובחר בחשבון ובקובץ המקוריים.",
+        "No se pudo actualizar el archivo vinculado. Comprueba la conexión y elige la cuenta y el archivo originales.")
+    val conflict=word("The connection or trip changed. Nothing was updated. Review the link and try again.",
+        "החיבור או הטיול השתנו. לא בוצע עדכון. בדוק את הקישור ונסה שוב.",
+        "La conexión o el viaje cambiaron. No se actualizó nada. Revisa el vínculo e inténtalo de nuevo.")
+    fun clear(){pending?.cancel();pending=null;accountLabel=null;review=null;generation++}
+    fun finish(){if(!disposed){clear();latestFinished()}}
+    fun showResult(message:String,saved:Boolean=false){clear();resultMessage=message;updated=saved;step=RefreshStep.RESULT}
+    DisposableEffect(Unit){onDispose{disposed=true;generation++;pending?.cancel();pending=null;accountLabel=null}}
+    fun current(g:Long,request:GoogleTripPickerAuthorization,expected:RefreshStep)=
+        !disposed&&generation==g&&pending===request&&step==expected
+    fun active(g:Long,request:GoogleTripPickerAuthorization,expected:RefreshStep)=
+        latestEnabled&&current(g,request,expected)
+    fun readResult(result:AuthorizationResult,request:GoogleTripPickerAuthorization,g:Long,expected:RefreshStep){
+        if(!active(g,request,expected))return
+        step=RefreshStep.READING
+        scope.launch {
+            try{
+                val prepared=withContext(Dispatchers.IO){
+                    // Re-check local authority before provider self/selected read.
+                    if(coordinator.localEvidence(binding.tripUid)!=GoogleTripBindingStore.LocalEvidence.Matched(binding))
+                        GoogleTripLinkedRefresh.Read.Blocked
+                    else {
+                        val port=request.complete(result)
+                        try{coordinator.readAfterExplicitAuthorization(binding,port)}finally{port.close()}
+                    }
+                }
+                if(!current(g,request,RefreshStep.READING))return@launch
+                if(!latestEnabled||cancelRead){finish();return@launch}
+                pending=null;accountLabel=null
+                when(prepared){
+                    GoogleTripLinkedRefresh.Read.Unavailable->showResult(readError)
+                    GoogleTripLinkedRefresh.Read.Blocked->showResult(conflict)
+                    GoogleTripLinkedRefresh.Read.WaitingRemote->showResult(word(
+                        "Changes need separate review. No update was made.",
+                        "השינויים דורשים בדיקה נפרדת. לא בוצע עדכון.",
+                        "Los cambios requieren una revisión aparte. No se actualizó nada."))
+                    GoogleTripLinkedRefresh.Read.Unchanged->showResult(word(
+                        "No changes to your trip. Nothing was updated.",
+                        "אין שינויים בטיול. לא בוצע עדכון.",
+                        "No hay cambios en tu viaje. No se actualizó nada."))
+                    is GoogleTripLinkedRefresh.Read.Review->{review=prepared;step=RefreshStep.REVIEW}
+                }
+            }catch(c:CancellationException){throw c}
+             catch(_:Exception){if(current(g,request,RefreshStep.READING)){if(cancelRead||!latestEnabled)finish()else showResult(readError)}}
+        }
+    }
+    val consent=rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()){returned->
+        val request=pending
+        if(request!=null&&step==RefreshStep.RESOLUTION&&!disposed){
+            val g=generation;val data=returned.data
+            if(!latestEnabled||returned.resultCode!=Activity.RESULT_OK||data==null)finish()
+            else try{readResult(client().getAuthorizationResultFromIntent(data),request,g,RefreshStep.RESOLUTION)}
+                 catch(_:Exception){if(active(g,request,RefreshStep.RESOLUTION))showResult(readError)}
+        }
+    }
+    val accountPicker=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()){returned->
+        if(step==RefreshStep.ACCOUNT&&!disposed){
+            val data=returned.data
+            val name=data?.getStringExtra(AccountManager.KEY_ACCOUNT_NAME)
+            val type=data?.getStringExtra(AccountManager.KEY_ACCOUNT_TYPE)
+            if(!latestEnabled||returned.resultCode!=Activity.RESULT_OK||name.isNullOrBlank()||type!="com.google")finish()
+            else try{
+                pending=GoogleTripPickerAuthorization.begin(Account(name,type),binding.mime,binding)
+                accountLabel=name;step=RefreshStep.CONSENT
+            }catch(_:Exception){showResult(readError)}
+        }
+    }
+    fun chooseAccount(){
+        if(!latestEnabled||disposed||step!=RefreshStep.INTRO)return
+        generation++;val g=generation;step=RefreshStep.ACCOUNT
+        scope.launch {
+            val evidence=withContext(Dispatchers.IO){coordinator.localEvidence(binding.tripUid)}
+            if(disposed||g!=generation||step!=RefreshStep.ACCOUNT)return@launch
+            if(!latestEnabled){finish();return@launch}
+            if(evidence!=GoogleTripBindingStore.LocalEvidence.Matched(binding)){showResult(conflict);return@launch}
+            try{accountPicker.launch(AccountPicker.newChooseAccountIntent(AccountPicker.AccountChooserOptions.Builder()
+                .setAllowableAccountsTypes(listOf("com.google")).setAlwaysShowAccountPicker(true).build()))}
+            catch(_:Exception){showResult(readError)}
+        }
+    }
+    fun authorize(){
+        val request=pending?:return;val g=generation
+        if(!active(g,request,RefreshStep.CONSENT))return
+        step=RefreshStep.AUTHORIZING
+        try{
+            client().authorize(request.request()).addOnSuccessListener { result->
+                if(active(g,request,RefreshStep.AUTHORIZING)){
+                    if(result.hasResolution()){
+                        val resolution=result.pendingIntent
+                        if(resolution==null)showResult(readError)
+                        else try{step=RefreshStep.RESOLUTION;consent.launch(IntentSenderRequest.Builder(resolution.intentSender).build())}
+                        catch(_:Exception){showResult(readError)}
+                    }else readResult(result,request,g,RefreshStep.AUTHORIZING)
+                }else if(!disposed&&generation==g&&pending===request)finish()
+            }.addOnFailureListener { if(current(g,request,RefreshStep.AUTHORIZING))showResult(readError) }
+             .addOnCanceledListener { if(current(g,request,RefreshStep.AUTHORIZING))finish() }
+        }catch(_:Exception){showResult(readError)}
+    }
+    when(step){
+        RefreshStep.INTRO->AlertDialog(onDismissRequest={finish()},modifier=Modifier.testTag("trip-google-refresh-intro"),
+            title={Text(word("Refresh linked trip","רענון טיול מקושר","Actualizar viaje vinculado"))},
+            text={Text(word("Choose the original Google account and file. Review changes before applying them. The file will not be changed.",
+                "בחר את החשבון והקובץ המקוריים בגוגל. בדוק שינויים לפני העדכון. הקובץ לא ישתנה.",
+                "Elige la cuenta y el archivo originales de Google. Revisa los cambios antes de aplicarlos. No se modificará el archivo."))},
+            confirmButton={TextButton(enabled=enabled,onClick={chooseAccount()}){Text(word("Choose account","בחירת חשבון","Elegir cuenta"))}},
+            dismissButton={TextButton(modifier=Modifier.testTag("trip-google-refresh-cancel"),onClick={finish()}){Text(word("Cancel","ביטול","Cancelar"))}})
+        RefreshStep.CONSENT->AlertDialog(onDismissRequest={finish()},
+            title={Text(word("Choose the linked Google file","בחר את הקובץ המקושר בגוגל","Elige el archivo vinculado de Google"))},
+            text={Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
+                accountLabel?.let{Text(word("Selected account","החשבון שנבחר","Cuenta elegida")+": "+it)}
+                Text(word("Only the original linked file can be used. Nothing is saved without your confirmation.",
+                    "אפשר להשתמש רק בקובץ המקושר המקורי. דבר לא יישמר ללא אישורך.",
+                    "Solo se puede usar el archivo original vinculado. No se guardará nada sin tu confirmación."))}},
+            confirmButton={TextButton(enabled=enabled,onClick={authorize()}){Text(word("Continue to Google","המשך ל-Google","Continuar a Google"))}},
+            dismissButton={TextButton(onClick={finish()}){Text(word("Cancel","ביטול","Cancelar"))}})
+        RefreshStep.ACCOUNT,RefreshStep.AUTHORIZING,RefreshStep.RESOLUTION,RefreshStep.READING ->
+            AlertDialog(onDismissRequest={},title={Text(if(cancelRead)word("Stopping…","עוצרת…","Deteniendo…")
+                else word("Waiting for the linked file…","ממתינה לקובץ המקושר…","Esperando el archivo vinculado…"))},
+                text={LinearProgressIndicator(Modifier.fillMaxWidth())},confirmButton={},
+                dismissButton={TextButton(enabled=!cancelRead,onClick={
+                    if(step==RefreshStep.READING){cancelRead=true;pending?.cancel()}else finish()
+                }){Text(word("Cancel","ביטול","Cancelar"))}})
+        RefreshStep.REVIEW,RefreshStep.COMMITTING->review?.let { selected->
+            GoogleTripLinkedRefreshReview(selected,enabled,step==RefreshStep.COMMITTING,onApprove={key->
+                if(latestEnabled&&!disposed&&step==RefreshStep.REVIEW&&review===selected&&key==selected.local.review.approvalKey){
+                    val g=generation;step=RefreshStep.COMMITTING
+                    scope.launch {
+                        try{
+                            val outcome=withContext(Dispatchers.IO){coordinator.apply(selected,key)}
+                            if(disposed||generation!=g)return@launch
+                            when(outcome){
+                                GoogleTripLinkedRefresh.Commit.REFUSED->showResult(conflict)
+                                GoogleTripLinkedRefresh.Commit.UPDATED_LOCAL->showResult(word(
+                                    "Your local trip was updated.","הטיול המקומי עודכן.","Se actualizó tu viaje local."),true)
+                                GoogleTripLinkedRefresh.Commit.UPDATED_LOCAL_RECONNECT_REQUIRED->showResult(word(
+                                    "Your local trip was saved, but the Google link needs review. Do not import again.",
+                                    "הטיול המקומי נשמר, אך יש לבדוק את הקישור לגוגל. אין לייבא שוב.",
+                                    "Guardamos tu viaje local, pero revisa el vínculo de Google. No lo importes otra vez."),true)
+                            }
+                        }catch(c:CancellationException){throw c}
+                         catch(_:Exception){if(!disposed&&generation==g)showResult(word(
+                             "Could not confirm the save. Refresh your trips before retrying.",
+                             "לא ניתן לאמת את השמירה. רענן את הטיולים לפני ניסיון נוסף.",
+                             "No se pudo confirmar el guardado. Actualiza tus viajes antes de reintentar."))}
+                    }
+                }
+            },onCancel={if(step==RefreshStep.REVIEW)finish()})
+        }
+        RefreshStep.RESULT->AlertDialog(onDismissRequest={if(!updated)finish()},
+            title={Text(word("Trip refresh","רענון הטיול","Actualización del viaje"))},
+            text={Text(resultMessage)},confirmButton={TextButton(onClick={
+                if(!disposed){if(updated){clear();latestUpdated(binding.tripUid)}else finish()}
+            }){Text(if(updated)word("Open trip","פתיחת הטיול","Abrir viaje")else word("Close","סגירה","Cerrar"))}})
+    }
+}
