@@ -11,6 +11,7 @@ import java.math.BigDecimal
 import java.net.Proxy
 import java.net.URL
 import java.net.URLEncoder
+import java.security.MessageDigest
 import javax.net.ssl.HttpsURLConnection
 
 /** Transport ONLY. No picker/OAuth implementation or persisted token.
@@ -173,6 +174,42 @@ internal class GoogleTripSelectedFileHttp private constructor(
             scopes:Set<String>,accessToken:CharArray)=GoogleTripSelectedFileHttp(picked,accountKey,scopes.toSet(),accessToken,Get(::httpsGet))
         internal fun fixture(picked:GoogleTripReadContract.Picked,accountKey:String,scopes:Set<String>,token:CharArray,get:Get)=
             GoogleTripSelectedFileHttp(picked,accountKey,scopes.toSet(),token,get)
+
+        /** Provider self identity proof using the SAME drive.file access token.
+         * A picker result alone carries no reliable account identity. Read only the requesting
+         * user's own fields; raw identity is never returned, persisted or logged. */
+        fun verifiedAccountKey(selectedAccount:String,scopes:Set<String>,token:CharArray):String=
+            verifiedAccountKey(selectedAccount,scopes,token,Get(::httpsGet))
+
+        internal fun verifiedAccountKey(selectedAccount:String,scopes:Set<String>,token:CharArray,get:Get):String{
+            require(scopes==setOf(GoogleTripReadContract.SCOPE))
+            require(selectedAccount.length in 1..320&&selectedAccount.none { it.isWhitespace()||it.isISOControl() })
+            require(token.size in 1..8192&&token.all { it in 'A'..'Z'||it in 'a'..'z'||
+                it in '0'..'9'||it in "-._~+/=" })
+            val deadline=System.nanoTime()+20_000_000_000L
+            val bytes=get.bytes(URL("https://www.googleapis.com/drive/v3/about?fields=user%28me%2CpermissionId%2CemailAddress%29"),
+                token,4096,deadline)
+            require(bytes.size in 1..4096&&remaining(deadline)>0)
+            return parse(bytes){ reader ->
+                var me:Boolean?=null;var id:String?=null;var email:String?=null
+                reader.objectFields { field ->
+                    require(field=="user")
+                    reader.objectFields { key ->
+                        when(key){
+                            "me"->me=reader.bool()
+                            "permissionId"->id=reader.string(512)
+                            "emailAddress"->email=reader.string(320)
+                            else->error("Unexpected self identity field")
+                        }
+                    }
+                }
+                require(me==true&&email==selectedAccount)
+                val permissionId=checkNotNull(id)
+                require(permissionId.isNotEmpty()&&permissionId.none { it.isWhitespace()||it.isISOControl() })
+                MessageDigest.getInstance("SHA-256").digest(("vuelty-drive-permission-id/1:"+permissionId).toByteArray(Charsets.UTF_8))
+                    .joinToString("") { "%02x".format(java.util.Locale.ROOT,it.toInt() and 255) }
+            }
+        }
 
         private fun remaining(deadline:Long)=((deadline-System.nanoTime())/1_000_000L).coerceIn(0L,10_000L).toInt()
         private fun httpsGet(url:URL,bearer:CharArray,maxBytes:Int,deadline:Long):ByteArray {
