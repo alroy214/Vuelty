@@ -38,9 +38,10 @@ for mode in off on; do
     cp "${merged[0]}" "$proof/$mode/merged-manifest.xml"
     cp android/app/build/outputs/logs/manifest-merger-release-report.txt "$proof/$mode/manifest-merger-report.txt"
     "$analyzer" manifest print "$apk" > "$proof/$mode/apk-manifest.xml"
-    "$analyzer" resources xml --file "res/xml/$policy.xml" "$apk" > "$proof/$mode/apk-network.xml"
     "$aapt" dump xmltree "$apk" AndroidManifest.xml > "$temp/$mode-manifest-tree.txt"
-    "$aapt" dump resources "$apk" > "$temp/$mode-resource-table.txt"
+    "$aapt" dump --values resources "$apk" > "$temp/$mode-resource-table.txt"
+    policy_path="$(python3 scripts/vuelty_google_drive_pair_audit.py resolve "$temp/$mode-manifest-tree.txt" "$temp/$mode-resource-table.txt" "$policy")"
+    "$analyzer" resources xml --file "/$policy_path" "$apk" > "$proof/$mode/apk-network.xml"
     python3 scripts/vuelty_google_drive_pair_audit.py inspect "$apk" "$proof/$mode" "$temp/$mode-manifest-tree.txt" "$temp/$mode-resource-table.txt" "$policy"
 done
 python3 scripts/vuelty_google_drive_pair_audit.py compare "$proof"

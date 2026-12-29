@@ -55,28 +55,47 @@ def verify_identity(doc, policy, textual):
     else:
         assert app.get(ANDROID+"networkSecurityConfig"), "Missing compiled network security reference"
 
+def resolve_policy(tree, table, policy):
+    # aapt dump --values resources prints one exact row per resource configuration,
+    # immediately followed by its typed value. Reject aliases/overrides/ambiguity.
+    assert policy in POLICY.values()
+    references=re.findall(r'android:networkSecurityConfig\([^)]*\)=@0x([0-9a-fA-F]{8})(?![0-9a-fA-F])',tree)
+    assert len(references)==1, "Missing/ambiguous compiled network reference"
+    rid=references[0]
+    qualified="com.vuelty.travel.preview:xml/"+policy
+    spec=re.compile(r'\s*spec resource 0x'+re.escape(rid)+r'\s+'+re.escape(qualified)+r':.*')
+    rows=table.splitlines()
+    spec_rows=[line for line in rows if re.match(r'\s*spec resource 0x'+re.escape(rid)+r'\b',line)]
+    assert len(spec_rows)==1 and spec.fullmatch(spec_rows[0]), "Compiled resource name mismatch or ambiguity"
+    indexes=[i for i,line in enumerate(rows) if re.match(r'\s*resource 0x'+re.escape(rid)+r'\b',line)]
+    assert len(indexes)==1, "Missing/overridden compiled policy resource"
+    i=indexes[0]; assert i+1<len(rows)
+    configs=[line for line in rows[:i] if re.match(r"\s*config\s",line)]
+    assert configs and re.fullmatch(r"\s*config \(default\)(?: flags=0x[0-9a-fA-F]+(?: \[(?:sparse|offset16)\])*)?:\s*",configs[-1]), "Policy must be the default configuration"
+    assert re.fullmatch(r'\s*resource 0x'+re.escape(rid)+r'\s+'+re.escape(qualified)+r':\s+t=0x03\b.*',rows[i]), "Policy is not an exact file resource"
+    value=re.fullmatch(r'\s*\(string(?:8|16)\) "(res/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*\.xml)"\s*',rows[i+1])
+    assert value is not None, "Compiled policy archive path missing or invalid"
+    archive_path=value.group(1)
+    assert all(part not in (".","..") for part in archive_path.split("/"))
+    return rid,archive_path
+
 def inspect(apk, output, tree, table, policy):
     apk,output,tree,table = map(Path,(apk,output,tree,table))
     assert policy in POLICY.values()
+    rid, archive_path = resolve_policy(tree.read_text(), table.read_text(), policy)
     with zipfile.ZipFile(apk) as z:
         names = z.namelist()
         assert len(names)==len(set(names))
-        assert "res/xml/"+policy+".xml" in names
+        assert archive_path in names
         assert not any(x.lower().endswith((".litertlm",".tflite",".gguf",".safetensors","/liblitertlm_jni.so")) for x in names)
         assert not any(x.upper().startswith("META-INF/") and x.upper().endswith((".RSA",".DSA",".EC",".SF")) for x in names)
     for filename in ("merged-manifest.xml","packaged-manifest.xml","apk-manifest.xml"):
         verify_identity(ET.parse(output/filename).getroot(),policy,filename!="apk-manifest.xml")
     network(ET.parse(output/"apk-network.xml").getroot(),policy==POLICY["on"])
-    # Bind the actual binary manifest resource ID to an exact named policy in its own APK.
-    references=re.findall(r'android:networkSecurityConfig\([^)]*\)=@0x([0-9a-fA-F]+)',tree.read_text())
-    assert len(references)==1, "Missing/ambiguous compiled network reference"
-    rid=references[0]
-    resource=re.compile(r'\bresource 0x'+re.escape(rid)+r'\s+com\.vuelty\.travel\.preview:xml/'+re.escape(policy)+r'(?=[:\s]|$)',re.I)
-    assert any(resource.search(line) for line in table.read_text().splitlines()), "Compiled resource reference mismatch"
     with apk.open("rb") as f:
         digest=hashlib.file_digest(f,"sha256").hexdigest()
     (output/"apk-evidence.json").write_text(json.dumps({"bytes":apk.stat().st_size,"sha256":digest,"policy":policy,
-        "unsigned":True,"networkResourceId":"0x"+rid},indent=2)+"\n")
+        "unsigned":True,"networkResourceId":"0x"+rid,"networkArchivePath":archive_path},indent=2)+"\n")
 
 def authority_parts(doc):
     app=doc.find("application")
@@ -127,6 +146,8 @@ def compare(output):
     if holds: raise SystemExit(1)
 
 if __name__ == "__main__":
-    if sys.argv[1]=="inspect" and len(sys.argv)==7: inspect(*sys.argv[2:])
+    if sys.argv[1]=="resolve" and len(sys.argv)==5:
+        print(resolve_policy(Path(sys.argv[2]).read_text(),Path(sys.argv[3]).read_text(),sys.argv[4])[1])
+    elif sys.argv[1]=="inspect" and len(sys.argv)==7: inspect(*sys.argv[2:])
     elif sys.argv[1]=="compare" and len(sys.argv)==3: compare(sys.argv[2])
     else: raise SystemExit("Invalid fixed command")
