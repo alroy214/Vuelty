@@ -194,8 +194,8 @@ internal fun CalendarHorizontalPager(
     span: Long,
     kind: CalendarPagerKind,
     pagerKey: Any,
-    modifier: Modifier = Modifier,
     onDayChange: (LocalDate) -> Unit,
+    modifier: Modifier = Modifier,
     content: @Composable (LocalDate) -> Unit,
 ) {
     val latestOnDayChange by rememberUpdatedState(onDayChange)
@@ -392,6 +392,6 @@ internal fun calendarPagerSettledDayOrNull(
     end: LocalDate,
     span: Long,
 ): LocalDate? {
-    val settledDay = calendarPagerDayForPage(kind, settledPage, day, start, end, span)
-    return settledDay.takeIf { it != day }
+    if (settledPage == calendarPagerCurrentPage(kind, day, start, end, span)) return null
+    return calendarPagerDayForPage(kind, settledPage, day, start, end, span)
 }
