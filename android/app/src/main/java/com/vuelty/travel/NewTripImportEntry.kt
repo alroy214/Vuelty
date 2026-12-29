@@ -98,7 +98,7 @@ internal fun NewTripImportEntry(context:Context,repository:TripRepository,enable
 /** Same exact per-row review UI for local and provider-selected import. No writes here. */
 @Composable
 internal fun NewTripImportReviewDialog(review:NewTripImportReview,enabled:Boolean,busy:Boolean,
-    onConfirm:()->Unit,onCancel:()->Unit) {
+    onConfirm:()->Unit,onCancel:()->Unit,refresh:Boolean=false) {
     val language=LocalConfiguration.current.locales[0].language
     fun word(en:String,he:String,es:String)=when(language){"iw","he"->he;"es"->es;else->en}
     val book=review.draft.proposal.merged
@@ -139,7 +139,8 @@ internal fun NewTripImportReviewDialog(review:NewTripImportReview,enabled:Boolea
             value.offset?.id.orEmpty()).filter(String::isNotBlank).joinToString(" · ")
     fun removed(deleted:Boolean)=if(deleted)word("Marked removed","מסומן כמוסר","Marcado como eliminado") else ""
     AlertDialog(onDismissRequest={if(!busy)onCancel()},
-        title={Text(word("Review imported trip","בדיקת הטיול לייבוא","Revisar viaje importado"))},
+        title={Text(if(refresh)word("Review trip changes","בדיקת שינויים בטיול","Revisar cambios del viaje")
+            else word("Review imported trip","בדיקת הטיול לייבוא","Revisar viaje importado"))},
         text={
             Column(Modifier.heightIn(max=480.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -187,17 +188,25 @@ internal fun NewTripImportReviewDialog(review:NewTripImportReview,enabled:Boolea
                         row.fields.getValue("due_date"),removed(row.deleted)).filter(String::isNotBlank).joinToString(" · "))
                     Text(outcome("CHECK",row.uid))
                 }
-                if(pending>0)Text(word(
+                if(pending>0)Text(if(refresh)word(
+                    "$pending items need review. They will be preserved in the updated plan.",
+                    "$pending פריטים דורשים בדיקה. הם יישמרו בתוכנית המעודכנת.",
+                    "$pending elementos necesitan revisión. Se conservarán en el plan actualizado.")
+                    else word(
                     "$pending items need review. They will be preserved in the imported plan.",
                     "$pending פריטים דורשים בדיקה. הם יישמרו בתוכנית המיובאת.",
                     "$pending elementos necesitan revisión. Se conservarán en el plan importado."))
-                Text(word("A new local trip will be created. Your original file is not changed.",
+                Text(if(refresh)word("Only the existing local trip will change. The Google file is not modified.",
+                    "רק הטיול המקומי הקיים ישתנה. הקובץ בגוגל לא ישתנה.",
+                    "Solo cambiará el viaje local existente. El archivo de Google no se modifica.")
+                    else word("A new local trip will be created. Your original file is not changed.",
                     "ייווצר טיול מקומי חדש. הקובץ המקורי לא ישתנה.",
                     "Se creará un viaje local nuevo. El archivo original no se modifica."))
             }
         },confirmButton={
-            TextButton(enabled=enabled&&!busy,modifier=Modifier.testTag("trip-import-confirm"),
-                onClick=onConfirm){Text(word("Create trip","יצירת טיול","Crear viaje"))}
+            TextButton(enabled=enabled&&!busy,modifier=Modifier.testTag(if(refresh)"trip-refresh-confirm"else "trip-import-confirm"),
+                onClick=onConfirm){Text(if(refresh)word("Apply to trip","עדכון הטיול","Aplicar al viaje")
+                    else word("Create trip","יצירת טיול","Crear viaje"))}
         },dismissButton={TextButton(enabled=!busy,onClick=onCancel){
             Text(word("Cancel","ביטול","Cancelar"))
         }})

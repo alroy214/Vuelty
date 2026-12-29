@@ -131,6 +131,62 @@ abstract class TravelDao {
         return TripSyncCanonicalResult.COMMITTED
     }
 
+    /** Read-only existing-trip refresh, remote-to-local only. Nothing is reserved yet.
+     * Prior link/revision/metadata and canonical payload must still be exact. */
+    @Transaction internal open fun previewLinkedTripRefresh(binding:TripSyncIntegration.Binding,
+        priorVersion:String,remote:TripSyncIntegration.Remote):TripLinkedRefreshPreview {
+        val uid=binding.tripUid
+        val anchor=readSyncAnchor(uid) ?:return TripLinkedRefreshPreview.Blocked
+        val current=readCanonicalSync(uid) as? TripSyncCanonicalRead.Current ?:return TripLinkedRefreshPreview.Blocked
+        val state=current.state
+        if(state.state==TripSyncCanonical.WAITING_REMOTE||state.needsRemoteWrite)return TripLinkedRefreshPreview.WaitingRemote
+        if(state.state!=TripSyncCanonical.LOCAL_ONLY||state.tripId!=uid||state.selectedFileId!=binding.selectedFileId||
+            state.format!=binding.format.name||state.selectionNonce!=binding.selectionNonce||
+            state.remoteVersion!=priorVersion||syncFileAlreadyBoundElsewhere(binding.selectedFileId,uid))
+            return TripLinkedRefreshPreview.Blocked
+        val journal=syncJournal(uid) ?:return TripLinkedRefreshPreview.Blocked
+        if(journal.state!=TripSyncCanonical.LOCAL_ONLY||journal.reviewKey!=state.sourceReviewKey)
+            return TripLinkedRefreshPreview.Blocked
+        val context=TripSyncCanonical.continuation(anchor,state,syncCanonicalRows(uid)) ?:return TripLinkedRefreshPreview.Blocked
+        if(context.localPayloadHash!=state.payloadHash)return TripLinkedRefreshPreview.Blocked
+        val remoteHash=try{TripSyncPersistence.payloadHash(TripSyncPersistence.encode(remote.workbook))}
+            catch(_:Exception){return TripLinkedRefreshPreview.Blocked}
+        if(remote.versionToken==priorVersion&&remoteHash!=state.payloadHash)return TripLinkedRefreshPreview.Blocked
+        val base=TripSyncIntegration.Base(binding,context.base)
+        val local=TripSyncIntegration.Local(anchor.trip.revision,context.local)
+        when(val proposed=TripSyncIntegration.review(binding,local.tripRevision,base,local,remote)){
+            is TripSyncIntegration.Review.Blocked->return TripLinkedRefreshPreview.Blocked
+            is TripSyncIntegration.Review.NoChange->return TripLinkedRefreshPreview.Unchanged
+            is TripSyncIntegration.Review.Required->{
+                val p=proposed.proposal
+                if(p.needsRemoteWrite)return TripLinkedRefreshPreview.WaitingRemote
+                if(remote.versionToken==priorVersion||
+                    TripSyncPersistence.payloadHash(TripSyncPersistence.encode(p.merged))!=remoteHash)
+                    return TripLinkedRefreshPreview.Blocked
+            }
+        }
+        val draft=TripSyncPersistence.review(anchor,binding,base,local,remote,context.priorKey,context.localPayloadHash)
+            ?:return TripLinkedRefreshPreview.Blocked
+        val stored=TripSyncPersistence.prepare(anchor,draft)
+        val reserved=anchor.copy(trip=anchor.trip.copy(revision=stored.journal.reservedRevision))
+        val projection=TripSyncCanonical.review(reserved,stored,syncProtectedIds(reserved,draft.proposal.merged))
+            as? TripSyncCanonicalReview.Ready ?:return TripLinkedRefreshPreview.Blocked
+        return TripLinkedRefreshPreview.Ready(NewTripImportReview(binding,remote,anchor,draft,projection),current.workbook)
+    }
+
+    /** Exact one local transaction; never leave a partially reserved draft on failed projection. */
+    @Transaction internal open fun commitLinkedTripRefresh(binding:TripSyncIntegration.Binding,
+        priorVersion:String,remote:TripSyncIntegration.Remote,approvedKey:String):TripSyncCanonicalResult {
+        val preview=previewLinkedTripRefresh(binding,priorVersion,remote) as? TripLinkedRefreshPreview.Ready
+            ?:return TripSyncCanonicalResult.STALE
+        val review=preview.review
+        if(review.approvalKey!=approvedKey)return TripSyncCanonicalResult.INVALID
+        check(stageSyncDraft(review.anchor,review.draft)==TripSyncDraftResult.STAGED)
+        check(reviewCanonicalSync(binding.tripUid)==review.projection)
+        check(commitCanonicalSync(binding.tripUid,review.projection.approvalKey)==TripSyncCanonicalResult.COMMITTED)
+        return TripSyncCanonicalResult.COMMITTED
+    }
+
     @Transaction internal open fun readSyncAnchor(tripId: String): TripSyncAnchor? {
         val current=trip(tripId)?.takeUnless { it.demo } ?: return null
         return TripSyncAnchor(current,events(tripId),stays(tripId),
@@ -987,6 +1043,12 @@ class TripRepository internal constructor(
 
     internal fun commitReviewedNewTripImport(binding: TripSyncIntegration.Binding,remote: TripSyncIntegration.Remote,
         approvedKey: String): TripSyncCanonicalResult = dao.commitNewTripImport(binding,remote,approvedKey)
+
+    internal fun prepareLinkedTripRefresh(binding:TripSyncIntegration.Binding,priorVersion:String,
+        remote:TripSyncIntegration.Remote)=dao.previewLinkedTripRefresh(binding,priorVersion,remote)
+
+    internal fun commitReviewedLinkedTripRefresh(binding:TripSyncIntegration.Binding,priorVersion:String,
+        remote:TripSyncIntegration.Remote,approvedKey:String)=dao.commitLinkedTripRefresh(binding,priorVersion,remote,approvedKey)
 
     internal fun syncAnchor(tripId: String): TripSyncAnchor? = dao.readSyncAnchor(tripId)
     internal fun syncDraft(tripId: String): TripSyncDraftRead = dao.readSyncDraft(tripId)
