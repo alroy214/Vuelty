@@ -1,6 +1,12 @@
 name: Android persistence instrumentation
 on:
   workflow_dispatch:
+    inputs:
+      focused_linked_refresh:
+        description: 'Run only linked-refresh Room fixtures and the updater cancellation diagnostic (isolated sync branch only)'
+        type: boolean
+        required: false
+        default: false
   pull_request:
     paths:
       - 'android/shared-preferences.rev'
@@ -51,7 +57,12 @@ jobs:
         working-directory: android
         run: gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
       - name: Check instrumentation command syntax
-        run: bash -n scripts/vuelty_persistence_instrumentation.sh
+        run: |
+          bash -n scripts/vuelty_persistence_instrumentation.sh
+          if [ "${{ github.event_name == 'workflow_dispatch' && inputs.focused_linked_refresh == true }}" = true ]; then
+            test "$GITHUB_REF" = refs/heads/review/vuelty-sync-saf
+            bash -n scripts/vuelty_linked_refresh_focused.sh
+          fi
       - name: Enable hardware acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -59,6 +70,7 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2
         env:
+          VUELTY_FOCUSED_LINKED_REFRESH: ${{ github.event_name == 'workflow_dispatch' && inputs.focused_linked_refresh == true }}
           VUELTY_PERSISTENCE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           VUELTY_PROVE_EMBEDDED_ASK: ${{ github.event_name == 'pull_request' && (github.head_ref == 'review/unified-ask-offline-settings' || github.head_ref == 'fix/schedule-seven-day-arbitrary-range') }}
         with:
@@ -66,7 +78,8 @@ jobs:
           arch: x86_64
           target: google_apis
           disable-animations: true
-          script: bash scripts/vuelty_persistence_instrumentation.sh
+          script: >-
+            bash -euo pipefail -c 'if [ "$VUELTY_FOCUSED_LINKED_REFRESH" = true ]; then bash scripts/vuelty_linked_refresh_focused.sh; else bash scripts/vuelty_persistence_instrumentation.sh; fi'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
