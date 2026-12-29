@@ -226,6 +226,7 @@ final class XlsxLiteralWorkbookFixture {
         XlsxLiteralWorkbook.read(zip(safe));
     }
     static byte[] syntheticWorkbook()throws IOException { return zip(fixture(true,false)); }
+    static byte[] syntheticFormulaFreeWorkbook()throws IOException { return zip(fixture(false,false)); }
     public static void main(String[] args)throws Exception{
         sameShapeRoundTripPreservesHumanParts();
         safePlainAppendAndRemoval();
