@@ -28,8 +28,21 @@ final class XlsxLiteralWorkbook {
     private static final String R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
     private static final String P = "http://schemas.openxmlformats.org/package/2006/relationships";
     private static final Pattern CELL = Pattern.compile("([A-Z]{1,3})([1-9][0-9]{0,5})");
-    private static final Pattern EXTERNAL_FORMULA = Pattern.compile(
-        "(?i)(?:\\b(?:WEBSERVICE|RTD|HYPERLINK|IMAGE|IMPORTXML|IMPORTDATA|IMPORTRANGE|FILTERXML|DDE)\\s*\\(|\\[[0-9]+\\]|\\[[^]\\r\\n]+\\.(?:xlsx?|xlsm|csv)\\])");
+    private static final String CT = "http://schemas.openxmlformats.org/package/2006/content-types";
+    private static final String CORE = "http://schemas.openxmlformats.org/package/2006/metadata/core-properties";
+    private static final String APP = "http://schemas.openxmlformats.org/officeDocument/2006/extended-properties";
+    private static final String CUSTOM = "http://schemas.openxmlformats.org/officeDocument/2006/custom-properties";
+    private static final String THEME = "http://schemas.openxmlformats.org/drawingml/2006/main";
+    private static final Set<String> SAFE_FUNCTIONS = new HashSet<>(Arrays.asList(
+        "SUM","SUMIF","SUMIFS","COUNT","COUNTA","COUNTIF","COUNTIFS","AVERAGE","AVERAGEIF","AVERAGEIFS",
+        "MIN","MAX","MINIFS","MAXIFS","ROUND","ROUNDUP","ROUNDDOWN","ABS","INT","MOD","IF","IFS","IFERROR",
+        "IFNA","AND","OR","NOT","ISBLANK","ISNUMBER","ISTEXT","LEN","TRIM","LEFT","RIGHT","MID","LOWER","UPPER",
+        "CONCAT","CONCATENATE","TEXTJOIN","TEXT","VALUE","DATE","TIME","DATEVALUE","TIMEVALUE","YEAR","MONTH","DAY",
+        "HOUR","MINUTE","SECOND","INDEX","MATCH","XMATCH","XLOOKUP","VLOOKUP","HLOOKUP","LOOKUP","CHOOSE","FILTER",
+        "SORT","SORTBY","UNIQUE","SEQUENCE","ROWS","COLUMNS"));
+    private static final Pattern IDENT = Pattern.compile("[A-Za-z_][A-Za-z0-9_.]*");
+    private static final Pattern REF = Pattern.compile("\\$?[A-Za-z]{1,3}\\$?[1-9][0-9]{0,6}");
+    private static final Pattern NUMBER = Pattern.compile("[0-9]+(?:\\.[0-9]+)?(?:[Ee][+-]?[0-9]+)?");
     private static final Map<String,List<String>> HEADERS = new LinkedHashMap<>();
     static {
         HEADERS.put("Trip", words("trip_uid,title,start_date,end_date,destination,traveler_count,budget_amount,currency,selected_scenario,schema_version"));
@@ -56,11 +69,13 @@ final class XlsxLiteralWorkbook {
         final Map<String,Table> tables;
         private final Map<String,byte[]> parts;
         private final Map<String,String> sheetPaths;
-        private final boolean dependentFormulaOrName;
+        final boolean dependentFormulaOrName;
+        private final boolean manualCalculation;
         private Parsed(String sha,Map<String,Table> tables,Map<String,byte[]> parts,Map<String,String> paths,
-                       boolean dependentFormulaOrName) {
+                       boolean dependentFormulaOrName,boolean manualCalculation) {
             this.sourceSha256=sha; this.tables=Collections.unmodifiableMap(tables); this.parts=parts;
             this.sheetPaths=paths; this.dependentFormulaOrName=dependentFormulaOrName;
+            this.manualCalculation=manualCalculation;
         }
     }
     private static void require(boolean ok,String message) throws IOException {
@@ -76,7 +91,7 @@ final class XlsxLiteralWorkbook {
     }
 
     private static boolean safePath(String name) {
-        if(name==null||name.isEmpty()||name.startsWith("/")||name.contains("\\")||name.contains(":")||name.contains("\u0000")) return false;
+        if(name==null||name.isEmpty()||name.startsWith("/")||name.contains("\\")||name.contains(":")||name.contains("%")||name.contains("?")||name.contains("#")||name.contains("\u0000")) return false;
         String[] components=name.split("/",-1);
         for(int i=0;i<components.length;i++) {
             String component=components[i];
@@ -194,42 +209,130 @@ final class XlsxLiteralWorkbook {
         }
         return String.join("/",components);
     }
+    private static String expectedContentType(String part) throws IOException {
+        String base="application/vnd.openxmlformats-officedocument.";
+        if(part.equals("xl/workbook.xml"))return base+"spreadsheetml.sheet.main+xml";
+        if(part.equals("xl/styles.xml"))return base+"spreadsheetml.styles+xml";
+        if(part.equals("xl/sharedStrings.xml"))return base+"spreadsheetml.sharedStrings+xml";
+        if(part.matches("xl/worksheets/sheet[1-9][0-9]*\\.xml"))return base+"spreadsheetml.worksheet+xml";
+        if(part.matches("xl/tables/table[1-9][0-9]*\\.xml"))return base+"spreadsheetml.table+xml";
+        if(part.matches("xl/theme/theme[1-9][0-9]*\\.xml"))return base+"theme+xml";
+        if(part.equals("xl/calcChain.xml"))return base+"spreadsheetml.calcChain+xml";
+        if(part.equals("docProps/core.xml"))return "application/vnd.openxmlformats-package.core-properties+xml";
+        if(part.equals("docProps/app.xml"))return base+"extended-properties+xml";
+        if(part.equals("docProps/custom.xml"))return base+"custom-properties+xml";
+        throw new IOException("Unsupported package part");
+    }
+    private static void expectedRoot(String part,Document doc) throws IOException {
+        Element root=doc.getDocumentElement();
+        String ns=S,local;
+        if(part.equals("xl/workbook.xml"))local="workbook";
+        else if(part.equals("xl/styles.xml"))local="styleSheet";
+        else if(part.equals("xl/sharedStrings.xml"))local="sst";
+        else if(part.startsWith("xl/worksheets/"))local="worksheet";
+        else if(part.startsWith("xl/tables/"))local="table";
+        else if(part.equals("xl/calcChain.xml"))local="calcChain";
+        else if(part.startsWith("xl/theme/")){ns=THEME;local="theme";}
+        else if(part.equals("docProps/core.xml")){ns=CORE;local="coreProperties";}
+        else if(part.equals("docProps/app.xml")){ns=APP;local="Properties";}
+        else if(part.equals("docProps/custom.xml")){ns=CUSTOM;local="Properties";}
+        else throw new IOException("Unsupported XML root");
+        require(ns.equals(root.getNamespaceURI())&&local.equals(root.getLocalName()),"Unexpected XML root");
+    }
+    private static List<Element> direct(Element root) {
+        List<Element> out=new ArrayList<>();
+        for(Node n=root.getFirstChild();n!=null;n=n.getNextSibling())if(n instanceof Element)out.add((Element)n);
+        return out;
+    }
+    private static void validateManifest(Map<String,byte[]> parts) throws IOException {
+        Document doc=parse(parts.get("[Content_Types].xml"));Element root=doc.getDocumentElement();
+        require(CT.equals(root.getNamespaceURI())&&"Types".equals(root.getLocalName()),"Content types root");
+        Map<String,String> overrides=new HashMap<>(),defaults=new HashMap<>();Set<String> folded=new HashSet<>();
+        for(Element item:direct(root)){
+            require(CT.equals(item.getNamespaceURI()),"Content type namespace");
+            String type=item.getAttribute("ContentType");
+            String lower=type.toLowerCase(Locale.ROOT);
+            require(!type.isEmpty()&&!lower.contains("macroenabled")&&!lower.contains("vbaproject"),"Macro or missing content type");
+            if(item.getLocalName().equals("Override")){
+                String path=item.getAttribute("PartName");
+                require(path.startsWith("/")&&safePath(path.substring(1))&&
+                    folded.add(path.toLowerCase(Locale.ROOT))&&parts.containsKey(path.substring(1)),"Invalid content override");
+                require(type.equals(expectedContentType(path.substring(1))),"Unexpected content override");
+                overrides.put(path.substring(1),type);
+            }else if(item.getLocalName().equals("Default")){
+                String ext=item.getAttribute("Extension");
+                require((ext.equals("xml")&&type.equals("application/xml")||
+                    ext.equals("rels")&&type.equals("application/vnd.openxmlformats-package.relationships+xml"))&&
+                    defaults.put(ext,type)==null,"Unsupported content default");
+            }else throw new IOException("Unsupported content entry");
+        }
+        require(defaults.containsKey("rels"),"Missing relationships content type");
+        for(String part:parts.keySet()){
+            if(part.equals("[Content_Types].xml"))continue;
+            if(part.toLowerCase(Locale.ROOT).endsWith(".rels")){
+                require(part.endsWith(".rels"),"Ambiguous relationship extension");
+                continue;
+            }
+            require(overrides.containsKey(part),"Unverified package content type");
+            expectedRoot(part,parse(parts.get(part)));
+        }
+    }
+    private static boolean allowedRelationship(String file,String type,String target) {
+        if(file.equals("_rels/.rels"))
+            return type.equals(R+"/officeDocument")&&target.equals("xl/workbook.xml")||
+                type.equals("http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties")&&target.equals("docProps/core.xml")||
+                type.equals(R+"/extended-properties")&&target.equals("docProps/app.xml")||
+                type.equals(R+"/custom-properties")&&target.equals("docProps/custom.xml");
+        if(file.equals("xl/_rels/workbook.xml.rels"))
+            return type.equals(R+"/worksheet")&&target.matches("xl/worksheets/sheet[1-9][0-9]*\\.xml")||
+                type.equals(R+"/styles")&&target.equals("xl/styles.xml")||
+                type.equals(R+"/sharedStrings")&&target.equals("xl/sharedStrings.xml")||
+                type.equals(R+"/theme")&&target.matches("xl/theme/theme[1-9][0-9]*\\.xml")||
+                type.equals(R+"/calcChain")&&target.equals("xl/calcChain.xml");
+        return file.matches("xl/worksheets/_rels/sheet[1-9][0-9]*\\.xml\\.rels")&&
+            type.equals(R+"/table")&&target.matches("xl/tables/table[1-9][0-9]*\\.xml");
+    }
     private static Map<String,String> workbookPaths(Map<String,byte[]> parts) throws IOException {
-        // Reject any external relationship, even on unrelated sheets. Never fetch targets.
-        Map<String,String> workbookRels=new HashMap<>();
+        validateManifest(parts);
+        Map<String,String> workbookRels=new HashMap<>();Set<String> targets=new HashSet<>();int rootWorkbook=0;
         for(Map.Entry<String,byte[]> entry:parts.entrySet()) {
-            if(!entry.getKey().endsWith(".rels"))continue;
-            Document doc=parse(entry.getValue());
-            require(P.equals(doc.getDocumentElement().getNamespaceURI()),"Relationship namespace");
-            Set<String> ids=new HashSet<>();
-            for(Element rel:elements(doc,P,"Relationship")) {
+            String file=entry.getKey();
+            if(!file.toLowerCase(Locale.ROOT).endsWith(".rels"))continue;
+            require(file.endsWith(".rels"),"Ambiguous relationship extension");
+            if(!file.equals("_rels/.rels")&&!file.equals("xl/_rels/workbook.xml.rels")){
+                require(file.matches("xl/worksheets/_rels/sheet[1-9][0-9]*\\.xml\\.rels"),"Unsupported relationship part");
+                String owner=file.replace("/_rels/","/"); owner=owner.substring(0,owner.length()-5);
+                require(parts.containsKey(owner),"Orphan relationship part");
+            }
+            Document doc=parse(entry.getValue());Element root=doc.getDocumentElement();
+            require(P.equals(root.getNamespaceURI())&&"Relationships".equals(root.getLocalName()),"Relationship namespace");
+            Set<String> ids=new HashSet<>();Set<String> kinds=new HashSet<>();
+            for(Element rel:direct(root)) {
+                require(P.equals(rel.getNamespaceURI())&&"Relationship".equals(rel.getLocalName()),"Unknown relationship element");
                 String id=rel.getAttribute("Id"),type=rel.getAttribute("Type");
-                require(!id.isEmpty()&&ids.add(id)&&!type.isEmpty(),"Invalid relationship");
+                require(id.matches("[A-Za-z_][A-Za-z0-9_.-]{0,127}")&&ids.add(id.toLowerCase(Locale.ROOT)),"Invalid relationship");
                 require(!rel.hasAttribute("TargetMode")||rel.getAttribute("TargetMode").equals("Internal"),"External relationship");
-                String target=resolve(entry.getKey(),rel.getAttribute("Target"));
-                require(parts.containsKey(target),"Missing relationship target");
-                if(entry.getKey().equals("xl/_rels/workbook.xml.rels")&&type.equals(R+"/worksheet")) {
-                    require(target.startsWith("xl/worksheets/")&&target.endsWith(".xml"),"Unsupported worksheet target");
-                    workbookRels.put(id,target);
-                }
+                String target=resolve(file,rel.getAttribute("Target"));
+                require(parts.containsKey(target)&&allowedRelationship(file,type,target)&&targets.add(target),"Unverified relationship");
+                require(type.equals(R+"/worksheet")||type.equals(R+"/table")||kinds.add(type),"Duplicate relationship type");
+                if(file.equals("_rels/.rels")&&type.equals(R+"/officeDocument"))rootWorkbook++;
+                if(file.equals("xl/_rels/workbook.xml.rels")&&type.equals(R+"/worksheet"))workbookRels.put(id,target);
             }
         }
-        Document types=parse(parts.get("[Content_Types].xml"));
-        require(!types.getDocumentElement().getTextContent().toLowerCase(Locale.ROOT).contains("macroenabled"),"Macro workbook");
-        for(Element e:elements(types,"http://schemas.openxmlformats.org/package/2006/content-types","Override")){
-            String type=e.getAttribute("ContentType").toLowerCase(Locale.ROOT);
-            require(!type.contains("macroenabled")&&!type.contains("vbaproject"),"Macro content type");
-        }
+        require(rootWorkbook==1,"Exactly one verified root workbook relationship");
+        for(String part:parts.keySet())if(!part.equals("[Content_Types].xml")&&!part.endsWith(".rels"))
+            require(targets.contains(part),"Orphan package part");
         Document workbook=parse(parts.get("xl/workbook.xml"));
-        require(S.equals(workbook.getDocumentElement().getNamespaceURI()),"Unsupported workbook XML");
-        for(Element name:elements(workbook,S,"definedName")) require(!EXTERNAL_FORMULA.matcher(text(name)).find(),"External defined name");
-        Map<String,String> paths=new LinkedHashMap<>(); Set<String> destinations=new HashSet<>();
-        for(Element sheet:elements(workbook,S,"sheet")) {
+        Map<String,String> paths=new LinkedHashMap<>(); Set<String> destinations=new HashSet<>(),names=new HashSet<>();
+        Element sheets=one(workbook.getDocumentElement(),"sheets");
+        for(Element sheet:direct(sheets)) {
+            require(S.equals(sheet.getNamespaceURI())&&"sheet".equals(sheet.getLocalName()),"Unknown sheet element");
             String name=sheet.getAttribute("name"),target=workbookRels.get(sheet.getAttributeNS(R,"id"));
-            require(!name.isEmpty()&&target!=null&&destinations.add(target)&&!paths.containsKey(name),"Unsupported sheet mapping");
+            require(!name.isEmpty()&&name.length()<=31&&name.matches("[^\\[\\]:*?/\\\\]+")&&target!=null&&
+                destinations.add(target)&&names.add(name.toLowerCase(Locale.ROOT)),"Unsupported or duplicate sheet mapping");
             paths.put(name,target);
         }
-        require(paths.keySet().containsAll(HEADERS.keySet()),"Required owned worksheet missing");
+        require(destinations.size()==workbookRels.size()&&paths.keySet().containsAll(HEADERS.keySet()),"Required owned worksheet missing");
         return paths;
     }
     private static List<String> stringTable(Map<String,byte[]> parts) throws IOException {
@@ -269,37 +372,134 @@ final class XlsxLiteralWorkbook {
         for(int n=pos+1;n>0;n=(n-1)/26)s.insert(0,(char)('A'+(n-1)%26));
         return s.toString();
     }
-    private static String value(Element cell,List<String> shared) throws IOException {
-        require(children(cell,S,"f").isEmpty(),"Formula in owned worksheet");
+    private static void requireNumber(String raw,String header) throws IOException {
+        require(raw.matches("[0-9]{1,19}(\\.[0-9]{1,6})?"),"Invalid raw numeric");
+        if(header.equals("revision")||header.equals("traveler_count"))
+            require(raw.matches("[0-9]{1,19}"),"Integer column required");
+        // Excel's decimal interchange is limited to 15 significant digits. Refuse values which
+        // would silently lose precision when opened/saved by a spreadsheet application.
+        require(new java.math.BigDecimal(raw).stripTrailingZeros().precision()<=15&&
+            new java.math.BigDecimal(raw).precision()-new java.math.BigDecimal(raw).scale()<=15,
+            "Numeric precision exceeds XLSX");
+    }
+    private static String value(Element cell,List<String> shared,String header,boolean headerRow) throws IOException {
+        for(Element e:direct(cell))require(S.equals(e.getNamespaceURI())&&
+            (e.getLocalName().equals("v")||e.getLocalName().equals("is")),"Formula or unsupported owned cell");
         String type=cell.getAttribute("t");
-        List<Element> values=children(cell,S,"v");
-        require(values.size()<=1,"Duplicate cell value");
+        List<Element> values=children(cell,S,"v"),inline=children(cell,S,"is");
+        require(values.size()<=1&&inline.size()<=1,"Duplicate cell value");
+        boolean num=!headerRow&&numeric(header),flag=!headerRow&&bool(header);
+        boolean blank=values.isEmpty()&&inline.isEmpty();
+        if(blank){
+            require(type.isEmpty()||type.equals("n")||type.equals("inlineStr"),"Invalid empty cell type");
+            return "";
+        }
         if(type.equals("inlineStr")){
-            require(values.isEmpty(),"Mixed inline cell");
-            List<Element> in=children(cell,S,"is");
-            require(in.size()<=1,"Duplicate inline value");
-            return in.isEmpty()?"":richText(in.get(0));
+            require(values.isEmpty()&&inline.size()==1,"Mixed inline cell");
+            String v=richText(inline.get(0));
+            if(v.isEmpty())return "";
+            require(!num&&!flag,"Expected raw numeric/boolean, got text");
+            return v;
         }
-        require(children(cell,S,"is").isEmpty(),"Unexpected inline cell");
-        if(values.isEmpty())return "";
+        require(inline.isEmpty()&&values.size()==1,"Unexpected cell representation");
         String raw=text(values.get(0));
-        if(type.equals("s")) {
+        if(type.equals("s")){
             require(raw.matches("[0-9]{1,6}"),"Invalid shared string index");
-            int ix=Integer.parseInt(raw);require(ix<shared.size(),"Invalid shared string index");return shared.get(ix);
+            int ix=Integer.parseInt(raw);require(ix<shared.size(),"Invalid shared string index");
+            String v=shared.get(ix);
+            if(v.isEmpty())return "";
+            require(!num&&!flag,"Expected raw numeric/boolean, got shared text");
+            return v;
         }
-        if(type.equals("b")) { require(raw.equals("0")||raw.equals("1"),"Invalid boolean cell");return raw.equals("1")?"true":"false"; }
-        require(type.isEmpty()||type.equals("n")||type.equals("str"),"Unsupported cell type");
+        if(type.equals("b")){
+            require(flag&&(raw.equals("0")||raw.equals("1")),"Invalid raw boolean type");
+            return raw.equals("1")?"true":"false";
+        }
+        require(type.isEmpty()||type.equals("n"),"Unsupported cell type");
+        if(raw.isEmpty())return "";
+        require(num&&!flag,"Invalid raw numeric or expected literal string");
+        requireNumber(raw,header);
         return raw;
     }
-    private static void checkExternalFormulas(Document doc) throws IOException {
-        for(Element f:elements(doc,S,"f"))require(!EXTERNAL_FORMULA.matcher(text(f)).find(),"External formula");
+
+    private static int endQuoted(String formula,int i,char quote,StringBuilder decoded) throws IOException {
+        for(int n=i+1;n<formula.length();n++){
+            char c=formula.charAt(n);
+            if(c==quote){
+                if(n+1<formula.length()&&formula.charAt(n+1)==quote){decoded.append(c);n++;continue;}
+                return n+1;
+            }
+            decoded.append(c);
+        }
+        throw new IOException("Unterminated formula literal");
+    }
+    private static int skipSpace(String s,int n){while(n<s.length()&&Character.isWhitespace(s.charAt(n)))n++;return n;}
+    private static boolean localSheet(Set<String> names,String name){
+        return names.contains(name.toLowerCase(Locale.ROOT));
+    }
+    private static String normalizeFunction(String name) {
+        String upper=name.toUpperCase(Locale.ROOT);
+        if(upper.startsWith("_XLFN."))upper=upper.substring(6);
+        if(upper.startsWith("_XLWS."))upper=upper.substring(6);
+        return upper;
+    }
+    /** Conservative local formula grammar. Unknown names, calls, structured/external refs and DDE fail closed. */
+    private static void safeFormula(String f,Set<String> names) throws IOException {
+        require(f!=null&&!f.trim().isEmpty()&&f.length()<=8192,"Unsupported formula");
+        for(int i=0;i<f.length();){
+            char c=f.charAt(i);
+            if(Character.isWhitespace(c)){i++;continue;}
+            if(c=='"'){i=endQuoted(f,i,'"',new StringBuilder());continue;}
+            if(c=='\''){
+                StringBuilder name=new StringBuilder();int n=endQuoted(f,i,'\'',name);n=skipSpace(f,n);
+                require(n<f.length()&&f.charAt(n)=='!'&&localSheet(names,name.toString()),"Unknown sheet reference");
+                i=n+1;continue;
+            }
+            Matcher ident=IDENT.matcher(f);ident.region(i,f.length());
+            if(ident.lookingAt()){
+                String token=ident.group();int end=ident.end(),next=skipSpace(f,end);
+                if(next<f.length()&&f.charAt(next)=='!'){
+                    require(localSheet(names,token),"Unknown sheet reference");i=next+1;continue;
+                }
+                if(next<f.length()&&f.charAt(next)=='('){
+                    require(SAFE_FUNCTIONS.contains(normalizeFunction(token)),"Unapproved formula function");i=next;continue;
+                }
+                if(token.equalsIgnoreCase("TRUE")||token.equalsIgnoreCase("FALSE")){i=end;continue;}
+            }
+            Matcher ref=REF.matcher(f);ref.region(i,f.length());
+            if(ref.lookingAt()){
+                int n=ref.end();
+                require(n==f.length()||!Character.isLetterOrDigit(f.charAt(n))&&f.charAt(n)!='_'&&f.charAt(n)!='.',"Ambiguous cell reference");
+                i=n;continue;
+            }
+            Matcher number=NUMBER.matcher(f);number.region(i,f.length());
+            if(number.lookingAt()){i=number.end();continue;}
+            require("=+-*/^%&<>(){},;:".indexOf(c)>=0,"Unsupported formula token");
+            i++;
+        }
+    }
+    private static boolean scanFormulas(Document doc,Set<String> sheets) throws IOException {
+        NodeList all=doc.getElementsByTagName("*");boolean found=false;
+        Set<String> formulaNames=new HashSet<>(Arrays.asList("f","formula","formula1","formula2","definedname",
+            "calculatedcolumnformula","totalsrowformula"));
+        for(int i=0;i<all.getLength();i++){
+            Element e=(Element)all.item(i);String local=e.getLocalName();
+            if(local==null||!formulaNames.contains(local.toLowerCase(Locale.ROOT)))continue;
+            require(S.equals(e.getNamespaceURI()),"Unsupported formula namespace");
+            require(!local.equalsIgnoreCase("calculatedColumnFormula")&&!local.equalsIgnoreCase("totalsRowFormula"),
+                "Calculated table formula unsupported");
+            require(!e.hasAttribute("t")||e.getAttribute("t").equals("normal"),"Unsupported formula form");
+            safeFormula(text(e),sheets);found=true;
+        }
+        return found;
     }
     private static Table readTable(Document doc,String name,List<String> shared) throws IOException {
         require(S.equals(doc.getDocumentElement().getNamespaceURI()),"Worksheet namespace");
         Element sheetData=one(doc.getDocumentElement(),"sheetData");
         int width=HEADERS.get(name).size(); List<List<String>> rows=new ArrayList<>();
         int previous=0; boolean gap=false; long total=0;
-        for(Element row:children(sheetData,S,"row")) {
+        for(Element row:direct(sheetData)) {
+            require(S.equals(row.getNamespaceURI())&&"row".equals(row.getLocalName()),"Unsupported sheetData element");
             String rn=row.getAttribute("r");require(rn.matches("[1-9][0-9]{0,5}"),"Invalid row index");
             int index=Integer.parseInt(rn);
             require(index>previous&&index<=MAX_ROWS+2,"Unordered or oversized owned row");
@@ -308,11 +508,12 @@ final class XlsxLiteralWorkbook {
             List<String> cells=new ArrayList<>(Collections.nCopies(width,""));
             Set<Integer> cols=new HashSet<>();
             boolean nonempty=false;
-            for(Element cell:children(row,S,"c")) {
+            for(Element cell:direct(row)) {
+                require(S.equals(cell.getNamespaceURI())&&"c".equals(cell.getLocalName()),"Unsupported row element");
                 Matcher m=CELL.matcher(cell.getAttribute("r"));require(m.matches(),"Invalid cell coordinate");
                 int c=col(m.group(1));
                 require(Integer.parseInt(m.group(2))==index&&cols.add(c),"Cell coordinate mismatch");
-                String v=value(cell,shared);
+                String v=value(cell,shared,c<width?HEADERS.get(name).get(c):"",index==1);
                 require(c<width||v.isEmpty(),"Extra owned column");
                 if(c<width){cells.set(c,v);total+=v.length();nonempty|=!v.isEmpty();}
             }
@@ -332,15 +533,21 @@ final class XlsxLiteralWorkbook {
         Map<String,String> paths=workbookPaths(parts);
         List<String> shared=stringTable(parts);
         Map<String,Table> tables=new LinkedHashMap<>();
-        boolean dependency=!elements(parse(parts.get("xl/workbook.xml")),S,"definedName").isEmpty();
+        Set<String> names=new HashSet<>();for(String name:paths.keySet())names.add(name.toLowerCase(Locale.ROOT));
+        boolean dependency=false,manual=false;
+        for(Map.Entry<String,byte[]> entry:parts.entrySet()){
+            if(entry.getKey().equals("[Content_Types].xml")||entry.getKey().endsWith(".rels"))continue;
+            Document part=parse(entry.getValue());
+            dependency|=scanFormulas(part,names);
+            if(entry.getKey().equals("xl/workbook.xml"))for(Element calc:elements(part,S,"calcPr"))
+                manual|="manual".equals(calc.getAttribute("calcMode"));
+        }
         for(Map.Entry<String,String> path:paths.entrySet()){
             Document sheet=parse(parts.get(path.getValue()));
-            checkExternalFormulas(sheet);
             if(HEADERS.containsKey(path.getKey())) tables.put(path.getKey(),readTable(sheet,path.getKey(),shared));
-            else if(!elements(sheet,S,"f").isEmpty())dependency=true;
         }
         validateTables(tables);
-        return new Parsed(sha256(bytes),tables,parts,paths,dependency);
+        return new Parsed(sha256(bytes),tables,parts,paths,dependency,manual);
     }
     private static void validateTables(Map<String,Table> tables) throws IOException {
         require(tables.keySet().equals(HEADERS.keySet()),"Exact owned tables required");
@@ -350,8 +557,11 @@ final class XlsxLiteralWorkbook {
             require(t!=null&&t.header.equals(entry.getValue()),"Header mismatch");
             require(!entry.getKey().equals("Trip")||t.rows.size()==1,"Exactly one Trip row");
             if(!entry.getKey().equals("Trip"))count+=t.rows.size();
+            Set<String> ids=new HashSet<>();
+            int uidColumn=entry.getKey().equals("Trip")?0:2;
             for(List<String> row:t.rows){
                 require(row.size()==t.header.size(),"Row width");
+                require(row.get(uidColumn).matches("[A-Za-z0-9][A-Za-z0-9_.:@-]{0,127}")&&ids.add(row.get(uidColumn)),"Invalid or duplicate row UID");
                 for(String value:row){
                     require(value!=null,"Null literal");
                     chars+=value.length();bytes+=value.getBytes(StandardCharsets.UTF_8).length;
@@ -370,7 +580,7 @@ final class XlsxLiteralWorkbook {
     private static void appendLiteral(Document d,Element cell,String name,String value,boolean header) throws IOException {
         if(value.isEmpty())return;
         if(!header&&numeric(name)){
-            require(value.matches("[0-9]{1,19}(\\.[0-9]{1,6})?"),"Unsupported numeric export");
+            requireNumber(value,name);
             cell.setAttribute("t","n");Element v=d.createElementNS(S,"v");v.setTextContent(value);cell.appendChild(v);
         } else if(!header&&bool(name)){
             require(value.equals("true")||value.equals("false"),"Unsupported boolean export");
@@ -466,15 +676,22 @@ final class XlsxLiteralWorkbook {
         require(source!=null&&expectedSourceSha!=null&&expectedSourceSha.equals(sha256(source)),"Source changed");
         validateTables(replacement);
         Parsed original=read(source);
-        Map<String,byte[]> next=new LinkedHashMap<>(original.parts);
+        Map<String,byte[]> next=new LinkedHashMap<>(original.parts);boolean changed=false;
         for(String name:HEADERS.keySet()){
             String path=original.sheetPaths.get(name);
             Table old=original.tables.get(name),table=replacement.get(name);
             if(old.rows.equals(table.rows))continue;
+            changed=true;
+            require(!original.dependentFormulaOrName||!original.manualCalculation,
+                "Manual calculation workbook cannot safely refresh formula caches");
             require(old.rows.size()==table.rows.size()||!original.dependentFormulaOrName,
                 "Resize blocked: workbook formulas or defined names may depend on range");
+            int uid=name.equals("Trip")?0:2;
+            for(int i=0;i<Math.min(old.rows.size(),table.rows.size());i++)
+                require(old.rows.get(i).get(uid).equals(table.rows.get(i).get(uid)),"Stable row UID/order required");
             next.put(path,writeTable(original.parts.get(path),old,table));
         }
+        if(!changed)return source.clone();
         ByteArrayOutputStream bytes=new ByteArrayOutputStream();
         try(ZipOutputStream out=new ZipOutputStream(bytes)){
             for(Map.Entry<String,byte[]> e:next.entrySet()){

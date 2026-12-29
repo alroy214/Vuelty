@@ -3,8 +3,10 @@ package com.vuelty.travel
 /** Typed XLSX adapter. Exact selected-file binding/version are caller-observed metadata, not OAuth evidence. */
 internal object TripWorkbookXlsx {
     data class Identity(val binding: TripSyncIntegration.Binding, val remoteVersion: String, val contentSha256: String)
-    data class Read(val identity: Identity,val workbook: TripSyncIntegration.Workbook)
-    data class Export(val previous: Identity,val content: ByteArray,val replacementSha256: String)
+    data class Read(val identity: Identity,val workbook: TripSyncIntegration.Workbook, val formulaDependent: Boolean)
+    data class Export(val previous: Identity,val content: ByteArray,val replacementSha256: String,
+        /** Unrelated cached values retained: user must recalculate in their spreadsheet app. */
+        val formulaCachesMayBeStale: Boolean)
 
     private val key = Regex("[A-Za-z0-9][A-Za-z0-9_.:@-]{0,127}")
     private fun validateBinding(binding: TripSyncIntegration.Binding, version: String) {
@@ -27,7 +29,7 @@ internal object TripWorkbookXlsx {
         }
         val extras=TripSyncExtras.validate(TripSyncExtras.Snapshot(core.trip.tripUid,core.trip.startDate,core.trip.endDate,
             rows("Stays",TripSyncExtras.Kind.STAY),rows("Budget",TripSyncExtras.Kind.BUDGET),rows("Checklist",TripSyncExtras.Kind.CHECK)))
-        return Read(Identity(binding,observedRemoteVersion,parsed.sourceSha256),TripSyncIntegration.Workbook(core,extras))
+        return Read(Identity(binding,observedRemoteVersion,parsed.sourceSha256),TripSyncIntegration.Workbook(core,extras),parsed.dependentFormulaOrName)
     }
 
     private fun tables(workbook: TripSyncIntegration.Workbook): Map<String,XlsxLiteralWorkbook.Table> {
@@ -59,6 +61,6 @@ internal object TripWorkbookXlsx {
         require(verified.keys==encoded.keys&&verified.all { (name,table) ->
             table.header==encoded.getValue(name).header&&table.rows==encoded.getValue(name).rows
         })
-        return Export(expected,bytes,checked.identity.contentSha256)
+        return Export(expected,bytes,checked.identity.contentSha256, original.formulaDependent && expected.contentSha256!=checked.identity.contentSha256)
     }
 }
