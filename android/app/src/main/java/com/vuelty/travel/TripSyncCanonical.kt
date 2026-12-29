@@ -13,7 +13,7 @@ internal data class TripSyncCanonicalState(
     @PrimaryKey val tripId: String, val selectedFileId: String, val format: String,
     val selectionNonce: String, val sourceReviewKey: String, val localCommitKey: String,
     val sourceRevision: Long, val committedRevision: Long, val anchorHash: String,
-    val payloadHash: String, val projectionHash: String, val remoteVersion: String,
+    val payloadHash: String, val projectionHash: String, val metadataFingerprint: String, val remoteVersion: String,
     val needsRemoteWrite: Boolean, val state: String
 )
 
@@ -21,11 +21,11 @@ internal data class TripSyncCanonicalState(
     foreignKeys=[ForeignKey(entity=TripSyncCanonicalState::class,parentColumns=["tripId"],
         childColumns=["tripId"],onDelete=ForeignKey.CASCADE)])
 internal data class TripSyncCanonicalRow(val tripId: String,val section: String,val rowUid: String,
-    val cells: String,val projection: String)
+    val cells: String,val projection: String,val legacyAnchorHash: String? = null)
 
 internal enum class TripSyncProjection {
     CANONICAL, PROJECTED_EVENT, PENDING_TRIP_DETAILS, PENDING_LEGACY_TIMING,
-    PENDING_EVENT_DETAILS, PENDING_SCENARIO, PENDING_PROTECTION, PENDING_OVERLAP,
+    PENDING_EVENT_DETAILS, PENDING_SCENARIO, PENDING_CANDIDATE, PENDING_PROTECTION, PENDING_OVERLAP,
     PENDING_LODGING_DETAILS, PENDING_TOMBSTONE
 }
 internal sealed interface TripSyncCanonicalRead {
@@ -42,6 +42,8 @@ internal sealed interface TripSyncCanonicalReview {
         val events: List<Event>,val newTimings: Map<String,TravelInterval>,val changesCalendar: Boolean,
         val expectedCommitRevision: Long) : TripSyncCanonicalReview
 }
+internal data class TripSyncCanonicalContext(val priorKey: String,val base: TripSyncIntegration.Workbook,
+    val local: TripSyncIntegration.Workbook,val localPayloadHash: String)
 internal enum class TripSyncCanonicalResult { COMMITTED, ALREADY_COMMITTED, STALE, INVALID, BLOCKED }
 
 internal object TripSyncCanonical {
@@ -65,8 +67,7 @@ internal object TripSyncCanonical {
         return runCatching { TravelInterval(a,b) }.getOrNull()
     }
     private fun DriveSyncEvent.active(trip: DriveSyncTrip): Boolean =
-        !deleted && includeDefault && (scenario=="ALL"||scenario==trip.selectedScenario) &&
-            status in setOf(DriveSyncStatus.PLAN,DriveSyncStatus.CONFIRMED)
+        !deleted && includeDefault && (scenario=="ALL"||scenario==trip.selectedScenario)
     private fun DriveSyncEvent.visible(): Event? {
         val time=start.time ?: return null
         val finish=end?.time
@@ -75,7 +76,70 @@ internal object TripSyncCanonical {
     }
     private fun projectionHash(rows: List<TripSyncCanonicalRow>)=TripSyncPersistence.digest(
         rows.sortedWith(compareBy(TripSyncCanonicalRow::section,TripSyncCanonicalRow::rowUid))
-            .flatMap { listOf(it.tripId,it.section,it.rowUid,it.projection) })
+            .flatMap { listOf(it.tripId,it.section,it.rowUid,it.projection,it.legacyAnchorHash) })
+    private fun tripHash(t: TripRow)=TripSyncPersistence.digest(listOf(t.id,t.title,t.destinations,t.start,t.end,
+        t.travelers.toString(),t.budget,t.currency,t.interests,t.pace,t.demo.toString()))
+    private fun eventHash(e: EventRow)=TripSyncPersistence.digest(listOf(e.tripId,e.id,e.title,e.date,e.start,e.end,
+        e.category,e.location,e.notes,e.locked.toString(),e.travelTiming))
+    private fun stayHash(s: StayRow)=TripSyncPersistence.digest(listOf(s.tripId,s.id,s.name,s.checkIn,s.checkOut,s.address,s.reference))
+
+    fun attachLegacy(anchor: TripSyncAnchor,rows: List<TripSyncCanonicalRow>): List<TripSyncCanonicalRow> {
+        val events=anchor.events.associateBy(EventRow::id);val stays=anchor.stays.associateBy(StayRow::id)
+        return rows.map { row -> row.copy(legacyAnchorHash=when(row.section){
+            "TRIP" -> tripHash(anchor.trip)
+            "EVENT" -> events[row.rowUid]?.let(::eventHash)
+            "STAY" -> stays[row.rowUid]?.let(::stayHash)
+            else -> null
+        }) }
+    }
+
+    fun priorKey(state: TripSyncCanonicalState): String=TripSyncPersistence.digest(listOf("canonical-prior/1",
+        state.tripId,state.selectedFileId,state.format,state.selectionNonce,state.sourceReviewKey,state.localCommitKey,
+        state.committedRevision.toString(),state.anchorHash,state.payloadHash,state.projectionHash,
+        state.metadataFingerprint,state.remoteVersion,state.state))
+
+    private fun storedWorkbook(state: TripSyncCanonicalState,rows: List<TripSyncCanonicalRow>): TripSyncIntegration.Workbook {
+        require(rows.all { it.tripId==state.tripId })
+        val cells=rows.map { TripSyncDraftRow(it.tripId,it.section,it.rowUid,it.cells) }
+        require(TripSyncPersistence.payloadHash(cells)==state.payloadHash&&projectionHash(rows)==state.projectionHash)
+        require(rows.all { it.projection in TripSyncProjection.entries.map { value -> value.name } })
+        return TripSyncPersistence.decode(state.tripId,cells)
+    }
+
+    /** Re-read actual projected ordinary PLAN edits only. Missing/new legacy IDs, changed source
+     * metadata, stays/trip edits or timing/protection changes remain unresolved, never guessed. */
+    fun continuation(anchor: TripSyncAnchor,state: TripSyncCanonicalState,rows: List<TripSyncCanonicalRow>): TripSyncCanonicalContext? {
+        if(state.state!=LOCAL_ONLY||state.needsRemoteWrite||anchor.trip.demo||anchor.trip.id!=state.tripId||
+            anchor.trip.revision<state.committedRevision||anchor.metadataFingerprint!=state.metadataFingerprint)return null
+        return try {
+            val base=storedWorkbook(state,rows)
+            val map=rows.associateBy { it.section to it.rowUid }
+            require(map.getValue("TRIP" to anchor.trip.id).legacyAnchorHash==tripHash(anchor.trip))
+            val events=anchor.events.associateBy(EventRow::id);val stays=anchor.stays.associateBy(StayRow::id)
+            require(events.keys==rows.filter { it.section=="EVENT"&&it.legacyAnchorHash!=null }.map { it.rowUid }.toSet())
+            require(stays.keys==rows.filter { it.section=="STAY"&&it.legacyAnchorHash!=null }.map { it.rowUid }.toSet())
+            require(stays.all { (id,row) -> map.getValue("STAY" to id).legacyAnchorHash==stayHash(row) })
+            val projected=base.core.events.map { original ->
+                val actual=events[original.eventUid] ?: return@map original
+                val baseline=map.getValue("EVENT" to original.eventUid)
+                if(baseline.legacyAnchorHash==eventHash(actual))return@map original
+                require(baseline.projection==TripSyncProjection.PROJECTED_EVENT.name && !actual.locked && !original.locked &&
+                    original.status==DriveSyncStatus.PLAN&&original.timePrecision!=DriveSyncPrecision.CANDIDATE)
+                val previous=checkNotNull(original.visible())
+                val now=actual.asEvent()
+                require(previous.date==now.date&&previous.start==now.start&&previous.end==now.end&&
+                    original.interval()!=null&&original.interval()==actual.resolved())
+                val changed=original.copy(title=now.title,category=now.category,colorHex=DriveTripSyncSchema.lightColor(now.category),
+                    location=now.location,notes=now.notes)
+                if(changed.sameContent(original))original else {
+                    require(original.revision<Long.MAX_VALUE);changed.copy(revision=original.revision+1)
+                }
+            }
+            val local=base.copy(core=base.core.copy(events=projected))
+            val digest=TripSyncPersistence.payloadHash(TripSyncPersistence.encode(local))
+            TripSyncCanonicalContext(priorKey(state),base,local,digest)
+        } catch (_:Exception) { null }
+    }
 
     /** Pure exact projection plan. No booking, deletion or protected clock change is inferred.
      * Canonical-only pending rows are committed but not misrepresented as legacy Events/Stays. */
@@ -119,9 +183,18 @@ internal object TripSyncCanonical {
             val id=row.eventUid;val old=oldById[id]
             fun pending(reason: TripSyncProjection) { status("EVENT",id,reason) }
             if(row.deleted){ pending(TripSyncProjection.PENDING_TOMBSTONE);continue }
-            if(!row.active(t)){pending(TripSyncProjection.PENDING_SCENARIO);continue}
             val event=row.visible()
             val timing=row.interval()
+            if(row.status==DriveSyncStatus.CONFIRMED){
+                if(old!=null&&old.locked&&row.locked&&old.asEvent()==event&&timing!=null&&old.resolved()==timing)
+                    pending(TripSyncProjection.PROJECTED_EVENT)
+                else pending(TripSyncProjection.PENDING_PROTECTION)
+                continue
+            }
+            if(!row.active(t)){pending(TripSyncProjection.PENDING_SCENARIO);continue}
+            if(row.status!=DriveSyncStatus.PLAN||row.timePrecision==DriveSyncPrecision.CANDIDATE){
+                pending(TripSyncProjection.PENDING_CANDIDATE);continue
+            }
             if(event==null||timing==null||!legacyDatesMatch ||
                 row.start.date!=row.end?.date || timing.start.zone!=timing.end.zone) {
                 pending(if(old!=null)TripSyncProjection.PENDING_LEGACY_TIMING else TripSyncProjection.PENDING_EVENT_DETAILS)
@@ -166,12 +239,12 @@ internal object TripSyncCanonical {
         return TripSyncCanonicalReview.Ready(key,j,canonical,ordered,newTimings,calendarChanged,next)
     }
 
-    fun state(after: TripSyncAnchor,ready: TripSyncCanonicalReview.Ready): TripSyncCanonicalState {
+    fun state(after: TripSyncAnchor,ready: TripSyncCanonicalReview.Ready, finalRows: List<TripSyncCanonicalRow>): TripSyncCanonicalState {
         require(after.trip.id==ready.journal.tripId&&after.trip.revision==ready.expectedCommitRevision)
         val j=ready.journal
         return TripSyncCanonicalState(j.tripId,j.selectedFileId,j.format,j.selectionNonce,j.reviewKey,ready.approvalKey,
             j.sourceRevision,after.trip.revision,TripSyncPersistence.anchorHash(after),j.payloadHash,
-            projectionHash(ready.rows),j.remoteVersion,j.needsRemoteWrite,
+            projectionHash(finalRows),after.metadataFingerprint,j.remoteVersion,j.needsRemoteWrite,
             if(j.needsRemoteWrite)WAITING_REMOTE else LOCAL_ONLY)
     }
 
@@ -180,10 +253,7 @@ internal object TripSyncCanonical {
             TripSyncPersistence.anchorHash(anchor)!=state.anchorHash)return TripSyncCanonicalRead.Stale
         return try {
             require(state.state in setOf(WAITING_REMOTE,LOCAL_ONLY))
-            require(rows.all { it.tripId==state.tripId })
-            val cells=rows.map { TripSyncDraftRow(it.tripId,it.section,it.rowUid,it.cells) }
-            require(TripSyncPersistence.payloadHash(cells)==state.payloadHash&&projectionHash(rows)==state.projectionHash)
-            val workbook=TripSyncPersistence.decode(state.tripId,cells)
+            val workbook=storedWorkbook(state,rows)
             TripSyncCanonicalRead.Current(state,workbook,rows.associate {
                 (it.section to it.rowUid) to TripSyncProjection.valueOf(it.projection)
             })

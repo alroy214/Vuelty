@@ -84,6 +84,8 @@ abstract class TravelDao {
     internal abstract fun syncJournal(tripId: String): TripSyncJournalRow?
     @Query("SELECT * FROM trip_sync_draft_rows WHERE tripId=:tripId ORDER BY section,rowUid")
     internal abstract fun syncDraftRows(tripId: String): List<TripSyncDraftRow>
+    @Query("DELETE FROM trip_sync_journal WHERE tripId=:tripId AND reviewKey=:reviewKey AND state=:state")
+    internal abstract fun deleteReviewedSyncJournal(tripId: String,reviewKey: String,state: String): Int
     @Insert(onConflict=OnConflictStrategy.ABORT)
     internal abstract fun insertSyncJournal(row: TripSyncJournalRow)
     @Insert(onConflict=OnConflictStrategy.ABORT)
@@ -104,12 +106,24 @@ abstract class TravelDao {
         val existing=syncJournal(anchor.trip.id)
         if(existing!=null) {
             val stored=TripSyncStoredDraft(existing,syncDraftRows(anchor.trip.id))
-            return if(stored==prepared && TripSyncPersistence.read(current,stored) is TripSyncDraftRead.Waiting)
-                TripSyncDraftResult.ALREADY_STAGED else TripSyncDraftResult.CONFLICT
-        }
+            if(stored==prepared && TripSyncPersistence.read(current,stored) is TripSyncDraftRead.Waiting)
+                return TripSyncDraftResult.ALREADY_STAGED
+            val prior=syncCanonicalState(anchor.trip.id) ?: return TripSyncDraftResult.CONFLICT
+            val context=TripSyncCanonical.continuation(current,prior,syncCanonicalRows(anchor.trip.id))
+                ?: return TripSyncDraftResult.CONFLICT
+            if(existing.state!=TripSyncCanonical.LOCAL_ONLY || existing.reviewKey!=prior.sourceReviewKey ||
+                reviewed.priorCanonicalKey!=context.priorKey ||
+                reviewed.canonicalLocalPayloadHash!=context.localPayloadHash ||
+                prepared.journal.selectedFileId!=prior.selectedFileId || prepared.journal.format!=prior.format ||
+                prepared.journal.selectionNonce!=prior.selectionNonce)
+                return TripSyncDraftResult.CONFLICT
+        }else if(reviewed.priorCanonicalKey!=null || syncCanonicalState(anchor.trip.id)!=null)
+            return TripSyncDraftResult.CONFLICT
         if(current!=anchor || advance(anchor.trip.id,anchor.trip.revision,prepared.journal.reservedRevision)!=1)
             return TripSyncDraftResult.STALE
-        // Do not catch errors here: Room must roll back the CAS and both insertions as one transaction.
+        // Do not catch errors here: Room must roll back the CAS and all insertions/deletion together.
+        // Keep the committed canonical rows until the new explicitly reviewed apply succeeds.
+        if(existing!=null)check(deleteReviewedSyncJournal(anchor.trip.id,existing.reviewKey,existing.state)==1)
         insertSyncJournal(prepared.journal)
         insertSyncDraftRows(prepared.rows)
         return TripSyncDraftResult.STAGED
@@ -125,6 +139,8 @@ abstract class TravelDao {
     internal abstract fun syncCanonicalState(tripId: String): TripSyncCanonicalState?
     @Query("SELECT * FROM trip_sync_canonical_rows WHERE tripId=:tripId ORDER BY section,rowUid")
     internal abstract fun syncCanonicalRows(tripId: String): List<TripSyncCanonicalRow>
+    @Query("DELETE FROM trip_sync_canonical WHERE tripId=:tripId AND localCommitKey=:key AND payloadHash=:payloadHash")
+    internal abstract fun deleteReviewedCanonicalState(tripId: String,key: String,payloadHash: String): Int
     @Insert(onConflict=OnConflictStrategy.ABORT)
     internal abstract fun insertSyncCanonicalState(row: TripSyncCanonicalState)
     @Insert(onConflict=OnConflictStrategy.ABORT)
@@ -139,11 +155,23 @@ abstract class TravelDao {
         return TripSyncCanonical.read(anchor,state,syncCanonicalRows(tripId))
     }
 
+    @Transaction internal open fun canonicalContinuation(tripId: String): TripSyncCanonicalContext? {
+        val anchor=readSyncAnchor(tripId) ?: return null
+        val prior=syncCanonicalState(tripId) ?: return null
+        return TripSyncCanonical.continuation(anchor,prior,syncCanonicalRows(tripId))
+    }
+
     @Transaction internal open fun reviewCanonicalSync(tripId: String): TripSyncCanonicalReview {
-        if(syncCanonicalState(tripId)!=null)return TripSyncCanonicalReview.Blocked("CANONICAL_ALREADY_EXISTS")
         val anchor=readSyncAnchor(tripId) ?: return TripSyncCanonicalReview.Blocked("MISSING_TRIP")
         val journal=syncJournal(tripId) ?: return TripSyncCanonicalReview.Blocked("MISSING_APPROVED_DRAFT")
         val stored=TripSyncStoredDraft(journal,syncDraftRows(tripId))
+        val prior=syncCanonicalState(tripId)
+        if(prior!=null){
+            val context=TripSyncCanonical.continuation(anchor,prior,syncCanonicalRows(tripId))
+                ?: return TripSyncCanonicalReview.Blocked("PRIOR_CANONICAL_UNRESOLVED")
+            if(journal.priorCanonicalKey!=context.priorKey || journal.canonicalLocalPayloadHash!=context.localPayloadHash)
+                return TripSyncCanonicalReview.Blocked("PRIOR_REVIEW_MISMATCH")
+        }else if(journal.priorCanonicalKey!=null)return TripSyncCanonicalReview.Blocked("MISSING_PRIOR_CANONICAL")
         val waiting=TripSyncPersistence.read(anchor,stored) as? TripSyncDraftRead.Waiting
             ?: return TripSyncCanonicalReview.Blocked("STALE_DRAFT")
         val candidateIds=anchor.events.map { it.id }.toSet()+waiting.workbook.core.events.map { it.eventUid }
@@ -158,7 +186,11 @@ abstract class TravelDao {
         val unknownMeta=metadataWithPrefix("").any { row ->
             row.key!="legacy-import" && knownPrefixes.none { row.key.startsWith(it) }
         }
-        val metadataProtected=if(unknownMeta)candidateIds else protected
+        val zoneConflicts=waiting.workbook.core.events.filter { row ->
+            val saved=meta(ConfirmedDayZone.key(tripId,row.start.date))
+            saved!=null && ConfirmedDayZone.parse(saved)!=row.start.zone
+        }.map { it.eventUid }
+        val metadataProtected=if(unknownMeta)candidateIds else protected+zoneConflicts
         return TripSyncCanonical.review(anchor,stored,metadataProtected)
     }
 
@@ -166,9 +198,9 @@ abstract class TravelDao {
      * outer transaction. Any unexpected failure throws, rolling back every revision/row. */
     @Transaction internal open fun commitCanonicalSync(tripId: String,approvedKey: String): TripSyncCanonicalResult {
         val existing=syncCanonicalState(tripId)
-        if(existing!=null)return if(existing.localCommitKey==approvedKey &&
-            readCanonicalSync(tripId) is TripSyncCanonicalRead.Current)
-            TripSyncCanonicalResult.ALREADY_COMMITTED else TripSyncCanonicalResult.BLOCKED
+        if(existing!=null&&existing.localCommitKey==approvedKey)
+            return if(readCanonicalSync(tripId) is TripSyncCanonicalRead.Current)
+                TripSyncCanonicalResult.ALREADY_COMMITTED else TripSyncCanonicalResult.BLOCKED
         val prepared=reviewCanonicalSync(tripId) as? TripSyncCanonicalReview.Ready ?: return TripSyncCanonicalResult.BLOCKED
         if(prepared.approvalKey!=approvedKey)return TripSyncCanonicalResult.INVALID
         val before=readSyncAnchor(tripId) ?: return TripSyncCanonicalResult.STALE
@@ -188,9 +220,11 @@ abstract class TravelDao {
         }
         check(revision==prepared.expectedCommitRevision)
         val after=checkNotNull(readSyncAnchor(tripId))
-        val state=TripSyncCanonical.state(after,prepared)
+        val finalRows=TripSyncCanonical.attachLegacy(after,prepared.rows)
+        val state=TripSyncCanonical.state(after,prepared,finalRows)
+        if(existing!=null)check(deleteReviewedCanonicalState(tripId,existing.localCommitKey,existing.payloadHash)==1)
         insertSyncCanonicalState(state)
-        insertSyncCanonicalRows(prepared.rows)
+        insertSyncCanonicalRows(finalRows)
         check(transitionSyncJournal(tripId,prepared.journal.reviewKey,TripSyncPersistence.WAITING,state.state)==1)
         check(readCanonicalSync(tripId) is TripSyncCanonicalRead.Current)
         return TripSyncCanonicalResult.COMMITTED
@@ -866,14 +900,16 @@ abstract class TravelDatabase:RoomDatabase(){
         }
         internal val MIGRATION_3_4=object:Migration(3,4){
             override fun migrate(db:SupportSQLiteDatabase){
+                db.execSQL("ALTER TABLE trip_sync_journal ADD COLUMN priorCanonicalKey TEXT")
+                db.execSQL("ALTER TABLE trip_sync_journal ADD COLUMN canonicalLocalPayloadHash TEXT")
                 db.execSQL("CREATE TABLE IF NOT EXISTS trip_sync_canonical (tripId TEXT NOT NULL PRIMARY KEY, " +
                     "selectedFileId TEXT NOT NULL, format TEXT NOT NULL, selectionNonce TEXT NOT NULL, " +
                     "sourceReviewKey TEXT NOT NULL, localCommitKey TEXT NOT NULL, sourceRevision INTEGER NOT NULL, " +
                     "committedRevision INTEGER NOT NULL, anchorHash TEXT NOT NULL, payloadHash TEXT NOT NULL, " +
-                    "projectionHash TEXT NOT NULL, remoteVersion TEXT NOT NULL, needsRemoteWrite INTEGER NOT NULL, " +
+                    "projectionHash TEXT NOT NULL, metadataFingerprint TEXT NOT NULL, remoteVersion TEXT NOT NULL, needsRemoteWrite INTEGER NOT NULL, " +
                     "state TEXT NOT NULL, FOREIGN KEY(tripId) REFERENCES trips(id) ON UPDATE NO ACTION ON DELETE CASCADE)")
                 db.execSQL("CREATE TABLE IF NOT EXISTS trip_sync_canonical_rows (tripId TEXT NOT NULL, " +
-                    "section TEXT NOT NULL, rowUid TEXT NOT NULL, cells TEXT NOT NULL, projection TEXT NOT NULL, PRIMARY KEY(tripId,section,rowUid), " +
+                    "section TEXT NOT NULL, rowUid TEXT NOT NULL, cells TEXT NOT NULL, projection TEXT NOT NULL, legacyAnchorHash TEXT, PRIMARY KEY(tripId,section,rowUid), " +
                     "FOREIGN KEY(tripId) REFERENCES trip_sync_canonical(tripId) ON UPDATE NO ACTION ON DELETE CASCADE)")
             }
         }
@@ -904,20 +940,35 @@ class TripRepository internal constructor(
     internal fun commitReviewedCanonicalSync(tripId: String,approvedKey: String): TripSyncCanonicalResult =
         dao.commitCanonicalSync(tripId,approvedKey)
 
+    internal fun canonicalContinuation(tripId: String): TripSyncCanonicalContext? = dao.canonicalContinuation(tripId)
+
+    private fun draftReviewWithContinuation(anchor: TripSyncAnchor,binding: TripSyncIntegration.Binding,
+        base: TripSyncIntegration.Base,local: TripSyncIntegration.Local,remote: TripSyncIntegration.Remote): TripSyncDraftReview? {
+        val prior=dao.syncCanonicalState(anchor.trip.id)
+        if(prior==null)return TripSyncPersistence.review(anchor,binding,base,local,remote)
+        val context=dao.canonicalContinuation(anchor.trip.id) ?: return null
+        if(binding.selectedFileId!=prior.selectedFileId||binding.format.name!=prior.format||
+            binding.selectionNonce!=prior.selectionNonce)return null
+        fun hash(book: TripSyncIntegration.Workbook)=TripSyncPersistence.payloadHash(TripSyncPersistence.encode(book))
+        if(runCatching { hash(base.workbook)==hash(context.base)&&hash(local.workbook)==context.localPayloadHash }
+            .getOrDefault(false).not())return null
+        return TripSyncPersistence.review(anchor,binding,base,local,remote,context.priorKey,context.localPayloadHash)
+    }
+
     internal fun prepareSyncDraftReview(anchor: TripSyncAnchor, binding: TripSyncIntegration.Binding,
         base: TripSyncIntegration.Base, local: TripSyncIntegration.Local,
         remote: TripSyncIntegration.Remote): TripSyncDraftReview? {
         if(dao.readSyncAnchor(anchor.trip.id)!=anchor) return null
-        return TripSyncPersistence.review(anchor,binding,base,local,remote)
+        return draftReviewWithContinuation(anchor,binding,base,local,remote)
     }
 
     internal fun stageReviewedSyncDraft(anchor: TripSyncAnchor, binding: TripSyncIntegration.Binding,
         base: TripSyncIntegration.Base, local: TripSyncIntegration.Local,
         remote: TripSyncIntegration.Remote, approvedReviewKey: String): TripSyncDraftResult {
         if(anchor.trip.revision!=local.tripRevision || anchor.trip.id!=binding.tripUid) return TripSyncDraftResult.STALE
-        // Recompute the anchored key from the original anchor and canonical local projection.
-        // DAO validates the live anchor again within its CAS transaction; an exact retry is safe.
-        val reviewed=TripSyncPersistence.review(anchor,binding,base,local,remote) ?: return TripSyncDraftResult.INVALID
+        // Recompute the anchored key including exact prior base and canonical local projection.
+        // DAO rechecks the current anchor and prior context within its own CAS transaction.
+        val reviewed=draftReviewWithContinuation(anchor,binding,base,local,remote) ?: return TripSyncDraftResult.INVALID
         if(reviewed.approvalKey!=approvedReviewKey) return TripSyncDraftResult.INVALID
         return dao.stageSyncDraft(anchor,reviewed)
     }

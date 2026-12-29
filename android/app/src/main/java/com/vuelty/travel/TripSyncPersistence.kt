@@ -19,7 +19,8 @@ internal data class TripSyncJournalRow(
     val sourceRevision: Long, val reservedRevision: Long, val remoteVersion: String,
     val localFingerprint: String, val remoteFingerprint: String, val baseFingerprint: String,
     val mergedFingerprint: String, val payloadHash: String,
-    val needsLocalWrite: Boolean, val needsRemoteWrite: Boolean, val state: String
+    val needsLocalWrite: Boolean, val needsRemoteWrite: Boolean, val state: String,
+    val priorCanonicalKey: String? = null, val canonicalLocalPayloadHash: String? = null
 )
 
 @Entity(tableName="trip_sync_draft_rows",primaryKeys=["tripId","section","rowUid"],
@@ -31,7 +32,8 @@ internal data class TripSyncAnchor(val trip: TripRow, val events: List<EventRow>
     val metadataFingerprint: String)
 internal data class TripSyncDraftReview internal constructor(val originalAnchorHash: String,
     val originalRevision: Long, val localProjectionFingerprint: String,
-    val proposal: TripSyncIntegration.Proposal, val approvalKey: String)
+    val proposal: TripSyncIntegration.Proposal, val approvalKey: String,
+    val priorCanonicalKey: String? = null,val canonicalLocalPayloadHash: String? = null)
 internal data class TripSyncStoredDraft(val journal: TripSyncJournalRow,val rows: List<TripSyncDraftRow>)
 internal enum class TripSyncDraftResult { STAGED, ALREADY_STAGED, STALE, CONFLICT, INVALID }
 internal sealed interface TripSyncDraftRead {
@@ -80,19 +82,23 @@ internal object TripSyncPersistence {
     fun metadataFingerprint(rows: List<MetaRow>): String = digest(rows.sortedBy(MetaRow::key)
         .flatMap { listOf(it.key,it.value) })
 
-    private fun approvalKey(anchorHash: String, revision: Long, proposal: TripSyncIntegration.Proposal): String =
-        digest(listOf("vuelty-sync-anchor-review/1",anchorHash,revision.toString(),proposal.localFingerprint,
-            proposal.reviewKey))
+    private fun approvalKey(anchorHash: String, revision: Long, proposal: TripSyncIntegration.Proposal,
+        priorCanonicalKey: String?, canonicalLocalPayloadHash: String?): String =
+        digest(listOf("vuelty-sync-anchor-review/2",anchorHash,revision.toString(),proposal.localFingerprint,
+            proposal.reviewKey,priorCanonicalKey,canonicalLocalPayloadHash))
 
     fun review(anchor: TripSyncAnchor, binding: TripSyncIntegration.Binding,
         base: TripSyncIntegration.Base, local: TripSyncIntegration.Local,
-        remote: TripSyncIntegration.Remote): TripSyncDraftReview? {
+        remote: TripSyncIntegration.Remote,priorCanonicalKey: String? = null,
+        canonicalLocalPayloadHash: String? = null): TripSyncDraftReview? {
+        if((priorCanonicalKey==null)!=(canonicalLocalPayloadHash==null))return null
         if(anchor.trip.demo || anchor.trip.revision!=local.tripRevision || anchor.trip.id!=binding.tripUid) return null
         val result=TripSyncIntegration.review(binding,anchor.trip.revision,base,local,remote)
         val proposal=(result as? TripSyncIntegration.Review.Required)?.proposal ?: return null
         val hash=anchorHash(anchor)
         return TripSyncDraftReview(hash,anchor.trip.revision,proposal.localFingerprint,proposal,
-            approvalKey(hash,anchor.trip.revision,proposal))
+            approvalKey(hash,anchor.trip.revision,proposal,priorCanonicalKey,canonicalLocalPayloadHash),
+            priorCanonicalKey,canonicalLocalPayloadHash)
     }
 
     fun encode(workbook: TripSyncIntegration.Workbook): List<TripSyncDraftRow> {
@@ -155,7 +161,8 @@ internal object TripSyncPersistence {
         val proposal=reviewed.proposal
         require(reviewed.originalAnchorHash==anchorHash(anchor) && reviewed.originalRevision==anchor.trip.revision &&
             reviewed.localProjectionFingerprint==proposal.localFingerprint &&
-            reviewed.approvalKey==approvalKey(reviewed.originalAnchorHash,reviewed.originalRevision,proposal))
+            reviewed.approvalKey==approvalKey(reviewed.originalAnchorHash,reviewed.originalRevision,proposal,
+                reviewed.priorCanonicalKey,reviewed.canonicalLocalPayloadHash))
         require(!anchor.trip.demo && anchor.trip.revision in 0L until Long.MAX_VALUE)
         require(anchor.trip.id==proposal.binding.tripUid && anchor.trip.revision==proposal.localRevision)
         require(listOf(proposal.reviewKey,proposal.localFingerprint,proposal.remoteFingerprint,
@@ -166,7 +173,7 @@ internal object TripSyncPersistence {
             proposal.binding.selectionNonce,reviewed.approvalKey,reviewed.originalAnchorHash,anchor.trip.revision,
             anchor.trip.revision+1,proposal.remoteVersion,proposal.localFingerprint,proposal.remoteFingerprint,
             proposal.baseFingerprint,proposal.mergedFingerprint,payloadHash(rows),proposal.needsLocalWrite,
-            proposal.needsRemoteWrite,WAITING)
+            proposal.needsRemoteWrite,WAITING,reviewed.priorCanonicalKey,reviewed.canonicalLocalPayloadHash)
         return TripSyncStoredDraft(journal,rows)
     }
 
