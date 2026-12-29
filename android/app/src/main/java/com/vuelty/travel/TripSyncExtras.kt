@@ -135,7 +135,10 @@ internal object TripSyncExtras {
             require(dateValue(it.fields.getValue("check_in")) >= snapshot.first)
             require(dateValue(it.fields.getValue("check_out")) <= snapshot.last.plusDays(1))
         }
-        return snapshot.copy(stays=stays,budget=all.getValue(Kind.BUDGET),checklist=all.getValue(Kind.CHECK))
+        val normalized = snapshot.copy(stays=stays,budget=all.getValue(Kind.BUDGET),checklist=all.getValue(Kind.CHECK))
+        require(Kind.entries.sumOf { normalized.rows(it).size } <= MAX_ROWS)
+        require(workbookChars(normalized) <= MAX_CHARS)
+        return normalized
     }
 
     fun overlappingStays(snapshot: Snapshot, selectedScenario: String): List<Pair<String,String>> {
@@ -150,8 +153,59 @@ internal object TripSyncExtras {
     data class Conflict(val kind: Kind, val uid: String, val reason: String,
         val base: Row?, val local: Row?, val remote: Row?)
     data class Plan(val rows: List<Row>, val conflicts: List<Conflict>,
-        val localWrites: Set<String>, val remoteWrites: Set<String>) {
-        val needsReview get() = conflicts.isNotEmpty()
+        val localWrites: Set<String>, val remoteWrites: Set<String>, val blockReason: String? = null) {
+        val needsReview get() = conflicts.isNotEmpty() || blockReason != null
+    }
+
+    data class WorkbookPlan(val tables: Map<Kind, Plan>, val stayOverlaps: List<Pair<String,String>>,
+        val blockReason: String?) {
+        /** Adapters must not apply any table until the whole workbook review gate is clear. */
+        val canApply get() = blockReason == null && stayOverlaps.isEmpty() && tables.values.none { it.needsReview }
+        val needsReview get() = !canApply
+    }
+
+    private fun encodedChars(row: Row): Long = encode(row).sumOf { it.length.toLong() }
+    private fun headerChars(): Long = Kind.entries.sumOf { kind -> kind.headers.sumOf { it.length.toLong() } }
+    private fun metadataChars(tripUid: String, first: LocalDate, last: LocalDate, selectedScenario: String = ""): Long =
+        listOf(VERSION,tripUid,first.toString(),last.toString(),selectedScenario).sumOf { it.length.toLong() }
+    private fun workbookChars(snapshot: Snapshot): Long = headerChars() +
+        metadataChars(snapshot.tripUid,snapshot.first,snapshot.last) +
+        Kind.entries.sumOf { kind -> snapshot.rows(kind).sumOf(::encodedChars) }
+
+    /** Only this whole-workbook plan may be offered to an adapter. It combines the table
+     * merges with the selected scenario, date range and aggregate limits. */
+    fun mergeWorkbook(base: Snapshot, local: Snapshot, remote: Snapshot,
+        first: LocalDate, last: LocalDate, selectedScenario: String): WorkbookPlan {
+        require(code.matches(selectedScenario) && first <= last)
+        val b=validate(base); val l=validate(local); val r=validate(remote)
+        require(b.tripUid == l.tripUid && b.tripUid == r.tripUid)
+        val plans=Kind.entries.associateWith { kind -> merge(kind,b.tripUid,b.rows(kind),l.rows(kind),r.rows(kind)) }
+        val conflicts=Kind.entries.associateWith { kind ->
+            val original = listOf(b,l,r).map { it.rows(kind).associateBy(Row::uid) }
+            val candidates = plans.getValue(kind).rows.associateBy(Row::uid)
+            val ids=original.flatMap { it.keys }.toSet()
+            ids.associateWith { id -> (original.mapNotNull { it[id] } + listOfNotNull(candidates[id])).maxOf(::encodedChars) }
+        }
+        val unionCount=conflicts.values.sumOf { it.size }
+        val chars=headerChars() + maxOf(metadataChars(b.tripUid,b.first,b.last),
+            metadataChars(l.tripUid,l.first,l.last),metadataChars(r.tripUid,r.first,r.last),
+            metadataChars(b.tripUid,first,last,selectedScenario)) + conflicts.values.sumOf { it.values.sum() }
+        fun stop(reason: String, overlaps: List<Pair<String,String>> = emptyList(), discard: Boolean = false): WorkbookPlan =
+            WorkbookPlan(plans.mapValues { (_,p) ->
+                p.copy(rows=if(discard) emptyList() else p.rows,
+                    localWrites=emptySet(),remoteWrites=emptySet(),blockReason=p.blockReason ?: reason)
+            },overlaps,reason)
+        if (unionCount > MAX_ROWS || chars > MAX_CHARS || plans.values.any { it.blockReason == "WORKBOOK_LIMIT" }) {
+            // Preserve the original three snapshots at the caller; never return an applicable partial union.
+            return stop("WORKBOOK_LIMIT",discard=true)
+        }
+        if (plans.values.any { it.needsReview }) return stop("UNRESOLVED_TABLE_CONFLICT")
+        val merged=Snapshot(b.tripUid,first,last,plans.getValue(Kind.STAY).rows,
+            plans.getValue(Kind.BUDGET).rows,plans.getValue(Kind.CHECK).rows)
+        val checked=try { validate(merged) } catch (_: RuntimeException) { return stop("INVALID_COMBINED_WORKBOOK") }
+        val overlaps=overlappingStays(checked,selectedScenario)
+        if (overlaps.isNotEmpty()) return stop("OVERLAPPING_STAYS",overlaps)
+        return WorkbookPlan(plans,emptyList(),null)
     }
 
     private fun same(a: Row?, b: Row?): Boolean =
@@ -175,7 +229,12 @@ internal object TripSyncExtras {
         }
         val b=index(base); val l=index(local); val r=index(remote)
         val ids=(b.keys+l.keys+r.keys).sorted()
-        require(ids.size <= MAX_ROWS)
+        fun limitPlan(): Plan = Plan(emptyList(),ids.map { id ->
+            Conflict(kind,id,"WORKBOOK_LIMIT",b[id],l[id],r[id])
+        },emptySet(),emptySet(),"WORKBOOK_LIMIT")
+        val inputChars=ids.sumOf { id -> listOfNotNull(b[id],l[id],r[id]).maxOf(::encodedChars) }
+        if (ids.size > MAX_ROWS || inputChars + kind.headers.sumOf { it.length.toLong() } > MAX_CHARS)
+            return limitPlan()
         val out=mutableListOf<Row>()
         val conflicts=mutableListOf<Conflict>()
         val lw=mutableSetOf<String>(); val rw=mutableSetOf<String>()
@@ -234,6 +293,9 @@ internal object TripSyncExtras {
             if (needL) lw.add(id)
             if (needR) rw.add(id)
         }
+        val candidateIndex=out.associateBy(Row::uid)
+        val combinedChars=ids.sumOf { id -> listOfNotNull(b[id],l[id],r[id],candidateIndex[id]).maxOf(::encodedChars) }
+        if (combinedChars + kind.headers.sumOf { it.length.toLong() } > MAX_CHARS) return limitPlan()
         return Plan(out,conflicts,lw,rw)
     }
 }
