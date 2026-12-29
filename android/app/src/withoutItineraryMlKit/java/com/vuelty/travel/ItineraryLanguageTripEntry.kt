@@ -9,3 +9,7 @@ internal fun itineraryLanguageFeatureAvailable() = false
 @Suppress("UNUSED_PARAMETER")
 @Composable
 internal fun ItineraryLanguageTripEntry(context: Context, repository: TripRepository, trip: Trip, onDismiss: () -> Unit) = Unit
+
+@Suppress("UNUSED_PARAMETER")
+@Composable
+internal fun ItineraryLanguageCacheCleanup(context: Context) = Unit
