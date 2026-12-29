@@ -35,6 +35,8 @@ jobs:
             adb install -r android/app/build/outputs/apk/debug/app-debug.apk
             adb shell am start -W -n com.vuelty.travel/.MainActivity
             sleep 10
+            adb shell input tap 336 830
+            sleep 6
             adb exec-out screencap -p > calendar-screenshot.png
             adb shell uiautomator dump /sdcard/window.xml; adb pull /sdcard/window.xml calendar-window.xml || true
       - name: Guard - calendar area must not be blank
