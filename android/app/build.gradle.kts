@@ -58,6 +58,8 @@ android {
     if (itineraryMlKitEnabled) {
         sourceSets.getByName("main").java.srcDir("src/itineraryMlKit/java")
         sourceSets.getByName("test").java.srcDir("src/itineraryMlKitTest/java")
+    } else {
+        sourceSets.getByName("main").java.srcDir("src/withoutItineraryMlKit/java")
     }
     // Compile the same validation-only IPC contract as the independent engine, not its runtime.
     sourceSets.getByName("main").aidl.srcDir(rootProject.file("engine-companion/src/main/aidl"))
