@@ -7,13 +7,13 @@ permissions:
   contents: read
 jobs:
   paired:
-    if: github.event.before == '8e27b9faa29c00e76644ebe1a1acd31825970ee3'
+    if: github.event.before == '66562acccd8719608109046ddce476b52c0842a6'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 8e27b9faa29c00e76644ebe1a1acd31825970ee3
+          ref: 66562acccd8719608109046ddce476b52c0842a6
           persist-credentials: false
       - uses: actions/setup-java@v4
         with:
@@ -26,7 +26,7 @@ jobs:
       - name: Exact source and unsigned OFF and ON packages
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 8e27b9faa29c00e76644ebe1a1acd31825970ee3
+          test "$(git rev-parse HEAD)" = 66562acccd8719608109046ddce476b52c0842a6
           bash scripts/bootstrap-shared-preferences.sh
           mkdir -p "$RUNNER_TEMP/calendar-qa"
           out="$RUNNER_TEMP/calendar-qa"
@@ -83,6 +83,10 @@ jobs:
               expected = 'preview_guide_google_calendar_network' if mode == 'true' else 'preview_guide_network'
               assert conf == '@xml/' + expected, (mode, conf)
               compiled = pathlib.Path(mode+'.compiled').read_text()
+              legacy = 'com.google.android.gms.auth.api.signin.RevocationBoundService'
+              assert not any(e.get(ns+'name') == legacy for e in app.findall('service')), (mode, 'legacy service in merged manifest')
+              assert legacy not in compiled, (mode, 'legacy service in compiled manifest')
+              print(mode, 'legacy revocation service absent in merged and compiled manifests')
               rid = re.search(r'networkSecurityConfig[^\n]*?=@?(0x[0-9a-fA-F]+)', compiled)
               assert rid, (mode, 'compiled manifest resource ID not found')
               resources = pathlib.Path(mode+'.resources').read_text()
