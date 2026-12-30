@@ -6,8 +6,8 @@ import java.time.OffsetDateTime
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Real provider boundary for one explicitly selected, locked confirmed canonical event.
- * No UI/scheduler entry point until separately reviewed. No PATCH, DELETE or list calls. */
+/** Real provider boundary for one explicitly selected, confirmed canonical event.
+ * Explicit UI only; no scheduler. No PATCH, DELETE or list calls. */
 internal object TripCalendarCreateWire {
     private fun segment(value: String) = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
     private fun calendar(binding: TripCalendarSyncBinding) = "/calendar/v3/calendars/" + segment(binding.calendarId)
@@ -89,16 +89,22 @@ internal object TripCalendarCreateWire {
 internal class RoomTripCalendarCreateRuntime(private val db: TravelDatabase,
     private val coordinator: GoogleCalendarConnectionCoordinator, private val account: String,
     private val session: VueltyGoogleCalendarSession) {
-    fun createAfterApproval(binding: TripCalendarSyncBinding, exactApproved: TripCalendarSyncEvent): TripCalendarMutationResult =
-        coordinator.withEventAuthority(account, session, binding) { receipt, access ->
+    fun reviewChoices(binding: TripCalendarSyncBinding, workspaceRevision: Long, receipt: GoogleCalendarBinding): TripCalendarCreateChoices =
+        RoomTripCalendarMutationStore(db,coordinator,account,session).reviewCreateChoices(binding,workspaceRevision,receipt)
+
+    fun createAfterApproval(approval: TripCalendarCreateApproval): TripCalendarMutationResult =
+        coordinator.withEventAuthority(account, session, approval.binding) { receipt, access ->
+            if (receipt != approval.ownership) return@withEventAuthority TripCalendarMutationResult.REVIEW
+            val binding=approval.binding
+            val exactApproved=approval.event
             val remoteId = stableVueltyGoogleEventId(binding.tripUid, exactApproved.eventUid)
             val store = RoomTripCalendarMutationStore(db, coordinator, account, session)
             val expected = store.snapshot(binding, remoteId)
             if (expected.pending) return@withEventAuthority TripCalendarMutationResult.PENDING
             if (expected.current != exactApproved || expected.ownership != receipt || expected.access != access ||
-                expected.selectedScenario == null || expected.localRevisionKey == null ||
+                expected.selectedScenario == null || expected.localRevisionKey != approval.localRevisionKey ||
                 expected.receipt?.base?.let { it != exactApproved } == true) return@withEventAuthority TripCalendarMutationResult.REVIEW
-            val intended = TripCalendarSyncPlan.lockedMirrorCreateRequest(binding, exactApproved)
+            val intended = TripCalendarSyncPlan.confirmedMirrorCreateRequest(binding, exactApproved)
                 ?: return@withEventAuthority TripCalendarMutationResult.REVIEW
             val labels = try { TripCalendarCreateWire.decodeLabels(session.mirrorRead(receipt, binding,
                 exactApproved, TripCalendarCreateWire.readLabels(binding)), binding, receipt) }
@@ -123,6 +129,6 @@ internal class RoomTripCalendarCreateRuntime(private val db: TravelDatabase,
                 }
             }
             TripCalendarReceiptMutation.apply(receipt, receipt, access, expected.selectedScenario, exactApproved,
-                exactApproved, decision, observed, labels, store, port)
+                exactApproved, decision, observed, labels, store, port, requiredSnapshot=expected)
         } ?: TripCalendarMutationResult.REVIEW
 }
