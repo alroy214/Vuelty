@@ -6,8 +6,9 @@ whose height is chosen per mode. The drag is explicit motionevent
 DOWN/MOVE/UP steps, so mid-swipe is taken with the finger still down.
 The sample trip is exactly 4 days, so the default 4-day window is a
 single pager page. It is captured at rest as opened
-(calendar-default4-rest.png), then the window is set to 2 days so every
-mode, including the default surface, has an adjacent page to drag in.
+(calendar-default4-rest.png), then the window is set to 2 days via the
+custom-days dialog so every mode, including the default surface, has an
+adjacent page to drag in.
 Leaf XML elements are falsy: find() results are tested with is not None.
 """
 import re
@@ -125,18 +126,29 @@ def set_two_day_window():
         raise RuntimeError("4 days window button not found")
     tap(button, "4 days window button")
     deadline = time.time() + 30
-    item = None
+    field = None
     while time.time() < deadline:
         root = dump("calendar-days-menu.xml")
-        print("days menu texts:", texts(root)[:40], flush=True)
-        item = find(root, text="2 days")
-        if item is not None:
+        print("days dialog texts:", texts(root)[:40], flush=True)
+        field = find(root, text="4")
+        if field is not None and find(root, text="Apply") is not None:
             break
         time.sleep(2)
-    if item is None:
+    if field is None:
         shot("calendar-days-menu-missing.png")
-        raise RuntimeError("2 days menu item not found")
-    tap(item, "2 days")
+        raise RuntimeError("custom days field not found")
+    tap(field, "custom days field")
+    time.sleep(1)
+    adb("shell", "input", "keycombination", "113", "29")
+    adb("shell", "input", "text", "2")
+    time.sleep(1)
+    root = dump("calendar-days-menu.xml")
+    print("days dialog after typing:", texts(root)[:40], flush=True)
+    apply_button = find(root, text="Apply")
+    if apply_button is None:
+        shot("calendar-days-menu-missing.png")
+        raise RuntimeError("Apply button not found")
+    tap(apply_button, "Apply")
     time.sleep(2)
 
 
