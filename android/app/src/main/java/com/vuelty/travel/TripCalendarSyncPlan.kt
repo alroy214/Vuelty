@@ -116,8 +116,13 @@ internal object TripCalendarSyncPlan {
 
     fun labels(tripUid: String): List<TripCalendarLabel> {
         require(syncKey(tripUid))
+        return calendarCategoryLabels()
+    }
+
+    /** One dedicated Vuelty travel calendar shares its six category labels across all trips. */
+    internal fun calendarCategoryLabels(): List<TripCalendarLabel> {
         return Category.entries.map { category -> TripCalendarLabel(
-            UUID.nameUUIDFromBytes(("vuelty-trip-label-v1:" + tripUid + ":" + category.name).toByteArray(Charsets.UTF_8)).toString(),
+            UUID.nameUUIDFromBytes(("vuelty-calendar-category-label-v1:" + category.name).toByteArray(Charsets.UTF_8)).toString(),
             category.name, categoryColor(category)) }
     }
 
@@ -239,13 +244,16 @@ internal object TripCalendarSyncPlan {
     }
 
     /** Local request-shape guard for the durable create-only adapter. This proves no remote label/readback. */
-    internal fun isExactLockedMirrorCreate(binding:TripCalendarSyncBinding,event:TripCalendarSyncEvent,request:TripCalendarRequestPlan):Boolean {
-        if(binding.tripUid!=event.tripUid || !validRow(event) || event.deleted || !event.locked || event.eventUid.startsWith("gcal-"))return false
-        val start=event.start.resolved()?:return false;val end=event.end?.resolved()?:return false
-        if(!end.toInstant().isAfter(start.toInstant()))return false
+    internal fun isExactLockedMirrorCreate(binding:TripCalendarSyncBinding,event:TripCalendarSyncEvent,request:TripCalendarRequestPlan):Boolean =
+        lockedMirrorCreateRequest(binding,event)==request
+
+    internal fun lockedMirrorCreateRequest(binding:TripCalendarSyncBinding,event:TripCalendarSyncEvent):TripCalendarRequestPlan? {
+        if(binding.tripUid!=event.tripUid || !validRow(event) || event.deleted || !event.locked || event.eventUid.startsWith("gcal-"))return null
+        val start=event.start.resolved()?:return null;val end=event.end?.resolved()?:return null
+        if(!end.toInstant().isAfter(start.toInstant()))return null
         val marker=stableVueltyGoogleEventId(event.tripUid,event.eventUid)
         val label=labels(event.tripUid).single { it.name==event.category.name }
-        return request==TripCalendarRequestPlan(TripCalendarHttpMethod.POST,eventsPath(binding)+"?eventLabelVersion=1&sendUpdates=none",
+        return TripCalendarRequestPlan(TripCalendarHttpMethod.POST,eventsPath(binding)+"?eventLabelVersion=1&sendUpdates=none",
             body=eventFields(event,marker,label.id,start,end)+("id" to marker))
     }
 
@@ -374,7 +382,7 @@ internal object TripCalendarReceiptMutation {
                 reply.etag?.let(::validVueltyCalendarEtag) != true)) return TripCalendarMutationResult.PENDING
         val get = TripCalendarRequestPlan(TripCalendarHttpMethod.GET,
             "/calendar/v3/calendars/" + segment(binding.calendarId) + "/events/" + segment(remoteId) +
-                "?eventLabelVersion=1&fields=" + segment("id,etag,status,summary,start,end,location,description,eventLabelId,eventType,attendees,recurrence,recurringEventId,extendedProperties(private)"))
+                "?fields=" + segment("id,etag,status,summary,start,end,location,description,eventLabelId,eventType,attendees,recurrence,recurringEventId,extendedProperties(private)"))
         val read = try { port.readExact(intent, get, 1_048_576) as? TripCalendarEventRead.Present }
             catch (_: java.io.IOException) { null } ?: return TripCalendarMutationResult.PENDING
         val etag = read.etag?.takeIf(::validVueltyCalendarEtag) ?: return TripCalendarMutationResult.PENDING
