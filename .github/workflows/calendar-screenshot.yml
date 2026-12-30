@@ -34,8 +34,7 @@ jobs:
           script: |
             adb install -r android/app/build/outputs/apk/debug/app-debug.apk
             adb shell am start -W -n com.vuelty.travel/.MainActivity
-          sleep 20
-            adb shell input tap 340 1045
+          sleep 20; adb shell input tap 340 1045
             sleep 6
             adb exec-out screencap -p > calendar-screenshot.png; adb shell input swipe 900 1400 300 1400 5000 & sleep 2; adb exec-out screencap -p > calendar-swipe-screenshot.png; wait; sleep 1
             adb shell uiautomator dump /sdcard/window.xml; adb exec-out screencap -p > calendar-after-swipe-screenshot.png; adb pull /sdcard/window.xml calendar-window.xml; cat /tmp/window.xml | head -c 2000; echo || true
