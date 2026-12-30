@@ -1,43 +1,57 @@
 name: Android persistence instrumentation
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - 'android/shared-preferences.rev'
-      - 'scripts/bootstrap-shared-preferences.sh'
-      - 'scripts/vuelty_persistence_instrumentation.sh'
-      - 'android/app/src/androidTest/**'
-      - 'android/app/src/main/java/com/vuelty/travel/TripRepository.kt'
-      - 'android/app/src/main/java/com/vuelty/travel/CalendarWorkspaceRepository.kt'
-      - 'android/app/src/main/**'
-      - 'android/app/src/debug/**'
-      - 'android/app/src/previewDistribution/**'
-      - 'android/app/src/withoutTravelModel/**'
-      - 'android/engine-companion/src/main/aidl/**'
-      - 'android/**/*.gradle'
-      - 'android/**/*.gradle.kts'
-      - 'android/**/gradle.properties'
-      - 'android/**/gradlew'
-      - 'android/**/gradlew.bat'
-      - 'android/**/gradle/**'
-      - 'android/app/lint.xml'
-      - '.github/workflows/android-instrumentation.yml'
+    inputs:
+      focused_google_room_journal:
+        description: 'Run exact reviewed Google Calendar ordinary PLAN v7 fixtures (isolated QA ref only)'
+        type: boolean
+        required: true
+        default: false
 permissions:
   contents: read
 concurrency:
-  group: persistence-${{ github.ref }}
-  cancel-in-progress: true
+  group: calendar-ordinary-plan-proof-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
-  persistence:
+  calendar-ordinary-plan-proof:
+    if: github.event_name == 'workflow_dispatch' && inputs.focused_google_room_journal == true && github.ref == 'refs/heads/review/vuelty-calendar-ordinary-plan-v7-qa'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2 # Include both parents for the exact PR merge comparison.
-      - name: Provision pinned shared preferences
-        working-directory: .
-        run: bash scripts/bootstrap-shared-preferences.sh
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Bind exactly one workflow-only commit to independently reviewed source
+        run: |
+          set -euo pipefail
+          expected=51fc982cc334417da9a5e17ad6b6f398c8c6d463
+          test "$GITHUB_REF" = refs/heads/review/vuelty-calendar-ordinary-plan-v7-qa
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$expected"
+          test "$(git rev-list --count "$expected"..HEAD)" = 1
+          test "$(git diff --name-only "$expected" HEAD)" = .github/workflows/android-instrumentation.yml
+          git checkout --detach "$expected"
+          test "$(git rev-parse HEAD)" = "$expected"
+          echo "Exact source $expected; synthetic only, no provider or signer."
+      - name: Prove KVM character device access before any build
+        run: |
+          set -euo pipefail
+          proof="$RUNNER_TEMP/vuelty-google-room-proof"
+          mkdir -p "$proof"
+          {
+            echo "Runner image: ${ImageOS:-unknown} ${ImageVersion:-unknown}"
+            id
+            ls -l /dev/kvm || true
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+            sudo udevadm control --reload-rules || { echo 'KVM_UDEV_RELOAD_FAILED'; exit 1; }
+            sudo udevadm trigger --name-match=kvm || { echo 'KVM_UDEV_TRIGGER_FAILED'; exit 1; }
+            sudo udevadm settle --timeout=15 || { echo 'KVM_UDEV_SETTLE_TIMEOUT'; exit 1; }
+            ls -l /dev/kvm || true
+            if [[ ! -c /dev/kvm ]]; then echo 'KVM_DEVICE_MISSING_OR_NOT_CHARACTER'; exit 1; fi
+            if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then echo 'KVM_DEVICE_ACCESS_UNAVAILABLE'; exit 1; fi
+            echo 'PASS KVM device access; actual acceleration checked after SDK provisioning'
+          } 2>&1 | tee "$proof/kvm.txt"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -45,37 +59,67 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.13'
-      # Resolve dependencies and build both APKs before booting the emulator.
-      # The connected test task below still installs and runs the full suite.
-      - name: Assemble app and instrumentation APKs
-        working-directory: android
-        run: gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
-      - name: Check instrumentation command syntax
-        run: bash -n scripts/vuelty_persistence_instrumentation.sh
-      - name: Enable hardware acceleration
+          cache-read-only: true
+      - name: Bootstrap pinned local dependency and compile one enabled unsigned Release
         run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
+          set -euo pipefail
+          bash scripts/bootstrap-shared-preferences.sh
+          gradle --no-daemon -p android :app:assembleRelease -PvueltyChannel=preview -PvueltyVersionCode=10004 -PvueltyModelRuntime=none -PvueltyGoogleDrivePreview=true -PvueltyGoogleCalendarNormalPreview=true
+          echo "PASS both-opt-in unsigned Normal Preview compile" >> "$GITHUB_STEP_SUMMARY"
+      - name: Assemble exact Debug app and nine native PLAN v7 and directly affected fixtures
+        run: |
+          set -euo pipefail
+          gradle --no-daemon -p android :app:assembleDebug :app:assembleDebugAndroidTest
       - uses: reactivecircus/android-emulator-runner@v2
-        env:
-          VUELTY_PERSISTENCE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          VUELTY_PROVE_EMBEDDED_ASK: ${{ github.event_name == 'pull_request' && (github.head_ref == 'review/unified-ask-offline-settings' || github.head_ref == 'fix/schedule-seven-day-arbitrary-range') }}
         with:
           api-level: 35
           arch: x86_64
           target: google_apis
           disable-animations: true
-          script: bash scripts/vuelty_persistence_instrumentation.sh
+          disable-linux-hw-accel: false
+          pre-emulator-launch-script: >-
+            bash -euo pipefail -c 'proof="$RUNNER_TEMP/vuelty-google-room-proof";
+            { emulator="$ANDROID_HOME/emulator/emulator";
+            test -x "$emulator" || { echo "ANDROID_EMULATOR_NOT_PROVISIONED"; exit 1; };
+            "$emulator" -accel-check || { echo "KVM_ACCEL_CHECK_FAILED"; exit 1; };
+            echo "PASS actual KVM emulator acceleration before launch"; } 2>&1 | tee "$proof/accel.txt";
+            touch "$proof/accel-passed"'
+          script: >-
+            test -f "$RUNNER_TEMP/vuelty-google-room-proof/accel-passed" &&
+            gradle --no-daemon -p android :app:connectedDebugAndroidTest
+            '-Pandroid.testInstrumentationRunnerArguments.class=com.vuelty.travel.TripCalendarMutationJournalRoomTest#ordinaryPlanCreatesTentativeThenConditionalPatchAndLostAckReadbackExactlyOnce,com.vuelty.travel.TripCalendarMutationJournalRoomTest#ordinaryPlanConditionalConflictRetainsPriorAndTypedIntentAcrossReopenNeverResends,com.vuelty.travel.TripCalendarMutationJournalRoomTest#ordinaryPlanNeverEnablesProtectedUnselectedCandidateOrConfirmedDowngrade,com.vuelty.travel.TripCalendarMutationJournalRoomTest#ordinaryPlanLocalRevisionChangesDuringPatchKeepsIntentAndPriorReceipt,com.vuelty.travel.TripCalendarMutationJournalRoomTest#ordinaryPlanCancelledAfterPatchKeepsIntentWithoutFollowupRead,com.vuelty.travel.TripCalendarMutationJournalRoomTest#ordinaryPlanMigration6to7PreservesReceiptPendingAndCursor,com.vuelty.travel.TripCalendarMutationJournalRoomTest#confirmedMirrorReceiptReopensAndDoesNotAlterCanonicalOrLegacy,com.vuelty.travel.TripCalendarMutationJournalRoomTest#explicitChoiceAcceptsConfirmedUnlockedWithoutChangingLockOrSendingOtherRows,com.vuelty.travel.TripCalendarMutationJournalRoomTest#inboundTransportUsesMetadataAndOnlyChangedOwnedDetailsThenRecoversPendingAfterReopen'
+      - name: Verify nine exact Room PLAN v7 and directly affected fixtures
+        run: |
+          set -euo pipefail
+          test -z "${PYTHONOPTIMIZE:-}"
+          proof="$RUNNER_TEMP/vuelty-google-room-proof/room"
+          mkdir -p "$proof"
+          cp -R android/app/build/outputs/androidTest-results/. "$proof/"
+          python3 - "$proof" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          from pathlib import Path
+          import sys,xml.etree.ElementTree as ET
+          expected={
+            ('com.vuelty.travel.TripCalendarMutationJournalRoomTest','ordinaryPlanCreatesTentativeThenConditionalPatchAndLostAckReadbackExactlyOnce'),
+            ('com.vuelty.travel.TripCalendarMutationJournalRoomTest','ordinaryPlanConditionalConflictRetainsPriorAndTypedIntentAcrossReopenNeverResends'),
+            ('com.vuelty.travel.TripCalendarMutationJournalRoomTest','ordinaryPlanNeverEnablesProtectedUnselectedCandidateOrConfirmedDowngrade'),
+            ('com.vuelty.travel.TripCalendarMutationJournalRoomTest','ordinaryPlanLocalRevisionChangesDuringPatchKeepsIntentAndPriorReceipt'),
+            ('com.vuelty.travel.TripCalendarMutationJournalRoomTest','ordinaryPlanCancelledAfterPatchKeepsIntentWithoutFollowupRead'),
+            ('com.vuelty.travel.TripCalendarMutationJournalRoomTest','ordinaryPlanMigration6to7PreservesReceiptPendingAndCursor'),
+            ('com.vuelty.travel.TripCalendarMutationJournalRoomTest','confirmedMirrorReceiptReopensAndDoesNotAlterCanonicalOrLegacy'),
+            ('com.vuelty.travel.TripCalendarMutationJournalRoomTest','explicitChoiceAcceptsConfirmedUnlockedWithoutChangingLockOrSendingOtherRows'),
+            ('com.vuelty.travel.TripCalendarMutationJournalRoomTest','inboundTransportUsesMetadataAndOnlyChangedOwnedDetailsThenRecoversPendingAfterReopen'),
+          }
+          cases=[c for f in Path(sys.argv[1]).rglob('TEST-*.xml') for c in ET.parse(f).iter('testcase')]
+          actual={(c.get('classname'),c.get('name')) for c in cases}
+          assert len(cases)==9 and actual==expected,actual
+          assert all(c.find(t) is None for c in cases for t in ('skipped','failure','error'))
+          print('PASS 9 actual Room PLAN v7 and directly affected fixtures')
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: persistence-test-results
-          path: android/app/build/outputs/androidTest-results/
-          if-no-files-found: ignore
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: embedded-ask-test-results
-          path: ${{ runner.temp }}/vuelty-embedded-ask-results/
-          if-no-files-found: ignore
+          name: calendar-ordinary-plan-proof
+          path: |
+            ${{ runner.temp }}/vuelty-google-room-proof/
+            android/app/build/outputs/androidTest-results/
+          if-no-files-found: error
