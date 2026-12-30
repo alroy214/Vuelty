@@ -283,17 +283,31 @@ internal data class TripCalendarEventReceipt(val binding: TripCalendarSyncBindin
 }
 internal data class TripCalendarMutationIntent(val binding: TripCalendarSyncBinding,
     val event: TripCalendarSyncEvent, val remoteId: String, val previous: TripCalendarEventReceipt?,
-    val request: TripCalendarRequestPlan)
+    val request: TripCalendarRequestPlan, val ownership: GoogleCalendarBinding,
+    val access: TripCalendarAccess, val selectedScenario: String)
+/** One atomic durable lookup; not an Android storage implementation. */
+internal data class TripCalendarMutationSnapshot(val pending: Boolean, val receipt: TripCalendarEventReceipt?,
+    val current: TripCalendarSyncEvent?, val ownership: GoogleCalendarBinding?, val access: TripCalendarAccess?,
+    val selectedScenario: String?)
 internal interface TripCalendarMutationStore {
-    fun receipt(binding: TripCalendarSyncBinding, remoteId: String): TripCalendarEventReceipt?
-    /** Atomic compare against previous receipt and reserve exclusively; false means no exchange. */
-    fun reserve(intent: TripCalendarMutationIntent): Boolean
-    /** Atomic receipt replacement and pending clearance. Failure leaves pending unresolved. */
-    fun commit(intent: TripCalendarMutationIntent, receipt: TripCalendarEventReceipt): Boolean
+    fun snapshot(binding: TripCalendarSyncBinding, remoteId: String): TripCalendarMutationSnapshot
+    /** Recheck atomically before reporting no change; any pending or changed local/authority state fails. */
+    fun confirmUnchanged(binding: TripCalendarSyncBinding, remoteId: String, expected: TripCalendarMutationSnapshot): Boolean
+    /** Atomic CAS of full expected snapshot including local row/revision, ownership, access, scenario,
+     * receipt and absence of pending; exclusively reserve immediately before wire. */
+    fun reserve(intent: TripCalendarMutationIntent, expected: TripCalendarMutationSnapshot): Boolean
+    /** CAS exact reservation and same durable local row/revision/ownership/access/scenario and receipt.
+     * Any change leaves pending unresolved and must not replace the previous receipt. */
+    fun commit(intent: TripCalendarMutationIntent, expected: TripCalendarMutationSnapshot, receipt: TripCalendarEventReceipt): Boolean
 }
 internal data class TripCalendarMutationReply(val status: Int, val eventId: String?, val etag: String?, val marker: String?)
-internal fun interface TripCalendarMutationPort {
-    fun exchange(request: TripCalendarRequestPlan): TripCalendarMutationReply
+internal interface TripCalendarMutationPort {
+    /** Only the exact reservation and verified consent; no fallback or retry. */
+    fun exchange(intent: TripCalendarMutationIntent): TripCalendarMutationReply
+    /** One fresh authenticated exact event GET using the same reservation/session. Enforce byte/time
+     * bounds, exact path, no redirects/cache/listing, normalize only expected fields and fail closed. */
+    fun readExact(intent: TripCalendarMutationIntent, get: TripCalendarRequestPlan,
+        maxResponseBytes: Int): TripCalendarEventRead?
 }
 internal enum class TripCalendarMutationResult { NO_CHANGE, REVIEW, PENDING, CONFLICT, SAVED }
 internal object TripCalendarReceiptMutation {
@@ -312,7 +326,11 @@ internal object TripCalendarReceiptMutation {
             current.locked || current.eventUid.startsWith("gcal-") || decision.importedLink != null)
             return TripCalendarMutationResult.REVIEW
         val remoteId = stableVueltyGoogleEventId(current.tripUid, current.eventUid)
-        val prior = store.receipt(binding, remoteId)
+        val snapshot = store.snapshot(binding, remoteId)
+        if (snapshot.pending) return TripCalendarMutationResult.PENDING
+        if (snapshot.current != current || snapshot.ownership != storedOwnership || snapshot.access != access ||
+            snapshot.selectedScenario != selectedScenario) return TripCalendarMutationResult.REVIEW
+        val prior = snapshot.receipt
         if (prior != null && (prior.binding != binding || prior.remoteId != remoteId ||
                 prior.base != decision.baseEvent || prior.etag != decision.expectedRemoteEtag))
             return TripCalendarMutationResult.REVIEW
@@ -321,7 +339,11 @@ internal object TripCalendarReceiptMutation {
         if (prior != null && (observed !is TripCalendarEventRead.Present || observed.etag != prior.etag ||
                 !validVueltyCalendarEtag(prior.etag))) return TripCalendarMutationResult.CONFLICT
         val plan = TripCalendarSyncPlan.planEvent(access, selectedScenario, current, decision, observed, labels)
-        if (plan == TripCalendarPlan.NoOp) return TripCalendarMutationResult.NO_CHANGE
+        if (plan == TripCalendarPlan.NoOp) {
+            if (prior?.base != current) return TripCalendarMutationResult.REVIEW
+            return if (store.confirmUnchanged(binding, remoteId, snapshot)) TripCalendarMutationResult.NO_CHANGE
+                else TripCalendarMutationResult.PENDING
+        }
         val request = (plan as? TripCalendarPlan.Request)?.request ?: return TripCalendarMutationResult.REVIEW
         if (request.method == TripCalendarHttpMethod.POST) {
             if (prior != null || request.headers.isNotEmpty() || request.body["id"] != remoteId)
@@ -330,15 +352,24 @@ internal object TripCalendarReceiptMutation {
             if (prior == null || request.headers != mapOf("If-Match" to prior.etag))
                 return TripCalendarMutationResult.REVIEW
         } else return TripCalendarMutationResult.REVIEW
-        val intent = TripCalendarMutationIntent(binding, current, remoteId, prior, request)
-        if (!store.reserve(intent)) return TripCalendarMutationResult.PENDING
-        val reply = try { port.exchange(request) } catch (_: java.io.IOException) { return TripCalendarMutationResult.PENDING }
-        // No fallback/retry/overwrite following uncertainty or precondition conflict.
-        if (reply.status == 409 || reply.status == 412) return TripCalendarMutationResult.CONFLICT
-        val etag = reply.etag?.takeIf(::validVueltyCalendarEtag)
-        if (reply.status !in 200..299 || reply.eventId != remoteId || reply.marker != remoteId || etag == null)
-            return TripCalendarMutationResult.PENDING
+        val intent = TripCalendarMutationIntent(binding, current, remoteId, prior, request, storedOwnership, access, selectedScenario)
+        if (!store.reserve(intent, snapshot)) return TripCalendarMutationResult.PENDING
+        // Lost acknowledgement permits one exact GET, never a second mutation.
+        val reply = try { port.exchange(intent) } catch (_: java.io.IOException) { null }
+        if (reply?.status == 409 || reply?.status == 412) return TripCalendarMutationResult.CONFLICT
+        if (reply != null && (reply.status !in 200..299 || reply.eventId != remoteId || reply.marker != remoteId ||
+                reply.etag?.let(::validVueltyCalendarEtag) != true)) return TripCalendarMutationResult.PENDING
+        val get = TripCalendarRequestPlan(TripCalendarHttpMethod.GET,
+            "/calendar/v3/calendars/" + segment(binding.calendarId) + "/events/" + segment(remoteId) +
+                "?eventLabelVersion=1&fields=" + segment("id,etag,status,summary,start,end,location,description,eventLabelId,eventType,attendees,recurrence,recurringEventId,extendedProperties(private)"))
+        val read = try { port.readExact(intent, get, 1_048_576) as? TripCalendarEventRead.Present }
+            catch (_: java.io.IOException) { null } ?: return TripCalendarMutationResult.PENDING
+        val etag = read.etag?.takeIf(::validVueltyCalendarEtag) ?: return TripCalendarMutationResult.PENDING
+        if (read.calendarId != binding.calendarId || read.eventId != remoteId || read.marker != remoteId ||
+            read.cancelled || read.hasAttendees || read.recurring || !read.defaultEvent ||
+            read.projectedFields["status"] != "confirmed" || read.projectedFields != request.body - "id" ||
+            reply != null && reply.etag != etag) return TripCalendarMutationResult.PENDING
         val saved = TripCalendarEventReceipt(binding, current, remoteId, etag)
-        return if (store.commit(intent, saved)) TripCalendarMutationResult.SAVED else TripCalendarMutationResult.PENDING
+        return if (store.commit(intent, snapshot, saved)) TripCalendarMutationResult.SAVED else TripCalendarMutationResult.PENDING
     }
 }
