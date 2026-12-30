@@ -7,13 +7,13 @@ permissions:
   contents: read
 jobs:
   paired:
-    if: github.event.before == '66562acccd8719608109046ddce476b52c0842a6'
+    if: github.event.before == 'e60a9d95ba5a0d42af6fe22fe218b6f7d32aaeea'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 66562acccd8719608109046ddce476b52c0842a6
+          ref: e60a9d95ba5a0d42af6fe22fe218b6f7d32aaeea
           persist-credentials: false
       - uses: actions/setup-java@v4
         with:
@@ -26,8 +26,18 @@ jobs:
       - name: Exact source and unsigned OFF and ON packages
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 66562acccd8719608109046ddce476b52c0842a6
+          test "$(git rev-parse HEAD)" = e60a9d95ba5a0d42af6fe22fe218b6f7d32aaeea
           bash scripts/bootstrap-shared-preferences.sh
+          gradle --no-daemon -p android :app:testDebugUnitTest --tests com.vuelty.travel.GoogleCalendarConnectionCoordinatorTest
+          python3 - <<'PY'
+          import pathlib, xml.etree.ElementTree as ET
+          reports = list(pathlib.Path('android/app/build/test-results/testDebugUnitTest').glob('TEST-*GoogleCalendarConnectionCoordinatorTest.xml'))
+          assert len(reports) == 1, reports
+          suite = ET.parse(reports[0]).getroot()
+          assert int(suite.get('tests', '0')) == 12, suite.attrib
+          assert all(int(suite.get(key, '0')) == 0 for key in ('failures', 'errors', 'skipped')), suite.attrib
+          print('PASS coordinator+receipt+codec tests:', suite.attrib)
+          PY
           mkdir -p "$RUNNER_TEMP/calendar-qa"
           out="$RUNNER_TEMP/calendar-qa"
           for enabled in false true; do
@@ -111,13 +121,14 @@ jobs:
                       print('Forbidden callsite:', '\n'.join(line for line in bytecode.splitlines() if forbidden in line))
                   assert forbidden not in bytecode, (mode, forbidden)
               if mode == 'true':
-                  assert 'connectAfterApproval' in bytecode and 'disconnectGoogleCalendarReview' in bytecode
+                  assert 'connectAfterApprovalWithReceipt' in bytecode and 'disconnectGoogleCalendarReview' in bytecode
               assert 'android.permission.INTERNET' in perms
               assert not perms.intersection({'android.permission.READ_CALENDAR','android.permission.WRITE_CALENDAR','android.permission.GET_ACCOUNTS','android.permission.READ_CONTACTS','android.permission.MANAGE_EXTERNAL_STORAGE'})
               print(mode, 'compiled network resource', rid.group(1), path.group(0), 'bytes', pathlib.Path(mode+'.apk').stat().st_size, 'sha256', hashlib.sha256(pathlib.Path(mode+'.apk').read_bytes()).hexdigest())
               return perms, exported
           off=state('false'); on=state('true')
           print('Added permissions:', sorted(on[0]-off[0])); print('Added exported components:', sorted(on[1]-off[1]))
+          assert not (on[0]-off[0]), 'Unexpected permissions'
           assert not (on[1]-off[1]), 'Unexpected exported components'
           print('PASS paired unsigned exact-source packaging and release connection-only call sites; no provider access.')
           PY
