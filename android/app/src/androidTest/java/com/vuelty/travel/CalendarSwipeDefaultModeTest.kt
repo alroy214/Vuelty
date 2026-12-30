@@ -2,16 +2,18 @@ package com.vuelty.travel
 
 import android.app.Application
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.DeviceConfigurationOverride
-import androidx.compose.ui.test.FontScale
+import androidx.compose.ui.test.Locales
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.text.intl.LocaleList
 import androidx.room.Room
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -26,22 +28,27 @@ import org.junit.Test
  * Fixture copied from CalendarLocaleUiTest.fastSwipeFromEventCardPagesEverySurface.
  */
 class CalendarSwipeDefaultModeTest {
-    @get:Rule val rule = createEmptyComposeRule()
+    @get:Rule val compose = createEmptyComposeRule()
 
     @Test fun defaultModeDiagonalSwipeFromEventCardPagesBothWays() {
+        val language = "he-IL"
         val previous = Locale.getDefault()
-        Locale.setDefault(Locale.forLanguageTag("he-IL"))
+        Locale.setDefault(Locale.forLanguageTag(language))
         val application = ApplicationProvider.getApplicationContext<Application>()
         val database = Room.inMemoryDatabaseBuilder(application, TravelDatabase::class.java)
             .allowMainThreadQueries().build()
         val dao = database.travelDao()
         val repository = TripRepository(dao)
         val start = LocalDate.of(2026, 12, 22)
-        val original = TripRow(
+        val trip = Trip(
             "swipe-default", "Swipe fixture", "Kyoto, Japan",
-            start.toString(), start.plusDays(13).toString(), false,
+            start, start.plusDays(13),
         )
-        val trip = original.toTrip()
+        val original = TripRow(
+            trip.id, trip.title, trip.destinations, start.toString(),
+            trip.end.toString(), trip.travelers, trip.budget, trip.currency,
+            trip.interests, trip.pace, false,
+        )
         val event = EventRow(
             trip.id, "gesture-card", "Gesture anchor", start.plusDays(3).toString(),
             "10:00", "11:30", Category.SIGHTSEEING.name, false,
@@ -51,25 +58,25 @@ class CalendarSwipeDefaultModeTest {
             ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
                 lateinit var activity: ComponentActivity
                 scenario.onActivity { activity = it }
-                var density = 1f
-                rule.setContent {
-                    density = LocalDensity.current.density
+                activity.setContent {
                     DeviceConfigurationOverride(
-                        DeviceConfigurationOverride.FontScale(1f),
+                        DeviceConfigurationOverride.Locales(LocaleList(language)),
                     ) {
-                        TripCalendar(activity, repository, trip, onTrips = {})
+                        MaterialTheme {
+                            TripCalendar(activity, repository, trip, onTrips = {})
+                        }
                     }
                 }
                 val second = start.plusDays(4)
-                rule.onNodeWithTag("calendar-grid-date-$start").assertIsSelected()
-                rule.onNodeWithTag("calendar-grid-body")
+                compose.onNodeWithTag("calendar-grid-date-$start").assertIsSelected()
+                compose.onNodeWithTag("calendar-grid-body")
                     .performTouchInput { swipeUp(durationMillis = 500) }
-                rule.onNodeWithTag("calendar-grid-date-$start").assertIsSelected()
-                val grid = rule.onNodeWithTag("calendar-grid-body")
+                compose.onNodeWithTag("calendar-grid-date-$start").assertIsSelected()
+                val grid = compose.onNodeWithTag("calendar-grid-body")
                     .fetchSemanticsNode().boundsInRoot
-                val card = rule.onNodeWithTag("calendar-event-gesture-card")
+                val card = compose.onNodeWithTag("calendar-event-gesture-card")
                     .fetchSemanticsNode().boundsInRoot
-                rule.onNodeWithTag("calendar-grid-body").performTouchInput {
+                compose.onNodeWithTag("calendar-grid-body").performTouchInput {
                     swipe(
                         start = Offset(card.left - grid.left, card.center.y - grid.top),
                         end = Offset(
@@ -79,16 +86,15 @@ class CalendarSwipeDefaultModeTest {
                         durationMillis = 500,
                     )
                 }
-                rule.onNodeWithTag("calendar-grid-date-$second").assertIsSelected()
-                rule.onNodeWithTag("calendar-grid-body").performTouchInput {
+                compose.onNodeWithTag("calendar-grid-date-$second").assertIsSelected()
+                compose.onNodeWithTag("calendar-grid-body").performTouchInput {
                     swipe(
                         start = Offset(width - 8f, height * 0.35f),
                         end = Offset(8f, height * 0.6f),
                         durationMillis = 500,
                     )
                 }
-                rule.onNodeWithTag("calendar-grid-date-$start").assertIsSelected()
-                check(density > 0f)
+                compose.onNodeWithTag("calendar-grid-date-$start").assertIsSelected()
             }
         } finally {
             database.close()
