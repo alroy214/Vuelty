@@ -17,6 +17,11 @@ on:
         type: boolean
         required: false
         default: false
+      focused_google_room_journal:
+        description: 'Run only exact Room journal native fixtures on previously matrix-verified source (integration review branch only)'
+        type: boolean
+        required: false
+        default: false
   pull_request:
     paths:
       - 'android/shared-preferences.rev'
@@ -45,7 +50,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   persistence:
-    if: github.event_name != 'workflow_dispatch' || inputs.unsigned_google_drive_pair != true
+    if: github.event_name != 'workflow_dispatch' || (inputs.unsigned_google_drive_pair != true && inputs.focused_google_room_journal != true)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -112,7 +117,7 @@ jobs:
           if-no-files-found: ignore
 
   unsigned-google-drive-pair:
-    if: github.event_name == 'workflow_dispatch' && inputs.unsigned_google_drive_pair == true && github.ref == 'refs/heads/review/vuelty-sync-saf'
+    if: github.event_name == 'workflow_dispatch' && inputs.unsigned_google_drive_pair == true && inputs.focused_google_room_journal != true && github.ref == 'refs/heads/review/vuelty-sync-saf'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -157,7 +162,7 @@ jobs:
           path: ${{ runner.temp }}/vuelty-google-drive-pair-proof/
           if-no-files-found: ignore
   unsigned-google-integration-matrix:
-    if: github.event_name == 'workflow_dispatch' && inputs.unsigned_google_drive_pair == true && github.ref == 'refs/heads/review/vuelty-google-integration'
+    if: github.event_name == 'workflow_dispatch' && inputs.unsigned_google_drive_pair == true && inputs.focused_google_room_journal != true && github.ref == 'refs/heads/review/vuelty-google-integration'
     runs-on: ubuntu-latest
     timeout-minutes: 55
     steps:
@@ -497,5 +502,115 @@ jobs:
           path: |
             ${{ runner.temp }}/vuelty-google-matrix/
             android/app/build/test-results/testDebugUnitTest/
+            android/app/build/outputs/androidTest-results/
+          if-no-files-found: error
+  focused-google-room-journal:
+    if: github.event_name == 'workflow_dispatch' && inputs.focused_google_room_journal == true && github.ref == 'refs/heads/review/vuelty-google-integration'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact previously built source and workflow-only continuation
+        env:
+          FOCUSED_ORIGINAL: ${{ inputs.focused_linked_refresh }}
+          FOCUSED_UI: ${{ inputs.focused_linked_refresh_ui }}
+          MATRIX: ${{ inputs.unsigned_google_drive_pair }}
+        run: |
+          set -euo pipefail
+          test "$FOCUSED_ORIGINAL" = false
+          test "$FOCUSED_UI" = false
+          test "$MATRIX" = false
+          expected=638d2b8e73673550a7a6034628c1974017402b80
+          prior=12ee8a87bb829c9f69daad5a486ee16b9f216941
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$prior"
+          test "$(git rev-parse HEAD^^)" = "$expected"
+          test "$(git rev-list --count "$expected"..HEAD)" = 2
+          test "$(git diff --name-only "$expected" "$prior")" = .github/workflows/android-instrumentation.yml
+          test "$(git diff --name-only "$prior" HEAD)" = .github/workflows/android-instrumentation.yml
+          test "$(git diff --name-only "$expected" HEAD)" = .github/workflows/android-instrumentation.yml
+          git checkout --detach "$expected"
+          test "$(git rev-parse HEAD)" = "$expected"
+          echo "Focused native fixtures on previously matrix-verified source $expected (run #597)."
+      - name: Prove hardware acceleration before any build
+        run: |
+          set -euo pipefail
+          proof="$RUNNER_TEMP/vuelty-google-room-proof"
+          mkdir -p "$proof"
+          {
+            echo "Runner image: ${ImageOS:-unknown} ${ImageVersion:-unknown}"
+            id
+            ls -l /dev/kvm || true
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+            sudo udevadm control --reload-rules || { echo 'KVM_UDEV_RELOAD_FAILED'; exit 1; }
+            sudo udevadm trigger --name-match=kvm || { echo 'KVM_UDEV_TRIGGER_FAILED'; exit 1; }
+            sudo udevadm settle --timeout=15 || { echo 'KVM_UDEV_SETTLE_TIMEOUT'; exit 1; }
+            ls -l /dev/kvm || true
+            if [[ ! -c /dev/kvm ]]; then echo 'KVM_DEVICE_MISSING_OR_NOT_CHARACTER'; exit 1; fi
+            if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then echo 'KVM_DEVICE_ACCESS_UNAVAILABLE'; exit 1; fi
+            emulator="$ANDROID_HOME/emulator/emulator"
+            test -x "$emulator" || { echo 'ANDROID_EMULATOR_NOT_PREINSTALLED'; exit 1; }
+            "$emulator" -accel-check || { echo 'KVM_ACCEL_CHECK_FAILED'; exit 1; }
+            echo 'PASS actual KVM emulator acceleration before build'
+          } 2>&1 | tee "$proof/kvm.txt"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+          cache-read-only: true
+      - name: Assemble only exact Debug fixture APKs
+        run: |
+          set -euo pipefail
+          bash scripts/bootstrap-shared-preferences.sh
+          gradle --no-daemon -p android :app:assembleDebug :app:assembleDebugAndroidTest
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: >-
+            gradle --no-daemon -p android :app:connectedDebugAndroidTest
+            '-Pandroid.testInstrumentationRunnerArguments.class=com.vuelty.travel.TripCalendarMutationJournalRoomTest,com.vuelty.travel.NewTripImportRoomTest#explicitPreviewThenOneAtomicCreatePreservesCanonicalWorkbookAndExactTiming,com.vuelty.travel.TravelTimingPersistenceTest#versionOneRowsMigrateWithoutInventingTiming,com.vuelty.travel.TripSyncCanonicalRoomTest#committedCanonicalRoundtripAndSafeProjectionSurviveReopen,com.vuelty.travel.TripSyncPersistenceRoomTest#migrationPreservesOldRowsAndDraftSurvivesReopenWithoutCalendarProjection'
+      - name: Verify exact six journal and four regression device results
+        run: |
+          set -euo pipefail
+          test -z "${PYTHONOPTIMIZE:-}"
+          proof="$RUNNER_TEMP/vuelty-google-room-proof/room"
+          mkdir -p "$proof"
+          cp -R android/app/build/outputs/androidTest-results/. "$proof/"
+          python3 - "$proof" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          from pathlib import Path
+          import sys,xml.etree.ElementTree as ET
+          expected={('TripCalendarMutationJournalRoomTest',m) for m in (
+            'confirmedMirrorReceiptReopensAndDoesNotAlterCanonicalOrLegacy',
+            'unresolvedLostAckSurvivesReopenAndNeverResends',
+            'changedLocalRevisionDuringWireRetainsPendingEvenAfterExactReadback',
+            'migration4to5PreservesEveryExistingRowAndCanonicalFingerprint',
+            'localDeleteScrubsJournalButDigestPreventsSameTripReimportReplay',
+            'exactReserveRejectsTamperedRequestAndStaleLocalRowBeforeWire')}
+          expected.update({
+            ('NewTripImportRoomTest','explicitPreviewThenOneAtomicCreatePreservesCanonicalWorkbookAndExactTiming'),
+            ('TravelTimingPersistenceTest','versionOneRowsMigrateWithoutInventingTiming'),
+            ('TripSyncCanonicalRoomTest','committedCanonicalRoundtripAndSafeProjectionSurviveReopen'),
+            ('TripSyncPersistenceRoomTest','migrationPreservesOldRowsAndDraftSurvivesReopenWithoutCalendarProjection')})
+          cases=[c for f in Path(sys.argv[1]).rglob('TEST-*.xml') for c in ET.parse(f).iter('testcase')]
+          actual={(c.get('classname'),c.get('name')) for c in cases}
+          assert len(cases)==10 and actual=={('com.vuelty.travel.'+cl,m) for cl,m in expected},actual
+          assert all(c.find(t) is None for c in cases for t in ('skipped','failure','error'))
+          print('PASS 6 actual Room journal/migration/restart fixtures + 4 targeted existing regressions')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: focused-google-room-journal-evidence
+          path: |
+            ${{ runner.temp }}/vuelty-google-room-proof/
             android/app/build/outputs/androidTest-results/
           if-no-files-found: error
