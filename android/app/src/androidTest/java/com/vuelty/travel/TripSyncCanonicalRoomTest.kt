@@ -186,6 +186,53 @@ class TripSyncCanonicalRoomTest {
         }
     }
 
+    @Test fun unchangedConfirmedUnlockedIsProjectedReadOnlyWhileDifferencesStayPending() {
+        open().withFixture { db ->
+            val dao=db.travelDao();val repo=TripRepository(dao)
+            fun confirmed(uid:String,day:Long)=event(uid,day,uid,status=DriveSyncStatus.CONFIRMED)
+                .copy(timePrecision=DriveSyncPrecision.CONFIRMED)
+            val exact=confirmed("exact-unlocked",0)
+            val renamed=confirmed("renamed-unlocked",1)
+            val category=confirmed("category-unlocked",2)
+            val clock=confirmed("clock-unlocked",3)
+            val zone=confirmed("zone-unlocked",3)
+            val lock=confirmed("lock-unlocked",4)
+            val removed=confirmed("removed-unlocked",5)
+            val inactive=confirmed("inactive-unlocked",5)
+            val precision=confirmed("precision-unlocked",6)
+            val missing=confirmed("missing-unlocked",6)
+            val actual=listOf(exact,renamed,category,clock,zone,lock,removed,inactive,precision).map { raw(it,true) }
+            dao.create(TripRow(id,trip.title,trip.destination,first.toString(),last.toString(),1,"","EUR","","",false,0),
+                actual,listOf(StayRow(id,lodging.uid,"Existing Hotel",first.toString(),first.plusDays(1).toString(),"Address","Private reference")))
+            val incoming=listOf(exact,renamed.copy(title="Changed"),
+                category.copy(category=Category.TRANSIT,colorHex=DriveTripSyncSchema.lightColor(Category.TRANSIT)),
+                clock.copy(end=clock.end!!.copy(time=LocalTime.of(11,0))),
+                zone.copy(start=zone.start.copy(zone=ZoneId.of("Europe/Athens"),offset=ZoneOffset.ofHours(3)),
+                    end=zone.end!!.copy(zone=ZoneId.of("Europe/Athens"),offset=ZoneOffset.ofHours(3))),
+                lock.copy(locked=true),removed.copy(deleted=true),inactive.copy(scenario="ALT"),
+                precision.copy(timePrecision=DriveSyncPrecision.PROPOSED))
+            // Canonical declarations already agree in the workbook; the actual legacy row is the authority for projection.
+            stage(repo,incoming,incoming+missing)
+            val review=repo.prepareCanonicalSync(id) as TripSyncCanonicalReview.Ready
+            assertFalse(review.changesCalendar);assertTrue(review.newTimings.isEmpty())
+            val projection=review.rows.filter { it.section=="EVENT" }.associate { it.rowUid to it.projection }
+            assertEquals(TripSyncProjection.PROJECTED_EVENT.name,projection[exact.eventUid])
+            for(row in listOf(renamed,category,clock,zone,lock,inactive,precision,missing))
+                assertEquals(row.eventUid,TripSyncProjection.PENDING_PROTECTION.name,projection[row.eventUid])
+            assertEquals(TripSyncProjection.PENDING_TOMBSTONE.name,projection[removed.eventUid])
+            assertEquals(TripSyncCanonicalResult.COMMITTED,repo.commitReviewedCanonicalSync(id,review.approvalKey))
+            assertEquals(actual.toSet(),dao.events(id).toSet());assertNull(dao.event(id,missing.eventUid))
+            val current=repo.canonicalSync(id) as TripSyncCanonicalRead.Current
+            assertEquals(TripSyncProjection.PROJECTED_EVENT,current.projection["EVENT" to exact.eventUid])
+            assertFalse(checkNotNull(dao.event(id,exact.eventUid)).locked)
+            // PROJECTED_EVENT for a confirmed no-op grants no ordinary PLAN edit/continuation authority.
+            val row=checkNotNull(dao.event(id,exact.eventUid))
+            dao.upsertEvents(listOf(row.copy(title="Synthetic local edit")))
+            val live=checkNotNull(dao.trip(id));dao.updateTrip(live.copy(revision=live.revision+1))
+            assertNull(repo.canonicalContinuation(id))
+        }
+    }
+
     @Test fun secondReviewedCanonicalUpdateUsesExactPriorProjectionAndRollsBackReplacement() {
         open().withFixture { db ->
             val dao=db.travelDao();val repo=TripRepository(dao);create(dao)
