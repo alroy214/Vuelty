@@ -226,12 +226,12 @@ jobs:
                   binary=z.read(n)
                   path=pathlib.Path(tmp)/"probe.dex"
                   path.write_bytes(binary)
-                  dump=subprocess.check_output([dexdump,str(path)],text=True)
-                  descriptors.update(re.findall(r"(?m)^\s*Class descriptor\s*:\s*'([^']+)'$",dump))
+                  dump=subprocess.check_output([dexdump,str(path)])
+                  descriptors.update(re.findall(rb"(?m)^[ \t]*Class descriptor[ \t]*:[ \t]*'([^'\r\n]+)'\r?$",dump))
               for name in ("Lcom/google/android/gms/auth/api/identity/AuthorizationRequest;",
                            "Lcom/vuelty/travel/GoogleTripPickerAuthorization;",
                            "Lcom/vuelty/travel/GoogleCalendarReview;"):
-                  assert (name in descriptors)==enabled,name
+                  assert (name.encode('ascii') in descriptors)==enabled,name
               if enabled:
                   for scope in (b"https://www.googleapis.com/auth/drive.file\0",
                                 b"https://www.googleapis.com/auth/calendar.app.created\0"):
