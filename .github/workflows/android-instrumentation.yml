@@ -175,7 +175,11 @@ jobs:
           test "$FOCUSED_UI" = false
           expected=b2b6bb685f9b159e5e1842d6a10f2931408283b2
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = "$expected"
+          test "$(git rev-parse HEAD^)" = 51cad51cad5c302efc514acadf65e6c66cb66413
+          test "$(git rev-parse HEAD^^)" = "$expected"
+          test "$(git rev-list --count "$expected"..HEAD)" = 2
+          test "$(git diff --name-only "$expected" HEAD^)" = .github/workflows/android-instrumentation.yml
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/android-instrumentation.yml
           test "$(git diff --name-only "$expected" HEAD)" = .github/workflows/android-instrumentation.yml
           git checkout --detach "$expected"
           test "$(git rev-parse HEAD)" = "$expected"
@@ -301,7 +305,9 @@ jobs:
                       if mode=='drive': active[filename]=shape
                       else: assert shape==active[filename],(mode,filename,'opt-in authority differs')
               deps=(path/'dependencies.txt').read_text(); assert not re.search(r'\b(?:FAILED|UNRESOLVED|Could not resolve|Could not find)\b',deps,re.I)
-              assert ('com.google.android.gms:play-services-auth:22.0.0' in deps)==on
+              auth=[line for line in deps.splitlines() if re.search(r'com\.google\.android\.gms:play-services-auth:',line)]
+              assert bool(auth)==on,(mode,'unexpected or missing auth coordinate')
+              assert all(re.search(r'com\.google\.android\.gms:play-services-auth:22\.0\.0(?:\s|$)',line) and ' -> ' not in line for line in auth),(mode,'auth substitution or unpinned version',auth)
               if mode=='drive': ond=deps
               elif on: assert deps==ond,(mode,'different Google dependency graph')
               dex=(path/'dex.txt').read_text(); assert ('Lcom/google/android/gms/auth/api/identity/AuthorizationRequest;' in dex)==on
@@ -313,7 +319,9 @@ jobs:
               assert set(re.findall(scope_pattern,db))==({drive_scope} if d else set()),(mode,'Drive scope')
               assert ('Lcom/vuelty/travel/GoogleTripPickerAuthorization;' in dex)==d
               for text,enabled in [(cb,c),(db,d)]:
-                  assert ('setRequestedScopes' in text)==enabled and ('setOptOutIncludingGrantedScopes' in text)==enabled
+                  for method in ('setRequestedScopes','setOptOutIncludingGrantedScopes'):
+                      calls=re.findall(r'// (?:InterfaceMethod|Method) [^\n]*\.'+method+r':',text)
+                      assert len(calls)==int(enabled),(mode,method,len(calls))
               for bad in ('refreshGoogleCalendarReview:','sendGoogleCalendarOutbound:','prepareGoogleCalendarOutbound:','GoogleCalendarInboundSelection:','GoogleCalendarLinkedConflictContent:'):
                   assert bad not in cb,(mode,bad)
               if c: assert 'connectAfterApprovalWithReceipt' in cb and 'disconnectGoogleCalendarReview' in cb
