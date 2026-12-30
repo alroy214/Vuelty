@@ -1,43 +1,57 @@
 name: Android persistence instrumentation
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - 'android/shared-preferences.rev'
-      - 'scripts/bootstrap-shared-preferences.sh'
-      - 'scripts/vuelty_persistence_instrumentation.sh'
-      - 'android/app/src/androidTest/**'
-      - 'android/app/src/main/java/com/vuelty/travel/TripRepository.kt'
-      - 'android/app/src/main/java/com/vuelty/travel/CalendarWorkspaceRepository.kt'
-      - 'android/app/src/main/**'
-      - 'android/app/src/debug/**'
-      - 'android/app/src/previewDistribution/**'
-      - 'android/app/src/withoutTravelModel/**'
-      - 'android/engine-companion/src/main/aidl/**'
-      - 'android/**/*.gradle'
-      - 'android/**/*.gradle.kts'
-      - 'android/**/gradle.properties'
-      - 'android/**/gradlew'
-      - 'android/**/gradlew.bat'
-      - 'android/**/gradle/**'
-      - 'android/app/lint.xml'
-      - '.github/workflows/android-instrumentation.yml'
+    inputs:
+      focused_google_room_journal:
+        description: 'Run exact integrated unsigned Normal and Drive UI fixtures (isolated QA ref only)'
+        type: boolean
+        required: true
+        default: false
 permissions:
   contents: read
 concurrency:
-  group: persistence-${{ github.ref }}
-  cancel-in-progress: true
+  group: google-integrated-final-proof-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
-  persistence:
+  google-integrated-final-proof:
+    if: github.event_name == 'workflow_dispatch' && inputs.focused_google_room_journal == true && github.ref == 'refs/heads/review/vuelty-google-integrated-final-qa'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2 # Include both parents for the exact PR merge comparison.
-      - name: Provision pinned shared preferences
-        working-directory: .
-        run: bash scripts/bootstrap-shared-preferences.sh
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Bind exactly one workflow-only commit to independently reviewed source
+        run: |
+          set -euo pipefail
+          expected=3961e07fc7955a421530c298e6b73e1539ff1bc7
+          test "$GITHUB_REF" = refs/heads/review/vuelty-google-integrated-final-qa
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$expected"
+          test "$(git rev-list --count "$expected"..HEAD)" = 1
+          test "$(git diff --name-only "$expected" HEAD)" = .github/workflows/android-instrumentation.yml
+          git checkout --detach "$expected"
+          test "$(git rev-parse HEAD)" = "$expected"
+          echo "Exact source $expected; synthetic only, no provider or signer."
+      - name: Prove KVM character device access before any build
+        run: |
+          set -euo pipefail
+          proof="$RUNNER_TEMP/vuelty-google-room-proof"
+          mkdir -p "$proof"
+          {
+            echo "Runner image: ${ImageOS:-unknown} ${ImageVersion:-unknown}"
+            id
+            ls -l /dev/kvm || true
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+            sudo udevadm control --reload-rules || { echo 'KVM_UDEV_RELOAD_FAILED'; exit 1; }
+            sudo udevadm trigger --name-match=kvm || { echo 'KVM_UDEV_TRIGGER_FAILED'; exit 1; }
+            sudo udevadm settle --timeout=15 || { echo 'KVM_UDEV_SETTLE_TIMEOUT'; exit 1; }
+            ls -l /dev/kvm || true
+            if [[ ! -c /dev/kvm ]]; then echo 'KVM_DEVICE_MISSING_OR_NOT_CHARACTER'; exit 1; fi
+            if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then echo 'KVM_DEVICE_ACCESS_UNAVAILABLE'; exit 1; fi
+            echo 'PASS KVM device access; actual acceleration checked after SDK provisioning'
+          } 2>&1 | tee "$proof/kvm.txt"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -45,37 +59,132 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.13'
-      # Resolve dependencies and build both APKs before booting the emulator.
-      # The connected test task below still installs and runs the full suite.
-      - name: Assemble app and instrumentation APKs
-        working-directory: android
-        run: gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
-      - name: Check instrumentation command syntax
-        run: bash -n scripts/vuelty_persistence_instrumentation.sh
-      - name: Enable hardware acceleration
+          cache-read-only: true
+      - name: Validate exact publisher proof; build two unsigned Normal variants
         run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
+          set -euo pipefail
+          proof="$RUNNER_TEMP/vuelty-google-room-proof"
+          bash scripts/bootstrap-shared-preferences.sh
+          python3 -I - "$proof/publisher-proof.py" <<'PY'
+          import hashlib,pathlib,sys,textwrap
+          src=pathlib.Path(".github/workflows/vuelty-modern-main-preview.yml").read_bytes()
+          assert hashlib.sha256(src).hexdigest()=="32862ea550cffcfec34adaef4be259428b701bffcf19ef91e4588f9cda5c2a8e"
+          source=src.decode()
+          start='          python3 -I - "$apk" "$PREVIEW_VARIANT" "$GOOGLE_INTEGRATION" "$tools/aapt" "$tools/dexdump" <<\'PY\'\n'
+          end='\n          PY\n          mkdir unsigned'
+          assert source.count(start)==source.count(end)==1
+          body=textwrap.dedent(source.split(start,1)[1].split(end,1)[0])+'\n'
+          assert hashlib.sha256(body.encode()).hexdigest()=="05ea208fbdcf01052e693e9b498a75382237007fcad4ee937f7fbc303e2eb917"
+          pathlib.Path(sys.argv[1]).write_text(body,encoding="utf-8")
+          PY
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          for tool in apksigner aapt dexdump; do test -x "$tools/$tool"; done
+          for enabled in true false; do
+            gradle --no-daemon --no-parallel --max-workers=1 -p android :app:assembleRelease \
+              -PvueltyChannel=preview -PvueltyVersionCode=10004 -PvueltyModelRuntime=none \
+              -PvueltyGoogleDrivePreview="$enabled" -PvueltyGoogleCalendarNormalPreview="$enabled"
+            mapfile -t apks < <(find android/app/build/outputs/apk/release -maxdepth 1 -name '*.apk' -type f)
+            [[ ${#apks[@]} -eq 1 && -s "${apks[0]}" && ! -L "${apks[0]}" ]]
+            apk="${apks[0]}"
+            if "$tools/apksigner" verify "$apk"; then echo "Unexpected signed APK"; exit 1; fi
+            badging=$("$tools/aapt" dump badging "$apk")
+            [[ "$(sed -n '/^package: /p' <<< "$badging")" == "package: name='com.vuelty.travel.preview' versionCode='10004' versionName='0.3.0-preview'"* ]]
+            if grep -Fq 'application-debuggable' <<< "$badging"; then echo "Unexpected debuggable APK"; exit 1; fi
+            {
+              sha256sum "$apk"
+              python3 -I "$proof/publisher-proof.py" "$apk" normal "$enabled" "$tools/aapt" "$tools/dexdump"
+            } 2>&1 | tee "$proof/normal-$enabled.txt"
+            echo "PASS actual unsigned Normal build and publisher artifact proof: Google opt-in=$enabled" >> "$GITHUB_STEP_SUMMARY"
+          done
+      - name: Reject actual Stable and AI opt-ins independently
+        run: |
+          set -euo pipefail
+          proof="$RUNNER_TEMP/vuelty-google-room-proof"
+          for variant in stable ai; do
+            if [[ "$variant" == stable ]]; then channel=stable; model=none; else channel=preview; model=preview; fi
+            for feature in drive calendar; do
+              drive=false; calendar=false
+              if [[ "$feature" == drive ]]; then
+                drive=true; expected="Google Drive opt-in is limited to the slim Normal Preview distribution."
+              else
+                calendar=true; expected="Google Calendar opt-in is limited to the slim Normal Preview distribution."
+              fi
+              log="$proof/reject-$variant-$feature.txt"
+              if gradle --no-daemon -p android :app:tasks -PvueltyChannel="$channel" -PvueltyVersionCode=10004 -PvueltyModelRuntime="$model" \
+                 -PvueltyGoogleDrivePreview="$drive" -PvueltyGoogleCalendarNormalPreview="$calendar" > "$log" 2>&1; then
+                echo "Unexpected accepted $variant $feature"; exit 1
+              fi
+              grep -F "$expected" "$log"
+            done
+          done
+          echo 'PASS Stable and AI independently reject both opt-in flags (four actual configuration negatives)' >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify exact eight restored Muse unit guards on combined source
+        run: |
+          set -euo pipefail
+          gradle --no-daemon -p android :app:testDebugUnitTest --tests com.vuelty.travel.CalendarSwipeMotionTest --tests com.vuelty.travel.CalendarNotBlankGuardTest
+          proof="$RUNNER_TEMP/vuelty-google-room-proof/gesture-unit"
+          mkdir -p "$proof"
+          cp android/app/build/test-results/testDebugUnitTest/TEST-*.xml "$proof/"
+          python3 -I - "$proof" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          from pathlib import Path
+          import sys,xml.etree.ElementTree as ET
+          expected={('com.vuelty.travel.CalendarSwipeMotionTest',m) for m in (
+            'pageFollowsTheFingerOneToOne','pageNeverTravelsPastItsOwnWidth','pagingSwipeExitsTowardsTheFinger',
+            'adjacentPreviewFollowsTheSwipeDirection','adjacentPreviewSitsOneWidthToTheUncoveredSide','shortSwipeSpringsBackInsteadOfExiting')}
+          expected.update(('com.vuelty.travel.CalendarNotBlankGuardTest',m) for m in (
+            'restoredPreGoogleCalendarGesturesArePresent','blankPagerPatternCannotReturn'))
+          cases=[c for f in Path(sys.argv[1]).glob('TEST-*.xml') for c in ET.parse(f).iter('testcase')]
+          assert len(cases)==8 and {(c.get('classname'),c.get('name')) for c in cases}==expected
+          assert all(c.find(t) is None for c in cases for t in ('skipped','failure','error'))
+          print('PASS 8 exact restored gesture/blank-calendar unit guards')
+          PY
+      - name: Assemble exact Debug app and four new Drive UI fixtures
+        run: |
+          set -euo pipefail
+          gradle --no-daemon -p android :app:assembleDebug :app:assembleDebugAndroidTest
       - uses: reactivecircus/android-emulator-runner@v2
-        env:
-          VUELTY_PERSISTENCE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          VUELTY_PROVE_EMBEDDED_ASK: ${{ github.event_name == 'pull_request' && (github.head_ref == 'review/unified-ask-offline-settings' || github.head_ref == 'fix/schedule-seven-day-arbitrary-range') }}
         with:
           api-level: 35
           arch: x86_64
           target: google_apis
           disable-animations: true
-          script: bash scripts/vuelty_persistence_instrumentation.sh
+          disable-linux-hw-accel: false
+          pre-emulator-launch-script: >-
+            bash -euo pipefail -c 'proof="$RUNNER_TEMP/vuelty-google-room-proof";
+            { emulator="$ANDROID_HOME/emulator/emulator";
+            test -x "$emulator" || { echo "ANDROID_EMULATOR_NOT_PROVISIONED"; exit 1; };
+            "$emulator" -accel-check || { echo "KVM_ACCEL_CHECK_FAILED"; exit 1; };
+            echo "PASS actual KVM emulator acceleration before launch"; } 2>&1 | tee "$proof/accel.txt";
+            touch "$proof/accel-passed"'
+          script: >-
+            test -f "$RUNNER_TEMP/vuelty-google-room-proof/accel-passed" &&
+            gradle --no-daemon -p android :app:connectedDebugAndroidTest
+            '-Pandroid.testInstrumentationRunnerArguments.class=com.vuelty.travel.GoogleTripDriveImportUiTest#openingAndCancellingSourceMenuDoesNotCreateTrip,com.vuelty.travel.GoogleTripLinkedRefreshUiTest#openingAndCancellingRefreshDoesNotAuthorizeOrWrite,com.vuelty.travel.GoogleTripLinkedRefreshUiTest#eventSummaryUsesStableUidAndDistinguishesTombstoneFromChangedRow,com.vuelty.travel.GoogleTripLinkedRefreshUiTest#categoryOnlyChangeShowsBothActualCategoriesAndColorSwatches'
+      - name: Verify four exact native Drive UI fixtures
+        run: |
+          set -euo pipefail
+          test -z "${PYTHONOPTIMIZE:-}"
+          proof="$RUNNER_TEMP/vuelty-google-room-proof/room"
+          mkdir -p "$proof"
+          cp -R android/app/build/outputs/androidTest-results/. "$proof/"
+          python3 -I - "$proof" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          from pathlib import Path
+          import sys,xml.etree.ElementTree as ET
+          expected={('com.vuelty.travel.GoogleTripDriveImportUiTest','openingAndCancellingSourceMenuDoesNotCreateTrip')}
+          expected.update(('com.vuelty.travel.GoogleTripLinkedRefreshUiTest',m) for m in (
+            'openingAndCancellingRefreshDoesNotAuthorizeOrWrite','eventSummaryUsesStableUidAndDistinguishesTombstoneFromChangedRow',
+            'categoryOnlyChangeShowsBothActualCategoriesAndColorSwatches'))
+          cases=[c for f in Path(sys.argv[1]).rglob('TEST-*.xml') for c in ET.parse(f).iter('testcase')]
+          actual={(c.get('classname'),c.get('name')) for c in cases}
+          assert len(cases)==4 and actual==expected,actual
+          assert all(c.find(t) is None for c in cases for t in ('skipped','failure','error'))
+          print('PASS 4 actual native Drive import/refresh UI fixtures, no provider')
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: persistence-test-results
-          path: android/app/build/outputs/androidTest-results/
-          if-no-files-found: ignore
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: embedded-ask-test-results
-          path: ${{ runner.temp }}/vuelty-embedded-ask-results/
-          if-no-files-found: ignore
+          name: google-integrated-final-proof
+          path: |
+            ${{ runner.temp }}/vuelty-google-room-proof/
+            android/app/build/outputs/androidTest-results/
+          if-no-files-found: error
