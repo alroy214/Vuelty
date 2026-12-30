@@ -30,6 +30,7 @@ import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.AccountPicker
 import com.google.android.gms.common.api.Scope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -39,6 +40,11 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+
+internal fun exactCalendarAuthorizationRequest(account:Account):AuthorizationRequest=
+    AuthorizationRequest.builder().setAccount(account)
+        .setRequestedScopes(listOf(Scope(VUELTY_GOOGLE_CALENDAR_SCOPE)))
+        .setOptOutIncludingGrantedScopes(true).build()
 
 private data class GoogleCalendarReview(val account: Account, val choice: GoogleCalendarConnectionChoice,
     val retained:GoogleRememberedAccount.Lease?=null,val prior:GoogleCalendarBinding?=null)
@@ -51,9 +57,28 @@ internal fun GoogleCalendarConnectEntry(
     readDayZones: (Set<LocalDate>, Long) -> Map<LocalDate, ZoneId> = { _, _ -> emptyMap() },
     onApply: (GoogleCalendarInboundApproval) -> Unit = {},
     readOutboundVisit: (GoogleCalendarOutboundReview) -> GoogleCalendarVisit? = { null },
+    foreground: GoogleForegroundController? = null,
 ) {
     var open by remember { mutableStateOf(false) }
-    OutlinedButton(onClick = { open = true },
+    var opening by remember { mutableStateOf(false) }
+    var manualAdmission by remember{mutableStateOf(false)}
+    val entryScope=rememberCoroutineScope()
+    fun openDialog(){
+        if(open||opening)return
+        if(foreground==null||!BuildConfig.GOOGLE_CALENDAR_PREVIEW_ENABLED){open=true;return}
+        if(!foreground.beginManual())return
+        manualAdmission=true;opening=true
+        entryScope.launch(start=CoroutineStart.UNDISPATCHED) {
+            try{foreground.awaitManual();open=true}
+            catch(c:CancellationException){foreground.endManual();manualAdmission=false;throw c}
+            catch(_:Exception){foreground.endManual();manualAdmission=false}
+            finally{opening=false}
+        }
+    }
+    DisposableEffect(foreground){onDispose{if(manualAdmission)foreground?.releaseUnclaimedManual()}}
+    val requested=foreground?.calendarOpen==true
+    LaunchedEffect(requested){if(requested){foreground?.consumeCalendarOpen();openDialog()}}
+    OutlinedButton(onClick = { openDialog() },
         modifier = Modifier.padding(horizontal = 12.dp).testTag("google-calendar-setup")) {
         Text(stringResource(R.string.google_calendar_title))
     }
@@ -67,12 +92,15 @@ internal fun GoogleCalendarConnectEntry(
         )
         return
     }
-    GoogleCalendarConnectDialog(workspace,saving, onDismiss = { open = false })
+    DisposableEffect(open){if(manualAdmission)foreground?.transferManualToDialog();onDispose{}}
+    GoogleCalendarConnectDialog(workspace,saving,onDismiss={open=false},onSessionDisposed={
+        if(manualAdmission){foreground?.endManual();manualAdmission=false}
+    })
 }
 
 @Composable
 private fun GoogleCalendarConnectDialog(
-    workspace: CalendarWorkspace, saving: Boolean, onDismiss: () -> Unit,
+    workspace: CalendarWorkspace, saving: Boolean, onDismiss: () -> Unit, onSessionDisposed:()->Unit,
 ) {
     val context = LocalContext.current
     val client = remember(context) { Identity.getAuthorizationClient(context) }
@@ -117,8 +145,15 @@ private fun GoogleCalendarConnectDialog(
         onDispose {
             validCallback = false
             alive.set(false)
-            // Disconnect releases only session memory; do not wait on an in-flight IO lock on the UI thread.
-            installedSession.value?.let { current -> CoroutineScope(Dispatchers.IO).launch { current.disconnect() } }
+            // Release the shared manual lane only after the dialog's coroutine and any in-flight session work have ended.
+            val current=installedSession.value
+            fun releaseAfterWork(){
+                CoroutineScope(Dispatchers.IO).launch{
+                    try{current?.disconnect()}finally{withContext(Dispatchers.Main.immediate){onSessionDisposed()}}
+                }
+            }
+            val job=task.coroutineContext[kotlinx.coroutines.Job]
+            if(job==null)releaseAfterWork() else job.invokeOnCompletion{releaseAfterWork()}
         }
     }
 
@@ -218,10 +253,7 @@ private fun GoogleCalendarConnectDialog(
         pending = approval
         busy = true
         try {
-            val request = AuthorizationRequest.builder().setAccount(approval.account)
-                .setRequestedScopes(listOf(Scope(VUELTY_GOOGLE_CALENDAR_SCOPE)))
-                .setOptOutIncludingGrantedScopes(true)
-                .build()
+            val request = exactCalendarAuthorizationRequest(approval.account)
             client.authorize(request)
                 .addOnSuccessListener { result ->
                     if (!validCallback || pending != approval) return@addOnSuccessListener
