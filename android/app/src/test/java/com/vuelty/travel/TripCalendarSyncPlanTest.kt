@@ -37,7 +37,7 @@ class TripCalendarSyncPlanTest {
         assertEquals(6, labels.labels.size)
         assertEquals(6, labels.labels.map { UUID.fromString(it.id) }.distinct().size)
         assertEquals(labels.labels, TripCalendarSyncPlan.labels(binding.tripUid))
-        assertTrue(TripCalendarSyncPlan.labels("another-trip").none { label -> labels.labels.any { it.id == label.id } })
+        assertEquals(labels.labels, TripCalendarSyncPlan.labels("another-trip"))
         Category.entries.forEach { category ->
             val body = request(plan(event(category))).body
             assertEquals(labels.labels.single { it.name == category.name }.id, body["eventLabelId"])
@@ -283,6 +283,7 @@ class TripCalendarSyncPlanTest {
             assertTrue(get.path.startsWith("/calendar/v3/calendars/"))
             assertTrue(get.path.contains("/events/") && get.path.contains(intent.remoteId))
             assertTrue(get.headers.isEmpty() && get.body.isEmpty())
+            assertFalse(get.path.contains("eventLabelVersion"))
             val observed = TripCalendarEventRead.Present(intent.binding.calendarId, intent.remoteId, reply.etag,
                 intent.remoteId, false, false, false, true, intent.request.body - "id")
             val reader = overrideRead
