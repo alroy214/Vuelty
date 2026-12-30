@@ -45,7 +45,7 @@ internal object TripCalendarInboundWire {
         if(response.status!=200||meta.status=="cancelled"||meta.etag==null||meta.etag==known.etag)return null
         val body=response.body
         if(body.opt("id")!=meta.id||body.opt("etag")!=meta.etag||body.opt("status")!=meta.status)return null
-        val intended=TripCalendarSyncPlan.confirmedMirrorCreateRequest(binding,known.base)?:return null
+        val intended=TripCalendarSyncPlan.receiptMirrorCreateRequest(binding,known.base)?:return null
         val decoded=try{TripCalendarCreateWire.decodeEvent(response,binding,meta.id,intended) as? TripCalendarEventRead.Present}
             catch(_:Exception){null}
         if(decoded==null)return TripCalendarEventRead.Present(binding.calendarId,meta.id,meta.etag,null,

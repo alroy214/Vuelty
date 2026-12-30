@@ -257,6 +257,38 @@ internal object TripCalendarSyncPlan {
             body=eventFields(event,marker,label.id,start,end)+("id" to marker))
     }
 
+
+    /** Only explicit ordinary planned rows may establish an editable mirror. */
+    internal fun ordinaryPlanCreateRequest(binding:TripCalendarSyncBinding,event:TripCalendarSyncEvent,
+        selectedScenario:String):TripCalendarRequestPlan? {
+        if(binding.tripUid!=event.tripUid||!validRow(event)||!syncKey(selectedScenario)||
+            event.status!="PLAN"||event.timePrecision !in setOf("CONFIRMED","PROPOSED")||event.locked||
+            event.deleted||!event.includeDefault||event.eventUid.startsWith("gcal-")||
+            (event.scenario!="ALL"&&event.scenario!=selectedScenario))return null
+        val start=event.start.resolved()?:return null;val end=event.end?.resolved()?:return null
+        if(!end.toInstant().isAfter(start.toInstant()))return null
+        val marker=stableVueltyGoogleEventId(event.tripUid,event.eventUid)
+        val label=labels(event.tripUid).single{it.name==event.category.name}
+        return TripCalendarRequestPlan(TripCalendarHttpMethod.POST,eventsPath(binding)+"?eventLabelVersion=1&sendUpdates=none",
+            body=eventFields(event,marker,label.id,start,end)+("id" to marker))
+    }
+    /** Durable receipt validation is about the recorded row, not a future scenario selection. */
+    internal fun receiptMirrorCreateRequest(binding:TripCalendarSyncBinding,event:TripCalendarSyncEvent):TripCalendarRequestPlan? =
+        confirmedMirrorCreateRequest(binding,event)?:ordinaryPlanCreateRequest(binding,event,event.scenario)
+
+    /** No downgrade, adoption, unselected scenario or protected PATCH. Exact prior strong tag. */
+    internal fun ordinaryPlanRequest(binding:TripCalendarSyncBinding,event:TripCalendarSyncEvent,
+        previous:TripCalendarEventReceipt?,selectedScenario:String):TripCalendarRequestPlan? {
+        val desired=ordinaryPlanCreateRequest(binding,event,selectedScenario)?:return null
+        if(previous==null)return desired
+        if(previous.binding!=binding||previous.remoteId!=stableVueltyGoogleEventId(binding.tripUid,event.eventUid)||
+            previous.base.eventUid!=event.eventUid||previous.base.revision>=event.revision||
+            !validVueltyCalendarEtag(previous.etag)||
+            ordinaryPlanCreateRequest(binding,previous.base,selectedScenario)==null)return null
+        return TripCalendarRequestPlan(TripCalendarHttpMethod.PATCH,eventsPath(binding)+"/"+segment(previous.remoteId)+
+            "?eventLabelVersion=1&sendUpdates=none",mapOf("If-Match" to previous.etag),desired.body-"id")
+    }
+
     private fun eventFields(e: TripCalendarSyncEvent, id: String, label: String, start: OffsetDateTime, end: OffsetDateTime): Map<String, Any> {
         fun endpoint(t: OffsetDateTime, zone: ZoneId?) = mapOf("dateTime" to DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(t), "timeZone" to checkNotNull(zone).id)
         return mapOf("summary" to e.title, "start" to endpoint(start, e.start.zone), "end" to endpoint(end, e.end?.zone),

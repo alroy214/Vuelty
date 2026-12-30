@@ -292,6 +292,8 @@ abstract class TravelDao {
         return TripSyncCanonical.review(anchor,stored,syncProtectedIds(anchor,waiting.workbook))
     }
 
+    internal fun calendarPlanProtectedIds(anchor:TripSyncAnchor,workbook:TripSyncIntegration.Workbook):Set<String> = syncProtectedIds(anchor,workbook)
+
     private fun syncProtectedIds(anchor: TripSyncAnchor,workbook: TripSyncIntegration.Workbook): Set<String> {
         val tripId=anchor.trip.id
         val candidateIds=anchor.events.map { it.id }.toSet()+workbook.core.events.map { it.eventUid }
@@ -1004,7 +1006,7 @@ abstract class TravelDao {
 }
 @Database(entities=[TripRow::class,EventRow::class,StayRow::class,MetaRow::class,
     TripSyncJournalRow::class,TripSyncDraftRow::class,TripSyncCanonicalState::class,
-    TripSyncCanonicalRow::class,TripCalendarJournalRow::class,TripCalendarRetiredScope::class,TripCalendarInboundCheckpointRow::class],version=6,exportSchema=true)
+    TripSyncCanonicalRow::class,TripCalendarJournalRow::class,TripCalendarRetiredScope::class,TripCalendarInboundCheckpointRow::class],version=7,exportSchema=true)
 abstract class TravelDatabase:RoomDatabase(){
     abstract fun travelDao():TravelDao
     companion object{
@@ -1060,10 +1062,15 @@ abstract class TravelDatabase:RoomDatabase(){
                     "FOREIGN KEY(tripId) REFERENCES trips(id) ON UPDATE NO ACTION ON DELETE CASCADE)")
             }
         }
+        internal val MIGRATION_6_7=object:Migration(6,7){
+            override fun migrate(db:SupportSQLiteDatabase){
+                db.execSQL("ALTER TABLE trip_calendar_event_journal ADD COLUMN pendingPlanIntent TEXT DEFAULT NULL")
+            }
+        }
         @Volatile private var instance:TravelDatabase?=null
         fun get(context:Context):TravelDatabase=instance?:synchronized(this){
             instance?:Room.databaseBuilder(context.applicationContext,TravelDatabase::class.java,"vuelty.db")
-                .addMigrations(MIGRATION_1_2,MIGRATION_2_3,MIGRATION_3_4,MIGRATION_4_5,MIGRATION_5_6).build().also{instance=it}
+                .addMigrations(MIGRATION_1_2,MIGRATION_2_3,MIGRATION_3_4,MIGRATION_4_5,MIGRATION_5_6,MIGRATION_6_7).build().also{instance=it}
         }
     }
 }
