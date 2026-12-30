@@ -2,7 +2,8 @@
 
 Navigation is by visible text / Compose test-tag resource-id from the
 uiautomator hierarchy, never by guessed coordinates for buttons. The only
-fixed coordinates are the horizontal pager swipe itself.
+fixed coordinates are the horizontal pager swipe itself, whose height is
+chosen per mode to land inside that mode's pager body.
 Note: leaf XML elements are falsy, so every find() result is tested
 with 'is not None', never by truthiness.
 """
@@ -13,13 +14,14 @@ import sys
 import time
 import xml.etree.ElementTree as ET
 
+# (surface, menu label, swipe y in device px on the 1080x2400 emulator)
 MODES = [
-    ("grid", "Calendar"),
-    ("agenda", "Agenda"),
-    ("compact", "Compact"),
-    ("long", "Multi-month"),
-    ("day", "Day details"),
-    ("month", "Month"),
+    ("grid", "Calendar", 1000),
+    ("agenda", "Agenda", 1000),
+    ("compact", "Compact", 700),
+    ("long", "Multi-month", 700),
+    ("day", "Day details", 1000),
+    ("month", "Month", 700),
 ]
 
 
@@ -77,27 +79,29 @@ def shot(name):
         raise RuntimeError(f"screenshot {name} too small: {len(data)}")
 
 
-def swipe_capture(prefix):
+def swipe_capture(prefix, y):
+    # 3s leftward drag: adjacent page must enter while the finger is down.
     proc = subprocess.Popen(
-        ["adb", "shell", "input", "swipe", "900", "1350", "300", "1350", "6000"]
+        ["adb", "shell", "input", "swipe", "950", str(y), "250", str(y), "3000"]
     )
-    time.sleep(2.5)
+    time.sleep(1.4)
     shot(f"{prefix}-mid-swipe.png")
     proc.wait(timeout=30)
     time.sleep(2)
     shot(f"{prefix}-after-swipe.png")
     root = dump(f"{prefix}-after-swipe.xml")
     print(prefix, "after texts:", texts(root)[:40], flush=True)
-    adb("shell", "input", "swipe", "300", "1350", "900", "1350", "500")
+    # Drag back to the original page for the next mode.
+    adb("shell", "input", "swipe", "250", str(y), "950", str(y), "500")
     time.sleep(2)
 
 
-def capture_mode(prefix):
+def capture_mode(prefix, y):
     time.sleep(2)
     shot(f"{prefix}-rest.png")
     root = dump(f"{prefix}-rest.xml")
     print(prefix, "rest texts:", texts(root)[:40], flush=True)
-    swipe_capture(prefix)
+    swipe_capture(prefix, y)
 
 
 def main():
@@ -134,11 +138,11 @@ def main():
     else:
         shot("calendar-not-open.png")
         raise RuntimeError("calendar View control never appeared")
-    capture_mode("calendar-default")
+    capture_mode("calendar-default", 1000)
     shutil.copyfile("calendar-default-rest.png", "calendar-screenshot.png")
     shutil.copyfile("calendar-default-mid-swipe.png", "calendar-swipe-screenshot.png")
     shutil.copyfile("calendar-default-after-swipe.png", "calendar-after-swipe-screenshot.png")
-    for surface, label in MODES:
+    for surface, label, y in MODES:
         root = dump(f"calendar-{surface}-before-menu.xml")
         button = find(root, rid="calendar-view-mode")
         if button is None:
@@ -161,7 +165,7 @@ def main():
             shot(f"calendar-{surface}-menu-missing.png")
             raise RuntimeError(f"menu item {surface}/{label} not found")
         tap(item, f"{surface} ({label})")
-        capture_mode(f"calendar-{surface}")
+        capture_mode(f"calendar-{surface}", y)
     print("all calendar modes captured", flush=True)
     return 0
 
