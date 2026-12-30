@@ -97,4 +97,48 @@ class GoogleRememberedAccountTest {
             assertNull(store().load(route)) // actual old ciphertext cannot be opened with retired key
         }finally{dir.deleteRecursively()}
     }
+    @Test fun perTripForegroundPermissionDefaultsOffAndCannotFollowAccountOrAnotherTrip(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val dir=File(context.cacheDir,"foreground-permission-"+UUID.randomUUID()).apply{check(mkdir())}
+        val key=SecretKeySpec(ByteArray(32){6},"AES")
+        val parent=GoogleRememberedRoute.drive(binding.copy(selectionNonce="auto-"+UUID.randomUUID()))
+        try{
+            val store=GoogleRememberedAccount.fixture(dir){key}
+            assertTrue(store.remember(parent,store.beginExplicitEnrollment(parent),account){true})
+            val lease=checkNotNull(store.load(parent))
+            val origins=mutableMapOf("trip-a" to TripGoogleForegroundOrigin("trip-a",UUID.randomUUID().toString()),
+                "trip-b" to TripGoogleForegroundOrigin("trip-b",UUID.randomUUID().toString()))
+            val permissions=GoogleForegroundPermission(store){origins[it]}
+            val provider=GoogleForegroundProvider.DRIVE
+            val firstOrigin=checkNotNull(origins["trip-a"])
+            assertNull(permissions.load(parent,lease,provider,"trip-a"))
+            assertFalse(permissions.enabledAfterExplicitApproval(parent,lease,provider,firstOrigin){false})
+            assertTrue(permissions.enabledAfterExplicitApproval(parent,lease,provider,firstOrigin){true})
+            val access=checkNotNull(permissions.load(parent,lease,provider,"trip-a"))
+            assertTrue(permissions.current(access))
+            val reopened=GoogleForegroundPermission(GoogleRememberedAccount.fixture(dir){key}){origins[it]}
+            assertTrue(reopened.current(checkNotNull(reopened.load(parent,lease,provider,"trip-a"))))
+            assertNull(reopened.load(parent,lease,provider,"trip-b"))
+            assertNull(reopened.load(parent,lease,GoogleForegroundProvider.CALENDAR,"trip-a"))
+            assertTrue(reopened.disable(parent,lease,provider,firstOrigin))
+            assertFalse(permissions.current(access));assertTrue(store.current(parent,lease))
+            assertTrue(permissions.enabledAfterExplicitApproval(parent,lease,provider,firstOrigin){true})
+            val second=checkNotNull(permissions.load(parent,lease,provider,"trip-a"))
+            origins.remove("trip-a")
+            assertFalse(permissions.current(second));assertNull(permissions.load(parent,lease,provider,"trip-a"))
+            val newOrigin=TripGoogleForegroundOrigin("trip-a",UUID.randomUUID().toString())
+            origins["trip-a"]=newOrigin
+            assertFalse(permissions.enabledAfterExplicitApproval(parent,lease,provider,firstOrigin){true})
+            assertNull(permissions.load(parent,lease,provider,"trip-a"))
+            assertTrue(permissions.enabledAfterExplicitApproval(parent,lease,provider,newOrigin){true})
+            val newAccess=checkNotNull(permissions.load(parent,lease,provider,"trip-a"))
+            assertTrue(permissions.disable(parent,lease,provider,firstOrigin))
+            assertTrue(permissions.current(newAccess))
+            assertTrue(store.forget(parent));assertFalse(permissions.current(second));assertFalse(permissions.current(newAccess))
+            assertTrue(store.remember(parent,store.beginExplicitEnrollment(parent),account){true})
+            val renewed=checkNotNull(store.load(parent))
+            assertNotEquals(lease.generation,renewed.generation)
+            assertNull(permissions.load(parent,renewed,provider,"trip-a"))
+        }finally{dir.deleteRecursively()}
+    }
 }
