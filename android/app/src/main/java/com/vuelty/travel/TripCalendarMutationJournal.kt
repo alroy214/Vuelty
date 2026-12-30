@@ -136,6 +136,15 @@ internal class RoomTripCalendarMutationStore(private val db:TravelDatabase,
             true
         } ?:false
 
+    /** The real port rechecks this exact reserved request and durable row immediately before wire. */
+    internal fun confirmReservedForWire(intent:TripCalendarMutationIntent,expected:TripCalendarMutationSnapshot):Boolean =
+        authorized(intent.binding) { ownership,access ->
+            if(!matches(intent,expected))return@authorized false
+            val saved=row(intent.binding,intent.remoteId) ?:return@authorized false
+            saved.pendingKey==fingerprint(intent,expected) && saved.receiptCells==null && saved.remoteEtag==null &&
+                load(intent.binding,intent.remoteId,ownership,access)==expected.copy(pending=true)
+        } ?:false
+
     override fun commit(intent:TripCalendarMutationIntent,expected:TripCalendarMutationSnapshot,receipt:TripCalendarEventReceipt):Boolean =
         authorized(intent.binding) { ownership,access ->
             if(!matches(intent,expected) || receipt.binding!=intent.binding || receipt.remoteId!=intent.remoteId ||
