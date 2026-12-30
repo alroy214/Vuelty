@@ -51,6 +51,17 @@ private fun StayRow.model()=Stay(id,name,LocalDate.parse(checkIn),LocalDate.pars
 
 @Dao
 abstract class TravelDao {
+    @Query("SELECT * FROM trip_calendar_event_journal WHERE tripId=:tripId AND accountKey=:accountKey AND calendarId=:calendarId AND remoteId=:remoteId")
+    internal abstract fun calendarMutationJournal(tripId:String,accountKey:String,calendarId:String,remoteId:String):TripCalendarJournalRow?
+    @Insert internal abstract fun insertCalendarMutationJournal(row:TripCalendarJournalRow)
+    @Update internal abstract fun updateCalendarMutationJournal(row:TripCalendarJournalRow):Int
+    @Query("SELECT * FROM trip_calendar_event_journal WHERE tripId=:tripId")
+    protected abstract fun calendarJournalForRetirement(tripId:String):List<TripCalendarJournalRow>
+    @Query("SELECT digest FROM trip_calendar_retired_scope WHERE digest=:digest")
+    internal abstract fun retiredCalendarMutationScope(digest:String):String?
+    @Insert(onConflict=OnConflictStrategy.IGNORE)
+    protected abstract fun insertRetiredCalendarMutationScope(row:TripCalendarRetiredScope)
+
     @Query("SELECT * FROM trips ORDER BY start DESC, title") abstract fun trips():List<TripRow>
     @Query("SELECT * FROM trips WHERE id=:id") abstract fun trip(id:String):TripRow?
     @Query("SELECT * FROM events WHERE tripId=:id ORDER BY date, start, id") abstract fun events(id:String):List<EventRow>
@@ -569,7 +580,15 @@ abstract class TravelDao {
     }
 
     @Transaction open fun deleteTrip(id:String):Int {
+        if(trip(id)==null)return 0
+        // Retain only domain-separated anti-replay digests; the existing FK cascade removes all event payloads.
+        for(row in calendarJournalForRetirement(id)){
+            val digest=retiredCalendarScope(row.tripId,row.accountKey,row.calendarId,row.remoteId)
+            insertRetiredCalendarMutationScope(TripCalendarRetiredScope(digest))
+            check(retiredCalendarMutationScope(digest)==digest)
+        }
         val deleted = deleteTripRow(id)
+        check(deleted==1)
         if (deleted == 1) {
             deleteMetaPrefix(ConfirmedDayZone.tripPrefix(id))
             deleteMetaPrefix(eventCompletionPrefix(id))
@@ -979,7 +998,7 @@ abstract class TravelDao {
 }
 @Database(entities=[TripRow::class,EventRow::class,StayRow::class,MetaRow::class,
     TripSyncJournalRow::class,TripSyncDraftRow::class,TripSyncCanonicalState::class,
-    TripSyncCanonicalRow::class],version=4,exportSchema=true)
+    TripSyncCanonicalRow::class,TripCalendarJournalRow::class,TripCalendarRetiredScope::class],version=5,exportSchema=true)
 abstract class TravelDatabase:RoomDatabase(){
     abstract fun travelDao():TravelDao
     companion object{
@@ -1018,10 +1037,19 @@ abstract class TravelDatabase:RoomDatabase(){
                     "FOREIGN KEY(tripId) REFERENCES trip_sync_canonical(tripId) ON UPDATE NO ACTION ON DELETE CASCADE)")
             }
         }
+        internal val MIGRATION_4_5=object:Migration(4,5){
+            override fun migrate(db:SupportSQLiteDatabase){
+                db.execSQL("CREATE TABLE IF NOT EXISTS trip_calendar_event_journal (tripId TEXT NOT NULL, " +
+                    "accountKey TEXT NOT NULL, calendarId TEXT NOT NULL, remoteId TEXT NOT NULL, eventUid TEXT NOT NULL, " +
+                    "receiptCells TEXT, remoteEtag TEXT, pendingKey TEXT, PRIMARY KEY(tripId,accountKey,calendarId,remoteId), " +
+                    "FOREIGN KEY(tripId) REFERENCES trips(id) ON UPDATE NO ACTION ON DELETE CASCADE)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS trip_calendar_retired_scope (digest TEXT NOT NULL PRIMARY KEY)")
+            }
+        }
         @Volatile private var instance:TravelDatabase?=null
         fun get(context:Context):TravelDatabase=instance?:synchronized(this){
             instance?:Room.databaseBuilder(context.applicationContext,TravelDatabase::class.java,"vuelty.db")
-                .addMigrations(MIGRATION_1_2,MIGRATION_2_3,MIGRATION_3_4).build().also{instance=it}
+                .addMigrations(MIGRATION_1_2,MIGRATION_2_3,MIGRATION_3_4,MIGRATION_4_5).build().also{instance=it}
         }
     }
 }
