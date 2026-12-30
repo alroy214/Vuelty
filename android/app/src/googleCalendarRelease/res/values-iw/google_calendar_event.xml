@@ -30,4 +30,9 @@
     <string name="google_calendar_plan_update">עדכון ביומן Google</string>
     <string name="google_calendar_plan_planned">מתוכנן</string>
     <string name="google_calendar_plan_updated">עודכן ביומן Google</string>
+    <string name="google_calendar_recovery_action">אימות ביומן Google</string>
+    <string name="google_calendar_recovery_intro">בדיקת הגרסה שאושרה בעבר בלבד. לא תתבצע שליחה חוזרת.</string>
+    <string name="google_calendar_recovery_intended">הגרסה שאושרה בעבר</string>
+    <string name="google_calendar_recovery_verified">אומת ביומן Google</string>
+    <string name="google_calendar_workbook_pending">יש לפתור את השינויים בקובץ המקושר לפני שליחה או בדיקה של האירוע. לא נעשה ניסיון נוסף לשנות את היומן.</string>
 </resources>
