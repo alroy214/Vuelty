@@ -37,6 +37,7 @@ jobs:
             python3 scripts/calendar_screenshot_capture.py
       - name: Guard calendar screenshots
         run: |
+          python3 -m pip install --quiet Pillow
           for mode in default grid agenda compact long day month; do
             for stage in rest mid-swipe after-swipe; do
               test -s "calendar-$mode-$stage.png"
