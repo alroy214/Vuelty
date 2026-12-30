@@ -1,6 +1,5 @@
 package com.vuelty.travel
 
-import android.app.Application
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsSelected
@@ -12,6 +11,7 @@ import androidx.compose.ui.test.swipeUp
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import java.time.LocalDate
+import java.time.LocalTime
 import java.util.Locale
 import org.junit.After
 import org.junit.Before
@@ -35,30 +35,21 @@ class CalendarSwipeDefaultModeTest {
     @After fun restoreLocale() { Locale.setDefault(previous) }
 
     @Test fun defaultModeDiagonalSwipeFromEventCardPagesBothWays() {
-        val trip = TripRow(
-            id = "t", name = "Paris", destination = "Paris",
-            startDay = start.toEpochDay(), endDay = start.plusDays(13).toEpochDay(),
-            color = 0xFF176B87.toInt(),
-        )
-        val event = EventRow(
-            id = "e", tripId = "t", title = "Museum", day = start.plusDays(3).toEpochDay(),
-            startMinutes = 10 * 60, endMinutes = 11 * 60,
-            category = Category.SIGHTSEEING.name, location = "Gallery",
-        )
-        val application = ApplicationProvider.getApplicationContext<Application>()
-        val database = Room.inMemoryDatabaseBuilder(application, VueltyDatabase::class.java)
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, VueltyDatabase::class.java)
             .allowMainThreadQueries().build()
-        val repository = Repository(database)
-        repository.insertTrip(trip)
-        repository.insertEvent(event)
-        rule.setContent {
-            TripCalendar(
-                activity = rule.activity,
-                repository = repository,
-                trip = trip,
-                onTrips = {},
-            )
-        }
+        val trip = Trip(
+            id = "t", name = "Paris", destination = "Paris",
+            start = start, end = start.plusDays(13), color = 0xFF176B87.toInt(),
+        )
+        db.tripDao().insert(trip)
+        val event = Event(
+            id = "e", tripId = trip.id, title = "Museum", date = start.plusDays(3),
+            start = LocalTime.of(10, 0), end = LocalTime.of(11, 0),
+            category = Category.SIGHTSEEING, location = "Gallery",
+        )
+        db.eventDao().insert(event)
+        rule.setContent { TripCalendar(trip, db) }
         rule.onNodeWithTag("calendar-grid-date-$start").assertIsSelected()
         rule.onNodeWithTag("calendar-grid-body").performTouchInput { swipeUp(durationMillis = 500) }
         rule.onNodeWithTag("calendar-grid-date-$start").assertIsSelected()
@@ -78,6 +69,6 @@ class CalendarSwipeDefaultModeTest {
             )
         }
         rule.onNodeWithTag("calendar-grid-date-$start").assertIsSelected()
-        database.close()
+        db.close()
     }
 }
