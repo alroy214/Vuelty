@@ -3,6 +3,8 @@
 Navigation is by visible text / Compose test-tag resource-id from the
 uiautomator hierarchy, never by guessed coordinates for buttons. The only
 fixed coordinates are the horizontal pager swipe itself.
+Note: leaf XML elements are falsy, so every find() result is tested
+with 'is not None', never by truthiness.
 """
 import re
 import shutil
@@ -104,7 +106,7 @@ def main():
     while time.time() < deadline:
         root = dump("home-window.xml")
         print("home texts:", texts(root)[:40], flush=True)
-        if find(root, contains="View:"):
+        if find(root, contains="View:") is not None:
             opened = True
             break
         deny = find(root, text="Don't allow")
@@ -126,7 +128,7 @@ def main():
     while time.time() < deadline:
         root = dump("calendar-window.xml")
         print("calendar texts:", texts(root)[:40], flush=True)
-        if find(root, contains="View:"):
+        if find(root, contains="View:") is not None:
             break
         time.sleep(3)
     else:
@@ -138,7 +140,9 @@ def main():
     shutil.copyfile("calendar-default-after-swipe.png", "calendar-after-swipe-screenshot.png")
     for surface, label in MODES:
         root = dump(f"calendar-{surface}-before-menu.xml")
-        button = find(root, rid="calendar-view-mode") or find(root, contains="View:")
+        button = find(root, rid="calendar-view-mode")
+        if button is None:
+            button = find(root, contains="View:")
         if button is None:
             raise RuntimeError(f"view-mode button not found before {surface}")
         tap(button, "view-mode button")
@@ -147,7 +151,9 @@ def main():
         while time.time() < deadline:
             root = dump(f"calendar-{surface}-menu.xml")
             print(surface, "menu texts:", texts(root)[:40], flush=True)
-            item = find(root, rid=f"calendar-view-{surface}") or find(root, text=label)
+            item = find(root, rid=f"calendar-view-{surface}")
+            if item is None:
+                item = find(root, text=label)
             if item is not None:
                 break
             time.sleep(2)
