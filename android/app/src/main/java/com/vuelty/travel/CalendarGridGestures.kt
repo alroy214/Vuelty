@@ -68,7 +68,7 @@ private object CalendarSwipeClaim {
 private object CalendarSwipeMotion {
     var offsetX by mutableFloatStateOf(0f)
     var surfaceWidthPx = 0f
-    var settleJob: Job? = null; val scope = CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main)
+    var settleJob: Job? = null; var frameClock: androidx.compose.runtime.MonotonicFrameClock? = null; val scope get() = CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main + (frameClock ?: kotlin.coroutines.EmptyCoroutineContext))
 }
 
 /**
@@ -90,7 +90,7 @@ private object CalendarSwipeMotion {
 internal fun Modifier.pageFromCalendarSurface(rtl: Boolean, onPage: (Long) -> Unit): Modifier = composed {
     val currentRtl by rememberUpdatedState(rtl)
     val currentOnPage by rememberUpdatedState(onPage)
-    // Settle runs on CalendarSwipeMotion.scope: paging can dispose this surface mid-animation, and a composition scope would cancel it with the page left off-screen.
+    CalendarSwipeMotion.frameClock = androidx.compose.runtime.rememberCoroutineScope().coroutineContext[androidx.compose.runtime.MonotonicFrameClock]
     this
         .onSizeChanged { size ->
             if (size.width > CalendarSwipeMotion.surfaceWidthPx) {
