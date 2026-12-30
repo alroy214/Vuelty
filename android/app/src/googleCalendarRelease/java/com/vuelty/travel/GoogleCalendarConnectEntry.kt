@@ -315,12 +315,13 @@ private fun GoogleCalendarConnectDialog(
         task.launch {
             try {
                 val result=withContext(Dispatchers.IO) {
+                    val reviewJob=kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]
                     RoomTripCalendarCreateRuntime(TravelDatabase.get(context.applicationContext),store,account,current)
-                        .createAfterApproval(approval)
+                        .createAfterApproval(approval,continueReview={reviewJob?.isActive==true})
                 }
                 if(validCallback&&session===current&&ownership==receipt&&sameWorkspace(approval.binding.tripUid,revision)) {
                     message=when(result) {
-                        TripCalendarMutationResult.SAVED,TripCalendarMutationResult.NO_CHANGE -> R.string.google_calendar_event_added
+                        TripCalendarMutationResult.SAVED,TripCalendarMutationResult.NO_CHANGE -> if(approval.previous!=null)R.string.google_calendar_plan_updated else R.string.google_calendar_event_added
                         TripCalendarMutationResult.PENDING -> R.string.google_calendar_event_waiting
                         TripCalendarMutationResult.CONFLICT -> R.string.google_calendar_event_conflict
                         TripCalendarMutationResult.REVIEW -> R.string.google_calendar_event_review_again
@@ -343,6 +344,26 @@ private fun GoogleCalendarConnectDialog(
                     if(selection!=null) {
                         item {
                             Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+
+                                if(selection.event.status=="PLAN")Text(stringResource(R.string.google_calendar_plan_tentative))
+                                selection.previous?.let { previous ->
+                                    Text(stringResource(R.string.google_calendar_plan_previous))
+                                    Text(previous.base.title)
+                                    Text(stringResource(when(previous.base.category){
+                                        Category.STAY -> R.string.trip_calendar_category_stay
+                                        Category.TRANSIT -> R.string.trip_calendar_category_transit
+                                        Category.SIGHTSEEING -> R.string.trip_calendar_category_sightseeing
+                                        Category.FOOD -> R.string.trip_calendar_category_food
+                                        Category.SOCIAL -> R.string.trip_calendar_category_social
+                                        Category.OTHER -> R.string.trip_calendar_category_other
+                                    }))
+                                    CalendarMirrorEndpoint(previous.base.start,R.string.google_calendar_event_starts)
+                                    previous.base.end?.let { CalendarMirrorEndpoint(it,R.string.google_calendar_event_ends) }
+                                    if(previous.base.city.isNotBlank()&&previous.base.city!=previous.base.location)Text(previous.base.city)
+                                    if(previous.base.location.isNotBlank())Text(stringResource(R.string.google_calendar_event_location,previous.base.location))
+                                    if(previous.base.notes.isNotBlank())Text(stringResource(R.string.google_calendar_event_notes,previous.base.notes))
+                                    Text(stringResource(R.string.google_calendar_plan_new))
+                                }
                                 Text(selection.event.title)
                                 Text(stringResource(when(selection.event.category) {
                                     Category.STAY -> R.string.trip_calendar_category_stay
@@ -394,7 +415,7 @@ private fun GoogleCalendarConnectDialog(
                                 items(available.rows,key={it.event.eventUid}) { choice ->
                                     val approval=choice.approval
                                     val detail=when(choice.state) {
-                                        TripCalendarCreateChoiceState.READY -> null
+                                        TripCalendarCreateChoiceState.READY,TripCalendarCreateChoiceState.UPDATE_READY -> null
                                         TripCalendarCreateChoiceState.ALREADY_ADDED -> R.string.google_calendar_event_already_added
                                         TripCalendarCreateChoiceState.WAITING -> R.string.google_calendar_event_waiting
                                         TripCalendarCreateChoiceState.UNAVAILABLE -> R.string.google_calendar_event_review_again
@@ -404,6 +425,7 @@ private fun GoogleCalendarConnectDialog(
                                             if(reviewedRevision==currentWorkspace.calendar.revision&&approval.binding.tripUid==currentWorkspace.trip.id)selected=approval
                                         }){Column(Modifier.fillMaxWidth()){
                                             Text(choice.event.title)
+                                            if(choice.event.status=="PLAN")Text(stringResource(R.string.google_calendar_plan_planned))
                                             CalendarMirrorEndpoint(choice.event.start,R.string.google_calendar_event_starts)
                                         }}
                                     else Column(Modifier.fillMaxWidth().padding(horizontal=12.dp)) {
@@ -442,7 +464,7 @@ private fun GoogleCalendarConnectDialog(
                     val approved=checkNotNull(selected)
                     TextButton(enabled=!busy&&!disconnecting&&!saving,onClick={addSelected(approved)},
                         modifier=Modifier.testTag("google-calendar-confirm-event")) {
-                        Text(stringResource(R.string.google_calendar_event_add))
+                        Text(stringResource(if(approved.previous!=null)R.string.google_calendar_plan_update else R.string.google_calendar_event_add))
                     }
                 }
                 session != null -> Unit
