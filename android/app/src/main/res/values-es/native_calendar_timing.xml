@@ -1,0 +1,11 @@
+<resources>
+    <string name="native_calendar_timing_review">Revisar zona horaria del evento</string>
+    <string name="native_calendar_timing_zone_required">Confirma primero la zona horaria de este día.</string>
+    <string name="native_calendar_timing_end_required">Define primero la hora de fin del evento.</string>
+    <string name="native_calendar_timing_invalid">Estas horas no se pueden resolver en la zona horaria seleccionada.</string>
+    <string name="native_calendar_timing_start">Inicio: %1$s</string>
+    <string name="native_calendar_timing_end">Fin: %1$s</string>
+    <string name="native_calendar_timing_local_only">Solo se guarda la hora en este dispositivo. No se envía el evento a Google.</string>
+    <string name="native_calendar_timing_save">Guardar hora del evento</string>
+    <string name="native_calendar_timing_stale">El evento cambió. Revisa su hora de nuevo.</string>
+</resources>
