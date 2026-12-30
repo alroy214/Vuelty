@@ -238,7 +238,7 @@ internal object TripCalendarSyncPlan {
         if (listOfNotNull(syncToken, pageToken).any { it.isBlank() || it.length > 4096 || it.any(Char::isISOControl) })
             return review(TripCalendarReviewReason.INVALID_ROW)
         val query = "?showDeleted=true&singleEvents=false&maxResults=100&fields=" + segment(
-            "items(id,etag,status,summary,start,end,location,description,eventLabelId,eventType,attendees,recurrence,recurringEventId,extendedProperties(private)),nextPageToken,nextSyncToken") +
+            "items(id,etag,status),nextPageToken,nextSyncToken") +
             (syncToken?.let { "&syncToken=" + segment(it) } ?: "") + (pageToken?.let { "&pageToken=" + segment(it) } ?: "")
         return request(TripCalendarHttpMethod.GET, eventsPath(access.stored) + query)
     }
