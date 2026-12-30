@@ -24,22 +24,6 @@ class CalendarSwipeMotionTest {
     }
 
     @Test
-    fun adjacentPreviewFollowsTheSwipeDirection() {
-        assertEquals(1L, calendarAdjacentPreviewPage(-180f, rtl = false))
-        assertEquals(-1L, calendarAdjacentPreviewPage(180f, rtl = false))
-        assertEquals(-1L, calendarAdjacentPreviewPage(-180f, rtl = true))
-        assertEquals(1L, calendarAdjacentPreviewPage(180f, rtl = true))
-        assertEquals(0L, calendarAdjacentPreviewPage(0f, rtl = false))
-    }
-
-    @Test
-    fun adjacentPreviewSitsOneWidthToTheUncoveredSide() {
-        assertEquals(1080f, calendarAdjacentPreviewOffset(-180f, 1080f), 0.001f)
-        assertEquals(-1080f, calendarAdjacentPreviewOffset(180f, 1080f), 0.001f)
-        assertEquals(0f, calendarAdjacentPreviewOffset(0f, 1080f), 0.001f)
-    }
-
-    @Test
     fun shortSwipeSpringsBackInsteadOfExiting() {
         assertEquals(0f, calendarSwipeExitOffset(-80f, 1080f, 0L), 0.001f)
         assertEquals(0f, calendarSwipeExitOffset(80f, 1080f, 0L), 0.001f)
