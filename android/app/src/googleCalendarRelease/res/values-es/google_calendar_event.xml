@@ -30,4 +30,9 @@
     <string name="google_calendar_plan_update">Actualizar en Google Calendar</string>
     <string name="google_calendar_plan_planned">Planificado</string>
     <string name="google_calendar_plan_updated">Actualizado en Google Calendar</string>
+    <string name="google_calendar_recovery_action">Verificar en Google Calendar</string>
+    <string name="google_calendar_recovery_intro">Comprueba solo la versión aprobada anteriormente. No se volverá a enviar.</string>
+    <string name="google_calendar_recovery_intended">Versión aprobada anteriormente</string>
+    <string name="google_calendar_recovery_verified">Verificado en Google Calendar</string>
+    <string name="google_calendar_workbook_pending">Resuelve los cambios del archivo vinculado antes de enviar o verificar este evento. No se intentó realizar ningún cambio nuevo en el calendario.</string>
 </resources>
