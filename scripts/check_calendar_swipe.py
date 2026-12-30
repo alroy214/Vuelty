@@ -1,6 +1,7 @@
 import sys
 from PIL import Image
 
+
 def diff_fraction(a, b):
     ia = Image.open(a).convert('RGB')
     ib = Image.open(b).convert('RGB')
@@ -17,13 +18,17 @@ def diff_fraction(a, b):
                 changed += 1
     return changed / total
 
+
 rest, mid, after = sys.argv[1], sys.argv[2], sys.argv[3]
+# Sparse modes (compact/long) are mostly empty background, so a real page
+# change moves far fewer pixels; callers may pass a lower threshold.
+threshold = float(sys.argv[4]) if len(sys.argv) > 4 else 0.02
 mid_diff = diff_fraction(rest, mid)
 after_diff = diff_fraction(rest, after)
 print(f'mid-swipe diff vs rest: {mid_diff:.3f}')
 print(f'after-swipe diff vs rest: {after_diff:.3f}')
-if mid_diff < 0.02:
+if mid_diff < threshold:
     raise SystemExit('mid-swipe screenshot barely differs from rest: adjacent page not entering during drag')
-if after_diff < 0.02:
+if after_diff < threshold:
     raise SystemExit('after-swipe screenshot barely differs from rest: swipe did not change page')
 print('calendar swipe guard passed')
