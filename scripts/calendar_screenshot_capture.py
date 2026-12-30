@@ -1,14 +1,14 @@
 """Capture calendar rest / mid-swipe / after-swipe screenshots on an emulator.
 
 Navigation is by visible text / Compose test-tag resource-id from the
-uiautomator hierarchy, never by guessed coordinates for buttons. The only
-fixed coordinates are the horizontal pager drag itself, whose height is
-chosen per mode to land inside that mode's pager body. The drag is sent as
-explicit motionevent DOWN/MOVE/UP steps (input swipe did not move the
-pager on this emulator), so the mid-swipe shot is taken with the finger
-still down and the adjacent page entering.
-Note: leaf XML elements are falsy, so every find() result is tested
-with 'is not None', never by truthiness.
+uiautomator hierarchy. The only fixed coordinates are the pager drag,
+whose height is chosen per mode. The drag is explicit motionevent
+DOWN/MOVE/UP steps, so mid-swipe is taken with the finger still down.
+The sample trip is exactly 4 days, so the default 4-day window is a
+single pager page. It is captured at rest as opened
+(calendar-default4-rest.png), then the window is set to 2 days so every
+mode, including the default surface, has an adjacent page to drag in.
+Leaf XML elements are falsy: find() results are tested with is not None.
 """
 import re
 import shutil
@@ -17,7 +17,6 @@ import sys
 import time
 import xml.etree.ElementTree as ET
 
-# (surface, menu label, drag y in device px on the 1080x2400 emulator)
 MODES = [
     ("grid", "Calendar", 1000),
     ("agenda", "Agenda", 1000),
@@ -94,7 +93,6 @@ def drag_steps(x_from, x_to, y, steps, pause):
 
 
 def swipe_capture(prefix, y):
-    # Finger down, drag left in steps, screenshot mid-drag, then release.
     motion("DOWN", 950, y)
     time.sleep(0.3)
     drag_steps(950, 600, y, steps=14, pause=0.08)
@@ -105,7 +103,6 @@ def swipe_capture(prefix, y):
     shot(f"{prefix}-after-swipe.png")
     root = dump(f"{prefix}-after-swipe.xml")
     print(prefix, "after texts:", texts(root)[:40], flush=True)
-    # Drag back to the original page for the next mode.
     motion("DOWN", 250, y)
     time.sleep(0.2)
     drag_steps(250, 950, y, steps=10, pause=0.04)
@@ -119,6 +116,28 @@ def capture_mode(prefix, y):
     root = dump(f"{prefix}-rest.xml")
     print(prefix, "rest texts:", texts(root)[:40], flush=True)
     swipe_capture(prefix, y)
+
+
+def set_two_day_window():
+    root = dump("calendar-days-before-menu.xml")
+    button = find(root, contains="4 days")
+    if button is None:
+        raise RuntimeError("4 days window button not found")
+    tap(button, "4 days window button")
+    deadline = time.time() + 30
+    item = None
+    while time.time() < deadline:
+        root = dump("calendar-days-menu.xml")
+        print("days menu texts:", texts(root)[:40], flush=True)
+        item = find(root, text="2 days")
+        if item is not None:
+            break
+        time.sleep(2)
+    if item is None:
+        shot("calendar-days-menu-missing.png")
+        raise RuntimeError("2 days menu item not found")
+    tap(item, "2 days")
+    time.sleep(2)
 
 
 def main():
@@ -155,6 +174,9 @@ def main():
     else:
         shot("calendar-not-open.png")
         raise RuntimeError("calendar View control never appeared")
+    time.sleep(2)
+    shot("calendar-default4-rest.png")
+    set_two_day_window()
     capture_mode("calendar-default", 1000)
     shutil.copyfile("calendar-default-rest.png", "calendar-screenshot.png")
     shutil.copyfile("calendar-default-mid-swipe.png", "calendar-swipe-screenshot.png")
