@@ -238,6 +238,17 @@ internal object TripCalendarSyncPlan {
         return request(TripCalendarHttpMethod.GET, eventsPath(access.stored) + query)
     }
 
+    /** Local request-shape guard for the durable create-only adapter. This proves no remote label/readback. */
+    internal fun isExactLockedMirrorCreate(binding:TripCalendarSyncBinding,event:TripCalendarSyncEvent,request:TripCalendarRequestPlan):Boolean {
+        if(binding.tripUid!=event.tripUid || !validRow(event) || event.deleted || !event.locked || event.eventUid.startsWith("gcal-"))return false
+        val start=event.start.resolved()?:return false;val end=event.end?.resolved()?:return false
+        if(!end.toInstant().isAfter(start.toInstant()))return false
+        val marker=stableVueltyGoogleEventId(event.tripUid,event.eventUid)
+        val label=labels(event.tripUid).single { it.name==event.category.name }
+        return request==TripCalendarRequestPlan(TripCalendarHttpMethod.POST,eventsPath(binding)+"?eventLabelVersion=1&sendUpdates=none",
+            body=eventFields(event,marker,label.id,start,end)+("id" to marker))
+    }
+
     private fun eventFields(e: TripCalendarSyncEvent, id: String, label: String, start: OffsetDateTime, end: OffsetDateTime): Map<String, Any> {
         fun endpoint(t: OffsetDateTime, zone: ZoneId?) = mapOf("dateTime" to DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(t), "timeZone" to checkNotNull(zone).id)
         return mapOf("summary" to e.title, "start" to endpoint(start, e.start.zone), "end" to endpoint(end, e.end?.zone),
@@ -288,7 +299,7 @@ internal data class TripCalendarMutationIntent(val binding: TripCalendarSyncBind
 /** One atomic durable lookup; not an Android storage implementation. */
 internal data class TripCalendarMutationSnapshot(val pending: Boolean, val receipt: TripCalendarEventReceipt?,
     val current: TripCalendarSyncEvent?, val ownership: GoogleCalendarBinding?, val access: TripCalendarAccess?,
-    val selectedScenario: String?)
+    val selectedScenario: String?, val localRevisionKey: String? = null)
 internal interface TripCalendarMutationStore {
     fun snapshot(binding: TripCalendarSyncBinding, remoteId: String): TripCalendarMutationSnapshot
     /** Recheck atomically before reporting no change; any pending or changed local/authority state fails. */
@@ -323,7 +334,7 @@ internal object TripCalendarReceiptMutation {
             storedOwnership.etag?.let(::validVueltyCalendarEtag) != true || !access.validFor(current.tripUid) ||
             explicitlyApproved != current || decision.event != current || !decision.protectedApproved ||
             current.status != "CONFIRMED" || current.timePrecision != "CONFIRMED" || current.deleted ||
-            current.locked || current.eventUid.startsWith("gcal-") || decision.importedLink != null)
+            current.eventUid.startsWith("gcal-") || decision.importedLink != null)
             return TripCalendarMutationResult.REVIEW
         val remoteId = stableVueltyGoogleEventId(current.tripUid, current.eventUid)
         val snapshot = store.snapshot(binding, remoteId)
@@ -345,6 +356,8 @@ internal object TripCalendarReceiptMutation {
                 else TripCalendarMutationResult.PENDING
         }
         val request = (plan as? TripCalendarPlan.Request)?.request ?: return TripCalendarMutationResult.REVIEW
+        // The confirmed locked source may be mirrored once, but not changed or deleted.
+        if (current.locked && request.method != TripCalendarHttpMethod.POST) return TripCalendarMutationResult.REVIEW
         if (request.method == TripCalendarHttpMethod.POST) {
             if (prior != null || request.headers.isNotEmpty() || request.body["id"] != remoteId)
                 return TripCalendarMutationResult.REVIEW
