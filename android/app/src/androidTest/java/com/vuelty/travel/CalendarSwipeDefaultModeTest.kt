@@ -47,7 +47,7 @@ class CalendarSwipeDefaultModeTest {
         val original = TripRow(
             trip.id, trip.title, trip.destinations, start.toString(),
             trip.end.toString(), trip.travelers, trip.budget, trip.currency,
-            trip.interests, trip.pace, false,
+            trip.interests, trip.pace, trip.notes, trip.locked,
         )
         val event = EventRow(
             trip.id, "gesture-card", "Gesture anchor", start.plusDays(3).toString(),
