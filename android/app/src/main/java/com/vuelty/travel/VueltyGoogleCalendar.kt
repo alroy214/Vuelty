@@ -35,6 +35,8 @@ internal class VueltyGoogleCalendarSession private constructor(
     private var calendarId: String? = null
     private var creationAttempted = false
     private var cursor: String? = null
+    private var verifiedReceiptEtag: String? = null
+    private var eventAuthorityReceipt: GoogleCalendarBinding? = null
 
     @Synchronized
     fun createCalendarAfterApproval(approved: Boolean): String {
@@ -71,8 +73,21 @@ internal class VueltyGoogleCalendarSession private constructor(
         val etag = (read.opt("etag") as? String)?.takeIf(::validVueltyCalendarEtag)
             ?: throw IOException("Missing or invalid calendar ETag")
         calendarId = id
+        verifiedReceiptEtag = etag
+        eventAuthorityReceipt = null
         return etag
     }
+
+    @Synchronized
+    internal fun recordEventAuthorityReceipt(receipt:GoogleCalendarBinding) {
+        check(accessToken!=null && calendarId==receipt.calendarId && receipt.verifiedAtEpochMillis!=null &&
+            verifiedReceiptEtag==receipt.etag && receipt.etag?.let(::validVueltyCalendarEtag)==true)
+        eventAuthorityReceipt=receipt
+    }
+
+    @Synchronized
+    internal fun <T> withEventAuthorityReceipt(receipt:GoogleCalendarBinding, action:()->T):T? =
+        if(accessToken!=null && calendarId==receipt.calendarId && eventAuthorityReceipt==receipt)action() else null
 
     @Synchronized
     internal fun resumeReviewFrom(storedCursor: String?) {
@@ -88,6 +103,8 @@ internal class VueltyGoogleCalendarSession private constructor(
         accessToken = null
         calendarId = null
         cursor = null
+        verifiedReceiptEtag = null
+        eventAuthorityReceipt = null
     }
 
     /**
