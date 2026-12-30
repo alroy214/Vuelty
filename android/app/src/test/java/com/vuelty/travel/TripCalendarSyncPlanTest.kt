@@ -347,9 +347,21 @@ class TripCalendarSyncPlanTest {
         assertEquals(TripCalendarMutationResult.REVIEW, mutate(e, store, port, selected = null))
         assertEquals(TripCalendarMutationResult.REVIEW, mutate(e, store, port, verified = ownership().copy(accountKey = "b".repeat(64))))
         assertEquals(TripCalendarMutationResult.REVIEW, mutate(e, store, port, remote = absent(e).copy(calendarId = "other@group.calendar.google.com")))
-        for (row in listOf(e.copy(status = "CANDIDATE"), e.copy(locked = true), e.copy(deleted = true), e.copy(timePrecision = "PROPOSED")))
+        for (row in listOf(e.copy(status = "CANDIDATE"), e.copy(deleted = true), e.copy(timePrecision = "PROPOSED")))
             assertEquals(TripCalendarMutationResult.REVIEW, mutate(row, store, port))
         assertTrue(port.sent.isEmpty())
+    }
+
+    @Test fun confirmedLockedMirrorIsCreateOnlyAndNeverPatches() {
+        val e=confirmed().copy(locked=true); val id=eventId(e)
+        val store=ReceiptStore(); val port=MutationPort(TripCalendarMutationReply(200,id,"\"v1\"",id))
+        assertEquals(TripCalendarMutationResult.SAVED,mutate(e,store,port))
+        val same=TripCalendarMergeDecision(e,"\"v1\"",protectedApproved=true,baseEvent=e)
+        val remote=TripCalendarEventRead.Present(binding.calendarId,id,"\"v1\"",id,false,false,false,true,port.sent.single().body-"id")
+        assertEquals(TripCalendarMutationResult.NO_CHANGE,mutate(e,store,port,remote,same))
+        val changed=e.copy(title="Protected change",revision=e.revision+1)
+        assertEquals(TripCalendarMutationResult.REVIEW,mutate(changed,store,port,remote,same.copy(event=changed)))
+        assertEquals(1,port.sent.size)
     }
 
     @Test fun receiptMutationMissingCommitRetainsPendingAndNoDuplicate() {
