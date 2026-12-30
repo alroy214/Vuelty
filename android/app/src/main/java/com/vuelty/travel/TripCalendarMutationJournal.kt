@@ -12,7 +12,8 @@ import java.util.concurrent.Callable
     foreignKeys=[ForeignKey(entity=TripRow::class,parentColumns=["id"],childColumns=["tripId"],onDelete=ForeignKey.CASCADE)])
 data class TripCalendarJournalRow(val tripId:String,val accountKey:String,val calendarId:String,val remoteId:String,
     val eventUid:String,val receiptCells:String?,val remoteEtag:String?,val pendingKey:String?,
-    @ColumnInfo(defaultValue="NULL") val pendingPlanIntent:String?=null)
+    @ColumnInfo(defaultValue="NULL") val pendingPlanIntent:String?=null,
+    @ColumnInfo(defaultValue="NULL") val sourceMode:String?=null)
 
 /** Retains only an anti-replay scope digest after explicit local trip deletion; no event or account text. */
 @Entity(tableName="trip_calendar_retired_scope")
@@ -61,7 +62,7 @@ private fun readPendingPlan(binding:TripCalendarSyncBinding,cells:String):TripCa
     require(TripCalendarSyncPlan.ordinaryPlanCreateRequest(binding,event,scenario)!=null)
     return TripCalendarPendingPlan(event,revision,owner,scenario).also{require(pendingPlanCells(it)==cells)}
 }
-private fun calendarIntentFingerprint(intent:TripCalendarMutationIntent,revisionKey:String?):String {
+private fun calendarIntentFingerprint(intent:TripCalendarMutationIntent,revisionKey:String?,sourceMode:String?=null):String {
     fun value(v:Any):List<String> = when(v) {
         is String -> listOf("str",v)
         is Map<*,*> -> listOf("map",v.size.toString())+v.entries.sortedBy { it.key as String }.flatMap {
@@ -72,7 +73,8 @@ private fun calendarIntentFingerprint(intent:TripCalendarMutationIntent,revision
         intent.binding.calendarId,intent.event.eventUid,intent.remoteId,receiptCells(intent.event),revisionKey,
         intent.previous?.let { receiptCells(it.base) },intent.previous?.etag,intent.ownership.etag,
         intent.ownership.verifiedAtEpochMillis.toString(),intent.selectedScenario,intent.request.method.name,intent.request.path)+
-        value(intent.request.headers)+value(intent.request.body))
+        value(intent.request.headers)+value(intent.request.body)+
+        (sourceMode?.let{listOf("calendar-native-origin/1",it)}?:emptyList()))
 }
 private fun readStoredReceipt(binding:TripCalendarSyncBinding,row:TripCalendarJournalRow):TripCalendarEventReceipt? {
     if(row.receiptCells==null&&row.remoteEtag==null)return null
@@ -87,12 +89,13 @@ private fun validCalendarJournalRow(binding:TripCalendarSyncBinding,row:TripCale
     require(row.tripId==binding.tripUid&&row.accountKey==binding.accountKey&&row.calendarId==binding.calendarId&&
         row.remoteId==stableVueltyGoogleEventId(row.tripId,row.eventUid))
     val prior=readStoredReceipt(binding,row)
+    require(row.sourceMode==null||validNativeCalendarMode(row.sourceMode)&&prior?.base?.status!="CONFIRMED")
     val key=row.pendingKey
     val cells=row.pendingPlanIntent
     when{
         key==null->prior!=null&&cells==null
         !Regex("[0-9a-f]{64}").matches(key)->false
-        cells==null->prior==null // Existing confirmed create pending, no established receipt.
+        cells==null->prior==null&&row.sourceMode==null // Existing confirmed create pending, no established receipt.
         else->{
             val value=readPendingPlan(binding,cells)
             val request=TripCalendarSyncPlan.ordinaryPlanRequest(binding,value.event,prior,value.selectedScenario)
@@ -100,7 +103,7 @@ private fun validCalendarJournalRow(binding:TripCalendarSyncBinding,row:TripCale
             val access=TripCalendarAccess(binding,binding,setOf(VUELTY_GOOGLE_CALENDAR_SCOPE))
             val intent=TripCalendarMutationIntent(binding,value.event,row.remoteId,prior,request,value.ownership,
                 access,value.selectedScenario)
-            value.event.eventUid==row.eventUid&&calendarIntentFingerprint(intent,value.localRevisionKey)==key
+            value.event.eventUid==row.eventUid&&calendarIntentFingerprint(intent,value.localRevisionKey,row.sourceMode)==key
         }
     }
 }catch(_:Exception){false}
@@ -147,6 +150,34 @@ internal class RoomTripCalendarMutationStore(private val db:TravelDatabase,
     internal fun reviewCreateChoices(binding:TripCalendarSyncBinding,workspaceRevision:Long,
         reviewedOwnership:GoogleCalendarBinding):TripCalendarCreateChoices = authorized(binding) { ownership,access ->
         if(ownership!=reviewedOwnership)return@authorized TripCalendarCreateChoices.Unavailable
+        if(NativeTripCalendarProjection.standalone(dao,binding.tripUid)){
+            val anchor=dao.readSyncAnchor(binding.tripUid)?:return@authorized TripCalendarCreateChoices.Unavailable
+            if(anchor.trip.revision!=workspaceRevision)return@authorized TripCalendarCreateChoices.Unavailable
+            val nativeRows=anchor.events.mapNotNull { actual ->
+                val remoteId=stableVueltyGoogleEventId(binding.tripUid,actual.id)
+                val snapshot=load(binding,remoteId,ownership,access)
+                val model=snapshot.current?:return@mapNotNull null
+                val revision=snapshot.localRevisionKey?:return@mapNotNull null
+                val prior=snapshot.receipt
+                val request=TripCalendarSyncPlan.ordinaryPlanRequest(binding,model,prior,"ALL")
+                val approval=if(!snapshot.pending&&request!=null)
+                    TripCalendarCreateApproval(binding,model,ownership,revision,prior)
+                else if(snapshot.pending)row(binding,remoteId)?.pendingKey?.let{key->
+                    TripCalendarCreateApproval(binding,model,ownership,revision,prior,key).takeIf{
+                        recoveryMatches(it,ownership,access)==snapshot
+                    }
+                }else null
+                val state=when{
+                    snapshot.pending->TripCalendarCreateChoiceState.WAITING
+                    prior?.base==model->TripCalendarCreateChoiceState.ALREADY_ADDED
+                    approval!=null&&prior!=null->TripCalendarCreateChoiceState.UPDATE_READY
+                    approval!=null->TripCalendarCreateChoiceState.READY
+                    else->TripCalendarCreateChoiceState.UNAVAILABLE
+                }
+                TripCalendarCreateChoice(model,state,approval)
+            }.sortedWith(compareBy({it.event.start.date},{it.event.start.time},{it.event.title}))
+            return@authorized TripCalendarCreateChoices.Available(nativeRows)
+        }
         val projection=readProjection(binding)?:run {
             val anchor=dao.readSyncAnchor(binding.tripUid)
             val state=dao.syncCanonicalState(binding.tripUid)
@@ -201,6 +232,15 @@ internal class RoomTripCalendarMutationStore(private val db:TravelDatabase,
         fun blocked()=TripCalendarMutationSnapshot(pending||saved!=null,null,null,ownership,access,null,null)
         if(saved!=null&&!validCalendarJournalRow(binding,saved))return blocked()
         val prior=try{saved?.let{readStoredReceipt(binding,it)}}catch(_:Exception){return blocked()}
+        if(NativeTripCalendarProjection.standalone(dao,binding.tripUid)){
+            if(saved!=null&&saved.sourceMode==null)return blocked()
+            val anchor=dao.readSyncAnchor(binding.tripUid)?:return blocked()
+            val actual=anchor.events.singleOrNull{stableVueltyGoogleEventId(binding.tripUid,it.id)==remoteId}?:return blocked()
+            val native=NativeTripCalendarProjection.read(dao,binding,anchor,actual,prior,saved?.sourceMode)?:return blocked()
+            if(saved!=null&&(saved.eventUid!=actual.id||saved.sourceMode!=native.mode))return blocked()
+            return TripCalendarMutationSnapshot(pending,prior,native.event,ownership,access,"ALL",native.revisionKey,native.mode)
+        }
+        if(saved?.sourceMode!=null)return blocked()
         val local=projection?:readProjection(binding)?:return blocked()
         val (anchor,state,canonicalRows,canonical)=local
         val workbook=canonical.workbook.core
@@ -235,11 +275,12 @@ internal class RoomTripCalendarMutationStore(private val db:TravelDatabase,
             expected.current!=null && expected.receipt?.base==expected.current && load(binding,remoteId,receipt,access)==expected } ?:false
 
     private fun fingerprint(intent:TripCalendarMutationIntent,expected:TripCalendarMutationSnapshot):String =
-        calendarIntentFingerprint(intent,expected.localRevisionKey)
+        calendarIntentFingerprint(intent,expected.localRevisionKey,expected.sourceMode)
 
     private fun matches(intent:TripCalendarMutationIntent,expected:TripCalendarMutationSnapshot) =
         !expected.pending && expected.localRevisionKey!=null && expected.current==intent.event &&
             expected.receipt==intent.previous && expected.ownership==intent.ownership && expected.access==intent.access &&
+            (expected.sourceMode==null||validNativeCalendarMode(expected.sourceMode)&&intent.event.status=="PLAN")&&
             expected.selectedScenario==intent.selectedScenario && intent.remoteId==stableVueltyGoogleEventId(intent.binding.tripUid,intent.event.eventUid) &&
             ((intent.previous==null&&TripCalendarSyncPlan.isExactConfirmedMirrorCreate(intent.binding,intent.event,intent.request))||
                 TripCalendarSyncPlan.ordinaryPlanRequest(intent.binding,intent.event,intent.previous,intent.selectedScenario)==intent.request)
@@ -255,12 +296,13 @@ internal class RoomTripCalendarMutationStore(private val db:TravelDatabase,
         authorized(intent.binding){ownership,access->
             if(!matches(intent,expected)||load(intent.binding,intent.remoteId,ownership,access)!=expected)return@authorized false
             val saved=row(intent.binding,intent.remoteId)
-            if((saved==null)!=(intent.previous==null)||saved?.pendingKey!=null||saved?.pendingPlanIntent!=null)return@authorized false
+            if((saved==null)!=(intent.previous==null)||saved?.pendingKey!=null||saved?.pendingPlanIntent!=null||
+                saved!=null&&saved.sourceMode!=expected.sourceMode)return@authorized false
             val pending=intendedPlan(intent,expected)
             val key=fingerprint(intent,expected)
             val next=(saved?:TripCalendarJournalRow(intent.binding.tripUid,intent.binding.accountKey,
                 intent.binding.calendarId,intent.remoteId,intent.event.eventUid,null,null,null))
-                .copy(pendingKey=key,pendingPlanIntent=pending)
+                .copy(pendingKey=key,pendingPlanIntent=pending,sourceMode=expected.sourceMode)
             if(!validCalendarJournalRow(intent.binding,next)||!continueReview())return@authorized false
             if(saved==null)dao.insertCalendarMutationJournal(next)
             else check(dao.updateCalendarMutationJournal(next)==1)
@@ -272,7 +314,7 @@ internal class RoomTripCalendarMutationStore(private val db:TravelDatabase,
         authorized(intent.binding){ownership,access->
             if(!matches(intent,expected))return@authorized false
             val saved=row(intent.binding,intent.remoteId)?:return@authorized false
-            validCalendarJournalRow(intent.binding,saved)&&saved.pendingKey==fingerprint(intent,expected)&&
+            validCalendarJournalRow(intent.binding,saved)&&saved.sourceMode==expected.sourceMode&&saved.pendingKey==fingerprint(intent,expected)&&
                 saved.pendingPlanIntent==intendedPlan(intent,expected)&&readStoredReceipt(intent.binding,saved)==expected.receipt&&
                 load(intent.binding,intent.remoteId,ownership,access)==expected.copy(pending=true)
         }?:false
@@ -286,7 +328,7 @@ internal class RoomTripCalendarMutationStore(private val db:TravelDatabase,
                 receipt.base!=intent.event||!validVueltyCalendarEtag(receipt.etag)||
                 (intent.previous!=null&&receipt.etag==intent.previous.etag))return@authorized false
             val saved=row(intent.binding,intent.remoteId)?:return@authorized false
-            if(!validCalendarJournalRow(intent.binding,saved)||saved.pendingKey!=fingerprint(intent,expected)||
+            if(!validCalendarJournalRow(intent.binding,saved)||saved.sourceMode!=expected.sourceMode||saved.pendingKey!=fingerprint(intent,expected)||
                 saved.pendingPlanIntent!=intendedPlan(intent,expected)||readStoredReceipt(intent.binding,saved)!=expected.receipt||
                 load(intent.binding,intent.remoteId,ownership,access)!=expected.copy(pending=true))return@authorized false
             val completed=saved.copy(receiptCells=receiptCells(receipt.base),remoteEtag=receipt.etag,pendingKey=null,pendingPlanIntent=null)
@@ -308,7 +350,7 @@ internal class RoomTripCalendarMutationStore(private val db:TravelDatabase,
         val prior=readStoredReceipt(binding,saved)
         val actual=load(binding,id,ownership,access)
         if(pending.event!=approval.event||pending.localRevisionKey!=approval.localRevisionKey||prior!=approval.previous||
-            actual!=TripCalendarMutationSnapshot(true,prior,approval.event,ownership,access,pending.selectedScenario,pending.localRevisionKey))
+            actual!=TripCalendarMutationSnapshot(true,prior,approval.event,ownership,access,pending.selectedScenario,pending.localRevisionKey,saved.sourceMode))
             return null
         return actual
     }
@@ -508,7 +550,7 @@ internal class RoomTripCalendarInboundJournal(private val db:TravelDatabase,
             (c.stagedAtLocalKey==null||Regex("[0-9a-f]{64}").matches(c.stagedAtLocalKey))&&
             (c.stagedNotices==null||TripCalendarInboundProjection.decode(b,c.stagedNotices)!=null)
     private fun receiptKey(rows:List<TripCalendarJournalRow>):String? {
-        if(rows.size>256||rows.sumOf(::inboundReceiptBytes)>5_000_000L)return null
+        if(rows.size>256||rows.any{it.sourceMode!=null}||rows.sumOf(::inboundReceiptBytes)>5_000_000L)return null
         return TripSyncPersistence.digest(listOf("calendar-inbound-receipt-set/2")+rows.sortedBy(TripCalendarJournalRow::remoteId).flatMap{
             listOf(it.tripId,it.accountKey,it.calendarId,it.remoteId,it.eventUid,it.receiptCells,it.remoteEtag,it.pendingKey,it.pendingPlanIntent) })
     }

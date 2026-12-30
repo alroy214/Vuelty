@@ -235,6 +235,7 @@ class MainActivity:ComponentActivity(){
         routeDetailOriginDay = null
     }
     var edit by remember{mutableStateOf<Event?>(null)}
+    var manualNewEditor by remember(trip.id){mutableStateOf<Pair<String,Long>?>(null)}
     var reviewedVisitEdit by remember { mutableStateOf<Event?>(null) }
     var sheet by remember{mutableStateOf("")}
     var notice by remember{mutableStateOf("")}
@@ -252,11 +253,17 @@ class MainActivity:ComponentActivity(){
             model.applyManualClockEdit(change, action, event.date.takeIf { action == CalendarAction.EDIT }) { next, protected ->
                 repository.persistManualClockEdit(trip.id, event.id, next, protected)
             }
+        } else if(action==CalendarAction.EDIT&&manualNewEditor==(event.id to revision)&&BuildConfig.GOOGLE_CALENDAR_PREVIEW_ENABLED) {
+            model.applyManualClockEdit(change,action,event.date){next,protected->
+                repository.persistManualNativePlanCreation(trip.id,event,revision,next,protected)
+            }
         } else commit(change, action, event.date)
     }
     fun newEvent(date:LocalDate=day,time:LocalTime=LocalTime.of(12,0)){
         if(date !in trip.start..trip.end){notice="Choose a date inside your trip.";return}
-        edit=Event(title="",date=date,start=time,end=time.plusHours(1).takeIf{it>time},category=Category.SIGHTSEEING)
+        val created=Event(title="",date=date,start=time,end=time.plusHours(1).takeIf{it>time},category=Category.SIGHTSEEING)
+        manualNewEditor=created.id to snapshot.revision
+        edit=created
     }
     val span = calendarPageSpan(windowDays, view == CalendarDisplay.FOUR_DAYS).toLong()
     // A window is a trip-anchored page, not a rolling range around the selected day.
@@ -345,7 +352,7 @@ class MainActivity:ComponentActivity(){
                     CalendarAction.GUIDE_WEEK->{completed.date?.let{day=it;tab=0};showAssistant=false}
                     CalendarAction.MOVE->moveProposal=null
                     CalendarAction.RESIZE->resizeProposal=null
-                    CalendarAction.EDIT->{completed.date?.let{day=it;tab=0};edit=null}
+                    CalendarAction.EDIT->{completed.date?.let{day=it;tab=0};edit=null;manualNewEditor=null}
                     CalendarAction.DELETE,CalendarAction.HISTORY,CalendarAction.REVIEWED_WALK_REMOVE->sheet=""
                     CalendarAction.SAVE_STAY->stayDraft=null
                     CalendarAction.DELETE_STAY->stayDelete=null
@@ -1008,6 +1015,14 @@ toolbar = scheduleActions,
                         }
                     }
                 }
+                if(BuildConfig.GOOGLE_CALENDAR_PREVIEW_ENABLED&&routeDetailHebrew==null&&!hasTimingRecord&&!busy){
+                    val timingFailure=stringResource(R.string.native_calendar_timing_stale)
+                    NativePlanTimingEntry(repository,trip.id,e,snapshot.revision){approval,startOffset,endOffset->
+                        model.confirmPlannerZone(e.date,approval.revision,timingFailure){
+                            repository.saveNativePlanTiming(approval,startOffset,endOffset)
+                        }
+                    }
+                }
                 if (canRecordCompletion) {
                     EventCompletionEntry(repository, trip.id, e, snapshot.revision)
                 }
@@ -1043,6 +1058,7 @@ toolbar = scheduleActions,
                     if (!e.locked) {
                         Button(onClick = {
                             detail = null
+                            manualNewEditor=null
                             if (reviewedVenueForEventId(e.id) != null) reviewedVisitEdit = e else edit = e
                         }, modifier = Modifier.testTag("calendar-event-edit")) { Text("Edit") }
                         Spacer(Modifier.width(8.dp))
@@ -1062,8 +1078,8 @@ toolbar = scheduleActions,
     }
     edit?.let{e->
         val revision=remember(e.id){snapshot.revision}
-        EventEditor(e,events,workspace.trip.start..workspace.trip.end,onClose={edit=null},onSave={changed->
-        if(e.locked&&changed!=e){edit=null;detail=null;notice="Protected event: changes not applied."}
+        EventEditor(e,events,workspace.trip.start..workspace.trip.end,onClose={edit=null;manualNewEditor=null},onSave={changed->
+        if(e.locked&&changed!=e){edit=null;manualNewEditor=null;detail=null;notice="Protected event: changes not applied."}
         else commitManualEdit(revision, changed, CalendarAction.EDIT)
     })}
     if(sheet.isNotEmpty()){

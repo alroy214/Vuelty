@@ -8,6 +8,8 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
+import java.time.ZoneOffset
+import java.util.UUID
 
 @Entity(tableName="trips")
 data class TripRow(@PrimaryKey val id:String,val title:String,val destinations:String,val start:String,val end:String,val travelers:Int,val budget:String,val currency:String,val interests:String,val pace:String,val demo:Boolean,val revision:Long=0)
@@ -51,6 +53,10 @@ private fun StayRow.model()=Stay(id,name,LocalDate.parse(checkIn),LocalDate.pars
 
 @Dao
 abstract class TravelDao {
+    @Query("SELECT * FROM trip_calendar_native_origin WHERE tripId=:tripId AND eventUid=:eventUid")
+    internal abstract fun nativeCalendarOrigin(tripId:String,eventUid:String):TripCalendarNativeOrigin?
+    @Insert(onConflict=OnConflictStrategy.ABORT)
+    protected abstract fun insertNativeCalendarOrigin(origin:TripCalendarNativeOrigin)
     @Query("SELECT * FROM trip_calendar_inbound_checkpoint WHERE tripId=:tripId AND accountKey=:accountKey AND calendarId=:calendarId")
     internal abstract fun calendarInboundCheckpoint(tripId:String,accountKey:String,calendarId:String):TripCalendarInboundCheckpointRow?
     @Insert internal abstract fun insertCalendarInboundCheckpoint(row:TripCalendarInboundCheckpointRow)
@@ -294,9 +300,15 @@ abstract class TravelDao {
 
     internal fun calendarPlanProtectedIds(anchor:TripSyncAnchor,workbook:TripSyncIntegration.Workbook):Set<String> = syncProtectedIds(anchor,workbook)
 
-    private fun syncProtectedIds(anchor: TripSyncAnchor,workbook: TripSyncIntegration.Workbook): Set<String> {
+    private fun syncProtectedIds(anchor: TripSyncAnchor,workbook: TripSyncIntegration.Workbook): Set<String> =
+        calendarProtectedIds(anchor,workbook.core.events.map { it.eventUid }.toSet(),
+            workbook.core.events.map { Triple(it.eventUid,it.start.date,it.start.zone) })
+    internal fun nativeCalendarProtectedIds(anchor:TripSyncAnchor,eventUid:String,date:LocalDate,zone:ZoneId?):Set<String> =
+        calendarProtectedIds(anchor,setOf(eventUid),listOf(Triple(eventUid,date,zone)))
+    private fun calendarProtectedIds(anchor:TripSyncAnchor,extraIds:Set<String>,
+        zones:List<Triple<String,LocalDate,ZoneId?>>):Set<String>{
         val tripId=anchor.trip.id
-        val candidateIds=anchor.events.map { it.id }.toSet()+workbook.core.events.map { it.eventUid }
+        val candidateIds=anchor.events.map { it.id }.toSet()+extraIds
         val protected=candidateIds.filter { id ->
             meta(eventCompletionKey(tripId,id))!=null || meta(originalLocalScheduleKey(tripId,id))!=null ||
                 meta(plannedOvernightKey(tripId,id))!=null
@@ -310,10 +322,10 @@ abstract class TravelDao {
         val unknownMeta=metadataWithPrefix("").any { row ->
             row.key!="legacy-import" && knownPrefixes.none { row.key.startsWith(it) }
         }
-        val zoneConflicts=workbook.core.events.filter { row ->
-            val saved=meta(ConfirmedDayZone.key(tripId,row.start.date))
-            saved!=null && ConfirmedDayZone.parse(saved)!=row.start.zone
-        }.map { it.eventUid }
+        val zoneConflicts=zones.filter { (_,date,zone) ->
+            val saved=meta(ConfirmedDayZone.key(tripId,date))
+            saved!=null && ConfirmedDayZone.parse(saved)!=zone
+        }.map { it.first }
         val metadataProtected=if(unknownMeta)candidateIds else protected+zoneConflicts
         return metadataProtected
     }
@@ -585,6 +597,35 @@ abstract class TravelDao {
         if (!writeCalendar(tripId, next, authorizedProtectedIds)) return false
         if (capture) putMeta(MetaRow(key, EventCompletion.fromPlanned(old).encode()))
         return true
+    }
+
+    /** Only the explicit new manual EventEditor action calls this path. Origin is created atomically
+     * after one exact new ordinary event, never inferred for pre-existing or other editor/import rows. */
+    @Transaction internal open fun writeManualNativePlanCreation(tripId:String,created:Event,expectedRevision:Long,
+        next:CalendarSnapshot,authorizedProtectedIds:Set<String>):Boolean {
+        val current=trip(tripId)?:return false
+        if(current.revision!=expectedRevision||expectedRevision==Long.MAX_VALUE||next.revision!=expectedRevision+1)return false
+        val before=events(tripId)
+        if(before.any{it.id==created.id}||next.events.size!=before.size+1||
+            next.events.associateBy(Event::id)!=(before.map{it.model()}+created).associateBy(Event::id))return false
+        val mark=!current.demo&&!created.locked&&syncCanonicalState(tripId)==null&&syncJournal(tripId)==null
+        if(!writeCalendar(tripId,next,authorizedProtectedIds))return false
+        if(mark){
+            check(event(tripId,created.id)==created.row(tripId))
+            check(nativeCalendarOrigin(tripId,created.id)==null)
+            insertNativeCalendarOrigin(TripCalendarNativeOrigin(tripId,created.id,UUID.randomUUID().toString()))
+            check(nativeCalendarOrigin(tripId,created.id)!=null)
+        }
+        return true
+    }
+
+    @Transaction internal open fun nativePlanTimingReview(tripId:String,expected:Event,revision:Long):NativePlanTimingReview =
+        NativeTripCalendarProjection.timingReview(this,tripId,expected,revision)
+    @Transaction internal open fun saveNativePlanTiming(review:NativePlanTimingReview.Ready,startOffset:ZoneOffset,
+        endOffset:ZoneOffset):Boolean {
+        if(nativePlanTimingReview(review.tripId,review.event,review.revision)!=review)return false
+        val interval=review.interval(startOffset,endOffset)?:return false
+        return writeTiming(review.tripId,review.event.id,review.revision,TravelIntervalStorage.encode(interval))
     }
 
     @Transaction open fun deleteTrip(id:String):Int {
@@ -1006,7 +1047,7 @@ abstract class TravelDao {
 }
 @Database(entities=[TripRow::class,EventRow::class,StayRow::class,MetaRow::class,
     TripSyncJournalRow::class,TripSyncDraftRow::class,TripSyncCanonicalState::class,
-    TripSyncCanonicalRow::class,TripCalendarJournalRow::class,TripCalendarRetiredScope::class,TripCalendarInboundCheckpointRow::class],version=7,exportSchema=true)
+    TripSyncCanonicalRow::class,TripCalendarJournalRow::class,TripCalendarRetiredScope::class,TripCalendarInboundCheckpointRow::class,TripCalendarNativeOrigin::class],version=8,exportSchema=true)
 abstract class TravelDatabase:RoomDatabase(){
     abstract fun travelDao():TravelDao
     companion object{
@@ -1067,10 +1108,16 @@ abstract class TravelDatabase:RoomDatabase(){
                 db.execSQL("ALTER TABLE trip_calendar_event_journal ADD COLUMN pendingPlanIntent TEXT DEFAULT NULL")
             }
         }
+        internal val MIGRATION_7_8=object:Migration(7,8){
+            override fun migrate(db:SupportSQLiteDatabase){
+                db.execSQL("ALTER TABLE trip_calendar_event_journal ADD COLUMN sourceMode TEXT DEFAULT NULL")
+                db.execSQL("CREATE TABLE IF NOT EXISTS trip_calendar_native_origin (tripId TEXT NOT NULL, eventUid TEXT NOT NULL, generation TEXT NOT NULL, PRIMARY KEY(tripId,eventUid), FOREIGN KEY(tripId,eventUid) REFERENCES events(tripId,id) ON UPDATE NO ACTION ON DELETE CASCADE)")
+            }
+        }
         @Volatile private var instance:TravelDatabase?=null
         fun get(context:Context):TravelDatabase=instance?:synchronized(this){
             instance?:Room.databaseBuilder(context.applicationContext,TravelDatabase::class.java,"vuelty.db")
-                .addMigrations(MIGRATION_1_2,MIGRATION_2_3,MIGRATION_3_4,MIGRATION_4_5,MIGRATION_5_6,MIGRATION_6_7).build().also{instance=it}
+                .addMigrations(MIGRATION_1_2,MIGRATION_2_3,MIGRATION_3_4,MIGRATION_4_5,MIGRATION_5_6,MIGRATION_6_7,MIGRATION_7_8).build().also{instance=it}
         }
     }
 }
@@ -1190,6 +1237,14 @@ class TripRepository internal constructor(
     internal fun originalLocalSchedule(tripId: String, eventId: String, revision: Long): EventCompletion? =
         dao.readOriginalLocalSchedule(tripId, eventId, revision)
             ?.let(EventCompletion::decode)?.takeIf { it.actualStart == null && it.actualEnd == null }
+
+    internal fun persistManualNativePlanCreation(tripId:String,created:Event,revision:Long,
+        next:CalendarSnapshot,authorizedProtectedIds:Set<String>):Boolean =
+        dao.writeManualNativePlanCreation(tripId,created,revision,next,authorizedProtectedIds)
+    internal fun nativePlanTimingReview(tripId:String,event:Event,revision:Long):NativePlanTimingReview =
+        dao.nativePlanTimingReview(tripId,event,revision)
+    internal fun saveNativePlanTiming(review:NativePlanTimingReview.Ready,start:ZoneOffset,end:ZoneOffset):Boolean =
+        dao.saveNativePlanTiming(review,start,end)
 
     internal fun persistManualClockEdit(
         tripId: String, eventId: String, snapshot: CalendarSnapshot, authorizedProtectedIds: Set<String>,

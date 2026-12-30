@@ -339,7 +339,7 @@ internal data class TripCalendarMutationIntent(val binding: TripCalendarSyncBind
 /** One atomic durable lookup; not an Android storage implementation. */
 internal data class TripCalendarMutationSnapshot(val pending: Boolean, val receipt: TripCalendarEventReceipt?,
     val current: TripCalendarSyncEvent?, val ownership: GoogleCalendarBinding?, val access: TripCalendarAccess?,
-    val selectedScenario: String?, val localRevisionKey: String? = null)
+    val selectedScenario: String?, val localRevisionKey: String? = null,val sourceMode:String?=null)
 internal interface TripCalendarMutationStore {
     fun snapshot(binding: TripCalendarSyncBinding, remoteId: String): TripCalendarMutationSnapshot
     /** Recheck atomically before reporting no change; any pending or changed local/authority state fails. */
