@@ -117,7 +117,15 @@ class GoogleCalendarConnectionCoordinatorTest {
         assertEquals(listOf(GoogleCalendarMethod.POST, GoogleCalendarMethod.GET, GoogleCalendarMethod.GET), fixture.calls.map { it.method })
         assertEquals("/calendar/v3/calendars", fixture.calls[0].uri.path)
         assertEquals("fields=id", fixture.calls[0].uri.query)
-        assertEquals("Vuelty", fixture.calls[0].body!!.getString("summary"))
+        val initial = fixture.calls[0].body!!
+        assertEquals("Vuelty", initial.getString("summary"))
+        val palette = initial.getJSONObject("labelProperties").getJSONArray("eventLabels")
+        assertEquals(6, palette.length())
+        assertEquals(TripCalendarSyncPlan.calendarCategoryLabels().map { it.json() }, (0 until palette.length()).map { i ->
+            val item = palette.getJSONObject(i)
+            mapOf("id" to item.getString("id"), "name" to item.getString("name"), "backgroundColor" to item.getString("backgroundColor"))
+        })
+        assertTrue(fixture.calls[0].freshMirror)
         fixture.calls.drop(1).forEach { call ->
             assertEquals("/calendar/v3/calendars/$created", call.uri.path)
             assertEquals("fields=id,etag", call.uri.query)
