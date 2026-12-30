@@ -328,9 +328,7 @@ class MainActivity:ComponentActivity(){
             else windowStart.plusDays(delta * span).coerceIn(trip.start, lastWindowStart)
                 .let { if (it == windowStart) day else it }
     }
-    fun page(delta: Long) {
-        day = pageTarget(delta)
-    }
+    fun page(delta: Long) { day = pageTarget(delta) }; val totalTripDays = (trip.end.toEpochDay() - trip.start.toEpochDay() + 1).toInt(); val spanPageCount = ((trip.end.toEpochDay() - trip.start.toEpochDay()) / span + 1).toInt(); val spanCurrentPage = ((windowStart.toEpochDay() - trip.start.toEpochDay()) / span).toInt(); val spanPageAnchor: (Int) -> LocalDate = { page -> trip.start.plusDays(page * span) }; val spanPageDays: (Int) -> List<LocalDate> = { page -> val start = spanPageAnchor(page); val range = (0L until span).map(start::plusDays); if (rangeExplicit) range else range.takeWhile { !it.isAfter(trip.end) } }; val monthPageCount = (trip.end.year * 12 + trip.end.monthValue) - (trip.start.year * 12 + trip.start.monthValue) + 1; val monthCurrentPage = (day.year * 12 + day.monthValue) - (trip.start.year * 12 + trip.start.monthValue); val monthPageDay: (Int) -> LocalDate = { page -> trip.start.withDayOfMonth(1).plusMonths(page.toLong()).coerceIn(trip.start, trip.end) }; val gridZoomState = rememberSaveable { mutableFloatStateOf(CALENDAR_ZOOM_DEFAULT) }; val gridScrollState = rememberScrollState()
     val calendarRtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
     val pageFromSurface by rememberUpdatedState<(Long) -> Unit> { page(it) }; fun pageWeek(delta: Long) { val target = windowStart.plusDays(delta * 7); if (target < trip.start || target > lastWindowStart) { page(delta); return }; windowDays = 7; rangeExplicit = true; day = target }; val pageWeekFromSurface by rememberUpdatedState<(Long) -> Unit> { pageWeek(it) }
     fun openMap(location:String){
@@ -717,40 +715,32 @@ class MainActivity:ComponentActivity(){
                     }
                     if (view != CalendarDisplay.FOUR_DAYS && canUseActions) scheduleActions(null, null)
                     if (view == CalendarDisplay.MONTH && resolvedSurface != "month") {
-                        CalendarRangeOverview(
-                            gridDays.first(), gridDays.last(), day, trip.start..trip.end, events, stays, labels,
-                            multiMonth = resolvedSurface == "long", modifier = Modifier.weight(1f), onPage = { delta -> pageFromSurface(delta) },
+                        CalendarPager(spanPageCount, spanCurrentPage, { page -> day = spanPageAnchor(page) }, Modifier.weight(1f)) { page -> val pageDays = spanPageDays(page); CalendarRangeOverview(pageDays.first(), pageDays.last(), day, trip.start..trip.end, events, stays, labels,
+                            multiMonth = resolvedSurface == "long", modifier = Modifier.fillMaxSize(), pagerOwnsSwipe = true, onPage = { delta -> pageFromSurface(delta) },
                         ) { selectedDate ->
                             day = selectedDate
-                            openDayDetail()
-                        }
-                    } else if (view == CalendarDisplay.MONTH) {
-                        CalendarMonthOverview(
-                            tripMonthRows(trip.start, trip.end, day, calendarLocale),
+                            openDayDetail() } } } else if (view == CalendarDisplay.MONTH) {
+                        CalendarPager(monthPageCount, monthCurrentPage, { page -> day = monthPageDay(page) }, Modifier.weight(1f)) { page -> CalendarMonthOverview(tripMonthRows(trip.start, trip.end, monthPageDay(page), calendarLocale),
                             day,
                             events,
                             stays,
                             labels,
-                            Modifier.weight(1f),
-                            onPage = { delta -> pageFromSurface(delta) },
+                            Modifier.fillMaxSize(), onPage = { delta -> pageFromSurface(delta) }, pagerOwnsSwipe = true,
                         ) { selectedDate ->
                             day = selectedDate
-                            openDayDetail()
-                        }
-                    } else if (view == CalendarDisplay.WEEK) {
-                        key(week.first()) {
+                            openDayDetail() } } } else if (view == CalendarDisplay.WEEK) { CalendarPager(spanPageCount, spanCurrentPage, { page -> day = spanPageAnchor(page) }, Modifier.weight(1f)) { page -> val pageWeek = spanPageDays(page).takeWhile { !it.isAfter(trip.end) }; key(pageWeek.first()) {
                             val revision = snapshot.revision
-                            var arrivals by remember(repository, trip.id, week, revision) {
+                            var arrivals by remember(repository, trip.id, pageWeek, revision) {
                                 mutableStateOf<Map<LocalDate, List<Pair<Event, TravelEndpoint>>>?>(null)
                             }
-                            LaunchedEffect(repository, trip.id, week, revision) {
+                            LaunchedEffect(repository, trip.id, pageWeek, revision) {
                                 arrivals = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                    repository.savedTransitArrivalsByDay(trip.id, week.toSet(), revision)
+                                    repository.savedTransitArrivalsByDay(trip.id, pageWeek.toSet(), revision)
                                 }
                             }
-                            CalendarWeekAgenda(week, day, events, calendarLocale, Modifier.weight(1f),
+                            CalendarWeekAgenda(pageWeek, day, events, calendarLocale, Modifier.fillMaxSize(),
                                 arrivals = arrivals, stays = stays, onPage = { delta -> pageWeekFromSurface(delta) }, overnight = workspace.plannedOvernight,
-                                revision = revision, onOpenDay = {
+                                revision = revision, pagerOwnsSwipe = true, onOpenDay = {
                                     day = it
                                     openDayDetail()
                                 }, onEvent = { detail = it }, onArrival = { event, displayedDay ->
@@ -759,14 +749,10 @@ class MainActivity:ComponentActivity(){
                                         routeDetailOriginDay = displayedDay
                                         detail = current
                                     }
-                                })
-                        }
-                    } else if (view == CalendarDisplay.DAY) {
-                        Column(Modifier.weight(1f).fillMaxWidth().testTag("calendar-day-body")
-                            .pageFromCalendarSurface(calendarRtl) { pageFromSurface(it) }
+                                }) } } } else if (view == CalendarDisplay.DAY) { CalendarPager(totalTripDays, (day.toEpochDay() - trip.start.toEpochDay()).toInt(), { page -> day = trip.start.plusDays(page.toLong()) }, Modifier.weight(1f)) { page -> val pageDay = trip.start.plusDays(page.toLong()); Column(Modifier.fillMaxSize().testTag("calendar-day-body")
                             .padding(horizontal=10.dp).verticalScroll(rememberScrollState())){
-                            Text(labels.longDay(day),fontSize=14.sp,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.padding(vertical=10.dp))
-                            val dayStays = stays.filter { day >= it.checkIn && day < it.checkOut }
+                            Text(labels.longDay(pageDay),fontSize=14.sp,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.padding(vertical=10.dp))
+                            val dayStays = stays.filter { pageDay >= it.checkIn && pageDay < it.checkOut }
                             dayStays.forEach { stay ->
                                 ListItem(
                                     headlineContent = { Text(stay.name) },
@@ -778,7 +764,7 @@ class MainActivity:ComponentActivity(){
                                     modifier = Modifier.testTag("calendar-day-stay-${stay.id}"),
                                 )
                             }
-                            val dayEvents = events.filter { it.date == day }.sortedBy { it.start }
+                            val dayEvents = events.filter { it.date == pageDay }.sortedBy { it.start }
                             dayEvents.forEach { event ->
                                 EventCard(event, Modifier.fillMaxWidth().padding(vertical = 4.dp).heightIn(min = 64.dp)) {
                                     detail = event
@@ -786,8 +772,8 @@ class MainActivity:ComponentActivity(){
                             }
                             workspace.plannedOvernight?.let { occupancy ->
                                 events.forEach { event ->
-                                    occupancy.continuationOn(event.id, day, snapshot.revision)?.let { segment ->
-                                        val last = if (segment.endExclusive.toLocalDate() == day) {
+                                    occupancy.continuationOn(event.id, pageDay, snapshot.revision)?.let { segment ->
+                                        val last = if (segment.endExclusive.toLocalDate() == pageDay) {
                                             segment.endExclusive.toLocalTime().toString()
                                         } else {
                                             "24:00"
@@ -802,12 +788,12 @@ class MainActivity:ComponentActivity(){
                                     }
                                 }
                             }
-                            var arrivals by remember(repository, trip.id, day, snapshot.revision) {
+                            var arrivals by remember(repository, trip.id, pageDay, snapshot.revision) {
                                 mutableStateOf<List<Pair<Event, TravelEndpoint>>?>(null)
                             }
-                            LaunchedEffect(repository, trip.id, day, snapshot.revision) {
+                            LaunchedEffect(repository, trip.id, pageDay, snapshot.revision) {
                                 arrivals = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                    repository.savedTransitArrivals(trip.id, day, snapshot.revision)
+                                    repository.savedTransitArrivals(trip.id, pageDay, snapshot.revision)
                                 }
                             }
                             val savedArrivals = arrivals
@@ -821,7 +807,7 @@ class MainActivity:ComponentActivity(){
                                         onClick = {
                                             events.singleOrNull { it == event }?.let { current ->
                                                 routeDetailHebrew = false
-                                                routeDetailOriginDay = day
+                                                routeDetailOriginDay = pageDay
                                                 detail = current
                                             }
                                         },
@@ -835,20 +821,18 @@ class MainActivity:ComponentActivity(){
                                 Text("No events", color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
-                    }else{
-                        Box(Modifier.weight(1f)){
-                            gridState.SaveableStateProvider("four-day-grid") {
+                    } }else{ CalendarPager(spanPageCount, spanCurrentPage, { page -> day = spanPageAnchor(page) }, Modifier.weight(1f)) { page -> val pageDays = spanPageDays(page); val pageVisibleDays = pageDays.takeWhile { !it.isAfter(trip.end) }; Box(Modifier.fillMaxSize()){ gridState.SaveableStateProvider("four-day-grid-$page") {
                                 val revision = snapshot.revision
                                 var arrivalCounts by remember(repository, trip.id, visibleDays, revision) {
                                     mutableStateOf<Map<LocalDate, Int>>(emptyMap())
                                 }
                                 LaunchedEffect(repository, trip.id, visibleDays, revision) {
                                     arrivalCounts = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                        repository.savedTransitArrivalsByDay(trip.id, visibleDays.toSet(), revision)
+                                        repository.savedTransitArrivalsByDay(trip.id, pageVisibleDays.toSet(), revision)
                                             .mapValues { (_, arrivals) -> arrivals.size }
                                     }
                                 }
-                                CalendarGrid(gridDays,day,events,stays,trip,{detail=it},{stayDraft=it},
+                                CalendarGrid(pageDays,day,events,stays,trip,{detail=it},{stayDraft=it},
                                     arrivalCounts = arrivalCounts,
                                     onDay={if(it in trip.start..trip.end){day=it;openDayDetail()}},onSlot={d,t->if(d in trip.start..trip.end){day=d;newEvent(d,t)}},
                                     onPage={page(it)},onMove={candidate->
@@ -856,17 +840,12 @@ class MainActivity:ComponentActivity(){
                                         if(problem!=null)notice=problem else moveProposal=candidate
                                     },
                                     timingRecords = workspace.eventsWithTimingRecord,
-                                    toolbar = scheduleActions,
+                                    pagerOwnsSwipe = true, zoomState = gridZoomState, sharedScrollState = gridScrollState, toolbar = scheduleActions,
                                     onResize = { candidate ->
                                         val issue = validate(candidate, events)
                                         if (issue != null) notice = issue
                                         else resizeProposal = snapshot.revision to candidate
-                                    })
-                            }
-                        }
-                    }
-                }
-                1->{
+                                    }) } } } } } 1->{
                     Column(Modifier.fillMaxSize().padding(12.dp).verticalScroll(rememberScrollState())){
                         Row(verticalAlignment=Alignment.CenterVertically){Text("Accommodation",fontSize=22.sp,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f));Button(enabled=!busy,onClick={stayDraft=Stay(name="",checkIn=day,checkOut=day.plusDays(1))}){Text("+ Stay")}}
                         if(stays.isEmpty())Text("No stays yet. Add your hotel or hostel to see it on the calendar.",color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.padding(vertical=12.dp))
@@ -1230,11 +1209,11 @@ private fun CompactScheduleActions(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable private fun CalendarGrid(days:List<LocalDate>,selectedDay:LocalDate,events:List<Event>,stays:List<Stay>,trip:Trip,onEvent:(Event)->Unit,onStay:(Stay)->Unit,onDay:(LocalDate)->Unit,onSlot:(LocalDate,LocalTime)->Unit,onPage:(Long)->Unit,onMove:(Event)->Unit,
     timingRecords: Set<String>, arrivalCounts: Map<LocalDate, Int>, onResize: (Event) -> Unit,
-    toolbar: @Composable (Float?, ((Float) -> Unit)?) -> Unit,
+    pagerOwnsSwipe: Boolean = false, zoomState: MutableState<Float> = remember { mutableFloatStateOf(CALENDAR_ZOOM_DEFAULT) }, sharedScrollState: ScrollState? = null, toolbar: @Composable (Float?, ((Float) -> Unit)?) -> Unit,
 ){
     val density=LocalDensity.current
     val labels = rememberCalendarDisplayDates()
-    var zoom by rememberSaveable { mutableFloatStateOf(CALENDAR_ZOOM_DEFAULT) }
+    var zoom by zoomState
     val shown=events.filter{it.date in days && it.date in trip.start..trip.end}
     val firstHour=0
     val lastHour=24
@@ -1253,7 +1232,7 @@ private fun CompactScheduleActions(
         val hourHeight=((maxHeight-80.dp)/12).coerceIn(40.dp,64.dp)*zoom
         val hourPx=with(density){hourHeight.toPx()}
         // Initial focus is separate from the full scroll range; user scroll is retained.
-        val scroll=rememberScrollState(initial=(hourPx*initialHour).roundToInt())
+        val fallbackScroll=rememberScrollState(initial=(hourPx*initialHour).roundToInt()); val scroll=sharedScrollState ?: fallbackScroll; LaunchedEffect(Unit) { if (sharedScrollState != null && scroll.value == 0) scroll.scrollTo((hourPx*initialHour).roundToInt()) }
         val scope = rememberCoroutineScope()
         var pendingZoomAnchor by remember { mutableStateOf<CalendarZoomAnchor?>(null) }
         val updateZoom: (Float, Float) -> Unit = { next, focalY ->
@@ -1286,7 +1265,7 @@ private fun CompactScheduleActions(
         Column(Modifier.fillMaxSize()){
             toolbar(zoom) { updateZoom(it, 0f) }
             Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).height(44.dp)
-                .testTag("calendar-grid-dates").pageFromCalendarSurface(rtl) { currentPage(it) },
+                .testTag("calendar-grid-dates").then(if (pagerOwnsSwipe) Modifier else Modifier.pageFromCalendarSurface(rtl) { currentPage(it) }),
                 verticalAlignment=Alignment.CenterVertically){
                 val jumpLabel = stringResource(R.string.calendar_jump_to_hour)
                 Box(
@@ -1333,7 +1312,7 @@ private fun CompactScheduleActions(
                 }
             }
             Row(Modifier.fillMaxWidth().height(30.dp).background(MaterialTheme.colorScheme.background)
-                .testTag("calendar-grid-stays").pageFromCalendarSurface(rtl) { currentPage(it) },
+                .testTag("calendar-grid-stays").then(if (pagerOwnsSwipe) Modifier else Modifier.pageFromCalendarSurface(rtl) { currentPage(it) }),
                 verticalAlignment=Alignment.CenterVertically){
                 Box(Modifier.width(rail),contentAlignment=Alignment.Center){Icon(Icons.Default.Hotel,stringResource(R.string.calendar_stays_label),Modifier.size(15.dp),tint=MaterialTheme.colorScheme.onSurfaceVariant)}
                 var i=0
@@ -1372,7 +1351,7 @@ private fun CompactScheduleActions(
                         }
                     }while(event.changes.any{it.pressed})
                 }
-            }.pageFromCalendarSurface(rtl) { currentPage(it) }.verticalScroll(scroll)){
+            }.then(if (pagerOwnsSwipe) Modifier else Modifier.pageFromCalendarSurface(rtl) { currentPage(it) }).verticalScroll(scroll)){
                 Box(Modifier.width(rail).height(hourHeight*hours)){
                     (firstHour until lastHour).forEach{hr->Text("%02d:00".format(hr),fontSize=9.sp,lineHeight=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.offset(y=hourHeight*(hr-firstHour)).padding(top=2.dp,end=4.dp).align(Alignment.TopEnd))}
                 }
