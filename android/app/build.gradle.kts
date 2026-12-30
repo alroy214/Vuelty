@@ -86,11 +86,11 @@ android {
     sourceSets.getByName("release").java.srcDir(
         if (localModelInRelease) "src/localTravelModel/java" else "src/withoutTravelModel/java",
     )
-    // Keep the previously reviewed Debug consent implementation unchanged and reuse it only in
-    // the explicit Normal Preview candidate. The no-op implementation remains the release default.
+    // Keep the Debug sync implementation isolated. The explicit Normal Preview candidate
+    // compiles only the connection UI; the no-op implementation remains the release default.
     sourceSets.getByName("debug").java.srcDir("src/googleCalendar/java")
     sourceSets.getByName("release").java.srcDir(
-        if (googleCalendarInRelease) "src/googleCalendar/java" else "src/withoutGoogleCalendar/java",
+        if (googleCalendarInRelease) "src/googleCalendarRelease/java" else "src/withoutGoogleCalendar/java",
     )
     if (googleCalendarInRelease) sourceSets.getByName("release").res.srcDir("src/googleCalendarRelease/res")
     buildFeatures { compose = true; buildConfig = true; aidl = true }
