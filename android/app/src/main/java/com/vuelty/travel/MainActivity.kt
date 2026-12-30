@@ -828,7 +828,7 @@ class MainActivity:ComponentActivity(){
                                 }
                                 LaunchedEffect(repository, trip.id, visibleDays, revision) {
                                     arrivalCounts = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                        repository.savedTransitArrivalsByDay(trip.id, visibleDays.toSet(), revision)
+                                        repository.savedTransitArrivalsByDay(trip.id, pageVisibleDays.toSet(), revision)
                                             .mapValues { (_, arrivals) -> arrivals.size }
                                     }
                                 }
@@ -1232,7 +1232,7 @@ private fun CompactScheduleActions(
         val hourHeight=((maxHeight-80.dp)/12).coerceIn(40.dp,64.dp)*zoom
         val hourPx=with(density){hourHeight.toPx()}
         // Initial focus is separate from the full scroll range; user scroll is retained.
-        val scroll=rememberScrollState(initial=(hourPx*initialHour).roundToInt())
+        val fallbackScroll=rememberScrollState(initial=(hourPx*initialHour).roundToInt()); val scroll=sharedScrollState ?: fallbackScroll; LaunchedEffect(Unit) { if (sharedScrollState != null && scroll.value == 0) scroll.scrollTo((hourPx*initialHour).roundToInt()) }
         val scope = rememberCoroutineScope()
         var pendingZoomAnchor by remember { mutableStateOf<CalendarZoomAnchor?>(null) }
         val updateZoom: (Float, Float) -> Unit = { next, focalY ->
