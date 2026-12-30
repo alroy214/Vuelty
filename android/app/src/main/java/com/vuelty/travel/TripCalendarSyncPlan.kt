@@ -244,11 +244,11 @@ internal object TripCalendarSyncPlan {
     }
 
     /** Local request-shape guard for the durable create-only adapter. This proves no remote label/readback. */
-    internal fun isExactLockedMirrorCreate(binding:TripCalendarSyncBinding,event:TripCalendarSyncEvent,request:TripCalendarRequestPlan):Boolean =
-        lockedMirrorCreateRequest(binding,event)==request
+    internal fun isExactConfirmedMirrorCreate(binding:TripCalendarSyncBinding,event:TripCalendarSyncEvent,request:TripCalendarRequestPlan):Boolean =
+        confirmedMirrorCreateRequest(binding,event)==request
 
-    internal fun lockedMirrorCreateRequest(binding:TripCalendarSyncBinding,event:TripCalendarSyncEvent):TripCalendarRequestPlan? {
-        if(binding.tripUid!=event.tripUid || !validRow(event) || event.deleted || !event.locked || event.eventUid.startsWith("gcal-"))return null
+    internal fun confirmedMirrorCreateRequest(binding:TripCalendarSyncBinding,event:TripCalendarSyncEvent):TripCalendarRequestPlan? {
+        if(binding.tripUid!=event.tripUid || !validRow(event) || event.deleted || event.status!="CONFIRMED" || event.timePrecision!="CONFIRMED" || event.eventUid.startsWith("gcal-"))return null
         val start=event.start.resolved()?:return null;val end=event.end?.resolved()?:return null
         if(!end.toInstant().isAfter(start.toInstant()))return null
         val marker=stableVueltyGoogleEventId(event.tripUid,event.eventUid)
@@ -335,7 +335,8 @@ internal object TripCalendarReceiptMutation {
         access: TripCalendarAccess, selectedScenario: String, current: TripCalendarSyncEvent,
         explicitlyApproved: TripCalendarSyncEvent?, decision: TripCalendarMergeDecision,
         observed: TripCalendarEventRead, labels: TripCalendarLabelRead,
-        store: TripCalendarMutationStore, port: TripCalendarMutationPort): TripCalendarMutationResult {
+        store: TripCalendarMutationStore, port: TripCalendarMutationPort,
+        requiredSnapshot: TripCalendarMutationSnapshot? = null): TripCalendarMutationResult {
         val binding = access.stored
         if (storedOwnership != verifiedOwnership || storedOwnership.accountKey != binding.accountKey ||
             storedOwnership.calendarId != binding.calendarId || storedOwnership.verifiedAtEpochMillis == null ||
@@ -347,6 +348,7 @@ internal object TripCalendarReceiptMutation {
         val remoteId = stableVueltyGoogleEventId(current.tripUid, current.eventUid)
         val snapshot = store.snapshot(binding, remoteId)
         if (snapshot.pending) return TripCalendarMutationResult.PENDING
+        if (requiredSnapshot != null && snapshot != requiredSnapshot) return TripCalendarMutationResult.REVIEW
         if (snapshot.current != current || snapshot.ownership != storedOwnership || snapshot.access != access ||
             snapshot.selectedScenario != selectedScenario) return TripCalendarMutationResult.REVIEW
         val prior = snapshot.receipt
