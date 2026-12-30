@@ -78,7 +78,7 @@ internal fun Modifier.pageFromCalendarSurface(rtl: Boolean, onPage: (Long) -> Un
                         }
                         total += change.position - lastPosition
                         lastPosition = change.position
-                        if (!locked) {
+                        if (!locked && change.uptimeMillis - down.uptimeMillis > 350L) break; if (!locked) {
                             val horizontal = abs(total.x)
                             val vertical = abs(total.y)
                             when {
