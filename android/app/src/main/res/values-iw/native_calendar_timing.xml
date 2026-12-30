@@ -1,0 +1,11 @@
+<resources>
+    <string name="native_calendar_timing_review">בדיקת אזור הזמן של האירוע</string>
+    <string name="native_calendar_timing_zone_required">יש לאשר תחילה את אזור הזמן של היום.</string>
+    <string name="native_calendar_timing_end_required">יש להגדיר תחילה את שעת הסיום של האירוע.</string>
+    <string name="native_calendar_timing_invalid">לא ניתן לפתור את השעות באזור הזמן שנבחר.</string>
+    <string name="native_calendar_timing_start">התחלה: %1$s</string>
+    <string name="native_calendar_timing_end">סיום: %1$s</string>
+    <string name="native_calendar_timing_local_only">שמירת השעה במכשיר בלבד. האירוע לא יישלח ל-Google.</string>
+    <string name="native_calendar_timing_save">שמירת שעת האירוע</string>
+    <string name="native_calendar_timing_stale">האירוע השתנה. יש לבדוק שוב את השעה.</string>
+</resources>
