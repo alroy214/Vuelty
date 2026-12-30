@@ -39,8 +39,19 @@ private fun receiptEvent(cells:String):TripCalendarSyncEvent {
         .also { require(receiptCells(it)==cells) }
 }
 
+
+internal data class TripCalendarCreateApproval(val binding: TripCalendarSyncBinding, val event: TripCalendarSyncEvent,
+    val ownership: GoogleCalendarBinding, val localRevisionKey: String)
+internal enum class TripCalendarCreateChoiceState { READY, ALREADY_ADDED, WAITING, UNAVAILABLE }
+internal data class TripCalendarCreateChoice(val event: TripCalendarSyncEvent, val state: TripCalendarCreateChoiceState,
+    val approval: TripCalendarCreateApproval? = null)
+internal sealed interface TripCalendarCreateChoices {
+    data object Unavailable : TripCalendarCreateChoices
+    data class Available(val rows: List<TripCalendarCreateChoice>) : TripCalendarCreateChoices
+}
+
 /** Exact device receipt and live session are checked under coordinator/session monitors; no wire call.
- * Not mounted into any UI or background path. All blocking calls must run off the UI thread. */
+ * Explicit UI only; no background path. All blocking calls must run off the UI thread. */
 internal class RoomTripCalendarMutationStore(private val db:TravelDatabase,
     private val coordinator:GoogleCalendarConnectionCoordinator,private val account:String,
     private val session:VueltyGoogleCalendarSession) : TripCalendarMutationStore {
@@ -57,8 +68,47 @@ internal class RoomTripCalendarMutationStore(private val db:TravelDatabase,
         // Disconnected or different account: disclose no prior event content; an unresolved marker still blocks retry.
         TripCalendarMutationSnapshot(retired(binding,remoteId)||saved?.pendingKey!=null,null,null,null,null,null,null)
     }
+    private data class CalendarProjection(val anchor:TripSyncAnchor,val state:TripSyncCanonicalState,
+        val rows:List<TripSyncCanonicalRow>,val canonical:TripSyncCanonicalRead.Current)
+    private fun readProjection(binding:TripCalendarSyncBinding):CalendarProjection? {
+        val anchor=dao.readSyncAnchor(binding.tripUid)?:return null
+        val state=dao.syncCanonicalState(binding.tripUid)?:return null
+        if(state.state!=TripSyncCanonical.LOCAL_ONLY||state.needsRemoteWrite)return null
+        val rows=dao.syncCanonicalRows(binding.tripUid)
+        val canonical=TripSyncCanonical.read(anchor,state,rows) as? TripSyncCanonicalRead.Current?:return null
+        return CalendarProjection(anchor,state,rows,canonical)
+    }
+    /** Read only the currently selected trip under one Room transaction and current consent receipt. */
+    internal fun reviewCreateChoices(binding:TripCalendarSyncBinding,workspaceRevision:Long,
+        reviewedOwnership:GoogleCalendarBinding):TripCalendarCreateChoices = authorized(binding) { ownership,access ->
+        if(ownership!=reviewedOwnership)return@authorized TripCalendarCreateChoices.Unavailable
+        val projection=readProjection(binding)?:return@authorized TripCalendarCreateChoices.Unavailable
+        if(projection.anchor.trip.revision!=workspaceRevision)return@authorized TripCalendarCreateChoices.Unavailable
+        val book=projection.canonical.workbook.core
+        val rows=book.events.filter { event ->
+            !event.deleted&&event.status==DriveSyncStatus.CONFIRMED&&event.timePrecision==DriveSyncPrecision.CONFIRMED&&
+                !event.eventUid.startsWith("gcal-")&&(event.scenario=="ALL"||event.scenario==book.trip.selectedScenario)&&
+                projection.canonical.projection["EVENT" to event.eventUid]==TripSyncProjection.PROJECTED_EVENT
+        }.map { source ->
+            val event=source.calendarEvent(); val remoteId=stableVueltyGoogleEventId(binding.tripUid,event.eventUid)
+            val current=load(binding,remoteId,ownership,access,projection)
+            val revision=current.localRevisionKey
+            val approval=if(!current.pending&&current.receipt==null&&current.current==event&&revision!=null&&
+                TripCalendarSyncPlan.confirmedMirrorCreateRequest(binding,event)!=null)
+                TripCalendarCreateApproval(binding,event,ownership,revision) else null
+            val state=when {
+                current.pending -> TripCalendarCreateChoiceState.WAITING
+                current.receipt?.base==event&&current.current==event -> TripCalendarCreateChoiceState.ALREADY_ADDED
+                approval!=null -> TripCalendarCreateChoiceState.READY
+                else -> TripCalendarCreateChoiceState.UNAVAILABLE
+            }
+            TripCalendarCreateChoice(event,state,approval)
+        }.sortedWith(compareBy({it.event.start.date},{it.event.start.time},{it.event.title}))
+        TripCalendarCreateChoices.Available(rows)
+    } ?:TripCalendarCreateChoices.Unavailable
+
     private fun load(binding:TripCalendarSyncBinding, remoteId:String, ownership:GoogleCalendarBinding,
-        access:TripCalendarAccess):TripCalendarMutationSnapshot {
+        access:TripCalendarAccess,projection:CalendarProjection?=null):TripCalendarMutationSnapshot {
         if(retired(binding,remoteId))return TripCalendarMutationSnapshot(true,null,null,ownership,access,null,null)
         val saved=row(binding,remoteId)
         val pending=saved?.pendingKey!=null
@@ -71,16 +121,13 @@ internal class RoomTripCalendarMutationStore(private val db:TravelDatabase,
             require(event.eventUid==saved.eventUid && event.tripUid==binding.tripUid)
             TripCalendarEventReceipt(binding,event,remoteId,checkNotNull(saved.remoteEtag))
         } } catch(_:RuntimeException) { return blocked() }
-        val anchor=dao.readSyncAnchor(binding.tripUid) ?:return blocked()
-        val state=dao.syncCanonicalState(binding.tripUid) ?:return blocked()
-        if(state.state!=TripSyncCanonical.LOCAL_ONLY || state.needsRemoteWrite)return blocked()
-        val canonicalRows=dao.syncCanonicalRows(binding.tripUid)
-        val canonical=TripSyncCanonical.read(anchor,state,canonicalRows) as? TripSyncCanonicalRead.Current ?:return blocked()
+        val local=projection?:readProjection(binding)?:return blocked()
+        val (anchor,state,canonicalRows,canonical)=local
         val workbook=canonical.workbook.core
         val event=workbook.events.singleOrNull { stableVueltyGoogleEventId(binding.tripUid,it.eventUid)==remoteId } ?:return blocked()
         val scenario=workbook.trip.selectedScenario
         if(event.deleted || event.eventUid.startsWith("gcal-") || event.status!=DriveSyncStatus.CONFIRMED ||
-            event.timePrecision!=DriveSyncPrecision.CONFIRMED || !event.locked ||
+            event.timePrecision!=DriveSyncPrecision.CONFIRMED ||
             (event.scenario!="ALL" && event.scenario!=scenario) ||
             canonical.projection["EVENT" to event.eventUid]!=TripSyncProjection.PROJECTED_EVENT)return blocked()
         val actual=dao.event(binding.tripUid,event.eventUid) ?:return blocked()
@@ -88,7 +135,7 @@ internal class RoomTripCalendarMutationStore(private val db:TravelDatabase,
         val rowAnchor=canonicalRow.legacyAnchorHash ?:return blocked()
         val interval=runCatching { TravelInterval(checkNotNull(event.start.resolved()),checkNotNull(event.end?.resolved())) }.getOrNull() ?:return blocked()
         val storedTiming=(TravelIntervalStorage.decode(actual.travelTiming) as? TravelIntervalStorage.Read.Resolved)?.interval
-        if(!actual.locked || actual.title!=event.title || actual.date!=event.start.date.toString() ||
+        if(actual.locked!=event.locked || actual.title!=event.title || actual.date!=event.start.date.toString() ||
             actual.start!=event.start.time.toString() || actual.end!=event.end?.time?.toString() ||
             actual.category!=event.category.name || actual.location!=event.location || actual.notes!=event.notes ||
             interval!=storedTiming || TripSyncCanonical.attachLegacy(anchor,listOf(canonicalRow)).single().legacyAnchorHash!=rowAnchor)
@@ -123,12 +170,12 @@ internal class RoomTripCalendarMutationStore(private val db:TravelDatabase,
         !expected.pending && expected.localRevisionKey!=null && expected.current==intent.event &&
             expected.receipt==intent.previous && expected.ownership==intent.ownership && expected.access==intent.access &&
             expected.selectedScenario==intent.selectedScenario && intent.remoteId==stableVueltyGoogleEventId(intent.binding.tripUid,intent.event.eventUid) &&
-            intent.previous==null && TripCalendarSyncPlan.isExactLockedMirrorCreate(intent.binding,intent.event,intent.request)
+            intent.previous==null && TripCalendarSyncPlan.isExactConfirmedMirrorCreate(intent.binding,intent.event,intent.request)
 
     override fun reserve(intent:TripCalendarMutationIntent,expected:TripCalendarMutationSnapshot):Boolean =
         authorized(intent.binding) { ownership,access ->
             if(!matches(intent,expected) || load(intent.binding,intent.remoteId,ownership,access)!=expected)return@authorized false
-            // A locked confirmed mirror is create-only in this stage. An existing record is never overwritten.
+            // A confirmed mirror is create-only in this stage. An existing record is never overwritten.
             if(row(intent.binding,intent.remoteId)!=null)return@authorized false
             val key=fingerprint(intent,expected)
             dao.insertCalendarMutationJournal(TripCalendarJournalRow(intent.binding.tripUid,intent.binding.accountKey,
