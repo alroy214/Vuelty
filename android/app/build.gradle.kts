@@ -30,6 +30,14 @@ require(modelRuntime != "preview" || distributionChannel == "preview") {
 }
 val localModelInDebug = modelRuntime != "none"
 val localModelInRelease = localModelInDebug && distributionChannel == "preview"
+// Build-only opt-in for independent review. Existing Debug behavior and unsigned/default/Stable
+// release builds remain unchanged; the build never authorizes an account or makes a request.
+val googleCalendarNormalPreviewInput = providers.gradleProperty("vueltyGoogleCalendarNormalPreview").orElse("false").get()
+require(googleCalendarNormalPreviewInput in setOf("false", "true")) { "Use true or false for Google Calendar Normal Preview." }
+val googleCalendarInRelease = googleCalendarNormalPreviewInput == "true"
+require(!googleCalendarInRelease || (distributionChannel == "preview" && modelRuntime == "none")) {
+    "Google Calendar opt-in is limited to the slim Normal Preview distribution."
+}
 
 val preferencesRevision = rootProject.file("shared-preferences.rev").readText().trim()
 require(preferencesRevision.matches(Regex("[0-9a-f]{40}"))) { "Invalid shared preferences revision" }
@@ -78,6 +86,13 @@ android {
     sourceSets.getByName("release").java.srcDir(
         if (localModelInRelease) "src/localTravelModel/java" else "src/withoutTravelModel/java",
     )
+    // Keep the previously reviewed Debug consent implementation unchanged and reuse it only in
+    // the explicit Normal Preview candidate. The no-op implementation remains the release default.
+    sourceSets.getByName("debug").java.srcDir("src/googleCalendar/java")
+    sourceSets.getByName("release").java.srcDir(
+        if (googleCalendarInRelease) "src/googleCalendar/java" else "src/withoutGoogleCalendar/java",
+    )
+    if (googleCalendarInRelease) sourceSets.getByName("release").res.srcDir("src/googleCalendarRelease/res")
     buildFeatures { compose = true; buildConfig = true; aidl = true }
     buildTypes {
         getByName("debug") {
@@ -91,9 +106,12 @@ android {
             manifestPlaceholders["vueltyEngineRuntime"] = if (localModelInRelease) "ai" else "normal"
             if (distributionChannel == "preview") {
                 manifestPlaceholders["vueltyPreviewNetworkPolicy"] =
-                    if (localModelInRelease) "@xml/preview_ai_guide_network" else "@xml/preview_guide_network"
+                    if (localModelInRelease) "@xml/preview_ai_guide_network"
+                    else if (googleCalendarInRelease) "@xml/preview_guide_google_calendar_network"
+                    else "@xml/preview_guide_network"
             }
             buildConfigField("boolean", "LOCAL_TRAVEL_ENGINE_AVAILABLE", localModelInRelease.toString())
+            buildConfigField("boolean", "GOOGLE_CALENDAR_PREVIEW_ENABLED", googleCalendarInRelease.toString())
             // Exact slim official Preview only; municipal evidence remains independently disabled.
             buildConfigField("boolean", "NORMAL_PREVIEW_PUBLIC_GUIDE_ENABLED",
                 (distributionChannel == "preview" && modelRuntime == "none").toString())
@@ -121,6 +139,7 @@ dependencies {
     implementation("androidx.compose.material:material-icons-core")
     implementation("androidx.compose.ui:ui-tooling-preview")
     debugImplementation("com.google.android.gms:play-services-auth:22.0.0")
+    if (googleCalendarInRelease) releaseImplementation("com.google.android.gms:play-services-auth:22.0.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
     androidTestImplementation(platform("androidx.compose:compose-bom:2024.12.01"))
