@@ -10,7 +10,6 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.input.pointer.changedToUpOrCanceled
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
@@ -30,12 +29,12 @@ private object CalendarSwipeClaim {
 /**
  * Deliberate horizontal gestures page the entire calendar surface, including from an event card.
  *
- * This deliberately does NOT use [androidx.compose.foundation.gestures.detectHorizontalDragGestures].
- * That detector waits for horizontal touch slop in the main pass, by which time the vertical
- * scroller and clickable children that cover almost the whole calendar have already consumed the
- * movement and cancelled it -- so on a real finger the swipe never started and nothing paged, in
- * every mode. Instead this tracks the finger in the initial pass, before children and scrollers
- * see each move, and direction-locks:
+ * This deliberately does NOT use detectHorizontalDragGestures. That detector waits for
+ * horizontal touch slop in the main pass, by which time the vertical scroller and clickable
+ * children that cover almost the whole calendar have already consumed the movement and
+ * cancelled it -- so on a real finger the swipe never started and nothing paged, in every mode.
+ * Instead this tracks the finger in the initial pass, before children and scrollers see each
+ * move, and direction-locks:
  *
  * - Nothing is consumed on down, so taps, long-presses and held event drags are untouched.
  * - If vertical movement wins, the gesture is abandoned without consuming anything, so vertical
@@ -60,16 +59,12 @@ internal fun Modifier.pageFromCalendarSurface(rtl: Boolean, onPage: (Long) -> Un
                 var total = Offset.Zero
                 var lastPosition = down.position
                 var locked = false
-                var abandoned = false
                 try {
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
-                        if (event.changes.count { it.pressed } > 1) {
-                            abandoned = true
-                            break
-                        }
+                        if (event.changes.count { it.pressed } > 1) break
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        if (change.changedToUpOrCanceled()) {
+                        if (!change.pressed) {
                             if (locked && event.type == PointerEventType.Release) {
                                 val elapsed = change.uptimeMillis - down.uptimeMillis
                                 val distance = abs(total.x)
@@ -91,16 +86,12 @@ internal fun Modifier.pageFromCalendarSurface(rtl: Boolean, onPage: (Long) -> Un
                                     if (CalendarSwipeClaim.owner != null &&
                                         CalendarSwipeClaim.owner !== claimToken
                                     ) {
-                                        abandoned = true
                                         break
                                     }
                                     CalendarSwipeClaim.owner = claimToken
                                     locked = true
                                 }
-                                vertical > touchSlop && vertical > horizontal * 1.5f -> {
-                                    abandoned = true
-                                    break
-                                }
+                                vertical > touchSlop && vertical > horizontal * 1.5f -> break
                             }
                         }
                         if (locked) change.consume()
