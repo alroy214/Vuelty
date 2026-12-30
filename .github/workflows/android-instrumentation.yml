@@ -524,18 +524,21 @@ jobs:
           test "$FOCUSED_UI" = false
           test "$MATRIX" = false
           expected=638d2b8e73673550a7a6034628c1974017402b80
-          prior=12ee8a87bb829c9f69daad5a486ee16b9f216941
+          prior=94aea4fd6de1b76fe22974b8de21b7c8125002bb
+          prior_matrix=12ee8a87bb829c9f69daad5a486ee16b9f216941
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git rev-parse HEAD^)" = "$prior"
-          test "$(git rev-parse HEAD^^)" = "$expected"
-          test "$(git rev-list --count "$expected"..HEAD)" = 2
-          test "$(git diff --name-only "$expected" "$prior")" = .github/workflows/android-instrumentation.yml
+          test "$(git rev-parse HEAD^^)" = "$prior_matrix"
+          test "$(git rev-parse HEAD~3)" = "$expected"
+          test "$(git rev-list --count "$expected"..HEAD)" = 3
+          test "$(git diff --name-only "$expected" "$prior_matrix")" = .github/workflows/android-instrumentation.yml
+          test "$(git diff --name-only "$prior_matrix" "$prior")" = .github/workflows/android-instrumentation.yml
           test "$(git diff --name-only "$prior" HEAD)" = .github/workflows/android-instrumentation.yml
           test "$(git diff --name-only "$expected" HEAD)" = .github/workflows/android-instrumentation.yml
           git checkout --detach "$expected"
           test "$(git rev-parse HEAD)" = "$expected"
           echo "Focused native fixtures on previously matrix-verified source $expected (run #597)."
-      - name: Prove hardware acceleration before any build
+      - name: Prove KVM character device access before any build
         run: |
           set -euo pipefail
           proof="$RUNNER_TEMP/vuelty-google-room-proof"
@@ -551,10 +554,7 @@ jobs:
             ls -l /dev/kvm || true
             if [[ ! -c /dev/kvm ]]; then echo 'KVM_DEVICE_MISSING_OR_NOT_CHARACTER'; exit 1; fi
             if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then echo 'KVM_DEVICE_ACCESS_UNAVAILABLE'; exit 1; fi
-            emulator="$ANDROID_HOME/emulator/emulator"
-            test -x "$emulator" || { echo 'ANDROID_EMULATOR_NOT_PREINSTALLED'; exit 1; }
-            "$emulator" -accel-check || { echo 'KVM_ACCEL_CHECK_FAILED'; exit 1; }
-            echo 'PASS actual KVM emulator acceleration before build'
+            echo 'PASS KVM device access; actual acceleration checked after SDK provisioning'
           } 2>&1 | tee "$proof/kvm.txt"
       - uses: actions/setup-java@v4
         with:
@@ -575,7 +575,16 @@ jobs:
           arch: x86_64
           target: google_apis
           disable-animations: true
+          disable-linux-hw-accel: false
+          pre-emulator-launch-script: >-
+            bash -euo pipefail -c 'proof="$RUNNER_TEMP/vuelty-google-room-proof";
+            { emulator="$ANDROID_HOME/emulator/emulator";
+            test -x "$emulator" || { echo "ANDROID_EMULATOR_NOT_PROVISIONED"; exit 1; };
+            "$emulator" -accel-check || { echo "KVM_ACCEL_CHECK_FAILED"; exit 1; };
+            echo "PASS actual KVM emulator acceleration before launch"; } 2>&1 | tee "$proof/accel.txt";
+            touch "$proof/accel-passed"'
           script: >-
+            test -f "$RUNNER_TEMP/vuelty-google-room-proof/accel-passed" &&
             gradle --no-daemon -p android :app:connectedDebugAndroidTest
             '-Pandroid.testInstrumentationRunnerArguments.class=com.vuelty.travel.TripCalendarMutationJournalRoomTest,com.vuelty.travel.NewTripImportRoomTest#explicitPreviewThenOneAtomicCreatePreservesCanonicalWorkbookAndExactTiming,com.vuelty.travel.TravelTimingPersistenceTest#versionOneRowsMigrateWithoutInventingTiming,com.vuelty.travel.TripSyncCanonicalRoomTest#committedCanonicalRoundtripAndSafeProjectionSurviveReopen,com.vuelty.travel.TripSyncPersistenceRoomTest#migrationPreservesOldRowsAndDraftSurvivesReopenWithoutCalendarProjection'
       - name: Verify exact six journal and four regression device results
