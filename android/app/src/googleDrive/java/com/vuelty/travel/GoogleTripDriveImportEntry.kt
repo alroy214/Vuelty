@@ -18,6 +18,7 @@ import com.google.android.gms.auth.api.identity.AuthorizationResult
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.AccountPicker
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -46,6 +47,9 @@ internal fun GoogleTripDriveImportEntry(context:Context,repository:TripRepositor
     var keepConnected by remember { mutableStateOf(false) }
     var rememberFailed by remember { mutableStateOf(false) }
     val alive=remember { AtomicBoolean(true) }
+    var laneOwner by remember { mutableStateOf<Any?>(null) }
+    var laneOpening by remember { mutableStateOf(false) }
+    fun releaseLane(){laneOwner?.let{GoogleForegroundReadArbiter.releaseManual(it)};laneOwner=null}
     var step by remember { mutableStateOf(DriveImportStep.IDLE) }
     var pending by remember { mutableStateOf<GoogleTripPickerAuthorization?>(null) }
     var chosen by remember { mutableStateOf<GoogleTripReadContract.Mime?>(null) }
@@ -65,10 +69,18 @@ internal fun GoogleTripDriveImportEntry(context:Context,repository:TripRepositor
     fun reset(message:String?=null){
         pending?.cancel();pending=null;chosen=null;accountLabel=null;review=null;savedUid=null;keepConnected=false;rememberFailed=false
         generation++;step=DriveImportStep.IDLE;error=message;cancelRead=false
-        latestWorking(false)
+        releaseLane();latestWorking(false)
     }
     DisposableEffect(Unit){
-        onDispose{disposed=true;alive.set(false);generation++;pending?.cancel();pending=null;accountLabel=null;latestWorking(false)}
+        onDispose{
+            disposed=true;alive.set(false);generation++;pending?.cancel();pending=null;accountLabel=null;latestWorking(false)
+            val owner=laneOwner
+            val job=scope.coroutineContext[Job]
+            if(owner!=null){
+                if(job==null)GoogleForegroundReadArbiter.releaseManual(owner)
+                else job.invokeOnCompletion{GoogleForegroundReadArbiter.releaseManual(owner)}
+            }
+        }
     }
     LaunchedEffect(step){latestWorking(step!=DriveImportStep.IDLE)}
     fun current(g:Long,request:GoogleTripPickerAuthorization,expected:DriveImportStep)=
@@ -145,10 +157,21 @@ internal fun GoogleTripDriveImportEntry(context:Context,repository:TripRepositor
              .addOnCanceledListener { if(current(g,request,DriveImportStep.AUTHORIZING))reset() }
         }catch(_:Exception){reset(readError)}
     }
-    OutlinedButton(enabled=enabled&&step==DriveImportStep.IDLE,modifier=Modifier.fillMaxWidth()
+    OutlinedButton(enabled=enabled&&step==DriveImportStep.IDLE&&!laneOpening,modifier=Modifier.fillMaxWidth()
         .testTag("trip-home-import-google"),onClick={
         if(latestEnabled&&step==DriveImportStep.IDLE&&!disposed){
-            generation++;error=null;step=DriveImportStep.SOURCE;latestWorking(true)
+            laneOpening=true;latestWorking(true)
+            val owner=Any()
+            scope.launch(start=CoroutineStart.UNDISPATCHED){
+                try{
+                    GoogleForegroundReadArbiter.acquireManual(owner)
+                    if(disposed||!latestEnabled){GoogleForegroundReadArbiter.releaseManual(owner);latestWorking(false);return@launch}
+                    laneOwner=owner
+                    generation++;error=null;step=DriveImportStep.SOURCE
+                }catch(c:CancellationException){GoogleForegroundReadArbiter.releaseManual(owner);throw c}
+                 catch(_:Exception){GoogleForegroundReadArbiter.releaseManual(owner);latestWorking(false)}
+                finally{laneOpening=false}
+            }
         }
     }){Text(word("Import from Google Drive","ייבוא מ-Google Drive","Importar de Google Drive"))}
     error?.let { Text(it,color=MaterialTheme.colorScheme.error) }

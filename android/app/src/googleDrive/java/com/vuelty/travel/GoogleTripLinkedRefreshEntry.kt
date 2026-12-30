@@ -56,7 +56,8 @@ private enum class RefreshStep { INTRO,ACCOUNT,CONSENT,AUTHORIZING,RESOLUTION,RE
 @Composable
 internal fun GoogleTripLinkedRefreshEntry(context:Context,repository:TripRepository,binding:GoogleTripReadContract.Binding,
     enabled:Boolean,onFinished:()->Unit,onUpdated:(String)->Unit,
-    store:GoogleTripBindingStore=remember(context){GoogleTripBindingStore.forApp(context)}) {
+    store:GoogleTripBindingStore=remember(context){GoogleTripBindingStore.forApp(context)},
+    onDisposed:()->Unit={}) {
     val language=LocalConfiguration.current.locales[0].language
     fun word(en:String,he:String,es:String)=when(language){"iw","he"->he;"es"->es;else->en}
     val scope=rememberCoroutineScope()
@@ -99,7 +100,14 @@ internal fun GoogleTripLinkedRefreshEntry(context:Context,repository:TripReposit
         enrollment=null;activeRoute=null;retainedAttempt=false;keepConnected=false}
     fun finish(){if(!disposed){clear();latestFinished()}}
     fun showResult(message:String,saved:Boolean=false){clear();resultMessage=message;updated=saved;step=RefreshStep.RESULT}
-    DisposableEffect(Unit){onDispose{disposed=true;attempt.set(false);generation++;pending?.cancel();pending=null;accountLabel=null}}
+    val latestDisposed by rememberUpdatedState(onDisposed)
+    DisposableEffect(Unit){onDispose{
+        disposed=true;attempt.set(false);generation++;pending?.cancel();pending=null;accountLabel=null
+        val job=scope.coroutineContext[Job]
+        if(job==null)latestDisposed() else job.invokeOnCompletion{
+            android.os.Handler(android.os.Looper.getMainLooper()).post{latestDisposed()}
+        }
+    }}
     fun current(g:Long,request:GoogleTripPickerAuthorization,expected:RefreshStep)=
         !disposed&&generation==g&&pending===request&&step==expected
     fun active(g:Long,request:GoogleTripPickerAuthorization,expected:RefreshStep)=
@@ -287,8 +295,15 @@ internal fun GoogleTripLinkedRefreshEntry(context:Context,repository:TripReposit
                     scope.launch {
                         try{
                             val gate=attempt;val retained=activeRoute
+                            // A retained review may have been open while collaborators edited the workbook.
+                            // One explicitly approved fresh exact readback; never repeat a picker or launch consent automatically.
+                            val fresh=retained?.let{lease->readRetainedGoogleTrip(context,coordinator,binding,lease){
+                                gate.get()&&routes.current(route,lease)
+                            }}
                             val outcome=withContext(Dispatchers.IO){
                                 if(!gate.get())GoogleTripLinkedRefresh.Commit.REFUSED
+                                else if(retained!=null&&((fresh as? RetainedDriveRead.Checked)?.result!=selected))
+                                    GoogleTripLinkedRefresh.Commit.REFUSED
                                 else if(retained!=null)routes.whileCurrent(route,retained){
                                     if(gate.get())coordinator.apply(selected,key)else GoogleTripLinkedRefresh.Commit.REFUSED
                                 }?:GoogleTripLinkedRefresh.Commit.REFUSED
