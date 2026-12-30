@@ -15,4 +15,13 @@
     <string name="google_calendar_event_destination">יומן Vuelty · %1$s</string>
     <string name="google_calendar_event_location">מיקום: %1$s</string>
     <string name="google_calendar_event_notes">הערות: %1$s</string>
+    <string name="google_calendar_inbound_review">בדיקת שינויים בגוגל</string>
+    <string name="google_calendar_inbound_unchanged">אין שינויים באירועים שנוספו דרך Vuelty.</string>
+    <string name="google_calendar_inbound_unavailable">לא ניתן לבדוק שינויים. יש להוסיף אירוע או להתחבר מחדש ולנסות שוב.</string>
+    <string name="google_calendar_inbound_notice">שינויים לבדיקה. דבר לא שונה בטיול שלך.</string>
+    <string name="google_calendar_inbound_stale">הטיול השתנה מאז הבדיקה. דבר לא הוחל.</string>
+    <string name="google_calendar_inbound_missing">האירוע כבר לא בטיול הזה</string>
+    <string name="google_calendar_inbound_changed">שונה ביומן Google</string>
+    <string name="google_calendar_inbound_cancelled">בוטל ביומן Google</string>
+    <string name="google_calendar_inbound_conflict">נדרשת בדיקה</string>
 </resources>
