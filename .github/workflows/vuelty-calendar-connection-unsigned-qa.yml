@@ -1,0 +1,117 @@
+name: Vuelty Calendar connection unsigned QA
+on:
+  push:
+    branches: [review/vuelty-calendar-sync-plan]
+    paths: ['.github/workflows/vuelty-calendar-connection-unsigned-qa.yml']
+permissions:
+  contents: read
+jobs:
+  paired:
+    if: github.event.before == '119ce90ce4d574a6643b297696923c93429d2f81'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 119ce90ce4d574a6643b297696923c93429d2f81
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+          cache-read-only: true
+      - name: Exact source and unsigned OFF and ON packages
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 119ce90ce4d574a6643b297696923c93429d2f81
+          bash scripts/bootstrap-shared-preferences.sh
+          mkdir -p "$RUNNER_TEMP/calendar-qa"
+          out="$RUNNER_TEMP/calendar-qa"
+          for enabled in false true; do
+            args=(-PvueltyChannel=preview -PvueltyVersionCode=10004 -PvueltyModelRuntime=none -PvueltyGoogleCalendarNormalPreview="$enabled")
+            gradle --no-daemon -p android :app:clean :app:assembleRelease "${args[@]}"
+            mapfile -t apks < <(find android/app/build/outputs/apk/release -maxdepth 1 -type f -name '*.apk')
+            test "${#apks[@]}" -eq 1
+            cp "${apks[0]}" "$out/$enabled.apk"
+            manifest=$(find android/app/build/intermediates/packaged_manifests/release -name AndroidManifest.xml)
+            test -f "$manifest"
+            cp "$manifest" "$out/$enabled.xml"
+            gradle --no-daemon -p android :app:dependencies --configuration releaseRuntimeClasspath "${args[@]}" > "$out/$enabled.deps"
+            find android/app/build -type f -name 'GoogleCalendarConnectEntryKt*.class' -print0 | xargs -0 -r javap -c -p > "$out/$enabled.bytecode"
+            test -s "$out/$enabled.bytecode"
+          done
+      - name: Reject Stable and AI with the connection opt-in
+        run: |
+          set -euo pipefail
+          for pair in 'stable none' 'preview preview' 'preview lab'; do
+            read -r channel model <<< "$pair"
+            if gradle --no-daemon -p android :app:tasks -PvueltyChannel="$channel" -PvueltyVersionCode=10004 -PvueltyModelRuntime="$model" -PvueltyGoogleCalendarNormalPreview=true > "$RUNNER_TEMP/calendar-reject.log" 2>&1; then
+              echo "Opt-in unexpectedly accepted $pair"; exit 1
+            fi
+            grep -F 'Google Calendar opt-in is limited to the slim Normal Preview distribution.' "$RUNNER_TEMP/calendar-reject.log"
+          done
+      - name: Verify merged and compiled manifests, TLS, DEX and guarded callbacks
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/calendar-qa"
+          tools=$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -1 | xargs dirname)
+          export tools
+          for enabled in false true; do
+            "$tools/aapt" dump badging "$enabled.apk" | grep -F "package: name='com.vuelty.travel.preview' versionCode='10004' versionName='0.3.0-preview'"
+            if "$tools/apksigner" verify "$enabled.apk"; then echo 'Unexpected signed APK'; exit 1; fi
+            "$tools/aapt" dump xmltree "$enabled.apk" AndroidManifest.xml > "$enabled.compiled"
+            "$tools/aapt2" dump resources "$enabled.apk" > "$enabled.resources"
+            unzip -Z1 "$enabled.apk" | grep -E '^classes([0-9]+)?\.dex$' | while read -r dex; do
+              unzip -p "$enabled.apk" "$dex" > probe.dex
+              "$tools/dexdump" probe.dex > probe.dump
+              grep "Class descriptor" probe.dump
+            done > "$enabled.dex"
+          done
+          python3 - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import hashlib, pathlib, re, subprocess, os, xml.etree.ElementTree as ET
+          ns = '{http://schemas.android.com/apk/res/android}'
+          def state(mode):
+              root = ET.parse(mode + '.xml').getroot()
+              perms = {e.get(ns+'name') for e in root.findall('uses-permission')}
+              app = root.find('application')
+              assert app is not None
+              exported = {(e.tag, e.get(ns+'name'), e.get(ns+'permission')) for e in app if e.get(ns+'exported') == 'true'}
+              conf = app.get(ns+'networkSecurityConfig')
+              expected = 'preview_guide_google_calendar_network' if mode == 'true' else 'preview_guide_network'
+              assert conf == '@xml/' + expected, (mode, conf)
+              compiled = pathlib.Path(mode+'.compiled').read_text()
+              rid = re.search(r'networkSecurityConfig[^\n]*?=@?(0x[0-9a-fA-F]+)', compiled)
+              assert rid, (mode, 'compiled manifest resource ID not found')
+              resources = pathlib.Path(mode+'.resources').read_text()
+              resource = re.search(r'(?im)^.*\b' + rid.group(1) + r'\b[^\n]*(?::)?xml/' + expected + r'\b[^\n]*', resources)
+              assert resource, (mode, rid.group(1), expected)
+              path = re.search(r'res/[^\s"\)]+\.xml', resources[resource.end():resource.end()+1000])
+              assert path, (mode, 'compiled XML file path not found')
+              xml = subprocess.check_output([os.environ['tools']+'/aapt', 'dump', 'xmltree', mode+'.apk', path.group(0)], text=True)
+              assert 'E: network-security-config' in xml and 'E: base-config' in xml
+              assert 'www.googleapis.com' in xml if mode == 'true' else 'www.googleapis.com' not in xml
+              assert 'cleartextTrafficPermitted' in xml and '0xffffffff' not in '\n'.join(l for l in xml.splitlines() if 'cleartextTrafficPermitted' in l or 'includeSubdomains' in l)
+              for host in ('en.wikivoyage.org','api.github.com','github.com','release-assets.githubusercontent.com','huggingface.co','us.aws.cdn.hf.co'):
+                  assert host in xml, (mode, host)
+              deps = pathlib.Path(mode+'.deps').read_text()
+              dex = pathlib.Path(mode+'.dex').read_text()
+              assert ('com.google.android.gms:play-services-auth:22.0.0' in deps) == (mode == 'true')
+              assert ('Lcom/google/android/gms/auth/api/identity/AuthorizationRequest;' in dex) == (mode == 'true')
+              bytecode = pathlib.Path(mode+'.bytecode').read_text()
+              assert ('GoogleCalendarConnectDialog' in bytecode) == (mode == 'true')
+              for forbidden in ('refreshGoogleCalendarReview:', 'sendGoogleCalendarOutbound:', 'prepareGoogleCalendarOutbound:', 'GoogleCalendarInboundSelection:', 'GoogleCalendarLinkedConflictContent:'):
+                  assert forbidden not in bytecode, (mode, forbidden)
+              if mode == 'true':
+                  assert 'connectAfterApproval' in bytecode and 'disconnectGoogleCalendarReview' in bytecode
+              assert 'android.permission.INTERNET' in perms
+              assert not perms.intersection({'android.permission.READ_CALENDAR','android.permission.WRITE_CALENDAR','android.permission.GET_ACCOUNTS','android.permission.READ_CONTACTS','android.permission.MANAGE_EXTERNAL_STORAGE'})
+              print(mode, 'compiled network resource', rid.group(1), path.group(0), 'bytes', pathlib.Path(mode+'.apk').stat().st_size, 'sha256', hashlib.sha256(pathlib.Path(mode+'.apk').read_bytes()).hexdigest())
+              return perms, exported
+          off=state('false'); on=state('true')
+          print('Added permissions:', sorted(on[0]-off[0])); print('Added exported components:', sorted(on[1]-off[1]))
+          assert not (on[1]-off[1]), 'Unexpected exported components'
+          print('PASS paired unsigned exact-source packaging and release connection-only call sites; no provider access.')
+          PY
