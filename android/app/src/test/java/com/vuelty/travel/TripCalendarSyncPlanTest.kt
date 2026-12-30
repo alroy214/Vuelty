@@ -238,18 +238,29 @@ class TripCalendarSyncPlanTest {
             plan(tombstone, remote, delete.copy(protectedApproved = true, baseEvent = null)))
     }
 
-    private class ReceiptStore : TripCalendarMutationStore {
+    private inner class ReceiptStore : TripCalendarMutationStore {
         var saved: TripCalendarEventReceipt? = null
         var pending: TripCalendarMutationIntent? = null
         var failCommit = false
-        override fun receipt(binding: TripCalendarSyncBinding, remoteId: String) = saved
-        override fun reserve(intent: TripCalendarMutationIntent): Boolean {
-            if (pending != null || saved != intent.previous) return false
+        var current: TripCalendarSyncEvent? = null
+        var own: GoogleCalendarBinding? = ownership()
+        var active: TripCalendarAccess? = access
+        var scenario: String? = "route-a"
+        var beforeReserve: (() -> Unit)? = null
+        var beforeCommit: (() -> Unit)? = null
+        override fun snapshot(binding: TripCalendarSyncBinding, remoteId: String) =
+            TripCalendarMutationSnapshot(pending != null, saved, current, own, active, scenario)
+        override fun confirmUnchanged(binding: TripCalendarSyncBinding, remoteId: String, expected: TripCalendarMutationSnapshot) =
+            !expected.pending && snapshot(binding, remoteId) == expected
+        override fun reserve(intent: TripCalendarMutationIntent, expected: TripCalendarMutationSnapshot): Boolean {
+            beforeReserve?.invoke()
+            if (pending != null || snapshot(intent.binding, intent.remoteId) != expected) return false
             pending = intent
             return true
         }
-        override fun commit(intent: TripCalendarMutationIntent, receipt: TripCalendarEventReceipt): Boolean {
-            if (failCommit || pending != intent) return false
+        override fun commit(intent: TripCalendarMutationIntent, expected: TripCalendarMutationSnapshot, receipt: TripCalendarEventReceipt): Boolean {
+            beforeCommit?.invoke()
+            if (failCommit || pending != intent || snapshot(intent.binding, intent.remoteId).copy(pending = false) != expected) return false
             saved = receipt
             pending = null
             return true
@@ -257,17 +268,34 @@ class TripCalendarSyncPlanTest {
     }
     private class MutationPort(var reply: TripCalendarMutationReply) : TripCalendarMutationPort {
         val sent = mutableListOf<TripCalendarRequestPlan>()
-        override fun exchange(request: TripCalendarRequestPlan): TripCalendarMutationReply {
-            sent += request
+        val reads = mutableListOf<TripCalendarRequestPlan>()
+        var lostAck = false
+        var overrideRead: ((TripCalendarEventRead.Present) -> TripCalendarEventRead?)? = null
+        override fun exchange(intent: TripCalendarMutationIntent): TripCalendarMutationReply {
+            sent += intent.request
+            if (lostAck) throw java.io.IOException("fixture lost ack")
             return reply
+        }
+        override fun readExact(intent: TripCalendarMutationIntent, get: TripCalendarRequestPlan, maxResponseBytes: Int): TripCalendarEventRead? {
+            reads += get
+            assertEquals(TripCalendarHttpMethod.GET, get.method)
+            assertEquals(1_048_576, maxResponseBytes)
+            assertTrue(get.path.startsWith("/calendar/v3/calendars/"))
+            assertTrue(get.path.contains("/events/") && get.path.contains(intent.remoteId))
+            assertTrue(get.headers.isEmpty() && get.body.isEmpty())
+            val observed = TripCalendarEventRead.Present(intent.binding.calendarId, intent.remoteId, reply.etag,
+                intent.remoteId, false, false, false, true, intent.request.body - "id")
+            return overrideRead?.invoke(observed) ?: observed
         }
     }
     private fun ownership() = GoogleCalendarBinding(binding.accountKey, binding.calendarId, "\"calendar1\"", 100L)
     private fun confirmed() = event().copy(status = "CONFIRMED", timePrecision = "CONFIRMED")
     private fun mutate(e: TripCalendarSyncEvent, store: ReceiptStore, port: MutationPort,
         remote: TripCalendarEventRead = absent(e), decision: TripCalendarMergeDecision = TripCalendarMergeDecision(e, null, protectedApproved = true),
-        selected: TripCalendarSyncEvent? = e, verified: GoogleCalendarBinding = ownership()) =
-        TripCalendarReceiptMutation.apply(ownership(), verified, access, "route-a", e, selected, decision, remote, labels, store, port)
+        selected: TripCalendarSyncEvent? = e, verified: GoogleCalendarBinding = ownership(), setCurrent: Boolean = true): TripCalendarMutationResult {
+        if (setCurrent) store.current = e
+        return TripCalendarReceiptMutation.apply(ownership(), verified, access, "route-a", e, selected, decision, remote, labels, store, port)
+    }
 
     @Test fun receiptMutationCreateReplayAndExactConditionalPatch() {
         val e = confirmed(); val id = eventId(e)
@@ -286,6 +314,7 @@ class TripCalendarSyncPlanTest {
         assertEquals(listOf(TripCalendarHttpMethod.POST, TripCalendarHttpMethod.PATCH), port.sent.map { it.method })
         assertEquals(mapOf("If-Match" to first.etag), port.sent.last().headers)
         assertEquals(edit, store.saved!!.base)
+        assertEquals(2, port.reads.size)
     }
 
     @Test fun receiptMutationConflictAndUncertainResponseCannotOverwriteOrRetry() {
@@ -304,6 +333,8 @@ class TripCalendarSyncPlanTest {
                 mutate(edit, store, port, remote, decision))
             assertEquals(first, store.saved)
             assertNotNull(store.pending)
+            val old = TripCalendarMergeDecision(e, first.etag, protectedApproved = true, baseEvent = e)
+            assertEquals(TripCalendarMutationResult.PENDING, mutate(e, store, port, remote, old))
             assertEquals(TripCalendarMutationResult.PENDING, mutate(edit, store, port, remote, decision))
             assertEquals(2, port.sent.size)
         }
@@ -336,5 +367,47 @@ class TripCalendarSyncPlanTest {
         assertEquals(TripCalendarPlan.Review(TripCalendarReviewReason.REMOTE_CHANGED), plan(changed, old.copy(etag = malformed), decision))
         assertEquals(TripCalendarPlan.Review(TripCalendarReviewReason.REMOTE_CHANGED),
             TripCalendarSyncPlan.planLabels(access, labels.copy(etag = malformed, labels = emptyList())))
+    }
+
+    @Test fun receiptMutationCasRejectsChangedDurableLocalOrAuthorityBeforeWire() {
+        val e = confirmed(); val id = eventId(e)
+        for (change in listOf<(ReceiptStore) -> Unit>({ it.current = e.copy(revision = 2L) },
+                { it.own = ownership().copy(verifiedAtEpochMillis = 101L) }, { it.scenario = "other" })) {
+            val store = ReceiptStore(); val port = MutationPort(TripCalendarMutationReply(200, id, "\"v1\"", id))
+            store.beforeReserve = { change(store) }
+            assertEquals(TripCalendarMutationResult.PENDING, mutate(e, store, port))
+            assertTrue(port.sent.isEmpty()); assertNull(store.saved)
+        }
+        val stale = ReceiptStore().apply { current = e.copy(revision = 2L) }
+        val port = MutationPort(TripCalendarMutationReply(200, id, "\"v1\"", id))
+        assertEquals(TripCalendarMutationResult.REVIEW, mutate(e, stale, port, setCurrent = false))
+        assertTrue(port.sent.isEmpty())
+    }
+
+    @Test fun receiptMutationCommitCasHoldsPendingWhenLocalRevisionChanges() {
+        val e = confirmed(); val id = eventId(e)
+        val store = ReceiptStore(); val port = MutationPort(TripCalendarMutationReply(200, id, "\"v1\"", id))
+        store.beforeCommit = { store.current = e.copy(revision = 2L) }
+        assertEquals(TripCalendarMutationResult.PENDING, mutate(e, store, port))
+        assertEquals(1, port.sent.size); assertEquals(1, port.reads.size)
+        assertNull(store.saved); assertNotNull(store.pending)
+    }
+
+    @Test fun receiptMutationFreshReadbackRejectsMismatchIncludingLostAckWithoutSecondWrite() {
+        val e = confirmed(); val id = eventId(e)
+        val mismatches = listOf<(TripCalendarEventRead.Present) -> TripCalendarEventRead?> (
+            { it.copy(projectedFields = it.projectedFields + ("summary" to "Different")) },
+            { it.copy(calendarId = "other@group.calendar.google.com") }, { it.copy(etag = "*") },
+            { it.copy(marker = "foreign") }, { it.copy(hasAttendees = true) }, { it.copy(recurring = true) },
+            { it.copy(cancelled = true) }, { it.copy(defaultEvent = false) },
+            { it.copy(projectedFields = it.projectedFields + ("status" to "tentative")) })
+        for ((index, mismatch) in mismatches.withIndex()) {
+            val store = ReceiptStore(); val port = MutationPort(TripCalendarMutationReply(200, id, "\"v1\"", id))
+            port.overrideRead = mismatch; port.lostAck = index == 0
+            assertEquals(TripCalendarMutationResult.PENDING, mutate(e, store, port))
+            assertEquals(TripCalendarMutationResult.PENDING, mutate(e, store, port))
+            assertEquals(1, port.sent.size); assertEquals(1, port.reads.size)
+            assertNull(store.saved); assertNotNull(store.pending)
+        }
     }
 }
