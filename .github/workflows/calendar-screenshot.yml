@@ -2,7 +2,7 @@ name: Calendar screenshot
 on:
   workflow_dispatch:
   pull_request:
-    paths: ["android/**", "scripts/check_calendar_screenshot.py", "scripts/check_calendar_swipe.py", ".github/workflows/calendar-screenshot.yml"]
+    paths: ["android/**", "scripts/calendar_screenshot_capture.py", "scripts/check_calendar_screenshot.py", "scripts/check_calendar_swipe.py", ".github/workflows/calendar-screenshot.yml"]
 permissions: { contents: write }
 jobs:
   screenshot:
@@ -19,7 +19,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: "8.13" }
       - name: Bootstrap Gradle wrapper
-        run: mkdir -p /tmp/wrap && touch /tmp/wrap/settings.gradle && touch /tmp/wrap/settings.gradle && gradle --no-daemon -p /tmp/wrap wrapper --gradle-version 8.13 && cp -r /tmp/wrap/gradlew /tmp/wrap/gradle android/
+        run: mkdir -p /tmp/wrap && touch /tmp/wrap/settings.gradle && gradle -p /tmp/wrap wrapper --gradle-version 8.13 --distribution-type bin && cp -r /tmp/wrap/gradle android/gradle && cp /tmp/wrap/gradlew android/gradlew && chmod +x android/gradlew
       - name: Bootstrap shared preferences
         run: bash scripts/bootstrap-shared-preferences.sh
       - name: Build debug APK
@@ -34,19 +34,37 @@ jobs:
           script: |
             adb install -r android/app/build/outputs/apk/debug/app-debug.apk
             adb shell am start -W -n com.vuelty.travel/.MainActivity
-          sleep 20; adb shell input tap 340 1045; sleep 6; adb exec-out screencap -p > calendar-screenshot.png; adb shell input swipe 900 1400 300 1400 5000 & sleep 2; adb exec-out screencap -p > calendar-swipe-screenshot.png; wait; sleep 1; adb shell uiautomator dump /sdcard/window.xml; adb exec-out screencap -p > calendar-after-swipe-screenshot.png; adb pull /sdcard/window.xml calendar-window.xml; cat /tmp/window.xml | head -c 2000; echo || true
-      - name: Guard - calendar area must not be blank
-        run: pip install -q pillow && python3 scripts/check_calendar_screenshot.py calendar-screenshot.png && python3 scripts/check_calendar_screenshot.py calendar-after-swipe-screenshot.png && python3 scripts/check_calendar_swipe.py calendar-screenshot.png calendar-swipe-screenshot.png calendar-after-swipe-screenshot.png && python3 scripts/check_calendar_screenshot.py calendar-screenshot.png
+            python3 scripts/calendar_screenshot_capture.py
+      - name: Guard calendar screenshots
+        run: |
+          for mode in default grid agenda compact long day month; do
+            for stage in rest mid-swipe after-swipe; do
+              test -s "calendar-$mode-$stage.png"
+            done
+            python3 scripts/check_calendar_screenshot.py "calendar-$mode-rest.png"
+            python3 scripts/check_calendar_swipe.py "calendar-$mode-rest.png" "calendar-$mode-mid-swipe.png" "calendar-$mode-after-swipe.png"
+          done
+      - name: Publish screenshot evidence branch
+        if: always()
+        run: |
+          ls -la calendar-*.png home.png calendar-*.xml 2>/dev/null || true
+          mkdir -p /tmp/evidence
+          cp calendar-*.png /tmp/evidence/ 2>/dev/null || true
+          cp home.png calendar-*.xml home-window.xml /tmp/evidence/ 2>/dev/null || true
+          cd /tmp/evidence
+          git init -q -b evidence
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -qm "Calendar screenshot evidence ${{ github.run_id }}" || true
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" "HEAD:calendar-screenshot-evidence-${{ github.run_id }}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: calendar-screenshot
           path: |
-            calendar-screenshot.png
             calendar-*.png
+            home.png
+            calendar-*.xml
+            home-window.xml
           if-no-files-found: warn
-      - name: Publish screenshot evidence branch
-        if: always() && github.event_name == 'pull_request'
-        env: { GH_TOKEN: "${{ github.token }}" }
-        run: |
-          mkdir -p /tmp/calendar-evidence && cp calendar-*.png /tmp/calendar-evidence/ && cd /tmp/calendar-evidence && git init -q && git config user.email evidence@vuelty.local && git config user.name vuelty-evidence && git add . && git commit -qm 'Calendar screenshot evidence' && git push -f "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" HEAD:refs/heads/calendar-screenshot-evidence-${{ github.run_id }} || true
