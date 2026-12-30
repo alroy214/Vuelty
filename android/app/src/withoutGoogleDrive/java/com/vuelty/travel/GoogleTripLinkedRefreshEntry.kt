@@ -9,4 +9,4 @@ internal fun GoogleTripLinkedRefreshOption(context:Context,repository:TripReposi
     enabled:Boolean,onSelect:(GoogleTripReadContract.Binding)->Unit)=Unit
 @Composable
 internal fun GoogleTripLinkedRefreshEntry(context:Context,repository:TripRepository,binding:GoogleTripReadContract.Binding,
-    enabled:Boolean,onFinished:()->Unit,onUpdated:(String)->Unit)=Unit
+    enabled:Boolean,onFinished:()->Unit,onUpdated:(String)->Unit,onDisposed:()->Unit={})=Unit
