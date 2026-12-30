@@ -247,7 +247,10 @@ private fun GoogleCalendarConnectDialog(
         }
     }
 
+    // Release opt-in intentionally permits only account/calendar connection.
+    // Event ownership and conflict durability must be proven before enabling sync.
     fun reviewChanges() {
+        if (!BuildConfig.DEBUG) return
         if (busy || reading || saving) return
         val live = session ?: return
         val account = confirmedAccount ?: return
@@ -292,6 +295,7 @@ private fun GoogleCalendarConnectDialog(
     }
 
     fun stageOutbound(event: Event) {
+        if (!BuildConfig.DEBUG) return
         if (busy || reading || saving || outboundBusy) return
         val account = confirmedAccount ?: return
         val live = session ?: return
@@ -319,6 +323,7 @@ private fun GoogleCalendarConnectDialog(
         }
     }
     fun sendOutbound(reviewed: GoogleCalendarOutboundReview) {
+        if (!BuildConfig.DEBUG) return
         if (outboundBusy || outboundReview !== reviewed || workspace.trip != reviewed.trip ||
             workspace.calendar.revision != reviewed.revision) return
         val account = confirmedAccount ?: return
@@ -368,7 +373,12 @@ private fun GoogleCalendarConnectDialog(
                 Column(Modifier.heightIn(max = 390.dp).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(stringResource(R.string.google_calendar_review_account, confirmedAccount.orEmpty()))
-                    if (outboundOpen) {
+                    if (!BuildConfig.DEBUG) {
+                        Text(stringResource(R.string.google_calendar_connected))
+                        TextButton(enabled = !reading && !saving, onClick = ::disconnectHere) {
+                            Text(stringResource(R.string.google_calendar_disconnect))
+                        }
+                    } else if (outboundOpen) {
                         val staged = outboundReview
                         if (staged != null) {
                             GoogleCalendarOutboundConfirmation(staged, confirmedAccount.orEmpty(),
@@ -403,7 +413,7 @@ private fun GoogleCalendarConnectDialog(
                         }) { Text(stringResource(R.string.google_calendar_outbound_back)) }
                     } else {
                         Text(stringResource(R.string.google_calendar_connected))
-                        TextButton(enabled = !reading && !saving, onClick = { outboundOpen = true }) {
+                        TextButton(enabled = !reading && !saving, onClick = { if (BuildConfig.DEBUG) outboundOpen = true }) {
                             Text(stringResource(R.string.google_calendar_outbound_entry))
                         }
                         if (reading) Text(stringResource(R.string.google_calendar_review_loading))
@@ -413,7 +423,7 @@ private fun GoogleCalendarConnectDialog(
                             GoogleCalendarInboundSelection(it, workspace,
                                 if (clockRevision == localCalendar.revision) clocks else emptyMap(),
                                 enabled = !saving && !reading && clockRevision == localCalendar.revision,
-                                onApply = onApply)
+                                onApply = { approval -> if (BuildConfig.DEBUG) onApply(approval) })
                             if (clockRevision != localCalendar.revision)
                                 Text(stringResource(R.string.google_calendar_apply_stale))
                         }
@@ -436,6 +446,7 @@ private fun GoogleCalendarConnectDialog(
                 proposal != null -> TextButton(onClick = { requestConsent(proposal) }) {
                     Text(stringResource(R.string.google_calendar_continue))
                 }
+                session != null && !BuildConfig.DEBUG -> Unit
                 session != null && outboundOpen -> Unit
                 session != null -> TextButton(enabled = !reading && !saving, onClick = ::reviewChanges) {
                     Text(stringResource(if (preview == null) R.string.google_calendar_review_action

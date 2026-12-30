@@ -18,6 +18,7 @@ internal data class GoogleCalendarRequest(
     val method: GoogleCalendarMethod,
     val uri: URI,
     val body: JSONObject? = null,
+    val freshMirror: Boolean = false,
 )
 internal data class GoogleCalendarResponse(val status: Int, val body: JSONObject = JSONObject())
 internal fun interface GoogleCalendarTransport {
@@ -35,15 +36,28 @@ internal class VueltyGoogleCalendarSession private constructor(
     private var calendarId: String? = null
     private var creationAttempted = false
     private var cursor: String? = null
+    private var verifiedReceiptEtag: String? = null
+    private var eventAuthorityReceipt: GoogleCalendarBinding? = null
 
     @Synchronized
-    fun createCalendarAfterApproval(approved: Boolean): String {
+    fun createCalendarAfterApproval(approved: Boolean): String = createCalendar(approved, null)
+
+    /** First release calendar creation includes the six app category labels in the same approved POST. */
+    @Synchronized
+    internal fun createCalendarWithCategoryLabelsAfterApproval(approved: Boolean): String =
+        createCalendar(approved, TripCalendarSyncPlan.calendarCategoryLabels())
+
+    private fun createCalendar(approved: Boolean, labels: List<TripCalendarLabel>?): String {
         check(approved) { "Calendar creation needs approval" }
         calendarId?.let { return it }
         check(!creationAttempted) { "Calendar creation outcome is uncertain; do not retry automatically" }
         check(accessToken != null) { "Disconnected" }
         creationAttempted = true
-        val calendar = call(GoogleCalendarMethod.POST, "/calendars?fields=id", JSONObject().put("summary", "Vuelty")).ok()
+        val body = JSONObject().put("summary", "Vuelty")
+        labels?.let { palette ->
+            body.put("labelProperties", JSONObject().put("eventLabels", org.json.JSONArray(palette.map { JSONObject(it.json()) })))
+        }
+        val calendar = call(GoogleCalendarMethod.POST, "/calendars?fields=id", body, freshMirror = labels != null).ok()
         val created = calendar.optString("id").takeIf(::validVueltyCalendarId)
             ?: throw IOException("No secondary calendar returned")
         calendarId = created
@@ -60,6 +74,66 @@ internal class VueltyGoogleCalendarSession private constructor(
         calendarId = id
     }
 
+    /** Release receipt path: GET only the exact locally bound secondary calendar. */
+    @Synchronized
+    internal fun verifyCalendarReceiptAfterApproval(id: String, approved: Boolean): String {
+        check(approved) { "Calendar verification needs approval" }
+        require(validVueltyCalendarId(id))
+        check(calendarId == null || calendarId == id) { "Unexpected existing destination" }
+        val read = call(GoogleCalendarMethod.GET, "/calendars/${googleSegment(id)}?fields=id,etag").ok()
+        if (read.opt("id") != id) throw IOException("Unexpected calendar identity")
+        val etag = (read.opt("etag") as? String)?.takeIf(::validVueltyCalendarEtag)
+            ?: throw IOException("Missing or invalid calendar ETag")
+        calendarId = id
+        verifiedReceiptEtag = etag
+        eventAuthorityReceipt = null
+        return etag
+    }
+
+    @Synchronized
+    internal fun recordEventAuthorityReceipt(receipt:GoogleCalendarBinding) {
+        check(accessToken!=null && calendarId==receipt.calendarId && receipt.verifiedAtEpochMillis!=null &&
+            verifiedReceiptEtag==receipt.etag && receipt.etag?.let(::validVueltyCalendarEtag)==true)
+        eventAuthorityReceipt=receipt
+    }
+
+    @Synchronized
+    internal fun <T> withEventAuthorityReceipt(receipt:GoogleCalendarBinding, action:()->T):T? =
+        if(accessToken!=null && calendarId==receipt.calendarId && eventAuthorityReceipt==receipt)action() else null
+
+    private fun requireMirrorAuthority(receipt: GoogleCalendarBinding, binding: TripCalendarSyncBinding,
+        event: TripCalendarSyncEvent) {
+        if (accessToken == null || eventAuthorityReceipt != receipt || calendarId != binding.calendarId ||
+            receipt.accountKey != binding.accountKey || receipt.calendarId != binding.calendarId ||
+            binding.tripUid != event.tripUid) throw IOException("Calendar authority changed")
+    }
+
+    /** Read only bound calendar metadata or the exact selected deterministic event. */
+    @Synchronized
+    internal fun mirrorRead(receipt: GoogleCalendarBinding, binding: TripCalendarSyncBinding,
+        event: TripCalendarSyncEvent, request: TripCalendarRequestPlan): GoogleCalendarResponse {
+        requireMirrorAuthority(receipt, binding, event)
+        val remoteId = stableVueltyGoogleEventId(binding.tripUid, event.eventUid)
+        if (request != TripCalendarCreateWire.readLabels(binding) && request != TripCalendarCreateWire.readEvent(binding, remoteId))
+            throw IOException("Unsupported calendar mirror read")
+        return transport.exchange(GoogleCalendarRequest(GoogleCalendarMethod.GET,
+            URI.create("https://www.googleapis.com" + request.path), freshMirror = true), checkNotNull(accessToken))
+    }
+
+    /** Lock coordinator before session, verify the actual durable reservation inside the only new write entry. */
+    internal fun mirrorInsert(coordinator: GoogleCalendarConnectionCoordinator, account: String,
+        intent: TripCalendarMutationIntent, expected: TripCalendarMutationSnapshot,
+        store: RoomTripCalendarMutationStore): GoogleCalendarResponse =
+        coordinator.withEventAuthority(account, this, intent.binding) { receipt,access ->
+            requireMirrorAuthority(receipt,intent.binding,intent.event)
+            if (receipt != intent.ownership || access != intent.access || intent.previous != null ||
+                !TripCalendarSyncPlan.isExactConfirmedMirrorCreate(intent.binding,intent.event,intent.request) ||
+                !store.confirmReservedForWire(intent,expected)) throw IOException("Reservation changed")
+            transport.exchange(GoogleCalendarRequest(GoogleCalendarMethod.POST,
+                URI.create("https://www.googleapis.com" + intent.request.path),JSONObject(intent.request.body),freshMirror = true),
+                checkNotNull(accessToken))
+        } ?: throw IOException("Calendar authority changed")
+
     @Synchronized
     internal fun resumeReviewFrom(storedCursor: String?) {
         check(accessToken != null && calendarId != null) { "No bound calendar" }
@@ -74,6 +148,8 @@ internal class VueltyGoogleCalendarSession private constructor(
         accessToken = null
         calendarId = null
         cursor = null
+        verifiedReceiptEtag = null
+        eventAuthorityReceipt = null
     }
 
     /**
@@ -161,8 +237,8 @@ internal class VueltyGoogleCalendarSession private constructor(
 
     private fun eventPath() = "/calendars/${googleSegment(checkNotNull(calendarId) { "No Vuelty calendar" })}/events"
 
-    private fun call(method: GoogleCalendarMethod, path: String, body: JSONObject? = null): GoogleCalendarResponse =
-        transport.exchange(GoogleCalendarRequest(method, URI.create(GOOGLE_API + path), body),
+    private fun call(method: GoogleCalendarMethod, path: String, body: JSONObject? = null, freshMirror: Boolean = false): GoogleCalendarResponse =
+        transport.exchange(GoogleCalendarRequest(method, URI.create(GOOGLE_API + path), body, freshMirror),
             checkNotNull(accessToken) { "Disconnected" })
 
     companion object {
@@ -246,6 +322,10 @@ internal fun validVueltyCalendarId(id: String): Boolean =
     id.length in 1..300 && id != "primary" && id.all { it.isLetterOrDigit() || it in "_.@-" } &&
         id.endsWith("@group.calendar.google.com")
 
+internal fun validVueltyCalendarEtag(etag: String): Boolean =
+    etag.length in 2..256 && etag.first() == '"' && etag.last() == '"' &&
+        etag.substring(1, etag.lastIndex).all { it.code == 0x21 || it.code in 0x23..0x7e }
+
 private fun googleSegment(value: String) = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
 private fun GoogleCalendarResponse.ok(): JSONObject {
     if (status !in 200..299) throw GoogleCalendarFailure(status)
@@ -265,11 +345,17 @@ private object GoogleCalendarHttps : GoogleCalendarTransport {
             connection.connectTimeout = 8_000
             connection.readTimeout = 8_000
             connection.requestMethod = request.method.name
+            if (request.freshMirror) {
+                connection.useCaches = false
+                connection.setRequestProperty("Cache-Control", "no-cache")
+            }
             connection.setRequestProperty("Authorization", "Bearer $accessToken")
             request.body?.let {
                 connection.doOutput = true
                 connection.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                connection.outputStream.use { out -> out.write(it.toString().toByteArray(Charsets.UTF_8)) }
+                val bytes = it.toString().toByteArray(Charsets.UTF_8)
+                if (request.freshMirror) connection.setFixedLengthStreamingMode(bytes.size)
+                connection.outputStream.use { out -> out.write(bytes) }
             }
             val status = connection.responseCode
             if (status !in 200..299) return GoogleCalendarResponse(status)
@@ -284,7 +370,12 @@ private object GoogleCalendarHttps : GoogleCalendarTransport {
                 }
                 out.toString("UTF-8")
             }
-            return GoogleCalendarResponse(status, if (payload.isBlank()) JSONObject() else JSONObject(payload))
+            val body = try { if (payload.isBlank()) JSONObject() else JSONObject(payload) }
+                catch (failure: org.json.JSONException) {
+                    if (request.freshMirror) throw IOException("Invalid calendar response", failure)
+                    throw failure
+                }
+            return GoogleCalendarResponse(status, body)
         } finally {
             connection.disconnect()
         }

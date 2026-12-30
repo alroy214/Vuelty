@@ -1,0 +1,377 @@
+package com.vuelty.travel
+
+import androidx.room.Room
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import java.io.IOException
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.util.UUID
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** Real disposable Room database and synthetic in-memory provider; never opens the app DB or Google. */
+@RunWith(AndroidJUnit4::class)
+class TripCalendarMutationJournalRoomTest {
+    private val context get()=InstrumentationRegistry.getInstrumentation().targetContext
+    private val dbName="calendar-journal-fixture-"+UUID.randomUUID()
+    private val id="fixture-trip"
+    private val account="fixture@example.invalid"
+    private val calendar="fixture-calendar@group.calendar.google.com"
+    private val first=LocalDate.of(2031,6,1)
+    private val trip=DriveSyncTrip(id,"Fixture",first,first.plusDays(6),"City",1,null,"EUR","route-a")
+    private val endpoint=DriveSyncEndpoint(first,LocalTime.of(9,0),ZoneId.of("Europe/Paris"),ZoneOffset.ofHours(2))
+    private val locked=DriveSyncEvent(id,"locked-fixture",endpoint,endpoint.copy(time=LocalTime.of(10,0)),"Confirmed",
+        Category.SIGHTSEEING,DriveTripSyncSchema.lightColor(Category.SIGHTSEEING),"City","Place","Notes",
+        DriveSyncStatus.CONFIRMED,DriveSyncPrecision.CONFIRMED,"route-a",true,1,"walk",true,false)
+    private val alternate=locked.copy(eventUid="other-scenario",scenario="route-b",title="Other scenario",start=endpoint.copy(date=first.plusDays(1)),
+        end=endpoint.copy(date=first.plusDays(1),time=LocalTime.of(10,0)))
+    private val unlocked=locked.copy(eventUid="unlocked-confirmed",title="Flight",category=Category.TRANSIT,
+        colorHex=DriveTripSyncSchema.lightColor(Category.TRANSIT),locked=false,
+        start=endpoint.copy(date=first.plusDays(2)),end=endpoint.copy(date=first.plusDays(2),time=LocalTime.of(10,0)))
+    private val planned=locked.copy(eventUid="planned-fixture",title="Plan",status=DriveSyncStatus.PLAN,timePrecision=DriveSyncPrecision.PROPOSED,
+        locked=false,start=endpoint.copy(date=first.plusDays(3)),end=endpoint.copy(date=first.plusDays(3),time=LocalTime.of(10,0)))
+    private val workbookBinding=TripSyncIntegration.Binding(id,"fixture-file",TripSyncIntegration.Format.GOOGLE_SHEETS,"fixture-nonce")
+    private val binding=TripCalendarSyncBinding(id,GoogleCalendarConnectionCoordinator.accountKey(account),calendar)
+    private val access=TripCalendarAccess(binding,binding,setOf(VUELTY_GOOGLE_CALENDAR_SCOPE))
+    private val labels=TripCalendarLabelRead(calendar,"\"labels\"",TripCalendarSyncPlan.labels(id))
+    private val event get()=locked.calendarEvent()
+    private val remoteId get()=stableVueltyGoogleEventId(id,locked.eventUid)
+    private fun open()=Room.databaseBuilder(context,TravelDatabase::class.java,dbName).addMigrations(
+        TravelDatabase.MIGRATION_1_2,TravelDatabase.MIGRATION_2_3,TravelDatabase.MIGRATION_3_4,TravelDatabase.MIGRATION_4_5).build()
+    @After fun cleanup(){context.deleteDatabase(dbName)}
+    private inline fun <R> TravelDatabase.withFixture(block:(TravelDatabase)->R):R=try { block(this) } finally { close() }
+    private fun raw(row:DriveSyncEvent)=EventRow(id,row.eventUid,row.title,row.start.date.toString(),row.start.time.toString(),
+        row.end?.time.toString(),row.category.name,row.location,row.notes,row.locked,
+        TravelIntervalStorage.encode(TravelInterval(checkNotNull(row.start.resolved()),checkNotNull(row.end?.resolved()))))
+    private fun book(rows:List<DriveSyncEvent>)=TripSyncIntegration.Workbook(DriveSyncSnapshot(trip,rows),
+        TripSyncExtras.Snapshot(id,trip.startDate,trip.endDate,emptyList(),emptyList(),emptyList()))
+    private fun seed(db:TravelDatabase,includeUnlocked:Boolean=false){
+        val dao=db.travelDao(); val repo=TripRepository(dao)
+        val initial=listOf(locked,alternate)+(if(includeUnlocked)listOf(unlocked)else emptyList())
+        dao.create(TripRow(id,trip.title,trip.destination,trip.startDate.toString(),trip.endDate.toString(),1,"","EUR","","",false,0),
+            initial.map(::raw),emptyList())
+        dao.putMeta(MetaRow("fixture-meta","preserve"))
+        val before=book(initial);val after=book(initial+planned)
+        val anchor=checkNotNull(repo.syncAnchor(id))
+        val base=TripSyncIntegration.Base(workbookBinding,before)
+        val local=TripSyncIntegration.Local(anchor.trip.revision,before)
+        val remote=TripSyncIntegration.Remote(workbookBinding.selectedFileId,workbookBinding.format,"fixture-version",after)
+        val approved=checkNotNull(repo.prepareSyncDraftReview(anchor,workbookBinding,base,local,remote))
+        assertEquals(TripSyncDraftResult.STAGED,repo.stageReviewedSyncDraft(anchor,workbookBinding,base,local,remote,approved.approvalKey))
+        val review=repo.prepareCanonicalSync(id) as TripSyncCanonicalReview.Ready
+        assertEquals(TripSyncCanonicalResult.COMMITTED,repo.commitReviewedCanonicalSync(id,review.approvalKey))
+        val current=repo.canonicalSync(id) as TripSyncCanonicalRead.Current
+        assertEquals(TripSyncProjection.PROJECTED_EVENT,current.projection["EVENT" to locked.eventUid])
+        assertEquals(TripSyncCanonical.LOCAL_ONLY,current.state.state)
+    }
+    private class BindingMemory:GoogleCalendarBindingStore {
+        var value:GoogleCalendarBinding?=null
+        override fun load()=value
+        override fun save(binding:GoogleCalendarBinding){value=binding}
+    }
+    private val bindingMemory=BindingMemory()
+    private val coordinator=GoogleCalendarConnectionCoordinator(bindingMemory)
+    private fun connected():VueltyGoogleCalendarSession {
+        val fake=GoogleCalendarTransport { request,_ ->
+            check(request.uri.path=="/calendar/v3/calendars" || request.uri.path=="/calendar/v3/calendars/"+calendar)
+            GoogleCalendarResponse(200,JSONObject().put("id",calendar).put("etag","\"calendar-etag\""))
+        }
+        val s=VueltyGoogleCalendarSession.fromGoogleConsent(setOf(VUELTY_GOOGLE_CALENDAR_SCOPE),"synthetic-token",fake)
+        coordinator.connectAfterApprovalWithReceipt(account,coordinator.choice(account),s){100L}
+        return s
+    }
+    private class Port(var lost:Boolean=false,var mismatch:Boolean=false,var during:()->Unit={}):TripCalendarMutationPort {
+        var writes=0;var reads=0;var request:TripCalendarRequestPlan?=null
+        override fun exchange(intent:TripCalendarMutationIntent):TripCalendarMutationReply {
+            ++writes;request=intent.request;during()
+            if(lost)throw IOException("synthetic lost ack")
+            return TripCalendarMutationReply(200,intent.remoteId,"\"event-etag\"",intent.remoteId)
+        }
+        override fun readExact(intent:TripCalendarMutationIntent,get:TripCalendarRequestPlan,maxResponseBytes:Int):TripCalendarEventRead? {
+            ++reads
+            if(mismatch)return null
+            return TripCalendarEventRead.Present(intent.binding.calendarId,intent.remoteId,"\"event-etag\"",intent.remoteId,
+                false,false,false,true,intent.request.body-"id")
+        }
+    }
+    private fun apply(store:TripCalendarMutationStore,port:Port,row:TripCalendarSyncEvent=event,
+        observed:TripCalendarEventRead=TripCalendarEventRead.Absent(calendar,stableVueltyGoogleEventId(id,row.eventUid)),
+        prior:TripCalendarEventReceipt?=null,selected:TripCalendarSyncEvent?=row):TripCalendarMutationResult {
+        val own=checkNotNull(bindingMemory.load())
+        return TripCalendarReceiptMutation.apply(own,own,access,"route-a",row,selected,
+            TripCalendarMergeDecision(row,prior?.etag,protectedApproved=true,baseEvent=prior?.base),observed,labels,store,port)
+    }
+    @Test fun confirmedMirrorReceiptReopensAndDoesNotAlterCanonicalOrLegacy() {
+        lateinit var saved:TripCalendarEventReceipt
+        lateinit var priorProjection:Map<String,Any>
+        open().withFixture { db ->
+            seed(db);val dao=db.travelDao();val before=checkNotNull(dao.readSyncAnchor(id));val state=dao.syncCanonicalState(id)
+            val session=connected();val store=RoomTripCalendarMutationStore(db,coordinator,account,session);val port=Port()
+            assertEquals(event,store.snapshot(binding,remoteId).current)
+            assertEquals(TripCalendarMutationResult.REVIEW,apply(store,port,selected=null))
+            assertEquals(TripCalendarMutationResult.REVIEW,apply(store,port,alternate.calendarEvent()))
+            assertEquals(0,port.writes)
+            assertEquals(TripCalendarMutationResult.SAVED,apply(store,port))
+            saved=checkNotNull(store.snapshot(binding,remoteId).receipt)
+            priorProjection=checkNotNull(port.request).body-"id"
+            assertEquals(1,port.writes);assertEquals(1,port.reads)
+            assertEquals(before,dao.readSyncAnchor(id));assertEquals(state,dao.syncCanonicalState(id))
+            assertEquals(raw(locked),dao.event(id,locked.eventUid));session.disconnect()
+        }
+        open().withFixture { db ->
+            val session=connected();val store=RoomTripCalendarMutationStore(db,coordinator,account,session)
+            assertEquals(saved,store.snapshot(binding,remoteId).receipt)
+            val remote=TripCalendarEventRead.Present(calendar,remoteId,saved.etag,remoteId,false,false,false,true,priorProjection)
+            val port=Port()
+            assertEquals(TripCalendarMutationResult.NO_CHANGE,apply(store,port,observed=remote,prior=saved))
+            assertEquals(0,port.writes)
+            assertNull(RoomTripCalendarMutationStore(db,coordinator,"other@example.invalid",session).snapshot(binding,remoteId).current)
+            session.disconnect()
+        }
+    }
+    @Test fun unresolvedLostAckSurvivesReopenAndNeverResends() {
+        open().withFixture { db ->
+            seed(db);val session=connected();val store=RoomTripCalendarMutationStore(db,coordinator,account,session)
+            val port=Port(lost=true,mismatch=true)
+            assertEquals(TripCalendarMutationResult.PENDING,apply(store,port));assertEquals(1,port.writes)
+            assertTrue(store.snapshot(binding,remoteId).pending);session.disconnect()
+        }
+        open().withFixture { db ->
+            val session=connected();val store=RoomTripCalendarMutationStore(db,coordinator,account,session);val port=Port()
+            assertTrue(store.snapshot(binding,remoteId).pending)
+            assertEquals(TripCalendarMutationResult.PENDING,apply(store,port));assertEquals(0,port.writes)
+            session.disconnect()
+        }
+    }
+    @Test fun changedLocalRevisionDuringWireRetainsPendingEvenAfterExactReadback() {
+        open().withFixture { db ->
+            seed(db);val dao=db.travelDao();val session=connected();val store=RoomTripCalendarMutationStore(db,coordinator,account,session)
+            val port=Port(during={ val t=checkNotNull(dao.trip(id));dao.updateTrip(t.copy(revision=t.revision+1)) })
+            assertEquals(TripCalendarMutationResult.PENDING,apply(store,port));assertEquals(1,port.writes)
+            assertNull(store.snapshot(binding,remoteId).receipt);assertTrue(store.snapshot(binding,remoteId).pending)
+            assertNotNull(dao.calendarMutationJournal(id,binding.accountKey,calendar,remoteId)?.pendingKey)
+            assertEquals(TripSyncCanonicalRead.Stale,dao.readCanonicalSync(id));session.disconnect()
+        }
+    }
+    private val v4Tables=listOf("trips","events","stays","metadata","trip_sync_journal","trip_sync_draft_rows","trip_sync_canonical","trip_sync_canonical_rows")
+    // The original v2 fixture DDL followed by the exact old v2→3 and v3→4 SQL. No v5 table is created or dropped.
+    private fun createV4FromSynthetic(source:androidx.sqlite.db.SupportSQLiteDatabase){
+        context.openOrCreateDatabase(dbName,0,null).use { old ->
+            old.setForeignKeyConstraintsEnabled(true)
+            old.execSQL("CREATE TABLE trips (id TEXT NOT NULL PRIMARY KEY,title TEXT NOT NULL,destinations TEXT NOT NULL,start TEXT NOT NULL,end TEXT NOT NULL,travelers INTEGER NOT NULL,budget TEXT NOT NULL,currency TEXT NOT NULL,interests TEXT NOT NULL,pace TEXT NOT NULL,demo INTEGER NOT NULL,revision INTEGER NOT NULL)")
+            old.execSQL("CREATE TABLE events (tripId TEXT NOT NULL,id TEXT NOT NULL,title TEXT NOT NULL,date TEXT NOT NULL,start TEXT NOT NULL,end TEXT,category TEXT NOT NULL,location TEXT NOT NULL,notes TEXT NOT NULL,locked INTEGER NOT NULL,travelTiming TEXT,PRIMARY KEY(tripId,id),FOREIGN KEY(tripId) REFERENCES trips(id) ON UPDATE NO ACTION ON DELETE CASCADE)")
+            old.execSQL("CREATE INDEX index_events_tripId ON events(tripId)")
+            old.execSQL("CREATE TABLE stays (tripId TEXT NOT NULL,id TEXT NOT NULL,name TEXT NOT NULL,checkIn TEXT NOT NULL,checkOut TEXT NOT NULL,address TEXT NOT NULL,reference TEXT NOT NULL,PRIMARY KEY(tripId,id),FOREIGN KEY(tripId) REFERENCES trips(id) ON UPDATE NO ACTION ON DELETE CASCADE)")
+            old.execSQL("CREATE INDEX index_stays_tripId ON stays(tripId)")
+            old.execSQL("CREATE TABLE metadata (`key` TEXT NOT NULL PRIMARY KEY,value TEXT NOT NULL)")
+            old.execSQL("CREATE TABLE IF NOT EXISTS trip_sync_journal (tripId TEXT NOT NULL PRIMARY KEY, selectedFileId TEXT NOT NULL, format TEXT NOT NULL, selectionNonce TEXT NOT NULL, reviewKey TEXT NOT NULL, anchorHash TEXT NOT NULL, sourceRevision INTEGER NOT NULL, reservedRevision INTEGER NOT NULL, remoteVersion TEXT NOT NULL, localFingerprint TEXT NOT NULL, remoteFingerprint TEXT NOT NULL, baseFingerprint TEXT NOT NULL, mergedFingerprint TEXT NOT NULL, payloadHash TEXT NOT NULL, needsLocalWrite INTEGER NOT NULL, needsRemoteWrite INTEGER NOT NULL, state TEXT NOT NULL, FOREIGN KEY(tripId) REFERENCES trips(id) ON UPDATE NO ACTION ON DELETE CASCADE)")
+            old.execSQL("CREATE TABLE IF NOT EXISTS trip_sync_draft_rows (tripId TEXT NOT NULL, section TEXT NOT NULL, rowUid TEXT NOT NULL, cells TEXT NOT NULL, PRIMARY KEY(tripId,section,rowUid), FOREIGN KEY(tripId) REFERENCES trip_sync_journal(tripId) ON UPDATE NO ACTION ON DELETE CASCADE)")
+            old.execSQL("ALTER TABLE trip_sync_journal ADD COLUMN priorCanonicalKey TEXT")
+            old.execSQL("ALTER TABLE trip_sync_journal ADD COLUMN canonicalLocalPayloadHash TEXT")
+            old.execSQL("CREATE TABLE IF NOT EXISTS trip_sync_canonical (tripId TEXT NOT NULL PRIMARY KEY, selectedFileId TEXT NOT NULL, format TEXT NOT NULL, selectionNonce TEXT NOT NULL, sourceReviewKey TEXT NOT NULL, localCommitKey TEXT NOT NULL, sourceRevision INTEGER NOT NULL, committedRevision INTEGER NOT NULL, anchorHash TEXT NOT NULL, payloadHash TEXT NOT NULL, projectionHash TEXT NOT NULL, metadataFingerprint TEXT NOT NULL, remoteVersion TEXT NOT NULL, needsRemoteWrite INTEGER NOT NULL, state TEXT NOT NULL, FOREIGN KEY(tripId) REFERENCES trips(id) ON UPDATE NO ACTION ON DELETE CASCADE)")
+            old.execSQL("CREATE TABLE IF NOT EXISTS trip_sync_canonical_rows (tripId TEXT NOT NULL, section TEXT NOT NULL, rowUid TEXT NOT NULL, cells TEXT NOT NULL, projection TEXT NOT NULL, legacyAnchorHash TEXT, PRIMARY KEY(tripId,section,rowUid), FOREIGN KEY(tripId) REFERENCES trip_sync_canonical(tripId) ON UPDATE NO ACTION ON DELETE CASCADE)")
+            for(table in v4Tables)source.query("SELECT * FROM "+table).use { cursor ->
+                while(cursor.moveToNext()){
+                    val values=android.content.ContentValues()
+                    for(i in 0 until cursor.columnCount){
+                        val key=cursor.getColumnName(i)
+                        when(cursor.getType(i)){
+                            android.database.Cursor.FIELD_TYPE_NULL -> values.putNull(key)
+                            android.database.Cursor.FIELD_TYPE_INTEGER -> values.put(key,cursor.getLong(i))
+                            android.database.Cursor.FIELD_TYPE_FLOAT -> values.put(key,cursor.getDouble(i))
+                            android.database.Cursor.FIELD_TYPE_STRING -> values.put(key,cursor.getString(i))
+                            android.database.Cursor.FIELD_TYPE_BLOB -> values.put(key,cursor.getBlob(i))
+                            else -> error("Unexpected fixture cell")
+                        }
+                    }
+                    check(old.insertOrThrow(table,null,values)>=0)
+                }
+            }
+            old.version=4
+        }
+    }
+    private fun v4Evidence(db:androidx.sqlite.db.SupportSQLiteDatabase):Map<String,List<List<String?>>> = v4Tables.associateWith { table ->
+        db.query("SELECT * FROM "+table).use { cursor ->
+            buildList { while(cursor.moveToNext())add((0 until cursor.columnCount).map { i ->if(cursor.isNull(i))null else cursor.getString(i) }) }
+                .sortedBy { TripSyncPersistence.digest(it) }
+        }
+    }
+    @Test fun migration4to5PreservesEveryExistingRowAndCanonicalFingerprint() {
+        lateinit var before:TripSyncAnchor;lateinit var state:TripSyncCanonicalState;lateinit var rows:List<TripSyncCanonicalRow>
+        lateinit var evidence:Map<String,List<List<String?>>>
+        Room.inMemoryDatabaseBuilder(context,TravelDatabase::class.java).build().withFixture { db ->
+            seed(db);val dao=db.travelDao();before=checkNotNull(dao.readSyncAnchor(id));state=checkNotNull(dao.syncCanonicalState(id));rows=dao.syncCanonicalRows(id)
+            evidence=v4Evidence(db.openHelper.readableDatabase)
+            createV4FromSynthetic(db.openHelper.readableDatabase)
+        }
+        open().withFixture { db ->
+            val dao=db.travelDao();assertEquals(before,dao.readSyncAnchor(id));assertEquals(state,dao.syncCanonicalState(id));assertEquals(rows,dao.syncCanonicalRows(id))
+            assertEquals(evidence,v4Evidence(db.openHelper.readableDatabase));assertEquals("preserve",dao.meta("fixture-meta"));assertNull(dao.calendarMutationJournal(id,binding.accountKey,calendar,remoteId))
+            assertNull(dao.retiredCalendarMutationScope(retiredCalendarScope(id,binding.accountKey,calendar,remoteId)))
+            assertTrue(dao.readCanonicalSync(id) is TripSyncCanonicalRead.Current)
+        }
+    }
+    @Test fun localDeleteScrubsJournalButDigestPreventsSameTripReimportReplay() {
+        open().withFixture { db ->
+            seed(db);val dao=db.travelDao();val session=connected();val store=RoomTripCalendarMutationStore(db,coordinator,account,session)
+            val lost=Port(lost=true,mismatch=true);assertEquals(TripCalendarMutationResult.PENDING,apply(store,lost));assertEquals(1,lost.writes)
+            assertEquals(1,dao.deleteTrip(id));assertNull(dao.calendarMutationJournal(id,binding.accountKey,calendar,remoteId))
+            val digest=retiredCalendarScope(id,binding.accountKey,calendar,remoteId);assertEquals(digest,dao.retiredCalendarMutationScope(digest))
+            assertFalse(digest.contains(calendar));assertFalse(digest.contains(id));session.disconnect()
+        }
+        open().withFixture { db ->
+            seed(db);val session=connected();val store=RoomTripCalendarMutationStore(db,coordinator,account,session);val retry=Port()
+            assertTrue(store.snapshot(binding,remoteId).pending);assertNull(store.snapshot(binding,remoteId).receipt)
+            assertEquals(TripCalendarMutationResult.PENDING,apply(store,retry));assertEquals(0,retry.writes);session.disconnect()
+        }
+    }
+    @Test fun exactReserveRejectsTamperedRequestAndStaleLocalRowBeforeWire() {
+        open().withFixture { db ->
+            seed(db);val dao=db.travelDao();val session=connected();val store=RoomTripCalendarMutationStore(db,coordinator,account,session)
+            val snapshot=store.snapshot(binding,remoteId);val own=checkNotNull(snapshot.ownership)
+            val plan=TripCalendarSyncPlan.planEvent(access,"route-a",event,TripCalendarMergeDecision(event,null,protectedApproved=true),
+                TripCalendarEventRead.Absent(calendar,remoteId),labels) as TripCalendarPlan.Request
+            val intent=TripCalendarMutationIntent(binding,event,remoteId,null,plan.request,own,access,"route-a")
+            assertFalse(store.reserve(intent.copy(request=plan.request.copy(path="/wrong")),snapshot))
+            assertFalse(store.reserve(intent.copy(request=plan.request.copy(body=plan.request.body+("description" to "wrong"))),snapshot))
+            assertNull(dao.calendarMutationJournal(id,binding.accountKey,calendar,remoteId))
+            val trip=checkNotNull(dao.trip(id));dao.updateTrip(trip.copy(revision=trip.revision+1))
+            assertFalse(store.reserve(intent,snapshot));assertNull(dao.calendarMutationJournal(id,binding.accountKey,calendar,remoteId));session.disconnect()
+        }
+    }
+
+    private inner class MirrorWireFixture(targetEventUid:String):GoogleCalendarTransport {
+        private val targetRemoteId=stableVueltyGoogleEventId(id,targetEventUid)
+        var labelsPresent=true;var mismatch=false;var lost=false
+        val calls=mutableListOf<GoogleCalendarRequest>()
+        private var remote:JSONObject?=null
+        private var labelProperties=JSONObject()
+        override fun exchange(request:GoogleCalendarRequest,token:String):GoogleCalendarResponse {
+            assertEquals("synthetic-token",token);calls+=request
+            val path=request.uri.path;val calendarPath="/calendar/v3/calendars/"+calendar
+            val eventPath=calendarPath+"/events"
+            fun ok(body:JSONObject)=GoogleCalendarResponse(200,body)
+            if(request.method==GoogleCalendarMethod.POST && path=="/calendar/v3/calendars") {
+                assertTrue(request.freshMirror)
+                labelProperties=checkNotNull(request.body).getJSONObject("labelProperties")
+                assertEquals(6,labelProperties.getJSONArray("eventLabels").length())
+                return ok(JSONObject().put("id",calendar))
+            }
+            if(request.method==GoogleCalendarMethod.GET && path==calendarPath) {
+                val body=JSONObject().put("id",calendar).put("etag","\"calendar-etag\"")
+                if(request.uri.query.contains("labelProperties")) {
+                    assertTrue(request.freshMirror)
+                    if(labelsPresent)body.put("labelProperties",labelProperties)
+                }
+                return ok(body)
+            }
+            if(request.method==GoogleCalendarMethod.GET && path==eventPath+"/"+targetRemoteId) {
+                assertTrue(request.freshMirror);assertFalse(request.uri.query.contains("eventLabelVersion"))
+                return remote?.let { original ->
+                    val body=JSONObject(original.toString());if(mismatch)body.put("summary","Wrong event")
+                    ok(body)
+                } ?: GoogleCalendarResponse(404,JSONObject())
+            }
+            if(request.method==GoogleCalendarMethod.POST && path==eventPath) {
+                assertTrue(request.freshMirror);assertEquals("eventLabelVersion=1&sendUpdates=none",request.uri.query)
+                assertEquals(targetRemoteId,checkNotNull(request.body).getString("id"))
+                val body=JSONObject(request.body.toString()).put("etag","\"event-etag\"").put("eventType","default")
+                check(remote==null);remote=body
+                if(lost)throw IOException("synthetic lost acknowledgement")
+                return ok(JSONObject(body.toString()))
+            }
+            error("Unexpected provider request: "+request.method+" "+path)
+        }
+        fun connected():VueltyGoogleCalendarSession {
+            val session=VueltyGoogleCalendarSession.fromGoogleConsent(setOf(VUELTY_GOOGLE_CALENDAR_SCOPE),"synthetic-token",this)
+            coordinator.connectAfterApprovalWithReceipt(account,coordinator.choice(account),session){100L}
+            return session
+        }
+        fun eventWrites()=calls.count { it.method==GoogleCalendarMethod.POST && it.uri.path.endsWith("/events") }
+        fun eventReads()=calls.count { it.method==GoogleCalendarMethod.GET && it.uri.path.endsWith("/events/"+targetRemoteId) }
+    }
+    private fun choices(db:TravelDatabase,session:VueltyGoogleCalendarSession):TripCalendarCreateChoices.Available {
+        val revision=checkNotNull(db.travelDao().trip(id)).revision
+        return RoomTripCalendarCreateRuntime(db,coordinator,account,session)
+            .reviewChoices(binding,revision,checkNotNull(bindingMemory.load())) as TripCalendarCreateChoices.Available
+    }
+    private fun approved(db:TravelDatabase,session:VueltyGoogleCalendarSession,row:TripCalendarSyncEvent=event):TripCalendarCreateApproval =
+        checkNotNull(choices(db,session).rows.single { it.event==row }.approval)
+    @Test fun concreteMirrorLostAckExactReadbackAndReopenDoNotDuplicate() {
+        val wire=MirrorWireFixture(locked.eventUid).apply{lost=true}
+        lateinit var approval:TripCalendarCreateApproval
+        open().withFixture { db ->
+            seed(db);val anchor=db.travelDao().readSyncAnchor(id);val session=wire.connected();approval=approved(db,session)
+            assertEquals(TripCalendarMutationResult.SAVED,RoomTripCalendarCreateRuntime(db,coordinator,account,session).createAfterApproval(approval))
+            val receipt=checkNotNull(RoomTripCalendarMutationStore(db,coordinator,account,session).snapshot(binding,remoteId).receipt)
+            assertEquals("\"event-etag\"",receipt.etag);assertEquals(event,receipt.base)
+            assertEquals(1,wire.eventWrites());assertEquals(2,wire.eventReads())
+            assertEquals(anchor,db.travelDao().readSyncAnchor(id));session.disconnect()
+        }
+        open().withFixture { db ->
+            val session=wire.connected()
+            assertEquals(TripCalendarMutationResult.NO_CHANGE,RoomTripCalendarCreateRuntime(db,coordinator,account,session).createAfterApproval(approval))
+            assertEquals(1,wire.eventWrites());session.disconnect()
+        }
+        assertEquals(1,wire.calls.count{it.method==GoogleCalendarMethod.POST&&it.uri.path=="/calendar/v3/calendars"})
+    }
+    @Test fun concreteMirrorMissingLabelsAndMismatchedReadbackFailClosed() {
+        val wire=MirrorWireFixture(locked.eventUid).apply{labelsPresent=false}
+        lateinit var approval:TripCalendarCreateApproval
+        open().withFixture { db ->
+            seed(db);val session=wire.connected();val runtime=RoomTripCalendarCreateRuntime(db,coordinator,account,session)
+            approval=approved(db,session)
+            assertEquals(TripCalendarMutationResult.REVIEW,runtime.createAfterApproval(approval))
+            assertEquals(0,wire.eventReads());assertEquals(0,wire.eventWrites())
+            wire.labelsPresent=true;wire.mismatch=true
+            assertEquals(TripCalendarMutationResult.PENDING,runtime.createAfterApproval(approval))
+            assertEquals(1,wire.eventWrites());assertEquals(TripCalendarMutationResult.PENDING,runtime.createAfterApproval(approval))
+            assertEquals(1,wire.eventWrites());session.disconnect()
+        }
+        open().withFixture { db ->
+            val session=wire.connected()
+            assertEquals(TripCalendarMutationResult.PENDING,RoomTripCalendarCreateRuntime(db,coordinator,account,session).createAfterApproval(approval))
+            assertEquals(1,wire.eventWrites());session.disconnect()
+        }
+    }
+
+    @Test fun explicitChoiceAcceptsConfirmedUnlockedWithoutChangingLockOrSendingOtherRows() {
+        val wire=MirrorWireFixture(unlocked.eventUid);val row=unlocked.calendarEvent()
+        open().withFixture { db ->
+            seed(db,includeUnlocked=true);val dao=db.travelDao();val session=wire.connected()
+            val runtime=RoomTripCalendarCreateRuntime(db,coordinator,account,session)
+            val before=checkNotNull(dao.readSyncAnchor(id));val beforeWire=wire.calls.size
+            val selection=choices(db,session)
+            assertEquals(setOf(locked.eventUid,unlocked.eventUid),selection.rows.map{it.event.eventUid}.toSet())
+            assertTrue(selection.rows.all{it.state==TripCalendarCreateChoiceState.READY});assertEquals(beforeWire,wire.calls.size)
+            val approval=checkNotNull(selection.rows.single{it.event==row}.approval)
+            assertEquals(TripCalendarMutationResult.REVIEW,runtime.createAfterApproval(approval.copy(localRevisionKey="0".repeat(64))))
+            assertEquals(beforeWire,wire.calls.size)
+            assertEquals(TripCalendarMutationResult.SAVED,runtime.createAfterApproval(approval))
+            assertEquals(before,dao.readSyncAnchor(id));assertEquals(raw(unlocked),dao.event(id,unlocked.eventUid));assertFalse(checkNotNull(dao.event(id,unlocked.eventUid)).locked)
+            val post=wire.calls.single{it.method==GoogleCalendarMethod.POST&&it.uri.path.endsWith("/events")}
+            assertEquals("false",checkNotNull(post.body).getJSONObject("extendedProperties").getJSONObject("private").getString("vueltyLocked"))
+            val renewed=choices(db,session).rows.single{it.event==row}
+            assertEquals(TripCalendarCreateChoiceState.ALREADY_ADDED,renewed.state);assertNull(renewed.approval)
+            assertEquals(1,wire.eventWrites());session.disconnect()
+        }
+    }
+    @Test fun actualWorkspaceRevisionChangeAfterExplicitChoicePreventsProviderReadOrWrite() {
+        val wire=MirrorWireFixture(unlocked.eventUid)
+        open().withFixture { db ->
+            seed(db,includeUnlocked=true);val dao=db.travelDao();val session=wire.connected()
+            val runtime=RoomTripCalendarCreateRuntime(db,coordinator,account,session)
+            val approval=approved(db,session,unlocked.calendarEvent());val beforeWire=wire.calls.size
+            val previous=checkNotNull(dao.trip(id));dao.updateTrip(previous.copy(revision=previous.revision+1))
+            assertEquals(TripCalendarCreateChoices.Unavailable,runtime.reviewChoices(binding,previous.revision,checkNotNull(bindingMemory.load())))
+            assertEquals(TripCalendarMutationResult.REVIEW,runtime.createAfterApproval(approval))
+            assertEquals(beforeWire,wire.calls.size);assertEquals(0,wire.eventWrites());assertEquals(0,wire.eventReads());session.disconnect()
+        }
+    }
+}

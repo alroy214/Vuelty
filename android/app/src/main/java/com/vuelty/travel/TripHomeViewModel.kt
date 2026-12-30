@@ -79,6 +79,16 @@ class TripHomeViewModel(
         if(state.value.busy)return
         setSelection(trip?.id)
     }
+    /** The importer has already committed; reload stored rows without creating or migrating again. */
+    internal fun openImportedTrip(tripId:String)=runOperation("Could not verify the trip save. Refresh before retrying."){
+        val list=withContext(io){repository.loadExistingWithoutCleanup()}
+        val imported=list.singleOrNull { it.id==tripId && !it.demo }
+        mutableState.value=state.value.copy(trips=list)
+        if(imported!=null){
+            setSelection(imported.id)
+        }else mutableState.value=state.value.copy(error="Could not verify the trip save. Refresh before retrying.")
+    }
+
     private fun setSelection(id:String?){
         selection.write(id)
         mutableState.value=state.value.copy(activeId=id)

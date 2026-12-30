@@ -1,10 +1,36 @@
-# Google Calendar connection (Preview, issue #20)
+# Google Calendar and Drive connection (Normal Preview, issue #20)
 
-The ordinary Preview is deliberately unconfigured. Import → Google Calendar explains
-that local calendar and file import continue to work. Release has no connection UI
-or Google Identity dependency. This connects a separate calendar with an explicit,
-review of Google changes, explicit local-only additions, and an optional single-event
-upload. No background synchronization or live certification is enabled in this build.
+Google connections are optional. A Normal Preview built with both Google
+options enabled offers the following actions; the default build keeps them
+off. Stable and the AI Preview do not enable these options. Local trips and
+file import remain usable without Google.
+
+- **Google Calendar:** choose your Google account and explicitly approve creating
+  one separate calendar named Vuelty. No existing calendar is changed. To add a
+  trip event, choose an eligible confirmed event, review its title, exact times,
+  time zones, location, notes and destination, then select **Add to calendar**.
+  This creates only that one event; no invitations, automatic updates, deletions
+  or import from your other calendars. If confirmation is uncertain, Vuelty
+  does not automatically resend. Reconnect the original account to check the
+  existing calendar instead of creating another. Disconnecting here does not
+  delete your Google calendar.
+- **Google Drive:** use **Import from Google Drive**, choose a supported file
+  type and your Google account, then select a single file and review the trip
+  before saving. For a linked trip, **Refresh from Google** uses the original
+  account and file, with review before applying local changes. Neither action
+  edits the source file.
+
+The Normal Preview requests only `calendar.app.created` for the dedicated
+calendar and `drive.file` for the selected file. There is no automatic
+background or continuous two-way synchronization. Live sign-in, consent,
+creation of the dedicated calendar, and transfer on a signed device still
+need acceptance testing; unsigned fixtures use synthetic data.
+
+## Developer-only debug connection tests
+
+The following existing test procedure applies to the separately opted-in
+debug implementation, not to the Normal Preview's limited event-creation
+flow. Debug may expose Google-change review and local-only additions.
 
 To test the connection when Google provisioning is approved:
 
