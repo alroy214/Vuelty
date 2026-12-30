@@ -10,7 +10,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.CoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -68,7 +68,7 @@ private object CalendarSwipeClaim {
 private object CalendarSwipeMotion {
     var offsetX by mutableFloatStateOf(0f)
     var surfaceWidthPx = 0f
-    var settleJob: Job? = null
+    var settleJob: Job? = null; val scope = CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main)
 }
 
 /**
@@ -90,7 +90,7 @@ private object CalendarSwipeMotion {
 internal fun Modifier.pageFromCalendarSurface(rtl: Boolean, onPage: (Long) -> Unit): Modifier = composed {
     val currentRtl by rememberUpdatedState(rtl)
     val currentOnPage by rememberUpdatedState(onPage)
-    val scope = rememberCoroutineScope()
+    // Settle runs on CalendarSwipeMotion.scope: paging can dispose this surface mid-animation, and a composition scope would cancel it with the page left off-screen.
     this
         .onSizeChanged { size ->
             if (size.width > CalendarSwipeMotion.surfaceWidthPx) {
@@ -143,7 +143,7 @@ internal fun Modifier.pageFromCalendarSurface(rtl: Boolean, onPage: (Long) -> Un
                                     }
                                 val width = CalendarSwipeMotion.surfaceWidthPx
                                 val exit = calendarSwipeExitOffset(total.x, width, pageDelta)
-                                CalendarSwipeMotion.settleJob = scope.launch {
+                                CalendarSwipeMotion.settleJob = CalendarSwipeMotion.scope.launch {
                                     val animation = Animatable(CalendarSwipeMotion.offsetX)
                                     if (exit != 0f) {
                                         animation.animateTo(
@@ -176,7 +176,7 @@ internal fun Modifier.pageFromCalendarSurface(rtl: Boolean, onPage: (Long) -> Un
                 } finally {
                     if (CalendarSwipeClaim.owner === owner) CalendarSwipeClaim.owner = null
                     if (locked && !settled && CalendarSwipeMotion.offsetX != 0f) {
-                        CalendarSwipeMotion.settleJob = scope.launch {
+                        CalendarSwipeMotion.settleJob = CalendarSwipeMotion.scope.launch {
                             Animatable(CalendarSwipeMotion.offsetX).animateTo(
                                 0f,
                                 spring(
