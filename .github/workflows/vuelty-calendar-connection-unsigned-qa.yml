@@ -7,13 +7,13 @@ permissions:
   contents: read
 jobs:
   paired:
-    if: github.event.before == '119ce90ce4d574a6643b297696923c93429d2f81'
+    if: github.event.before == '8e27b9faa29c00e76644ebe1a1acd31825970ee3'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 119ce90ce4d574a6643b297696923c93429d2f81
+          ref: 8e27b9faa29c00e76644ebe1a1acd31825970ee3
           persist-credentials: false
       - uses: actions/setup-java@v4
         with:
@@ -26,7 +26,7 @@ jobs:
       - name: Exact source and unsigned OFF and ON packages
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 119ce90ce4d574a6643b297696923c93429d2f81
+          test "$(git rev-parse HEAD)" = 8e27b9faa29c00e76644ebe1a1acd31825970ee3
           bash scripts/bootstrap-shared-preferences.sh
           mkdir -p "$RUNNER_TEMP/calendar-qa"
           out="$RUNNER_TEMP/calendar-qa"
@@ -103,6 +103,8 @@ jobs:
               bytecode = pathlib.Path(mode+'.bytecode').read_text()
               assert ('GoogleCalendarConnectDialog' in bytecode) == (mode == 'true')
               for forbidden in ('refreshGoogleCalendarReview:', 'sendGoogleCalendarOutbound:', 'prepareGoogleCalendarOutbound:', 'GoogleCalendarInboundSelection:', 'GoogleCalendarLinkedConflictContent:'):
+                  if forbidden in bytecode:
+                      print('Forbidden callsite:', '\n'.join(line for line in bytecode.splitlines() if forbidden in line))
                   assert forbidden not in bytecode, (mode, forbidden)
               if mode == 'true':
                   assert 'connectAfterApproval' in bytecode and 'disconnectGoogleCalendarReview' in bytecode
