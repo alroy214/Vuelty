@@ -2,8 +2,11 @@
 
 Navigation is by visible text / Compose test-tag resource-id from the
 uiautomator hierarchy, never by guessed coordinates for buttons. The only
-fixed coordinates are the horizontal pager swipe itself, whose height is
-chosen per mode to land inside that mode's pager body.
+fixed coordinates are the horizontal pager drag itself, whose height is
+chosen per mode to land inside that mode's pager body. The drag is sent as
+explicit motionevent DOWN/MOVE/UP steps (input swipe did not move the
+pager on this emulator), so the mid-swipe shot is taken with the finger
+still down and the adjacent page entering.
 Note: leaf XML elements are falsy, so every find() result is tested
 with 'is not None', never by truthiness.
 """
@@ -14,7 +17,7 @@ import sys
 import time
 import xml.etree.ElementTree as ET
 
-# (surface, menu label, swipe y in device px on the 1080x2400 emulator)
+# (surface, menu label, drag y in device px on the 1080x2400 emulator)
 MODES = [
     ("grid", "Calendar", 1000),
     ("agenda", "Agenda", 1000),
@@ -79,20 +82,34 @@ def shot(name):
         raise RuntimeError(f"screenshot {name} too small: {len(data)}")
 
 
+def motion(action, x, y):
+    adb("shell", "input", "motionevent", action, str(x), str(y))
+
+
+def drag_steps(x_from, x_to, y, steps, pause):
+    for i in range(1, steps + 1):
+        x = int(x_from + (x_to - x_from) * i / steps)
+        motion("MOVE", x, y)
+        time.sleep(pause)
+
+
 def swipe_capture(prefix, y):
-    # 3s leftward drag: adjacent page must enter while the finger is down.
-    proc = subprocess.Popen(
-        ["adb", "shell", "input", "swipe", "950", str(y), "250", str(y), "3000"]
-    )
-    time.sleep(1.4)
+    # Finger down, drag left in steps, screenshot mid-drag, then release.
+    motion("DOWN", 950, y)
+    time.sleep(0.3)
+    drag_steps(950, 600, y, steps=14, pause=0.08)
     shot(f"{prefix}-mid-swipe.png")
-    proc.wait(timeout=30)
+    drag_steps(600, 250, y, steps=14, pause=0.08)
+    motion("UP", 250, y)
     time.sleep(2)
     shot(f"{prefix}-after-swipe.png")
     root = dump(f"{prefix}-after-swipe.xml")
     print(prefix, "after texts:", texts(root)[:40], flush=True)
     # Drag back to the original page for the next mode.
-    adb("shell", "input", "swipe", "250", str(y), "950", str(y), "500")
+    motion("DOWN", 250, y)
+    time.sleep(0.2)
+    drag_steps(250, 950, y, steps=10, pause=0.04)
+    motion("UP", 950, y)
     time.sleep(2)
 
 
