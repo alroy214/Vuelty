@@ -241,4 +241,88 @@ class TripCalendarMutationJournalRoomTest {
             assertFalse(store.reserve(intent,snapshot));assertNull(dao.calendarMutationJournal(id,binding.accountKey,calendar,remoteId));session.disconnect()
         }
     }
+
+    private inner class MirrorWireFixture:GoogleCalendarTransport {
+        var labelsPresent=true;var mismatch=false;var lost=false
+        val calls=mutableListOf<GoogleCalendarRequest>()
+        private var remote:JSONObject?=null
+        private var labelProperties=JSONObject()
+        override fun exchange(request:GoogleCalendarRequest,token:String):GoogleCalendarResponse {
+            assertEquals("synthetic-token",token);calls+=request
+            val path=request.uri.path;val calendarPath="/calendar/v3/calendars/"+calendar
+            val eventPath=calendarPath+"/events"
+            fun ok(body:JSONObject)=GoogleCalendarResponse(200,body)
+            if(request.method==GoogleCalendarMethod.POST && path=="/calendar/v3/calendars") {
+                assertTrue(request.freshMirror)
+                labelProperties=checkNotNull(request.body).getJSONObject("labelProperties")
+                assertEquals(6,labelProperties.getJSONArray("eventLabels").length())
+                return ok(JSONObject().put("id",calendar))
+            }
+            if(request.method==GoogleCalendarMethod.GET && path==calendarPath) {
+                val body=JSONObject().put("id",calendar).put("etag","\"calendar-etag\"")
+                if(request.uri.query.contains("labelProperties")) {
+                    assertTrue(request.freshMirror)
+                    if(labelsPresent)body.put("labelProperties",labelProperties)
+                }
+                return ok(body)
+            }
+            if(request.method==GoogleCalendarMethod.GET && path==eventPath+"/"+remoteId) {
+                assertTrue(request.freshMirror);assertFalse(request.uri.query.contains("eventLabelVersion"))
+                return remote?.let { original ->
+                    val body=JSONObject(original.toString());if(mismatch)body.put("summary","Wrong event")
+                    ok(body)
+                } ?: GoogleCalendarResponse(404,JSONObject())
+            }
+            if(request.method==GoogleCalendarMethod.POST && path==eventPath) {
+                assertTrue(request.freshMirror);assertEquals("eventLabelVersion=1&sendUpdates=none",request.uri.query)
+                assertEquals(remoteId,checkNotNull(request.body).getString("id"))
+                val body=JSONObject(request.body.toString()).put("etag","\"event-etag\"").put("eventType","default")
+                check(remote==null);remote=body
+                if(lost)throw IOException("synthetic lost acknowledgement")
+                return ok(JSONObject(body.toString()))
+            }
+            error("Unexpected provider request: "+request.method+" "+path)
+        }
+        fun connected():VueltyGoogleCalendarSession {
+            val session=VueltyGoogleCalendarSession.fromGoogleConsent(setOf(VUELTY_GOOGLE_CALENDAR_SCOPE),"synthetic-token",this)
+            coordinator.connectAfterApprovalWithReceipt(account,coordinator.choice(account),session){100L}
+            return session
+        }
+        fun eventWrites()=calls.count { it.method==GoogleCalendarMethod.POST && it.uri.path.endsWith("/events") }
+        fun eventReads()=calls.count { it.method==GoogleCalendarMethod.GET && it.uri.path.endsWith("/events/"+remoteId) }
+    }
+    @Test fun concreteMirrorLostAckExactReadbackAndReopenDoNotDuplicate() {
+        val wire=MirrorWireFixture().apply{lost=true}
+        open().withFixture { db ->
+            seed(db);val anchor=db.travelDao().readSyncAnchor(id);val session=wire.connected()
+            assertEquals(TripCalendarMutationResult.SAVED,RoomTripCalendarCreateRuntime(db,coordinator,account,session).createAfterApproval(binding,event))
+            val receipt=checkNotNull(RoomTripCalendarMutationStore(db,coordinator,account,session).snapshot(binding,remoteId).receipt)
+            assertEquals("\"event-etag\"",receipt.etag);assertEquals(event,receipt.base)
+            assertEquals(1,wire.eventWrites());assertEquals(2,wire.eventReads())
+            assertEquals(anchor,db.travelDao().readSyncAnchor(id));session.disconnect()
+        }
+        open().withFixture { db ->
+            val session=wire.connected()
+            assertEquals(TripCalendarMutationResult.NO_CHANGE,RoomTripCalendarCreateRuntime(db,coordinator,account,session).createAfterApproval(binding,event))
+            assertEquals(1,wire.eventWrites());session.disconnect()
+        }
+        assertEquals(1,wire.calls.count{it.method==GoogleCalendarMethod.POST&&it.uri.path=="/calendar/v3/calendars"})
+    }
+    @Test fun concreteMirrorMissingLabelsAndMismatchedReadbackFailClosed() {
+        val wire=MirrorWireFixture().apply{labelsPresent=false}
+        open().withFixture { db ->
+            seed(db);val session=wire.connected();val runtime=RoomTripCalendarCreateRuntime(db,coordinator,account,session)
+            assertEquals(TripCalendarMutationResult.REVIEW,runtime.createAfterApproval(binding,event))
+            assertEquals(0,wire.eventReads());assertEquals(0,wire.eventWrites())
+            wire.labelsPresent=true;wire.mismatch=true
+            assertEquals(TripCalendarMutationResult.PENDING,runtime.createAfterApproval(binding,event))
+            assertEquals(1,wire.eventWrites());assertEquals(TripCalendarMutationResult.PENDING,runtime.createAfterApproval(binding,event))
+            assertEquals(1,wire.eventWrites());session.disconnect()
+        }
+        open().withFixture { db ->
+            val session=wire.connected()
+            assertEquals(TripCalendarMutationResult.PENDING,RoomTripCalendarCreateRuntime(db,coordinator,account,session).createAfterApproval(binding,event))
+            assertEquals(1,wire.eventWrites());session.disconnect()
+        }
+    }
 }
