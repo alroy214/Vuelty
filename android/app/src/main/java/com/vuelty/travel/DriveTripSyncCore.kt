@@ -81,6 +81,12 @@ internal object DriveTripSyncSchema {
             f("currency"), f("selected_scenario")).also(::validateTrip)
     }
 
+    /** Exact versioned immutable receipt base uses the same canonical workbook decoder. */
+    internal fun decodeStoredEventCells(cells:List<String>):DriveSyncEvent {
+        require(cells.size==eventHeaders.size)
+        return decodeEvent(eventHeaders.zip(cells).toMap())
+    }
+
     private fun decodeEvent(fields: Map<String, String>): DriveSyncEvent {
         fun f(name: String) = fields.getValue(name)
         require(f("schema_version") == VERSION)
