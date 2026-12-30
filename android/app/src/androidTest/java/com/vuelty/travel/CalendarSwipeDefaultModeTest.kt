@@ -1,5 +1,6 @@
 package com.vuelty.travel
 
+import android.app.Application
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsSelected
@@ -11,7 +12,6 @@ import androidx.compose.ui.test.swipeUp
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import java.time.LocalDate
-import java.time.LocalTime
 import java.util.Locale
 import org.junit.After
 import org.junit.Before
@@ -35,25 +35,25 @@ class CalendarSwipeDefaultModeTest {
     @After fun restoreLocale() { Locale.setDefault(previous) }
 
     @Test fun defaultModeDiagonalSwipeFromEventCardPagesBothWays() {
-        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
-        val db = Room.inMemoryDatabaseBuilder(context, VueltyDatabase::class.java)
+        val application = ApplicationProvider.getApplicationContext<Application>()
+        val database = Room.inMemoryDatabaseBuilder(application, TravelDatabase::class.java)
             .allowMainThreadQueries().build()
+        val repository = TripRepository(database.travelDao())
         val trip = Trip(
-            id = "t", name = "Paris", destination = "Paris",
-            start = start, end = start.plusDays(13), color = 0xFF176B87.toInt(),
+            "swipe-default", "Swipe fixture", "Kyoto, Japan", start, start.plusDays(13),
         )
-        db.tripDao().insert(trip)
-        val event = Event(
-            id = "e", tripId = trip.id, title = "Museum", date = start.plusDays(3),
-            start = LocalTime.of(10, 0), end = LocalTime.of(11, 0),
-            category = Category.SIGHTSEEING, location = "Gallery",
+        val event = EventRow(
+            trip.id, "gesture-card", "Gesture anchor", start.plusDays(3).toString(),
+            "10:00", "11:30", Category.SIGHTSEEING.name, false,
         )
-        db.eventDao().insert(event)
-        rule.setContent { TripCalendar(trip, db) }
+        database.travelDao().create(trip, listOf(event), emptyList())
+        rule.setContent {
+            TripCalendar(rule.activity, repository, trip, onTrips = {})
+        }
         rule.onNodeWithTag("calendar-grid-date-$start").assertIsSelected()
         rule.onNodeWithTag("calendar-grid-body").performTouchInput { swipeUp(durationMillis = 500) }
         rule.onNodeWithTag("calendar-grid-date-$start").assertIsSelected()
-        rule.onNodeWithTag("calendar-event-e").performTouchInput {
+        rule.onNodeWithTag("calendar-event-gesture-card").performTouchInput {
             swipe(
                 start = Offset(width * 0.05f, height / 2f),
                 end = Offset(width * 0.95f, height / 2f + 140f),
@@ -69,6 +69,6 @@ class CalendarSwipeDefaultModeTest {
             )
         }
         rule.onNodeWithTag("calendar-grid-date-$start").assertIsSelected()
-        db.close()
+        database.close()
     }
 }
