@@ -42,7 +42,7 @@ class CalendarSwipeDefaultModeTest {
         val start = LocalDate.of(2026, 12, 22)
         val trip = Trip(
             "swipe-default", "Swipe fixture", "Kyoto, Japan",
-            start, start.plusDays(13), false,
+            start, start.plusDays(13), notes = "", locked = false,
         )
         val original = TripRow(
             trip.id, trip.title, trip.destinations, start.toString(),
