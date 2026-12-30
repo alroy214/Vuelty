@@ -51,7 +51,7 @@ class NewTripImportRoomTest {
             row.end?.time.toString(),row.category.name,row.location,row.notes,row.locked,interval?.let(TravelIntervalStorage::encode))
     }
     private fun open()=Room.databaseBuilder(context,TravelDatabase::class.java,dbName)
-        .addMigrations(TravelDatabase.MIGRATION_1_2,TravelDatabase.MIGRATION_2_3,TravelDatabase.MIGRATION_3_4,TravelDatabase.MIGRATION_4_5).build()
+        .addMigrations(TravelDatabase.MIGRATION_1_2,TravelDatabase.MIGRATION_2_3,TravelDatabase.MIGRATION_3_4,TravelDatabase.MIGRATION_4_5,TravelDatabase.MIGRATION_5_6).build()
     private inline fun <R> TravelDatabase.withFixture(block:(TravelDatabase)->R):R =
         try { block(this) } finally { close() }
     @After fun cleanup(){context.deleteDatabase(dbName)}
