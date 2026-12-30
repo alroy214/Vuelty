@@ -42,6 +42,14 @@ require(!googleDriveInRelease || (distributionChannel == "preview" && modelRunti
     "Google Drive opt-in is limited to the slim Normal Preview distribution."
 }
 
+// Separate build-only Calendar opt-in; both switches remain off by default.
+val googleCalendarNormalPreviewInput = providers.gradleProperty("vueltyGoogleCalendarNormalPreview").orElse("false").get()
+require(googleCalendarNormalPreviewInput in setOf("false", "true")) { "Use true or false for Google Calendar Normal Preview." }
+val googleCalendarInRelease = googleCalendarNormalPreviewInput == "true"
+require(!googleCalendarInRelease || (distributionChannel == "preview" && modelRuntime == "none")) {
+    "Google Calendar opt-in is limited to the slim Normal Preview distribution."
+}
+
 val preferencesRevision = rootProject.file("shared-preferences.rev").readText().trim()
 require(preferencesRevision.matches(Regex("[0-9a-f]{40}"))) { "Invalid shared preferences revision" }
 val sharedSource = rootProject.file(".gradle/vuelty-preferences/$preferencesRevision/shared")
@@ -63,8 +71,12 @@ android {
     // Keep the opt-in distribution APK online without widening Stable or local release builds.
     if (distributionChannel == "preview") {
         sourceSets.getByName("release") {
-            manifest.srcFile(if (localModelInRelease) "src/previewDistribution/AndroidManifest.xml"
-                else "src/previewDistribution/AndroidManifestNormal.xml")
+            manifest.srcFile(when {
+                localModelInRelease -> "src/previewDistribution/AndroidManifest.xml"
+                // Shared narrow removal of unused legacy Google Sign-In service for either modern AuthorizationClient.
+                googleDriveInRelease || googleCalendarInRelease -> "src/googleCalendarRelease/AndroidManifest.xml"
+                else -> "src/previewDistribution/AndroidManifestNormal.xml"
+            })
             res.srcDir("src/previewDistribution/res")
         }
     }
@@ -96,6 +108,12 @@ android {
         if (googleDriveInRelease) "src/googleDrive/java" else "src/withoutGoogleDrive/java",
     )
     if (googleDriveInRelease) sourceSets.getByName("release").res.srcDir("src/googleDriveRelease/res")
+    // Debug sync, reviewed connection-only release UI and default-off stub stay isolated.
+    sourceSets.getByName("debug").java.srcDir("src/googleCalendar/java")
+    sourceSets.getByName("release").java.srcDir(
+        if (googleCalendarInRelease) "src/googleCalendarRelease/java" else "src/withoutGoogleCalendar/java",
+    )
+    if (googleCalendarInRelease) sourceSets.getByName("release").res.srcDir("src/googleCalendarRelease/res")
     buildFeatures { compose = true; buildConfig = true; aidl = true }
     buildTypes {
         getByName("debug") {
@@ -109,11 +127,18 @@ android {
             manifestPlaceholders["vueltyEngineRuntime"] = if (localModelInRelease) "ai" else "normal"
             if (distributionChannel == "preview") {
                 manifestPlaceholders["vueltyPreviewNetworkPolicy"] =
-                    if (localModelInRelease) "@xml/preview_ai_guide_network"
-                    else if (googleDriveInRelease) "@xml/preview_guide_google_drive_network"
-                    else "@xml/preview_guide_network"
+                    when {
+                        localModelInRelease -> "@xml/preview_ai_guide_network"
+                        // Calendar adds only www.googleapis.com, already in the exact Drive policy.
+                        // The union is therefore exactly the existing Drive allowlist, no extra host.
+                        googleDriveInRelease && googleCalendarInRelease -> "@xml/preview_guide_google_drive_network"
+                        googleDriveInRelease -> "@xml/preview_guide_google_drive_network"
+                        googleCalendarInRelease -> "@xml/preview_guide_google_calendar_network"
+                        else -> "@xml/preview_guide_network"
+                    }
             }
             buildConfigField("boolean", "LOCAL_TRAVEL_ENGINE_AVAILABLE", localModelInRelease.toString())
+            buildConfigField("boolean", "GOOGLE_CALENDAR_PREVIEW_ENABLED", googleCalendarInRelease.toString())
             // Exact slim official Preview only; municipal evidence remains independently disabled.
             buildConfigField("boolean", "NORMAL_PREVIEW_PUBLIC_GUIDE_ENABLED",
                 (distributionChannel == "preview" && modelRuntime == "none").toString())
@@ -141,7 +166,7 @@ dependencies {
     implementation("androidx.compose.material:material-icons-core")
     implementation("androidx.compose.ui:ui-tooling-preview")
     debugImplementation("com.google.android.gms:play-services-auth:22.0.0")
-    if (googleDriveInRelease) releaseImplementation("com.google.android.gms:play-services-auth:22.0.0")
+    if (googleDriveInRelease || googleCalendarInRelease) releaseImplementation("com.google.android.gms:play-services-auth:22.0.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
     androidTestImplementation(platform("androidx.compose:compose-bom:2024.12.01"))
