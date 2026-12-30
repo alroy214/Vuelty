@@ -173,9 +173,13 @@ jobs:
           set -euo pipefail
           test "$FOCUSED_ORIGINAL" = false
           test "$FOCUSED_UI" = false
-          expected=0af1b26ba344afbc9ad744df11451fcc45f90a0a
+          expected=638d2b8e73673550a7a6034628c1974017402b80
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git rev-parse HEAD^)" = "$expected"
+          test "$(git rev-parse "$expected^")" = fd1dca1b5575544abb79c0f009c0b8101b41aec6
+          test "$(git rev-parse "$expected^^")" = 0af1b26ba344afbc9ad744df11451fcc45f90a0a
+          test "$(git diff --name-only "$expected^" "$expected")" = android/app/src/main/java/com/vuelty/travel/TripCalendarMutationJournal.kt
+          test "$(git diff --name-only "$expected^^" "$expected^")" = .github/workflows/android-instrumentation.yml
           test "$(git rev-list --count "$expected"..HEAD)" = 1
           test "$(git diff --name-only "$expected" HEAD)" = .github/workflows/android-instrumentation.yml
           git checkout --detach "$expected"
