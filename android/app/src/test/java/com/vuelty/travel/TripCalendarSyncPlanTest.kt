@@ -396,6 +396,14 @@ class TripCalendarSyncPlanTest {
         val port = MutationPort(TripCalendarMutationReply(200, id, "\"v1\"", id))
         assertEquals(TripCalendarMutationResult.REVIEW, mutate(e, stale, port, setCurrent = false))
         assertTrue(port.sent.isEmpty())
+        // An exact user-reviewed revision must still match after the read stage, before even reserving.
+        val reviewed=ReceiptStore().apply { current=e }
+        val approvedSnapshot=reviewed.snapshot(binding,id).copy(localRevisionKey="stale-revision")
+        val blocked=MutationPort(TripCalendarMutationReply(200,id,"\"v1\"",id))
+        assertEquals(TripCalendarMutationResult.REVIEW,TripCalendarReceiptMutation.apply(ownership(),ownership(),access,
+            "route-a",e,e,TripCalendarMergeDecision(e,null,protectedApproved=true),absent(e),labels,reviewed,blocked,
+            requiredSnapshot=approvedSnapshot))
+        assertNull(reviewed.pending);assertTrue(blocked.sent.isEmpty())
     }
 
     @Test fun receiptMutationCommitCasHoldsPendingWhenLocalRevisionChanges() {
@@ -439,5 +447,22 @@ class TripCalendarSyncPlanTest {
         val decision = TripCalendarMergeDecision(e, first.etag, protectedApproved = true, baseEvent = e)
         assertEquals(TripCalendarMutationResult.NO_CHANGE, mutate(e, store, port, remote, decision))
         assertEquals(1, port.sent.size); assertEquals(1, port.reads.size); assertNull(store.pending)
+    }
+
+    @Test fun explicitConfirmedMirrorCreatePreservesLockAndRejectsAllUnconfirmedRows() {
+        val unlocked=event().copy(status="CONFIRMED",timePrecision="CONFIRMED",locked=false)
+        for(row in listOf(unlocked,unlocked.copy(locked=true))) {
+            val request=checkNotNull(TripCalendarSyncPlan.confirmedMirrorCreateRequest(binding,row))
+            assertEquals(TripCalendarHttpMethod.POST,request.method)
+            assertEquals(eventId(row),request.body["id"])
+            assertTrue(TripCalendarSyncPlan.isExactConfirmedMirrorCreate(binding,row,request))
+            val fields=(request.body["extendedProperties"] as Map<*,*>)["private"] as Map<*,*>
+            assertEquals(row.locked.toString(),fields["vueltyLocked"])
+            assertFalse(TripCalendarSyncPlan.isExactConfirmedMirrorCreate(binding,row,request.copy(method=TripCalendarHttpMethod.PATCH)))
+        }
+        for(status in listOf("PLAN","CANDIDATE","CONDITIONAL"))
+            assertNull(TripCalendarSyncPlan.confirmedMirrorCreateRequest(binding,unlocked.copy(status=status)))
+        assertNull(TripCalendarSyncPlan.confirmedMirrorCreateRequest(binding,unlocked.copy(timePrecision="PROPOSED")))
+        assertNull(TripCalendarSyncPlan.confirmedMirrorCreateRequest(binding,unlocked.copy(deleted=true)))
     }
 }
