@@ -285,7 +285,8 @@ class TripCalendarSyncPlanTest {
             assertTrue(get.headers.isEmpty() && get.body.isEmpty())
             val observed = TripCalendarEventRead.Present(intent.binding.calendarId, intent.remoteId, reply.etag,
                 intent.remoteId, false, false, false, true, intent.request.body - "id")
-            return overrideRead?.invoke(observed) ?: observed
+            val reader = overrideRead
+            return if (reader != null) reader(observed) else observed
         }
     }
     private fun ownership() = GoogleCalendarBinding(binding.accountKey, binding.calendarId, "\"calendar1\"", 100L)
@@ -398,6 +399,8 @@ class TripCalendarSyncPlanTest {
         val mismatches = listOf<(TripCalendarEventRead.Present) -> TripCalendarEventRead?> (
             { it.copy(projectedFields = it.projectedFields + ("summary" to "Different")) },
             { it.copy(calendarId = "other@group.calendar.google.com") }, { it.copy(etag = "*") },
+            { it.copy(etag = "\"different\"") }, { it.copy(eventId = "other-event") },
+            { null }, { TripCalendarEventRead.Absent(it.calendarId, it.eventId) },
             { it.copy(marker = "foreign") }, { it.copy(hasAttendees = true) }, { it.copy(recurring = true) },
             { it.copy(cancelled = true) }, { it.copy(defaultEvent = false) },
             { it.copy(projectedFields = it.projectedFields + ("status" to "tentative")) })
@@ -409,5 +412,19 @@ class TripCalendarSyncPlanTest {
             assertEquals(1, port.sent.size); assertEquals(1, port.reads.size)
             assertNull(store.saved); assertNotNull(store.pending)
         }
+    }
+    @Test fun receiptMutationLostAckExactReadbackCommitsOnceWithoutSecondWrite() {
+        val e = confirmed(); val id = eventId(e)
+        val store = ReceiptStore(); val port = MutationPort(TripCalendarMutationReply(200, id, "\"v1\"", id))
+        port.lostAck = true
+        assertEquals(TripCalendarMutationResult.SAVED, mutate(e, store, port))
+        val first = checkNotNull(store.saved)
+        assertEquals(id, first.remoteId)
+        assertEquals("\"v1\"", first.etag)
+        val remote = TripCalendarEventRead.Present(binding.calendarId, id, first.etag, id, false, false, false, true,
+            port.sent.single().body - "id")
+        val decision = TripCalendarMergeDecision(e, first.etag, protectedApproved = true, baseEvent = e)
+        assertEquals(TripCalendarMutationResult.NO_CHANGE, mutate(e, store, port, remote, decision))
+        assertEquals(1, port.sent.size); assertEquals(1, port.reads.size); assertNull(store.pending)
     }
 }
