@@ -9,12 +9,12 @@ import java.util.concurrent.Callable
 /** Device-local evidence only. The canonical trip remains the sole local event source. */
 @Entity(tableName="trip_calendar_event_journal", primaryKeys=["tripId","accountKey","calendarId","remoteId"],
     foreignKeys=[ForeignKey(entity=TripRow::class,parentColumns=["id"],childColumns=["tripId"],onDelete=ForeignKey.CASCADE)])
-internal data class TripCalendarJournalRow(val tripId:String,val accountKey:String,val calendarId:String,val remoteId:String,
+data class TripCalendarJournalRow(val tripId:String,val accountKey:String,val calendarId:String,val remoteId:String,
     val eventUid:String,val receiptCells:String?,val remoteEtag:String?,val pendingKey:String?)
 
 /** Retains only an anti-replay scope digest after explicit local trip deletion; no event or account text. */
 @Entity(tableName="trip_calendar_retired_scope")
-internal data class TripCalendarRetiredScope(@PrimaryKey val digest:String)
+data class TripCalendarRetiredScope(@PrimaryKey val digest:String)
 internal fun retiredCalendarScope(tripId:String,accountKey:String,calendarId:String,remoteId:String)=
     TripSyncPersistence.digest(listOf("calendar-retired-scope/1",tripId,accountKey,calendarId,remoteId))
 
