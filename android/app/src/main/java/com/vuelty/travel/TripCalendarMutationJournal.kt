@@ -106,12 +106,13 @@ private fun validCalendarJournalRow(binding:TripCalendarSyncBinding,row:TripCale
 }catch(_:Exception){false}
 
 internal data class TripCalendarCreateApproval(val binding: TripCalendarSyncBinding, val event: TripCalendarSyncEvent,
-    val ownership: GoogleCalendarBinding, val localRevisionKey: String,val previous:TripCalendarEventReceipt?=null)
+    val ownership: GoogleCalendarBinding, val localRevisionKey: String,val previous:TripCalendarEventReceipt?=null,val recoveryKey:String?=null)
 internal enum class TripCalendarCreateChoiceState { READY, UPDATE_READY, ALREADY_ADDED, WAITING, UNAVAILABLE }
 internal data class TripCalendarCreateChoice(val event: TripCalendarSyncEvent, val state: TripCalendarCreateChoiceState,
     val approval: TripCalendarCreateApproval? = null)
 internal sealed interface TripCalendarCreateChoices {
     data object Unavailable : TripCalendarCreateChoices
+    data object WorkbookPending : TripCalendarCreateChoices
     data class Available(val rows: List<TripCalendarCreateChoice>) : TripCalendarCreateChoices
 }
 
@@ -146,7 +147,15 @@ internal class RoomTripCalendarMutationStore(private val db:TravelDatabase,
     internal fun reviewCreateChoices(binding:TripCalendarSyncBinding,workspaceRevision:Long,
         reviewedOwnership:GoogleCalendarBinding):TripCalendarCreateChoices = authorized(binding) { ownership,access ->
         if(ownership!=reviewedOwnership)return@authorized TripCalendarCreateChoices.Unavailable
-        val projection=readProjection(binding)?:return@authorized TripCalendarCreateChoices.Unavailable
+        val projection=readProjection(binding)?:run {
+            val anchor=dao.readSyncAnchor(binding.tripUid)
+            val state=dao.syncCanonicalState(binding.tripUid)
+            if(anchor!=null&&anchor.trip.revision==workspaceRevision&&state!=null&&
+                (state.needsRemoteWrite||state.state==TripSyncCanonical.WAITING_REMOTE||
+                    TripSyncCanonical.read(anchor,state,dao.syncCanonicalRows(binding.tripUid))==TripSyncCanonicalRead.Stale))
+                return@authorized TripCalendarCreateChoices.WorkbookPending
+            return@authorized TripCalendarCreateChoices.Unavailable
+        }
         if(projection.anchor.trip.revision!=workspaceRevision)return@authorized TripCalendarCreateChoices.Unavailable
         val book=projection.canonical.workbook.core
         val scenario=book.trip.selectedScenario
@@ -165,7 +174,13 @@ internal class RoomTripCalendarMutationStore(private val db:TravelDatabase,
             val request=if(event.status=="PLAN")TripCalendarSyncPlan.ordinaryPlanRequest(binding,event,prior,scenario)
                 else if(prior==null)TripCalendarSyncPlan.confirmedMirrorCreateRequest(binding,event) else null
             val approval=if(!current.pending&&current.current==event&&revision!=null&&request!=null)
-                TripCalendarCreateApproval(binding,event,ownership,revision,prior) else null
+                TripCalendarCreateApproval(binding,event,ownership,revision,prior) else if(current.pending&&revision!=null&&event.status=="PLAN"){
+                    row(binding,remoteId)?.pendingKey?.let{key->
+                        TripCalendarCreateApproval(binding,event,ownership,revision,prior,key).takeIf{
+                            recoveryMatches(it,ownership,access)==current
+                        }
+                    }
+                }else null
             val state=when {
                 current.pending -> TripCalendarCreateChoiceState.WAITING
                 prior?.base==event&&current.current==event -> TripCalendarCreateChoiceState.ALREADY_ADDED
@@ -280,9 +295,42 @@ internal class RoomTripCalendarMutationStore(private val db:TravelDatabase,
             true
         }?:false
 
-    /** Read-only durable intent inspection for a future explicitly reviewed reconciliation.
+    /** Match the exact durable reservation and current local snapshot under renewed same-scope
+     * authority. Never regenerate a pending operation or treat a different local revision as saved. */
+    private fun recoveryMatches(approval:TripCalendarCreateApproval,ownership:GoogleCalendarBinding,
+        access:TripCalendarAccess):TripCalendarMutationSnapshot? {
+        val binding=approval.binding
+        val id=stableVueltyGoogleEventId(binding.tripUid,approval.event.eventUid)
+        if(approval.recoveryKey==null||approval.ownership!=ownership||retired(binding,id))return null
+        val saved=row(binding,id)?:return null
+        if(!validCalendarJournalRow(binding,saved)||saved.pendingKey!=approval.recoveryKey)return null
+        val pending=readPendingPlan(binding,saved.pendingPlanIntent?:return null)
+        val prior=readStoredReceipt(binding,saved)
+        val actual=load(binding,id,ownership,access)
+        if(pending.event!=approval.event||pending.localRevisionKey!=approval.localRevisionKey||prior!=approval.previous||
+            actual!=TripCalendarMutationSnapshot(true,prior,approval.event,ownership,access,pending.selectedScenario,pending.localRevisionKey))
+            return null
+        return actual
+    }
+    internal fun recoverySnapshot(approval:TripCalendarCreateApproval):TripCalendarMutationSnapshot? =
+        authorized(approval.binding){owner,access->recoveryMatches(approval,owner,access)}
+    internal fun completeRecovery(approval:TripCalendarCreateApproval,expected:TripCalendarMutationSnapshot,
+        verified:TripCalendarEventReceipt,continueReview:()->Boolean):Boolean =
+        authorized(approval.binding){owner,access->
+            val b=approval.binding;val id=stableVueltyGoogleEventId(b.tripUid,approval.event.eventUid)
+            if(recoveryMatches(approval,owner,access)!=expected||verified.binding!=b||verified.remoteId!=id||
+                verified.base!=approval.event||!validVueltyCalendarEtag(verified.etag)||verified.etag==approval.previous?.etag)
+                return@authorized false
+            val saved=row(b,id)?:return@authorized false
+            val completed=saved.copy(receiptCells=receiptCells(verified.base),remoteEtag=verified.etag,
+                pendingKey=null,pendingPlanIntent=null)
+            if(!validCalendarJournalRow(b,completed)||!continueReview())return@authorized false
+            check(dao.updateCalendarMutationJournal(completed)==1);true
+        }?:false
+
+    /** Read-only durable intent inspection of a prior explicitly reviewed reservation.
      * Current account/calendar must match, but reconnect may have a newer ownership timestamp.
-     * No resume/retry/clear method is introduced. */
+     * The separate recovery path may clear only an exactly verified successful reservation. */
     internal fun pendingPlanForReview(binding:TripCalendarSyncBinding,remoteId:String):Pair<TripCalendarPendingPlan,TripCalendarEventReceipt?>? =
         authorized(binding){_,_->
             val saved=row(binding,remoteId)?:return@authorized null

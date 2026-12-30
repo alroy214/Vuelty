@@ -60,6 +60,36 @@ internal object TripCalendarOrdinaryMutation {
 internal class RoomTripCalendarPlanRuntime(private val db:TravelDatabase,
     private val coordinator:GoogleCalendarConnectionCoordinator,private val account:String,
     private val session:VueltyGoogleCalendarSession){
+    /** Only GET requests after explicit approval. Absence, old prior, or ambiguous content
+     * never clear the pending journal and never cause another mutation. */
+    fun recoverAfterApproval(approval:TripCalendarCreateApproval,continueReview:()->Boolean):TripCalendarMutationResult=
+        coordinator.withEventAuthority(account,session,approval.binding){receipt,access->
+            if(!continueReview()||approval.ownership!=receipt)return@withEventAuthority TripCalendarMutationResult.REVIEW
+            val b=approval.binding;val event=approval.event
+            val id=stableVueltyGoogleEventId(b.tripUid,event.eventUid)
+            val store=RoomTripCalendarMutationStore(db,coordinator,account,session)
+            val expected=store.recoverySnapshot(approval)?:return@withEventAuthority TripCalendarMutationResult.REVIEW
+            val scenario=expected.selectedScenario?:return@withEventAuthority TripCalendarMutationResult.REVIEW
+            val desired=TripCalendarSyncPlan.ordinaryPlanRequest(b,event,approval.previous,scenario)
+                ?:return@withEventAuthority TripCalendarMutationResult.REVIEW
+            if(!continueReview())return@withEventAuthority TripCalendarMutationResult.PENDING
+            val labels=try{TripCalendarCreateWire.decodeLabels(session.mirrorRead(receipt,b,event,
+                TripCalendarCreateWire.readLabels(b),continueReview),b,receipt)}catch(_:IOException){null}
+                ?:return@withEventAuthority TripCalendarMutationResult.PENDING
+            if(TripCalendarSyncPlan.planLabels(access,labels)!=TripCalendarPlan.NoOp||!continueReview()||
+                store.recoverySnapshot(approval)!=expected)return@withEventAuthority TripCalendarMutationResult.PENDING
+            val read=try{TripCalendarCreateWire.decodeEvent(session.mirrorRead(receipt,b,event,
+                TripCalendarCreateWire.readEvent(b,id),continueReview),b,id,desired) as? TripCalendarEventRead.Present}
+                catch(_:IOException){null}?:return@withEventAuthority TripCalendarMutationResult.PENDING
+            val tag=read.etag?.takeIf(::validVueltyCalendarEtag)?:return@withEventAuthority TripCalendarMutationResult.PENDING
+            if(!continueReview()||read.calendarId!=b.calendarId||read.eventId!=id||read.marker!=id||read.cancelled||
+                read.hasAttendees||read.recurring||!read.defaultEvent||read.projectedFields["status"]!="tentative"||
+                read.projectedFields!=desired.body-"id"||tag==approval.previous?.etag)
+                return@withEventAuthority TripCalendarMutationResult.PENDING
+            if(store.completeRecovery(approval,expected,TripCalendarEventReceipt(b,event,id,tag),continueReview))
+                TripCalendarMutationResult.SAVED else TripCalendarMutationResult.PENDING
+        }?:TripCalendarMutationResult.REVIEW
+
     fun saveAfterApproval(approval:TripCalendarCreateApproval,continueReview:()->Boolean):TripCalendarMutationResult=
         coordinator.withEventAuthority(account,session,approval.binding){receipt,access->
             if(receipt!=approval.ownership||!continueReview())return@withEventAuthority TripCalendarMutationResult.REVIEW

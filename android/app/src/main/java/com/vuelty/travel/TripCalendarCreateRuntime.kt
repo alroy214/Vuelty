@@ -93,7 +93,8 @@ internal class RoomTripCalendarCreateRuntime(private val db: TravelDatabase,
         RoomTripCalendarMutationStore(db,coordinator,account,session).reviewCreateChoices(binding,workspaceRevision,receipt)
 
     fun createAfterApproval(approval: TripCalendarCreateApproval,continueReview:()->Boolean={true}): TripCalendarMutationResult =
-        if(approval.event.status=="PLAN")RoomTripCalendarPlanRuntime(db,coordinator,account,session).saveAfterApproval(approval,continueReview)
+        if(approval.recoveryKey!=null)RoomTripCalendarPlanRuntime(db,coordinator,account,session).recoverAfterApproval(approval,continueReview)
+        else if(approval.event.status=="PLAN")RoomTripCalendarPlanRuntime(db,coordinator,account,session).saveAfterApproval(approval,continueReview)
         else coordinator.withEventAuthority(account, session, approval.binding) { receipt, access ->
             if (receipt != approval.ownership) return@withEventAuthority TripCalendarMutationResult.REVIEW
             val binding=approval.binding
