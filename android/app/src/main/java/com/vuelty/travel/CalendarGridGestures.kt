@@ -21,8 +21,8 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.unit.LayoutDirection
+// Layout direction is passed in by callers, who know the calendar day order.
+// (see above)
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import kotlinx.coroutines.Job
@@ -87,8 +87,8 @@ private object CalendarSwipeMotion {
  * out untouched, so scrolling the calendar still works, and a slow horizontal drag keeps
  * following the finger for as long as it lasts instead of expiring mid-gesture.
  */
-internal fun Modifier.pageFromCalendarSurface(onPage: (Long) -> Unit): Modifier = composed {
-    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+internal fun Modifier.pageFromCalendarSurface(rtl: Boolean, onPage: (Long) -> Unit): Modifier = composed {
+    val currentRtl by rememberUpdatedState(rtl)
     val currentOnPage by rememberUpdatedState(onPage)
     val scope = rememberCoroutineScope()
     this
@@ -137,7 +137,7 @@ internal fun Modifier.pageFromCalendarSurface(onPage: (Long) -> Unit): Modifier 
                                     if (abs(total.x) >= finishDistance ||
                                         (abs(total.x) >= flickDistance && elapsed <= 300L)
                                     ) {
-                                        calendarSwipePage(total.x, rtl)
+                                        calendarSwipePage(total.x, currentRtl)
                                     } else {
                                         0L
                                     }
