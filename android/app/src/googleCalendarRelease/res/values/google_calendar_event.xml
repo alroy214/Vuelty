@@ -7,7 +7,7 @@
     <string name="google_calendar_event_already_added">Previously added</string>
     <string name="google_calendar_event_waiting">Not yet verified. No automatic resend.</string>
     <string name="google_calendar_event_review_again">Check the trip and calendar connection.</string>
-    <string name="google_calendar_event_empty">No confirmed events ready to add.</string>
+    <string name="google_calendar_event_empty">No events ready to add or update.</string>
     <string name="google_calendar_event_working">Working…</string>
     <string name="google_calendar_event_conflict">Calendar changed. Nothing was overwritten.</string>
     <string name="google_calendar_event_starts">Starts: %1$s, %2$s (%3$s)</string>
@@ -24,4 +24,10 @@
     <string name="google_calendar_inbound_changed">Changed in Google Calendar</string>
     <string name="google_calendar_inbound_cancelled">Cancelled in Google Calendar</string>
     <string name="google_calendar_inbound_conflict">Needs review</string>
+    <string name="google_calendar_plan_tentative">Planned event · not a confirmed booking</string>
+    <string name="google_calendar_plan_previous">Last verified Google copy</string>
+    <string name="google_calendar_plan_new">Send this version</string>
+    <string name="google_calendar_plan_update">Update in Google Calendar</string>
+    <string name="google_calendar_plan_planned">Planned</string>
+    <string name="google_calendar_plan_updated">Updated in Google Calendar</string>
 </resources>
