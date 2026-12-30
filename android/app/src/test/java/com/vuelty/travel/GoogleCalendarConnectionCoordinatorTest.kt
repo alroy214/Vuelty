@@ -239,4 +239,54 @@ class GoogleCalendarConnectionCoordinatorTest {
         assertThrows(IllegalArgumentException::class.java) { GoogleCalendarBinding(key, null, "\"etag\"", 100L) }
         assertThrows(IllegalArgumentException::class.java) { GoogleCalendarBinding(key, created, "x".repeat(257), 100L) }
     }
+    @Test fun retainedReconnectNeverCreatesAndCancellationPreservesOriginalReceipt(){
+        val first=GoogleCalendarBinding(GoogleCalendarConnectionCoordinator.accountKey(account),created,"\"first\"",100L)
+        val disk=Memory().apply{saved=first}
+        val setup=GoogleCalendarConnectionCoordinator(disk)
+        val fixture=Fixture(verified(etag="\"next\""),GoogleCalendarResponse(404),verified(etag="\"stale\""))
+        val second=setup.reconnectRetained(account,first,fixture.session(),{true}) {200L}
+        assertEquals(first.copy(etag="\"next\"",verifiedAtEpochMillis=200L),second)
+        assertThrows(GoogleCalendarFailure::class.java){
+            setup.reconnectRetained(account,second,fixture.session(),{true})
+        }
+        assertEquals(second,disk.saved)
+        assertThrows(IllegalStateException::class.java){
+            setup.reconnectRetained("wrong@example.invalid",second,fixture.session(),{true})
+        }
+        assertThrows(IllegalStateException::class.java){
+            setup.reconnectRetained(account,first,fixture.session(),{true})
+        }
+        assertThrows(IllegalStateException::class.java){
+            setup.reconnectRetained(account,second,fixture.session(),{false})
+        }
+        assertEquals(listOf(GoogleCalendarMethod.GET,GoogleCalendarMethod.GET),fixture.calls.map { it.method })
+        assertEquals(second,disk.saved)
+        var checks=0
+        assertThrows(IllegalStateException::class.java){
+            setup.reconnectRetained(account,second,fixture.session(),{++checks==1})
+        }
+        assertEquals(listOf(GoogleCalendarMethod.GET,GoogleCalendarMethod.GET,GoogleCalendarMethod.GET),fixture.calls.map { it.method })
+        assertEquals(second,disk.saved)
+    }
+    @Test fun retainedLateRevocationBlocksDirectMirrorWire(){
+        val prior=GoogleCalendarBinding(GoogleCalendarConnectionCoordinator.accountKey(account),created,"\"first\"",100L)
+        val disk=Memory().apply{saved=prior}
+        val setup=GoogleCalendarConnectionCoordinator(disk)
+        val fixture=Fixture(verified(etag="\"next\""),verified())
+        var active=true
+        val session=VueltyGoogleCalendarSession.fromRetainedConsent(setOf(VUELTY_GOOGLE_CALENDAR_SCOPE),
+            "fixture-token",{active},fixture)
+        val receipt=setup.reconnectRetained(account,prior,session,{active}){200L}
+        val binding=TripCalendarSyncBinding("fixture-trip",receipt.accountKey,created)
+        val point=TripCalendarSyncEndpoint(java.time.LocalDate.of(2031,6,1),java.time.LocalTime.of(9,0),
+            java.time.ZoneId.of("Europe/Athens"),java.time.ZoneOffset.ofHours(3))
+        val event=TripCalendarSyncEvent(binding.tripUid,"fixture-event","Fixture",point,point.copy(time=java.time.LocalTime.of(10,0)),
+            Category.SIGHTSEEING,"#086E66","","","","PLAN","CONFIRMED","ALL",true,1L,"",false,false)
+        active=false
+        assertThrows(IllegalStateException::class.java){
+            session.mirrorRead(receipt,binding,event,TripCalendarCreateWire.readLabels(binding))
+        }
+        assertEquals(listOf(GoogleCalendarMethod.GET),fixture.calls.map{it.method})
+        assertEquals(receipt,disk.saved)
+    }
 }
