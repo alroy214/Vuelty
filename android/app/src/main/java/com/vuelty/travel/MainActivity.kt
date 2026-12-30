@@ -200,6 +200,13 @@ class MainActivity:ComponentActivity(){
     val stays=workspace.stays
     val events=snapshot.events
     val busy=ui.busy
+    val foreground=rememberGoogleForegroundController(trip.id)
+    val foregroundSupported=!trip.demo&&BuildConfig.NORMAL_PREVIEW_PUBLIC_GUIDE_ENABLED
+    val driveSyncCard=rememberGoogleDriveForeground(ctx,repository,trip.id,foregroundSupported&&googleDriveForegroundSupported(),foreground){model.load()}
+    val calendarSyncCard=rememberGoogleCalendarForeground(ctx,trip.id,foregroundSupported&&googleCalendarForegroundSupported(),foreground)
+    val syncCards=listOfNotNull(driveSyncCard,calendarSyncCard)
+    GoogleForegroundLifecycle(ctx,foreground,foregroundSupported&&syncCards.any{it.optedIn&&!it.forgetFailed})
+    var syncPanel by remember(trip.id){mutableStateOf(false)}
     var stayDraft by remember{mutableStateOf<Stay?>(null)}
     var stayDelete by remember{mutableStateOf<Stay?>(null)}
     var tab by rememberSaveable(trip.id){mutableIntStateOf(0)}
@@ -594,6 +601,11 @@ class MainActivity:ComponentActivity(){
         Column(Modifier.fillMaxSize().padding(padding).then(
             if (tab == 0) Modifier.semantics { testTagsAsResourceId = true } else Modifier
         )){
+            if(syncCards.any{it.optedIn&&it.status in setOf(GoogleForegroundStatus.CHANGES,GoogleForegroundStatus.RECONNECT,GoogleForegroundStatus.WAITING)}){
+                TextButton(enabled=!busy,onClick={syncPanel=true},modifier=Modifier.fillMaxWidth().testTag("google-foreground-review-banner")){
+                    Text(stringResource(R.string.google_foreground_attention))
+                }
+            }
             if(tab!=0){
                 Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=4.dp),verticalAlignment=Alignment.CenterVertically){
                     IconButton(onClick=onTrips,enabled=!busy){Icon(Icons.Default.ArrowBack,"Your trips")};Text(trip.title,fontSize=20.sp,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
@@ -897,6 +909,9 @@ toolbar = scheduleActions,
                 }
                 else->{
                     Column(Modifier.fillMaxSize()) {
+                        if(syncCards.isNotEmpty())TextButton(enabled=!busy,onClick={syncPanel=true}){
+                            Text(stringResource(R.string.google_foreground_title))
+                        }
                         if (!trip.demo) GoogleCalendarConnectEntry(workspace, busy,
                             readDayZones = { dates, revision ->
                                 dates.mapNotNull { date ->
@@ -909,7 +924,8 @@ toolbar = scheduleActions,
                                         repository.persistGoogleCalendarInbound(approval, next)
                                     }
                                 }
-                            }, readOutboundVisit = repository::readGoogleCalendarOutbound)
+                            }, readOutboundVisit = repository::readGoogleCalendarOutbound,
+                            foreground=foreground.takeIf{foregroundSupported})
                         if (!trip.demo) {
                             OfflineTripWalletEntry(trip.id, calendarLocale)
                             TripIcsExportEntry(trip.id, repository)
@@ -924,6 +940,16 @@ toolbar = scheduleActions,
 
         }
     }
+    if(syncPanel&&syncCards.isNotEmpty())AlertDialog(onDismissRequest={syncPanel=false},
+        title={Text(stringResource(R.string.google_foreground_title))},
+        text={Column(Modifier.heightIn(max=420.dp).verticalScroll(rememberScrollState())){
+            syncCards.forEach{card->GoogleForegroundStatusCard(card.copy(open={
+                syncPanel=false
+                if(card.provider==GoogleForegroundProvider.CALENDAR)tab=3
+                card.open()
+            }))}
+        }},
+        confirmButton={TextButton(onClick={syncPanel=false}){Text(stringResource(android.R.string.ok))}})
     resizeProposal?.let { (revision, event) ->
         val stale = snapshot.revision != revision
         AlertDialog(

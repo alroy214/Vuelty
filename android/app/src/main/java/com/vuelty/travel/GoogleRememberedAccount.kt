@@ -23,6 +23,14 @@ internal class GoogleRememberedRoute private constructor(internal val aad: ByteA
         fun drive(binding: GoogleTripReadContract.Binding) = GoogleRememberedRoute(
             JSONArray(listOf("vuelty-account-route/1", "drive", binding.accountKey, binding.fileId,
                 binding.mime.name, binding.tripUid, binding.selectionNonce)).toString().toByteArray(Charsets.UTF_8))
+        /** Separate per-trip opt-in; account-global Calendar routing is never global read approval. */
+        internal fun foreground(parent:GoogleRememberedRoute,lease:GoogleRememberedAccount.Lease,
+            provider:GoogleForegroundProvider,tripUid:String,tripGeneration:String):GoogleRememberedRoute {
+            require(Regex("[A-Za-z0-9][A-Za-z0-9_.:@-]{0,127}").matches(tripUid)&&
+                validTripGoogleForegroundGeneration(tripGeneration))
+            return GoogleRememberedRoute(JSONArray(listOf("vuelty-foreground-read/1",parent.key,lease.generation,
+                provider.name,tripUid,tripGeneration)).toString().toByteArray(Charsets.UTF_8))
+        }
         fun calendar(binding: GoogleCalendarBinding): GoogleRememberedRoute {
             check(binding.verifiedAtEpochMillis != null && binding.etag?.let(::validVueltyCalendarEtag) == true)
             return GoogleRememberedRoute(JSONArray(listOf("vuelty-account-route/1", "calendar", binding.accountKey,

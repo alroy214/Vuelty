@@ -550,13 +550,32 @@ internal class RoomTripCalendarInboundJournal(private val db:TravelDatabase,
             (c.stagedAtLocalKey==null||Regex("[0-9a-f]{64}").matches(c.stagedAtLocalKey))&&
             (c.stagedNotices==null||TripCalendarInboundProjection.decode(b,c.stagedNotices)!=null)
     private fun receiptKey(rows:List<TripCalendarJournalRow>):String? {
-        if(rows.size>256||rows.any{it.sourceMode!=null}||rows.sumOf(::inboundReceiptBytes)>5_000_000L)return null
-        return TripSyncPersistence.digest(listOf("calendar-inbound-receipt-set/2")+rows.sortedBy(TripCalendarJournalRow::remoteId).flatMap{
-            listOf(it.tripId,it.accountKey,it.calendarId,it.remoteId,it.eventUid,it.receiptCells,it.remoteEtag,it.pendingKey,it.pendingPlanIntent) })
+        if(rows.size>256||rows.sumOf(::inboundReceiptBytes)>5_000_000L)return null
+        val native=rows.any{it.sourceMode!=null}
+        if(native&&rows.any{it.sourceMode==null||!validNativeCalendarMode(checkNotNull(it.sourceMode))||it.pendingKey!=null})return null
+        // Preserve the exact v2 digest on linked trips; native generations cannot alias it.
+        return TripSyncPersistence.digest(listOf(if(native)"calendar-inbound-receipt-set/native-v3" else "calendar-inbound-receipt-set/2")+
+            rows.sortedBy(TripCalendarJournalRow::remoteId).flatMap{
+                val fields=listOf(it.tripId,it.accountKey,it.calendarId,it.remoteId,it.eventUid,it.receiptCells,it.remoteEtag,it.pendingKey,it.pendingPlanIntent)
+                if(native)fields+it.sourceMode else fields
+            })
     }
     private fun localKey(b:TripCalendarSyncBinding,rows:List<TripCalendarJournalRow>):String?{
         val receiptsHash=receiptKey(rows)?:return null
         val anchor=dao.readSyncAnchor(b.tripUid)?:return null
+        if(rows.any{it.sourceMode!=null}){
+            if(!NativeTripCalendarProjection.standalone(dao,b.tripUid))return null
+            val exact=rows.sortedBy(TripCalendarJournalRow::remoteId).map{row->
+                if(!validCalendarJournalRow(b,row)||row.pendingKey!=null)return null
+                val prior=readStoredReceipt(b,row)?:return null
+                val current=anchor.events.singleOrNull{it.id==row.eventUid}?:return null
+                val projection=NativeTripCalendarProjection.read(dao,b,anchor,current,prior,row.sourceMode)?:return null
+                if(projection.mode!=row.sourceMode)return null
+                listOf(row.remoteId,projection.mode,projection.revisionKey)
+            }.flatten()
+            return TripSyncPersistence.digest(listOf("calendar-inbound-native-local/v1",
+                TripSyncPersistence.anchorHash(anchor),receiptsHash)+exact)
+        }
         val state=dao.syncCanonicalState(b.tripUid)?:return null
         if(state.state!=TripSyncCanonical.LOCAL_ONLY||state.needsRemoteWrite||
             TripSyncCanonical.read(anchor,state,dao.syncCanonicalRows(b.tripUid)) !is TripSyncCanonicalRead.Current)return null

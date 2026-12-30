@@ -20,6 +20,13 @@ data class StayRow(val tripId:String,val id:String,val name:String,val checkIn:S
 @Entity(tableName="metadata")
 data class MetaRow(@PrimaryKey val key:String,val value:String)
 
+/** Local trip lifetime, not a provider identity. Never imported into an existing/recreated trip. */
+@Entity(tableName="trip_google_foreground_origin",foreignKeys=[ForeignKey(entity=TripRow::class,
+    parentColumns=["id"],childColumns=["tripId"],onDelete=ForeignKey.CASCADE)])
+data class TripGoogleForegroundOrigin(@PrimaryKey val tripId:String,val generation:String)
+internal fun validTripGoogleForegroundGeneration(generation:String)=
+    runCatching{UUID.fromString(generation).toString()==generation}.getOrDefault(false)
+
 /** Detached Room data read under one transaction; the repository decodes it after the read. */
 data class TripTimelineRows(val trip:TripRow,val events:List<EventRow>)
 data class TripIcsExportRows(
@@ -102,6 +109,22 @@ abstract class TravelDao {
     @Query("DELETE FROM metadata WHERE `key`=:key") protected abstract fun deleteMeta(key:String):Int
     @Query("DELETE FROM metadata WHERE SUBSTR(`key`,1,LENGTH(:prefix))=:prefix")
     protected abstract fun deleteMetaPrefix(prefix:String):Int
+
+    @Query("SELECT * FROM trip_google_foreground_origin WHERE tripId=:tripId")
+    internal abstract fun googleForegroundOrigin(tripId:String):TripGoogleForegroundOrigin?
+    @Insert(onConflict=OnConflictStrategy.ABORT)
+    protected abstract fun insertGoogleForegroundOrigin(origin:TripGoogleForegroundOrigin)
+
+    /** Only an explicit per-trip foreground opt-in may mint this marker, from the exact live row. */
+    @Transaction internal open fun googleForegroundOriginAfterApproval(expected:TripRow):TripGoogleForegroundOrigin?{
+        if(expected.demo||trip(expected.id)!=expected)return null
+        val prior=googleForegroundOrigin(expected.id)
+        if(prior!=null)return prior.takeIf{it.tripId==expected.id&&validTripGoogleForegroundGeneration(it.generation)}
+        val marker=TripGoogleForegroundOrigin(expected.id,UUID.randomUUID().toString())
+        insertGoogleForegroundOrigin(marker)
+        check(googleForegroundOrigin(expected.id)==marker)
+        return marker
+    }
 
     @Query("SELECT * FROM trip_sync_journal WHERE tripId=:tripId")
     internal abstract fun syncJournal(tripId: String): TripSyncJournalRow?
@@ -1047,7 +1070,7 @@ abstract class TravelDao {
 }
 @Database(entities=[TripRow::class,EventRow::class,StayRow::class,MetaRow::class,
     TripSyncJournalRow::class,TripSyncDraftRow::class,TripSyncCanonicalState::class,
-    TripSyncCanonicalRow::class,TripCalendarJournalRow::class,TripCalendarRetiredScope::class,TripCalendarInboundCheckpointRow::class,TripCalendarNativeOrigin::class],version=8,exportSchema=true)
+    TripSyncCanonicalRow::class,TripCalendarJournalRow::class,TripCalendarRetiredScope::class,TripCalendarInboundCheckpointRow::class,TripCalendarNativeOrigin::class,TripGoogleForegroundOrigin::class],version=9,exportSchema=true)
 abstract class TravelDatabase:RoomDatabase(){
     abstract fun travelDao():TravelDao
     companion object{
@@ -1114,10 +1137,16 @@ abstract class TravelDatabase:RoomDatabase(){
                 db.execSQL("CREATE TABLE IF NOT EXISTS trip_calendar_native_origin (tripId TEXT NOT NULL, eventUid TEXT NOT NULL, generation TEXT NOT NULL, PRIMARY KEY(tripId,eventUid), FOREIGN KEY(tripId,eventUid) REFERENCES events(tripId,id) ON UPDATE NO ACTION ON DELETE CASCADE)")
             }
         }
+        internal val MIGRATION_8_9=object:Migration(8,9){
+            override fun migrate(db:SupportSQLiteDatabase){
+                // No existing trip receives implicit foreground consent or an origin.
+                db.execSQL("CREATE TABLE IF NOT EXISTS trip_google_foreground_origin (tripId TEXT NOT NULL PRIMARY KEY, generation TEXT NOT NULL, FOREIGN KEY(tripId) REFERENCES trips(id) ON UPDATE NO ACTION ON DELETE CASCADE)")
+            }
+        }
         @Volatile private var instance:TravelDatabase?=null
         fun get(context:Context):TravelDatabase=instance?:synchronized(this){
             instance?:Room.databaseBuilder(context.applicationContext,TravelDatabase::class.java,"vuelty.db")
-                .addMigrations(MIGRATION_1_2,MIGRATION_2_3,MIGRATION_3_4,MIGRATION_4_5,MIGRATION_5_6,MIGRATION_6_7,MIGRATION_7_8).build().also{instance=it}
+                .addMigrations(MIGRATION_1_2,MIGRATION_2_3,MIGRATION_3_4,MIGRATION_4_5,MIGRATION_5_6,MIGRATION_6_7,MIGRATION_7_8,MIGRATION_8_9).build().also{instance=it}
         }
     }
 }
