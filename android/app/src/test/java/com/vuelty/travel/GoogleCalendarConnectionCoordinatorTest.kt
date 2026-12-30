@@ -10,8 +10,9 @@ class GoogleCalendarConnectionCoordinatorTest {
     private class Memory : GoogleCalendarBindingStore {
         var saved: GoogleCalendarBinding? = null
         var dropsWrites = false
+        var dropsReceipts = false
         override fun load() = saved
-        override fun save(binding: GoogleCalendarBinding) { if (!dropsWrites) saved = binding }
+        override fun save(binding: GoogleCalendarBinding) { if (!dropsWrites && !(dropsReceipts && binding.etag != null)) saved = binding }
     }
     private class Fixture(vararg replies: GoogleCalendarResponse) : GoogleCalendarTransport {
         val calls = mutableListOf<GoogleCalendarRequest>()
@@ -90,5 +91,130 @@ class GoogleCalendarConnectionCoordinatorTest {
         assertEquals(created, disk.load()!!.calendarId)
         assertFalse(validVueltyCalendarId("primary"))
         assertEquals(listOf(GoogleCalendarMethod.GET), fixture.calls.map { it.method })
+    }
+
+    private fun verified(id: String = created, etag: String = "etag-first") =
+        GoogleCalendarResponse(200, JSONObject().put("id", id).put("etag", etag))
+
+    @Test
+    fun receiptPersistsOnlyAfterExactReadbackAndRestartNeverCreatesAgain() {
+        val disk = Memory()
+        val fixture = Fixture(calendar(created), verified(), verified(etag = "etag-second"))
+        val setup = GoogleCalendarConnectionCoordinator(disk)
+        val live = fixture.session()
+        val first = setup.connectAfterApprovalWithReceipt(account, GoogleCalendarConnectionChoice.CREATE, live) { 100L }
+        assertEquals(GoogleCalendarBinding(GoogleCalendarConnectionCoordinator.accountKey(account), created, "etag-first", 100L), first)
+        assertEquals(first, disk.load())
+        assertEquals(created, live.verifiedCalendarId())
+        live.disconnect()
+        // Exercise the actual persisted wire representation, not only an in-memory object.
+        disk.saved = decodeGoogleCalendarBinding(encodeGoogleCalendarBinding(first))
+        val restart = GoogleCalendarConnectionCoordinator(disk)
+        assertEquals(GoogleCalendarConnectionChoice.RECONNECT, restart.choice(account))
+        val second = restart.connectAfterApprovalWithReceipt(account, GoogleCalendarConnectionChoice.RECONNECT, fixture.session()) { 200L }
+        assertEquals(first.copy(etag = "etag-second", verifiedAtEpochMillis = 200L), second)
+        assertEquals(second, disk.load())
+        assertEquals(listOf(GoogleCalendarMethod.POST, GoogleCalendarMethod.GET, GoogleCalendarMethod.GET), fixture.calls.map { it.method })
+        assertEquals("/calendar/v3/calendars", fixture.calls[0].uri.path)
+        assertEquals("fields=id", fixture.calls[0].uri.query)
+        assertEquals("Vuelty", fixture.calls[0].body!!.getString("summary"))
+        fixture.calls.drop(1).forEach { call ->
+            assertEquals("/calendar/v3/calendars/$created", call.uri.path)
+            assertEquals("fields=id,etag", call.uri.query)
+            assertNull(call.body)
+        }
+    }
+
+    @Test
+    fun successfulCreateFailedGetKeepsKnownIdAndRetriesOnlyReadback() {
+        val disk = Memory()
+        val fixture = Fixture(calendar(created), GoogleCalendarResponse(503), verified())
+        val live = fixture.session()
+        assertThrows(GoogleCalendarFailure::class.java) {
+            GoogleCalendarConnectionCoordinator(disk).connectAfterApprovalWithReceipt(account, GoogleCalendarConnectionChoice.CREATE, live) { 100L }
+        }
+        assertNull(live.verifiedCalendarId())
+        assertEquals(created, disk.load()!!.calendarId)
+        assertNull(disk.load()!!.etag)
+        val restart = GoogleCalendarConnectionCoordinator(disk)
+        assertEquals(GoogleCalendarConnectionChoice.RECONNECT, restart.choice(account))
+        restart.connectAfterApprovalWithReceipt(account, GoogleCalendarConnectionChoice.RECONNECT, fixture.session()) { 200L }
+        assertEquals(listOf(GoogleCalendarMethod.POST, GoogleCalendarMethod.GET, GoogleCalendarMethod.GET), fixture.calls.map { it.method })
+    }
+
+    @Test
+    fun ambiguousPostAndWrongAccountNeverSendAnotherRequest() {
+        val disk = Memory()
+        val fixture = Fixture(GoogleCalendarResponse(503))
+        assertThrows(GoogleCalendarFailure::class.java) {
+            GoogleCalendarConnectionCoordinator(disk).connectAfterApprovalWithReceipt(account, GoogleCalendarConnectionChoice.CREATE, fixture.session())
+        }
+        val restart = GoogleCalendarConnectionCoordinator(disk)
+        assertEquals(GoogleCalendarConnectionChoice.CREATION_UNCERTAIN, restart.choice(account))
+        assertEquals(GoogleCalendarConnectionChoice.DIFFERENT_ACCOUNT, restart.choice("different@example.invalid"))
+        assertThrows(IllegalStateException::class.java) {
+            restart.connectAfterApprovalWithReceipt(account, GoogleCalendarConnectionChoice.CREATE, fixture.session())
+        }
+        assertThrows(IllegalStateException::class.java) {
+            restart.connectAfterApprovalWithReceipt("different@example.invalid", GoogleCalendarConnectionChoice.RECONNECT, fixture.session())
+        }
+        assertEquals(listOf(GoogleCalendarMethod.POST), fixture.calls.map { it.method })
+    }
+
+    @Test
+    fun wrongIdAndMissingOrMalformedEtagDoNotReplacePreviousReceipt() {
+        val original = GoogleCalendarBinding(GoogleCalendarConnectionCoordinator.accountKey(account), created, "prior", 50L)
+        val disk = Memory().apply { save(original) }
+        val fixture = Fixture(verified("other@group.calendar.google.com"), calendar(created), verified(etag = " "),
+            GoogleCalendarResponse(200, JSONObject().put("id", created).put("etag", 12)))
+        repeat(4) {
+            val live = fixture.session()
+            assertThrows(java.io.IOException::class.java) {
+                GoogleCalendarConnectionCoordinator(disk).connectAfterApprovalWithReceipt(account, GoogleCalendarConnectionChoice.RECONNECT, live) { 100L }
+            }
+            assertNull(live.verifiedCalendarId())
+            assertEquals(original, disk.load())
+        }
+        assertTrue(fixture.calls.all { it.method == GoogleCalendarMethod.GET && it.uri.path == "/calendar/v3/calendars/$created" })
+    }
+
+    @Test
+    fun failureToPersistReceiptDoesNotConnectButRetainsKnownId() {
+        val disk = Memory().apply { dropsReceipts = true }
+        val fixture = Fixture(calendar(created), verified())
+        val live = fixture.session()
+        assertThrows(IllegalStateException::class.java) {
+            GoogleCalendarConnectionCoordinator(disk).connectAfterApprovalWithReceipt(account, GoogleCalendarConnectionChoice.CREATE, live) { 100L }
+        }
+        assertNull(live.verifiedCalendarId())
+        assertEquals(created, disk.load()!!.calendarId)
+        assertNull(disk.load()!!.etag)
+        assertEquals(GoogleCalendarConnectionChoice.RECONNECT, GoogleCalendarConnectionCoordinator(disk).choice(account))
+    }
+
+    @Test
+    fun missingPendingPersistencePreventsPostInReceiptPath() {
+        val disk = Memory().apply { dropsWrites = true }
+        val fixture = Fixture()
+        assertThrows(IllegalStateException::class.java) {
+            GoogleCalendarConnectionCoordinator(disk).connectAfterApprovalWithReceipt(account, GoogleCalendarConnectionChoice.CREATE, fixture.session())
+        }
+        assertTrue(fixture.calls.isEmpty())
+    }
+
+    @Test
+    fun boundedReceiptCodecReadsLegacyAndRejectsPartialOrWrongType() {
+        val key = GoogleCalendarConnectionCoordinator.accountKey(account)
+        val old = JSONObject().put("version", 1).put("accountKey", key).put("calendarId", created)
+        assertEquals(GoogleCalendarBinding(key, created), decodeGoogleCalendarBinding(old.toString()))
+        val receipt = GoogleCalendarBinding(key, created, "etag", 100L)
+        val encoded = encodeGoogleCalendarBinding(receipt)
+        assertEquals(receipt, decodeGoogleCalendarBinding(encoded))
+        assertFalse(encoded.contains(account))
+        assertFalse(encoded.contains("fixture-token"))
+        assertThrows(IllegalStateException::class.java) { decodeGoogleCalendarBinding(old.put("etag", "only").toString()) }
+        assertThrows(IllegalStateException::class.java) { decodeGoogleCalendarBinding(old.put("verifiedAtEpochMillis", "100").toString()) }
+        assertThrows(IllegalArgumentException::class.java) { GoogleCalendarBinding(key, null, "etag", 100L) }
+        assertThrows(IllegalArgumentException::class.java) { GoogleCalendarBinding(key, created, "x".repeat(257), 100L) }
     }
 }
