@@ -51,6 +51,12 @@ private fun StayRow.model()=Stay(id,name,LocalDate.parse(checkIn),LocalDate.pars
 
 @Dao
 abstract class TravelDao {
+    @Query("SELECT * FROM trip_calendar_inbound_checkpoint WHERE tripId=:tripId AND accountKey=:accountKey AND calendarId=:calendarId")
+    internal abstract fun calendarInboundCheckpoint(tripId:String,accountKey:String,calendarId:String):TripCalendarInboundCheckpointRow?
+    @Insert internal abstract fun insertCalendarInboundCheckpoint(row:TripCalendarInboundCheckpointRow)
+    @Update internal abstract fun updateCalendarInboundCheckpoint(row:TripCalendarInboundCheckpointRow):Int
+    @Query("SELECT * FROM trip_calendar_event_journal WHERE tripId=:tripId AND accountKey=:accountKey AND calendarId=:calendarId ORDER BY remoteId LIMIT 257")
+    internal abstract fun calendarInboundReceipts(tripId:String,accountKey:String,calendarId:String):List<TripCalendarJournalRow>
     @Query("SELECT * FROM trip_calendar_event_journal WHERE tripId=:tripId AND accountKey=:accountKey AND calendarId=:calendarId AND remoteId=:remoteId")
     internal abstract fun calendarMutationJournal(tripId:String,accountKey:String,calendarId:String,remoteId:String):TripCalendarJournalRow?
     @Insert internal abstract fun insertCalendarMutationJournal(row:TripCalendarJournalRow)
@@ -998,7 +1004,7 @@ abstract class TravelDao {
 }
 @Database(entities=[TripRow::class,EventRow::class,StayRow::class,MetaRow::class,
     TripSyncJournalRow::class,TripSyncDraftRow::class,TripSyncCanonicalState::class,
-    TripSyncCanonicalRow::class,TripCalendarJournalRow::class,TripCalendarRetiredScope::class],version=5,exportSchema=true)
+    TripSyncCanonicalRow::class,TripCalendarJournalRow::class,TripCalendarRetiredScope::class,TripCalendarInboundCheckpointRow::class],version=6,exportSchema=true)
 abstract class TravelDatabase:RoomDatabase(){
     abstract fun travelDao():TravelDao
     companion object{
@@ -1046,10 +1052,18 @@ abstract class TravelDatabase:RoomDatabase(){
                 db.execSQL("CREATE TABLE IF NOT EXISTS trip_calendar_retired_scope (digest TEXT NOT NULL PRIMARY KEY)")
             }
         }
+        internal val MIGRATION_5_6=object:Migration(5,6){
+            override fun migrate(db:SupportSQLiteDatabase){
+                db.execSQL("CREATE TABLE IF NOT EXISTS trip_calendar_inbound_checkpoint (tripId TEXT NOT NULL, " +
+                    "accountKey TEXT NOT NULL, calendarId TEXT NOT NULL, cursor TEXT NOT NULL, generation INTEGER NOT NULL, receiptKey TEXT NOT NULL, " +
+                    "stagedNotices TEXT, stagedAtLocalKey TEXT, PRIMARY KEY(tripId,accountKey,calendarId), " +
+                    "FOREIGN KEY(tripId) REFERENCES trips(id) ON UPDATE NO ACTION ON DELETE CASCADE)")
+            }
+        }
         @Volatile private var instance:TravelDatabase?=null
         fun get(context:Context):TravelDatabase=instance?:synchronized(this){
             instance?:Room.databaseBuilder(context.applicationContext,TravelDatabase::class.java,"vuelty.db")
-                .addMigrations(MIGRATION_1_2,MIGRATION_2_3,MIGRATION_3_4,MIGRATION_4_5).build().also{instance=it}
+                .addMigrations(MIGRATION_1_2,MIGRATION_2_3,MIGRATION_3_4,MIGRATION_4_5,MIGRATION_5_6).build().also{instance=it}
         }
     }
 }
