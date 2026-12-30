@@ -12,6 +12,11 @@ on:
         type: choice
         default: normal
         options: [normal, ai]
+      google_integration_preview:
+        description: "Include Google Drive and Calendar in this Normal Preview (explicit user consent in app)"
+        required: true
+        type: boolean
+        default: false
       publish_preview:
         description: "Publish the verified signed artifact as a non-latest Preview"
         required: true
@@ -23,12 +28,13 @@ concurrency:
   group: vuelty-signed-preview-global
   cancel-in-progress: false
 env:
-  SOURCE_SHA: bfa96915973ef02cb7d5a73b1e8b07badb9fcfa8
+  SOURCE_SHA: df2bfa10f4ba73686fbeeda15c039974eece0ef0
   SOURCE_VERSION: '0.3.0'
   PREVIEW_VARIANT: ${{ inputs.preview_variant }}
   APK_PREFIX: ${{ inputs.preview_variant == 'ai' && 'Vuelty-Preview-AI' || 'Vuelty-Preview' }}
   TAG_PREFIX: ${{ inputs.preview_variant == 'ai' && 'main-preview-ai' || 'main-preview' }}
   MODEL_RUNTIME: ${{ inputs.preview_variant == 'ai' && 'preview' || 'none' }}
+  GOOGLE_INTEGRATION: ${{ inputs.google_integration_preview && 'true' || 'false' }}
   RETIRED_ANDROID_WORKFLOW_BLOB: f285fcf4c9e8c5af6f5ea798b3047a48e019e508
 
 jobs:
@@ -56,6 +62,7 @@ jobs:
           [[ "$(gh api "repos/$GITHUB_REPOSITORY/contents/.github/workflows/android.yml?ref=$GITHUB_SHA" --jq .sha)" == "$RETIRED_ANDROID_WORKFLOW_BLOB" ]] ||
             { echo "::error::Review and retire the legacy debug publisher first (#226)."; exit 1; }
           [[ "$PREVIEW_VARIANT" == normal || "$PREVIEW_VARIANT" == ai ]]
+          [[ "$GOOGLE_INTEGRATION" == false || ( "$GOOGLE_INTEGRATION" == true && "$PREVIEW_VARIANT" == normal ) ]]
           [[ "$RELEASE_BUILD" =~ ^[1-9][0-9]{0,8}$ ]]
           (( RELEASE_BUILD <= 999999999 ))
           # All canonical tags, even unreleased ones, reserve their numbers.
@@ -96,6 +103,7 @@ jobs:
             :app:testDebugUnitTest
           gradle --no-daemon --no-parallel --max-workers=1 -p android -PvueltyChannel=preview \
             -PvueltyVersionCode="$VERSION_CODE" -PvueltyModelRuntime="$MODEL_RUNTIME" \
+            -PvueltyGoogleDrivePreview="$GOOGLE_INTEGRATION" -PvueltyGoogleCalendarNormalPreview="$GOOGLE_INTEGRATION" \
             :app:lintRelease :app:assembleRelease
       - name: Verify and bind exact unsigned candidate
         id: proof
@@ -138,11 +146,123 @@ jobs:
               if variant == "ai" and "lib/arm64-v8a/liblitertlm_jni.so" not in entries:
                   raise SystemExit("AI APK missing ARM64 engine")
           PY
+          python3 -I - "$apk" "$PREVIEW_VARIANT" "$GOOGLE_INTEGRATION" "$tools/aapt" "$tools/dexdump" <<'PY'
+          import pathlib,re,subprocess,sys,tempfile,xml.etree.ElementTree as ET,zipfile
+          apk,variant,google,aapt,dexdump=sys.argv[1:]
+          assert google in ("true","false") and (google=="false" or variant=="normal")
+          enabled=google=="true"
+          tree=subprocess.check_output([aapt,"dump","xmltree",apk,"AndroidManifest.xml"],text=True)
+          for activity in ("com.google.android.gms.auth.api.signin.internal.SignInHubActivity",
+                           "com.google.android.gms.common.api.GoogleApiActivity"):
+              blocks=[b for b in re.findall(r"(?m)^ *E: activity[^\n]*\n((?:[ \t]*A:[^\n]*\n)*)",tree)
+                      if re.search(r'android:name(?:\([^)]*\))?="'+re.escape(activity)+r'"',b)]
+              assert len(blocks)==int(enabled),activity
+              if enabled:
+                  assert re.search(r'android:exported(?:\([^)]*\))?=\(type 0x12\)0x0(?:\s|$)',blocks[0]),activity
+                  assert not re.search(r'android:permission(?:\([^)]*\))?=',blocks[0]),activity
+          assert "com.google.android.gms.auth.api.signin.RevocationBoundService" not in tree
+
+          def resolve_policy(tree, table, policy):
+              # aapt dump --values resources prints one exact row per resource configuration,
+              # immediately followed by its typed value. Reject aliases/overrides/ambiguity.
+              assert policy == "preview_guide_google_drive_network"
+              references=re.findall(r'android:networkSecurityConfig\([^)]*\)=@0x([0-9a-fA-F]{8})(?![0-9a-fA-F])',tree)
+              assert len(references)==1, "Missing/ambiguous compiled network reference"
+              rid=references[0]
+              qualified="com.vuelty.travel.preview:xml/"+policy
+              spec=re.compile(r'\s*spec resource 0x'+re.escape(rid)+r'\s+'+re.escape(qualified)+r':.*')
+              rows=table.splitlines()
+              spec_rows=[line for line in rows if re.match(r'\s*spec resource 0x'+re.escape(rid)+r'\b',line)]
+              assert len(spec_rows)==1 and spec.fullmatch(spec_rows[0]), "Compiled resource name mismatch or ambiguity"
+              indexes=[i for i,line in enumerate(rows) if re.match(r'\s*resource 0x'+re.escape(rid)+r'\b',line)]
+              assert len(indexes)==1, "Missing/overridden compiled policy resource"
+              i=indexes[0]; assert i+1<len(rows)
+              configs=[line for line in rows[:i] if re.match(r"\s*config\s",line)]
+              assert configs and re.fullmatch(r"\s*config \(default\)(?: flags=0x[0-9a-fA-F]+(?: \[(?:sparse|offset16)\])*)?:\s*",configs[-1]), "Policy must be the default configuration"
+              assert re.fullmatch(r'\s*resource 0x'+re.escape(rid)+r'\s+'+re.escape(qualified)+r':\s+t=0x03\b.*',rows[i]), "Policy is not an exact file resource"
+              value=re.fullmatch(r'\s*\(string(?:8|16)\) "(res/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*\.xml)"\s*',rows[i+1])
+              assert value is not None, "Compiled policy archive path missing or invalid"
+              archive_path=value.group(1)
+              assert all(part not in (".","..") for part in archive_path.split("/"))
+              return rid,archive_path
+
+          def compiled_network(tree):
+              root=None; stack=[]
+              for raw in tree.splitlines():
+                  if not raw.strip(): continue
+                  indent=len(raw)-len(raw.lstrip()); line=raw.strip()
+                  elem=re.fullmatch(r'E: ([A-Za-z][A-Za-z0-9-]*) \(line=[0-9]+\)',line)
+                  if elem:
+                      while stack and indent<=stack[-1][0]: stack.pop()
+                      node=ET.Element(elem[1])
+                      if stack: stack[-1][1].append(node)
+                      else:
+                          assert root is None,'Multiple compiled policy roots'
+                          root=node
+                      stack.append((indent,node)); continue
+                  assert stack and indent>stack[-1][0],('Unexpected compiled policy row',line)
+                  node=stack[-1][1]
+                  attr=re.fullmatch(r'A: (cleartextTrafficPermitted|includeSubdomains)(?:\(0x[0-9a-fA-F]{8}\))?=\(type 0x12\)0x(0|ffffffff)(?:\s+\(Raw: "(?:true|false)"\))?',line)
+                  cert=re.fullmatch(r'A: src(?:\(0x[0-9a-fA-F]{8}\))?="system"(?: \(Raw: "system"\))?',line)
+                  data=re.fullmatch(r'C: "([A-Za-z0-9.-]+)"',line)
+                  if attr:
+                      assert attr[1] not in node.attrib
+                      node.set(attr[1],'false' if attr[2]=='0' else 'true')
+                  elif cert:
+                      assert 'src' not in node.attrib; node.set('src','system')
+                  elif data:
+                      assert node.tag=='domain' and node.text is None; node.text=data[1]
+                  else: raise AssertionError(('Unrecognized compiled policy row',line))
+              assert root is not None
+              return root
+
+          with zipfile.ZipFile(apk) as z, tempfile.TemporaryDirectory() as tmp:
+              names=z.namelist()
+              assert len(names)==len(set(names))
+              dex_names=[n for n in names if re.fullmatch(r"classes[0-9]*\.dex",n)]
+              assert dex_names
+              descriptors=set()
+              for n in dex_names:
+                  binary=z.read(n)
+                  path=pathlib.Path(tmp)/"probe.dex"
+                  path.write_bytes(binary)
+                  dump=subprocess.check_output([dexdump,str(path)],text=True)
+                  descriptors.update(re.findall(r"(?m)^\s*Class descriptor\s*:\s*'([^']+)'$",dump))
+              for name in ("Lcom/google/android/gms/auth/api/identity/AuthorizationRequest;",
+                           "Lcom/vuelty/travel/GoogleTripPickerAuthorization;",
+                           "Lcom/vuelty/travel/GoogleCalendarReview;"):
+                  assert (name in descriptors)==enabled,name
+              if enabled:
+                  for scope in (b"https://www.googleapis.com/auth/drive.file\0",
+                                b"https://www.googleapis.com/auth/calendar.app.created\0"):
+                      assert any(scope in z.read(n) for n in dex_names),"Expected exact scope marker absent"
+                  policy="preview_guide_google_drive_network"
+                  table=subprocess.check_output([aapt,"dump","--values","resources",apk],text=True)
+                  _,archive_path=resolve_policy(tree,table,policy)
+                  assert archive_path in names
+                  net=compiled_network(subprocess.check_output([aapt,"dump","xmltree",apk,archive_path],text=True))
+                  expected=("en.wikivoyage.org","api.github.com","github.com","release-assets.githubusercontent.com",
+                            "huggingface.co","us.aws.cdn.hf.co","www.googleapis.com","sheets.googleapis.com")
+                  assert net.tag=='network-security-config' and not net.attrib and not net.text
+                  assert [x.tag for x in net]==['base-config','domain-config']
+                  base,domain=list(net)
+                  assert base.attrib==domain.attrib=={'cleartextTrafficPermitted':'false'}
+                  assert not base.text and not domain.text
+                  assert len(base)==1 and base[0].tag=='trust-anchors' and not base[0].attrib and not base[0].text and len(base[0])==0
+                  domains=list(domain.findall('domain'))
+                  assert tuple(x.text for x in domains)==expected
+                  assert all(x.attrib=={'includeSubdomains':'false'} and len(x)==0 for x in domains)
+                  assert len(domain)==len(domains)+1 and domain[-1].tag=='trust-anchors'
+                  anchors=domain[-1]
+                  assert not anchors.attrib and not anchors.text and len(anchors)==1
+                  assert anchors[0].tag=='certificates' and anchors[0].attrib=={'src':'system'} and not anchors[0].text and len(anchors[0])==0
+          print("PASS exact compiled Google opt-in selection:",google)
+          PY
           mkdir unsigned
           cp -- "$apk" unsigned/Vuelty-unsigned.apk
           hash=$(sha256sum unsigned/Vuelty-unsigned.apk)
           printf 'digest=%s\n' "${hash%% *}" >> "$GITHUB_OUTPUT"
-          printf 'Exact reviewed source: %s\n\nUnsigned APK: %s\n' "$SOURCE_SHA" "$hash" >> "$GITHUB_STEP_SUMMARY"
+          printf 'Exact reviewed source: %s\nGoogle Normal opt-in: %s\n\nUnsigned APK: %s\n' "$SOURCE_SHA" "$GOOGLE_INTEGRATION" "$hash" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: vuelty-modern-unsigned-${{ github.run_id }}-${{ github.run_attempt }}
@@ -183,11 +303,14 @@ jobs:
           REVIEWED_SOURCE: ${{ vars.VUELTY_REVIEWED_PREVIEW_SOURCE_SHA }}
           REVIEWED_BUILD: ${{ vars.VUELTY_REVIEWED_PREVIEW_BUILD }}
           REVIEWED_VARIANT: ${{ vars.VUELTY_REVIEWED_PREVIEW_VARIANT }}
+          REVIEWED_GOOGLE_INTEGRATION: ${{ vars.VUELTY_REVIEWED_PREVIEW_GOOGLE_INTEGRATION }}
         run: |
           set -euo pipefail
           [[ "$REVIEWED_SOURCE" == "$SOURCE_SHA" && "$REVIEWED_BUILD" == "$RELEASE_BUILD" ]]
           [[ "${REVIEWED_VARIANT:-normal}" == "$PREVIEW_VARIANT" ]]
+          [[ "${REVIEWED_GOOGLE_INTEGRATION:-false}" == "$GOOGLE_INTEGRATION" ]]
           [[ "$PREVIEW_VARIANT" == normal || "$PREVIEW_VARIANT" == ai ]]
+          [[ "$GOOGLE_INTEGRATION" == false || ( "$GOOGLE_INTEGRATION" == true && "$PREVIEW_VARIANT" == normal ) ]]
           [[ "$RELEASE_BUILD" =~ ^[1-9][0-9]{0,8}$ ]]
           (( RELEASE_BUILD <= 999999999 ))
           [[ "$VERSION_CODE" == "$((RELEASE_BUILD + 3))" && "$UNSIGNED_SHA256" =~ ^[a-f0-9]{64}$ ]]
@@ -311,7 +434,7 @@ jobs:
             printf 'Signed artifact review only (not a GitHub Release).\n\n'
             printf 'Tag reserved for subsequent owner-approved release: %s-%s\n\n' "$TAG_PREFIX" "$RELEASE_BUILD"
             printf 'Source %s; workflow %s; run %s / attempt %s\n\n' "$SOURCE_SHA" "$GITHUB_WORKFLOW_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
-            printf 'Unsigned digest %s; signer %s\n\n' "$UNSIGNED_SHA256" "${CERT_PIN,,}"
+            printf 'Google Normal opt-in: %s\nUnsigned digest %s; signer %s\n\n' "$GOOGLE_INTEGRATION" "$UNSIGNED_SHA256" "${CERT_PIN,,}"
             cat signed/SHA256SUMS.txt
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -349,6 +472,7 @@ jobs:
           set -euo pipefail
           [[ "$GITHUB_SHA" == "$GITHUB_WORKFLOW_SHA" ]]
           [[ "$PREVIEW_VARIANT" == normal || "$PREVIEW_VARIANT" == ai ]]
+          [[ "$GOOGLE_INTEGRATION" == false || ( "$GOOGLE_INTEGRATION" == true && "$PREVIEW_VARIANT" == normal ) ]]
           [[ "$RELEASE_BUILD" =~ ^[1-9][0-9]{0,8}$ ]]
           (( RELEASE_BUILD <= 999999999 ))
           [[ "$VERSION_CODE" == "$((RELEASE_BUILD + 3))" ]]
