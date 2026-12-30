@@ -237,4 +237,104 @@ class TripCalendarSyncPlanTest {
         assertEquals(TripCalendarPlan.Review(TripCalendarReviewReason.BASE_REQUIRED),
             plan(tombstone, remote, delete.copy(protectedApproved = true, baseEvent = null)))
     }
+
+    private class ReceiptStore : TripCalendarMutationStore {
+        var saved: TripCalendarEventReceipt? = null
+        var pending: TripCalendarMutationIntent? = null
+        var failCommit = false
+        override fun receipt(binding: TripCalendarSyncBinding, remoteId: String) = saved
+        override fun reserve(intent: TripCalendarMutationIntent): Boolean {
+            if (pending != null || saved != intent.previous) return false
+            pending = intent
+            return true
+        }
+        override fun commit(intent: TripCalendarMutationIntent, receipt: TripCalendarEventReceipt): Boolean {
+            if (failCommit || pending != intent) return false
+            saved = receipt
+            pending = null
+            return true
+        }
+    }
+    private class MutationPort(var reply: TripCalendarMutationReply) : TripCalendarMutationPort {
+        val sent = mutableListOf<TripCalendarRequestPlan>()
+        override fun exchange(request: TripCalendarRequestPlan): TripCalendarMutationReply {
+            sent += request
+            return reply
+        }
+    }
+    private fun ownership() = GoogleCalendarBinding(binding.accountKey, binding.calendarId, "\"calendar1\"", 100L)
+    private fun confirmed() = event().copy(status = "CONFIRMED", timePrecision = "CONFIRMED")
+    private fun mutate(e: TripCalendarSyncEvent, store: ReceiptStore, port: MutationPort,
+        remote: TripCalendarEventRead = absent(e), decision: TripCalendarMergeDecision = TripCalendarMergeDecision(e, null, protectedApproved = true),
+        selected: TripCalendarSyncEvent? = e, verified: GoogleCalendarBinding = ownership()) =
+        TripCalendarReceiptMutation.apply(ownership(), verified, access, "route-a", e, selected, decision, remote, labels, store, port)
+
+    @Test fun receiptMutationCreateReplayAndExactConditionalPatch() {
+        val e = confirmed(); val id = eventId(e)
+        val store = ReceiptStore(); val port = MutationPort(TripCalendarMutationReply(200, id, "\"v1\"", id))
+        assertEquals(TripCalendarMutationResult.SAVED, mutate(e, store, port))
+        val first = checkNotNull(store.saved)
+        assertEquals(id, first.remoteId)
+        val remote = TripCalendarEventRead.Present(binding.calendarId, id, first.etag, id, false, false, false, true,
+            port.sent.single().body - "id")
+        val same = TripCalendarMergeDecision(e, first.etag, protectedApproved = true, baseEvent = e)
+        assertEquals(TripCalendarMutationResult.NO_CHANGE, mutate(e, store, port, remote, same))
+        val edit = e.copy(title = "Synthetic confirmed edit", revision = 2L)
+        val decision = same.copy(event = edit)
+        port.reply = TripCalendarMutationReply(200, id, "\"v2\"", id)
+        assertEquals(TripCalendarMutationResult.SAVED, mutate(edit, store, port, remote, decision))
+        assertEquals(listOf(TripCalendarHttpMethod.POST, TripCalendarHttpMethod.PATCH), port.sent.map { it.method })
+        assertEquals(mapOf("If-Match" to first.etag), port.sent.last().headers)
+        assertEquals(edit, store.saved!!.base)
+    }
+
+    @Test fun receiptMutationConflictAndUncertainResponseCannotOverwriteOrRetry() {
+        val e = confirmed(); val id = eventId(e)
+        for (status in listOf(409, 412, 503, 200)) {
+            val store = ReceiptStore()
+            val port = MutationPort(TripCalendarMutationReply(200, id, "\"v1\"", id))
+            assertEquals(TripCalendarMutationResult.SAVED, mutate(e, store, port))
+            val first = store.saved!!
+            val remote = TripCalendarEventRead.Present(binding.calendarId, id, first.etag, id, false, false, false, true,
+                port.sent.single().body - "id")
+            val edit = e.copy(title = "Synthetic newer", revision = 2L)
+            val decision = TripCalendarMergeDecision(edit, first.etag, protectedApproved = true, baseEvent = e)
+            port.reply = TripCalendarMutationReply(status, id, "*", id)
+            assertEquals(if (status == 409 || status == 412) TripCalendarMutationResult.CONFLICT else TripCalendarMutationResult.PENDING,
+                mutate(edit, store, port, remote, decision))
+            assertEquals(first, store.saved)
+            assertNotNull(store.pending)
+            assertEquals(TripCalendarMutationResult.PENDING, mutate(edit, store, port, remote, decision))
+            assertEquals(2, port.sent.size)
+        }
+    }
+
+    @Test fun receiptMutationRejectsUnapprovedForeignCandidateLockAndDeletionBeforePort() {
+        val e = confirmed(); val id = eventId(e)
+        val store = ReceiptStore(); val port = MutationPort(TripCalendarMutationReply(200, id, "\"v1\"", id))
+        assertEquals(TripCalendarMutationResult.REVIEW, mutate(e, store, port, selected = null))
+        assertEquals(TripCalendarMutationResult.REVIEW, mutate(e, store, port, verified = ownership().copy(accountKey = "b".repeat(64))))
+        assertEquals(TripCalendarMutationResult.REVIEW, mutate(e, store, port, remote = absent(e).copy(calendarId = "other@group.calendar.google.com")))
+        for (row in listOf(e.copy(status = "CANDIDATE"), e.copy(locked = true), e.copy(deleted = true), e.copy(timePrecision = "PROPOSED")))
+            assertEquals(TripCalendarMutationResult.REVIEW, mutate(row, store, port))
+        assertTrue(port.sent.isEmpty())
+    }
+
+    @Test fun receiptMutationMissingCommitRetainsPendingAndNoDuplicate() {
+        val e = confirmed(); val id = eventId(e)
+        val store = ReceiptStore().apply { failCommit = true }
+        val port = MutationPort(TripCalendarMutationReply(200, id, "\"v1\"", id))
+        assertEquals(TripCalendarMutationResult.PENDING, mutate(e, store, port))
+        assertEquals(TripCalendarMutationResult.PENDING, mutate(e, store, port))
+        assertNull(store.saved); assertNotNull(store.pending); assertEquals(1, port.sent.size)
+    }
+
+    @Test fun plannerRejectsAmbiguousMultiEtagInBothLabelAndEventConditionalWrites() {
+        val e = event(); val old = present(e); val changed = e.copy(title = "Synthetic edit", revision = 2L)
+        val malformed = "\"one\",\"two\""
+        val decision = TripCalendarMergeDecision(changed, malformed, baseEvent = e)
+        assertEquals(TripCalendarPlan.Review(TripCalendarReviewReason.REMOTE_CHANGED), plan(changed, old.copy(etag = malformed), decision))
+        assertEquals(TripCalendarPlan.Review(TripCalendarReviewReason.REMOTE_CHANGED),
+            TripCalendarSyncPlan.planLabels(access, labels.copy(etag = malformed, labels = emptyList())))
+    }
 }
