@@ -23,7 +23,7 @@ import org.junit.Test
 /**
  * Regression: swipe must page in the untouched default mode (no range switch first), starting
  * on an event card, with the diagonal drift of a real finger. Vertical scrolling must not page.
- * Fixture mirrors CalendarLocaleUiTest.
+ * Fixture copied from CalendarLocaleUiTest.fastSwipeFromEventCardPagesEverySurface.
  */
 class CalendarSwipeDefaultModeTest {
     @get:Rule val rule = createEmptyComposeRule()
@@ -51,7 +51,9 @@ class CalendarSwipeDefaultModeTest {
             ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
                 lateinit var activity: ComponentActivity
                 scenario.onActivity { activity = it }
+                var density = 1f
                 rule.setContent {
+                    density = LocalDensity.current.density
                     DeviceConfigurationOverride(
                         DeviceConfigurationOverride.FontScale(1f),
                     ) {
@@ -63,7 +65,6 @@ class CalendarSwipeDefaultModeTest {
                 rule.onNodeWithTag("calendar-grid-body")
                     .performTouchInput { swipeUp(durationMillis = 500) }
                 rule.onNodeWithTag("calendar-grid-date-$start").assertIsSelected()
-                // Diagonal swipe right from the event card: RTL next page, default span 4 days.
                 val grid = rule.onNodeWithTag("calendar-grid-body")
                     .fetchSemanticsNode().boundsInRoot
                 val card = rule.onNodeWithTag("calendar-event-gesture-card")
@@ -79,7 +80,6 @@ class CalendarSwipeDefaultModeTest {
                     )
                 }
                 rule.onNodeWithTag("calendar-grid-date-$second").assertIsSelected()
-                // Diagonal swipe left: back to the first page.
                 rule.onNodeWithTag("calendar-grid-body").performTouchInput {
                     swipe(
                         start = Offset(width - 8f, height * 0.35f),
@@ -88,6 +88,7 @@ class CalendarSwipeDefaultModeTest {
                     )
                 }
                 rule.onNodeWithTag("calendar-grid-date-$start").assertIsSelected()
+                check(density > 0f)
             }
         } finally {
             database.close()
