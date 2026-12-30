@@ -41,7 +41,7 @@ import java.time.format.FormatStyle
 
 private data class GoogleCalendarReview(val account: Account, val choice: GoogleCalendarConnectionChoice)
 
-// Release-only: explicit receipt-bound create; no legacy event callbacks or background sync.
+// Release-only: explicit receipt-bound create and read-only notices; no legacy callbacks or background sync.
 @Suppress("UNUSED_PARAMETER")
 @Composable
 internal fun GoogleCalendarConnectEntry(
@@ -91,6 +91,7 @@ private fun GoogleCalendarConnectDialog(
     var choices by remember { mutableStateOf<TripCalendarCreateChoices?>(null) }
     var selected by remember { mutableStateOf<TripCalendarCreateApproval?>(null) }
     var reviewedRevision by remember { mutableStateOf<Long?>(null) }
+    var inboundNotices by remember { mutableStateOf<TripCalendarInboundPending?>(null) }
     val currentWorkspace by rememberUpdatedState(workspace)
     var message by remember { mutableIntStateOf(0) }
     val installedSession = rememberUpdatedState(session)
@@ -104,7 +105,7 @@ private fun GoogleCalendarConnectDialog(
     }
 
     LaunchedEffect(workspace.trip.id,workspace.calendar.revision) {
-        selected=null;choices=null;reviewedRevision=null
+        selected=null;choices=null;reviewedRevision=null;inboundNotices=null
     }
 
     fun completeConsent(result: AuthorizationResult) {
@@ -226,7 +227,7 @@ private fun GoogleCalendarConnectDialog(
     fun forgetConnection(result: Int) {
         session = null
         confirmedAccount = null
-        ownership = null; choices = null; selected = null; reviewedRevision = null
+        ownership = null; choices = null; selected = null; reviewedRevision = null; inboundNotices=null
         message = result
     }
 
@@ -257,7 +258,7 @@ private fun GoogleCalendarConnectDialog(
         val calendarId=receipt.calendarId?:return
         val tripId=currentWorkspace.trip.id;val revision=currentWorkspace.calendar.revision
         val binding=TripCalendarSyncBinding(tripId,receipt.accountKey,calendarId)
-        busy=true;selected=null;choices=null;reviewedRevision=null;message=0
+        busy=true;selected=null;choices=null;reviewedRevision=null;inboundNotices=null;message=0
         task.launch {
             try {
                 val result=withContext(Dispatchers.IO) {
@@ -272,6 +273,36 @@ private fun GoogleCalendarConnectDialog(
             finally {busy=false}
         }
     }
+
+    fun reviewGoogleChanges(){
+        if(busy||disconnecting||saving)return
+        val current=session?:return;val account=confirmedAccount?:return;val receipt=ownership?:return
+        val calendarId=receipt.calendarId?:return
+        val tripId=currentWorkspace.trip.id;val revision=currentWorkspace.calendar.revision
+        val binding=TripCalendarSyncBinding(tripId,receipt.accountKey,calendarId)
+        busy=true;selected=null;choices=null;reviewedRevision=null;inboundNotices=null;message=0
+        task.launch {
+            try {
+                val result=withContext(Dispatchers.IO){
+                    val reviewJob=kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]
+                    RoomTripCalendarInboundRuntime(TravelDatabase.get(context.applicationContext),store,account,current)
+                        .refreshAfterApproval(binding,revision,receipt,approved=true,continueReview={reviewJob?.isActive==true})
+                }
+                if(validCallback&&session===current&&ownership==receipt&&sameWorkspace(tripId,revision)){
+                    when(result){
+                        is TripCalendarInboundRefresh.Notices -> inboundNotices=result.pending
+                        TripCalendarInboundRefresh.Unchanged -> message=R.string.google_calendar_inbound_unchanged
+                        TripCalendarInboundRefresh.Unavailable -> message=R.string.google_calendar_inbound_unavailable
+                    }
+                }
+            }catch(cancelled:CancellationException){throw cancelled}
+            catch(_:Exception){
+                if(validCallback&&session===current&&ownership==receipt&&sameWorkspace(tripId,revision))
+                    message=R.string.google_calendar_inbound_unavailable
+            }finally{busy=false}
+        }
+    }
+
     fun addSelected(approval:TripCalendarCreateApproval) {
         if(busy||disconnecting||saving||selected!=approval)return
         val current=session?:return;val account=confirmedAccount?:return;val receipt=ownership?:return
@@ -280,7 +311,7 @@ private fun GoogleCalendarConnectDialog(
             selected=null;choices=null;reviewedRevision=null;message=R.string.google_calendar_event_review_again;return
         }
         // One explicit action; no automatic retry. The actual durable CAS is inside the runtime.
-        busy=true;selected=null;choices=null;reviewedRevision=null;message=0
+        busy=true;selected=null;choices=null;reviewedRevision=null;inboundNotices=null;message=0
         task.launch {
             try {
                 val result=withContext(Dispatchers.IO) {
@@ -335,6 +366,27 @@ private fun GoogleCalendarConnectDialog(
                         val statusMessage=message
                         if(statusMessage!=0&&statusMessage!=R.string.google_calendar_connected)item { Text(stringResource(statusMessage)) }
                         if(busy)item { Text(stringResource(R.string.google_calendar_event_working)) }
+
+                        val notices=inboundNotices
+                        if(notices!=null){
+                            item { Text(stringResource(if(notices.staleLocal)R.string.google_calendar_inbound_stale else R.string.google_calendar_inbound_notice)) }
+                            items(notices.notices,key={"google-inbound:"+it.eventUid}) { notice->
+                                val local=workspace.calendar.events.singleOrNull { it.id==notice.eventUid }
+                                Column(Modifier.fillMaxWidth().padding(horizontal=12.dp)){
+                                    Text(local?.title?:stringResource(R.string.google_calendar_inbound_missing))
+                                    Text(stringResource(when(notice.kind){
+                                        TripCalendarInboundNoticeKind.CHANGED -> R.string.google_calendar_inbound_changed
+                                        TripCalendarInboundNoticeKind.CANCELLED -> R.string.google_calendar_inbound_cancelled
+                                        TripCalendarInboundNoticeKind.IDENTITY_CONFLICT -> R.string.google_calendar_inbound_conflict
+                                    }))
+                                }
+                            }
+                        }
+                        item { TextButton(enabled=!busy&&!disconnecting&&!saving,onClick=::reviewGoogleChanges,
+                            modifier=Modifier.testTag("google-calendar-review-inbound")) {
+                            Text(stringResource(R.string.google_calendar_inbound_review))
+                        } }
+
                         when(val available=choices) {
                             TripCalendarCreateChoices.Unavailable -> item { Text(stringResource(R.string.google_calendar_event_review_again)) }
                             is TripCalendarCreateChoices.Available -> {
