@@ -15,4 +15,13 @@
     <string name="google_calendar_event_destination">Vuelty calendar · %1$s</string>
     <string name="google_calendar_event_location">Location: %1$s</string>
     <string name="google_calendar_event_notes">Notes: %1$s</string>
+    <string name="google_calendar_inbound_review">Check Google changes</string>
+    <string name="google_calendar_inbound_unchanged">No changes to events previously added by Vuelty.</string>
+    <string name="google_calendar_inbound_unavailable">Could not check changes. Add an event or reconnect and try again.</string>
+    <string name="google_calendar_inbound_notice">Changes to review. Nothing was changed in your trip.</string>
+    <string name="google_calendar_inbound_stale">Your trip has changed since this review. Nothing was applied.</string>
+    <string name="google_calendar_inbound_missing">Event no longer in this trip</string>
+    <string name="google_calendar_inbound_changed">Changed in Google Calendar</string>
+    <string name="google_calendar_inbound_cancelled">Cancelled in Google Calendar</string>
+    <string name="google_calendar_inbound_conflict">Needs review</string>
 </resources>
