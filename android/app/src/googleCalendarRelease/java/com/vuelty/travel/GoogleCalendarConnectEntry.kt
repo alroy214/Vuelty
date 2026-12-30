@@ -9,15 +9,17 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -28,15 +30,18 @@ import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.AccountPicker
 import com.google.android.gms.common.api.Scope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 
 private data class GoogleCalendarReview(val account: Account, val choice: GoogleCalendarConnectionChoice)
 
-// Release-only: preserve the shared call signature, but never capture event callbacks.
+// Release-only: explicit receipt-bound create; no legacy event callbacks or background sync.
 @Suppress("UNUSED_PARAMETER")
 @Composable
 internal fun GoogleCalendarConnectEntry(
@@ -60,12 +65,12 @@ internal fun GoogleCalendarConnectEntry(
         )
         return
     }
-    GoogleCalendarConnectDialog(saving, onDismiss = { open = false })
+    GoogleCalendarConnectDialog(workspace,saving, onDismiss = { open = false })
 }
 
 @Composable
 private fun GoogleCalendarConnectDialog(
-    saving: Boolean, onDismiss: () -> Unit,
+    workspace: CalendarWorkspace, saving: Boolean, onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
     val client = remember(context) { Identity.getAuthorizationClient(context) }
@@ -82,14 +87,24 @@ private fun GoogleCalendarConnectDialog(
     var disconnecting by remember { mutableStateOf(false) }
     var confirmedAccount by remember { mutableStateOf<String?>(null) }
     var session by remember { mutableStateOf<VueltyGoogleCalendarSession?>(null) }
+    var ownership by remember { mutableStateOf<GoogleCalendarBinding?>(null) }
+    var choices by remember { mutableStateOf<TripCalendarCreateChoices?>(null) }
+    var selected by remember { mutableStateOf<TripCalendarCreateApproval?>(null) }
+    var reviewedRevision by remember { mutableStateOf<Long?>(null) }
+    val currentWorkspace by rememberUpdatedState(workspace)
     var message by remember { mutableIntStateOf(0) }
     val installedSession = rememberUpdatedState(session)
     var validCallback by remember { mutableStateOf(true) }
     DisposableEffect(Unit) {
         onDispose {
             validCallback = false
-            installedSession.value?.disconnect()
+            // Disconnect releases only session memory; do not wait on an in-flight IO lock on the UI thread.
+            installedSession.value?.let { current -> CoroutineScope(Dispatchers.IO).launch { current.disconnect() } }
         }
+    }
+
+    LaunchedEffect(workspace.trip.id,workspace.calendar.revision) {
+        selected=null;choices=null;reviewedRevision=null
     }
 
     fun completeConsent(result: AuthorizationResult) {
@@ -107,9 +122,10 @@ private fun GoogleCalendarConnectDialog(
             }
             var retain = false
             try {
-                withContext(Dispatchers.IO) { store.connectAfterApprovalWithReceipt(approval.account.name, approval.choice, candidate) }
+                val receipt = withContext(Dispatchers.IO) { store.connectAfterApprovalWithReceipt(approval.account.name, approval.choice, candidate) }
                 if (!validCallback) return@launch
                 confirmedAccount = approval.account.name
+                ownership = receipt
                 session = candidate
                 retain = true
                 message = R.string.google_calendar_connected
@@ -210,6 +226,7 @@ private fun GoogleCalendarConnectDialog(
     fun forgetConnection(result: Int) {
         session = null
         confirmedAccount = null
+        ownership = null; choices = null; selected = null; reviewedRevision = null
         message = result
     }
 
@@ -232,18 +249,127 @@ private fun GoogleCalendarConnectDialog(
         }
     }
 
+
+    fun sameWorkspace(tripId:String, revision:Long) = currentWorkspace.trip.id==tripId && currentWorkspace.calendar.revision==revision
+    fun chooseEvents() {
+        if(busy||disconnecting||saving)return
+        val current=session?:return;val account=confirmedAccount?:return;val receipt=ownership?:return
+        val calendarId=receipt.calendarId?:return
+        val tripId=currentWorkspace.trip.id;val revision=currentWorkspace.calendar.revision
+        val binding=TripCalendarSyncBinding(tripId,receipt.accountKey,calendarId)
+        busy=true;selected=null;choices=null;reviewedRevision=null;message=0
+        task.launch {
+            try {
+                val result=withContext(Dispatchers.IO) {
+                    RoomTripCalendarCreateRuntime(TravelDatabase.get(context.applicationContext),store,account,current)
+                        .reviewChoices(binding,revision,receipt)
+                }
+                if(validCallback&&session===current&&ownership==receipt&&sameWorkspace(tripId,revision)) {
+                    choices=result;reviewedRevision=revision
+                }
+            } catch(cancelled:CancellationException){throw cancelled}
+            catch(_:Exception){if(validCallback&&session===current&&ownership==receipt&&sameWorkspace(tripId,revision))choices=TripCalendarCreateChoices.Unavailable}
+            finally {busy=false}
+        }
+    }
+    fun addSelected(approval:TripCalendarCreateApproval) {
+        if(busy||disconnecting||saving||selected!=approval)return
+        val current=session?:return;val account=confirmedAccount?:return;val receipt=ownership?:return
+        val revision=reviewedRevision?:return
+        if(receipt!=approval.ownership||!sameWorkspace(approval.binding.tripUid,revision)) {
+            selected=null;choices=null;reviewedRevision=null;message=R.string.google_calendar_event_review_again;return
+        }
+        // One explicit action; no automatic retry. The actual durable CAS is inside the runtime.
+        busy=true;selected=null;choices=null;reviewedRevision=null;message=0
+        task.launch {
+            try {
+                val result=withContext(Dispatchers.IO) {
+                    RoomTripCalendarCreateRuntime(TravelDatabase.get(context.applicationContext),store,account,current)
+                        .createAfterApproval(approval)
+                }
+                if(validCallback&&session===current&&ownership==receipt&&sameWorkspace(approval.binding.tripUid,revision)) {
+                    message=when(result) {
+                        TripCalendarMutationResult.SAVED,TripCalendarMutationResult.NO_CHANGE -> R.string.google_calendar_event_added
+                        TripCalendarMutationResult.PENDING -> R.string.google_calendar_event_waiting
+                        TripCalendarMutationResult.CONFLICT -> R.string.google_calendar_event_conflict
+                        TripCalendarMutationResult.REVIEW -> R.string.google_calendar_event_review_again
+                    }
+                }
+            } catch(cancelled:CancellationException){throw cancelled}
+            catch(_:Exception){if(validCallback&&session===current&&ownership==receipt&&sameWorkspace(approval.binding.tripUid,revision))message=R.string.google_calendar_event_waiting}
+            finally {busy=false}
+        }
+    }
+
     val proposal = review
     AlertDialog(
         onDismissRequest = { if (!busy && !disconnecting && !saving) onDismiss() },
         title = { Text(stringResource(R.string.google_calendar_title)) },
         text = {
             if (session != null) {
-                Column(Modifier.heightIn(max = 390.dp).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(R.string.google_calendar_review_account, confirmedAccount.orEmpty()))
-                    Text(stringResource(R.string.google_calendar_connected))
-                    TextButton(enabled = !disconnecting && !saving, onClick = ::disconnectHere) {
-                        Text(stringResource(R.string.google_calendar_disconnect))
+                LazyColumn(Modifier.heightIn(max=390.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                    val selection=selected
+                    if(selection!=null) {
+                        item {
+                            Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                                Text(selection.event.title)
+                                Text(stringResource(when(selection.event.category) {
+                                    Category.STAY -> R.string.trip_calendar_category_stay
+                                    Category.TRANSIT -> R.string.trip_calendar_category_transit
+                                    Category.SIGHTSEEING -> R.string.trip_calendar_category_sightseeing
+                                    Category.FOOD -> R.string.trip_calendar_category_food
+                                    Category.SOCIAL -> R.string.trip_calendar_category_social
+                                    Category.OTHER -> R.string.trip_calendar_category_other
+                                }))
+                                CalendarMirrorEndpoint(selection.event.start,R.string.google_calendar_event_starts)
+                                selection.event.end?.let { CalendarMirrorEndpoint(it,R.string.google_calendar_event_ends) }
+                                if(selection.event.city.isNotBlank()&&selection.event.city!=selection.event.location)Text(selection.event.city)
+                                if(selection.event.location.isNotBlank())Text(stringResource(R.string.google_calendar_event_location,selection.event.location))
+                                if(selection.event.notes.isNotBlank())Text(stringResource(R.string.google_calendar_event_notes,selection.event.notes))
+                                Text(stringResource(R.string.google_calendar_event_destination,confirmedAccount.orEmpty()))
+                            }
+                        }
+                    } else {
+                        item { Text(stringResource(R.string.google_calendar_review_account,confirmedAccount.orEmpty())) }
+                        item { Text(stringResource(R.string.google_calendar_connected)) }
+                        val statusMessage=message
+                        if(statusMessage!=0&&statusMessage!=R.string.google_calendar_connected)item { Text(stringResource(statusMessage)) }
+                        if(busy)item { Text(stringResource(R.string.google_calendar_event_working)) }
+                        when(val available=choices) {
+                            TripCalendarCreateChoices.Unavailable -> item { Text(stringResource(R.string.google_calendar_event_review_again)) }
+                            is TripCalendarCreateChoices.Available -> {
+                                if(available.rows.isEmpty())item { Text(stringResource(R.string.google_calendar_event_empty)) }
+                                items(available.rows,key={it.event.eventUid}) { choice ->
+                                    val approval=choice.approval
+                                    val detail=when(choice.state) {
+                                        TripCalendarCreateChoiceState.READY -> null
+                                        TripCalendarCreateChoiceState.ALREADY_ADDED -> R.string.google_calendar_event_already_added
+                                        TripCalendarCreateChoiceState.WAITING -> R.string.google_calendar_event_waiting
+                                        TripCalendarCreateChoiceState.UNAVAILABLE -> R.string.google_calendar_event_review_again
+                                    }
+                                    if(approval!=null)TextButton(enabled=!busy&&!disconnecting&&!saving,
+                                        modifier=Modifier.fillMaxWidth().testTag("google-calendar-select-event"),onClick={
+                                            if(reviewedRevision==currentWorkspace.calendar.revision&&approval.binding.tripUid==currentWorkspace.trip.id)selected=approval
+                                        }){Column(Modifier.fillMaxWidth()){
+                                            Text(choice.event.title)
+                                            CalendarMirrorEndpoint(choice.event.start,R.string.google_calendar_event_starts)
+                                        }}
+                                    else Column(Modifier.fillMaxWidth().padding(horizontal=12.dp)) {
+                                        Text(choice.event.title)
+                                        CalendarMirrorEndpoint(choice.event.start,R.string.google_calendar_event_starts)
+                                        if(detail!=null)Text(stringResource(detail))
+                                    }
+                                }
+                            }
+                            null -> Unit
+                        }
+                        item { TextButton(enabled=!busy&&!disconnecting&&!saving,onClick=::chooseEvents,
+                            modifier=Modifier.testTag("google-calendar-choose-event")) {
+                            Text(stringResource(if(choices==null)R.string.google_calendar_event_choose else R.string.google_calendar_event_refresh))
+                        } }
+                        item { TextButton(enabled=!busy&&!disconnecting&&!saving,onClick=::disconnectHere) {
+                            Text(stringResource(R.string.google_calendar_disconnect))
+                        } }
                     }
                 }
             } else Text(when {
@@ -260,6 +386,13 @@ private fun GoogleCalendarConnectDialog(
                 proposal != null -> TextButton(onClick = { requestConsent(proposal) }) {
                     Text(stringResource(R.string.google_calendar_continue))
                 }
+                session != null && selected != null -> {
+                    val approved=checkNotNull(selected)
+                    TextButton(enabled=!busy&&!disconnecting&&!saving,onClick={addSelected(approved)},
+                        modifier=Modifier.testTag("google-calendar-confirm-event")) {
+                        Text(stringResource(R.string.google_calendar_event_add))
+                    }
+                }
                 session != null -> Unit
                 else -> TextButton(enabled = !busy, onClick = {
                     message = 0
@@ -274,8 +407,17 @@ private fun GoogleCalendarConnectDialog(
                 }) { Text(stringResource(R.string.google_calendar_choose_account)) }
             }
         },
-        dismissButton = { TextButton(enabled = !busy && !disconnecting && !saving, onClick = onDismiss) {
+        dismissButton = { TextButton(enabled = !busy && !disconnecting && !saving, onClick = { if(selected!=null)selected=null else onDismiss() }) {
             Text(stringResource(android.R.string.cancel))
         } },
     )
+}
+
+@Composable
+private fun CalendarMirrorEndpoint(point:TripCalendarSyncEndpoint,label:Int) {
+    val locale=LocalConfiguration.current.locales[0]
+    val date=point.date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale))
+    val clock=point.time?.format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale)).orEmpty()
+    val zone=listOfNotNull(point.zone?.id,point.offset?.id).joinToString(" ")
+    Text(stringResource(label,date,clock,zone))
 }
