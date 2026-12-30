@@ -50,7 +50,7 @@ internal fun CalendarMonthOverview(
     stays: List<Stay>,
     labels: CalendarDisplayDates,
     modifier: Modifier = Modifier,
-    onPage: (Long) -> Unit, pagerOwnsSwipe: Boolean = false,
+    onPage: (Long) -> Unit,
     onSelect: (LocalDate) -> Unit,
 ) {
     val eventsPerDay = remember(events) { events.groupingBy(Event::date).eachCount() }
@@ -60,7 +60,7 @@ internal fun CalendarMonthOverview(
     }
     Column(
         modifier.fillMaxWidth().testTag("calendar-month-overview")
-            .then(if (pagerOwnsSwipe) Modifier else Modifier.calendarBodyPaging(onPage))
+            .calendarBodyPaging(onPage)
             .verticalScroll(rememberScrollState()).padding(horizontal = 8.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -152,7 +152,7 @@ internal fun CalendarRangeOverview(
     labels: CalendarDisplayDates,
     multiMonth: Boolean,
     modifier: Modifier = Modifier,
-    onPage: (Long) -> Unit, pagerOwnsSwipe: Boolean = false,
+    onPage: (Long) -> Unit,
     onSelect: (LocalDate) -> Unit,
 ) {
     val eventsPerDay = remember(events) { events.groupingBy(Event::date).eachCount() }
@@ -169,7 +169,7 @@ internal fun CalendarRangeOverview(
     // Same-range recomposition and configuration recreation retain their scroll.
     val rangeScroll = key(start, end, multiMonth) { rememberLazyListState() }
     LazyColumn(modifier.fillMaxWidth().testTag(if (multiMonth) "calendar-range-long" else "calendar-range-compact")
-        .then(if (pagerOwnsSwipe) Modifier else Modifier.calendarBodyPaging(onPage)).padding(horizontal = 8.dp), state = rangeScroll,
+        .calendarBodyPaging(onPage).padding(horizontal = 8.dp), state = rangeScroll,
         verticalArrangement = Arrangement.spacedBy(4.dp)) {
         sections.forEach { (first, last) ->
             if (multiMonth) item(key = "month:$first") {
