@@ -2,8 +2,8 @@ name: Calendar screenshot
 on:
   workflow_dispatch:
   pull_request:
-    paths: ["android/**", "scripts/check_calendar_screenshot.py", ".github/workflows/calendar-screenshot.yml"]
-permissions: { contents: read }
+    paths: ["android/**", "scripts/check_calendar_screenshot.py", "scripts/check_calendar_swipe.py", ".github/workflows/calendar-screenshot.yml"]
+permissions: { contents: write }
 jobs:
   screenshot:
     runs-on: ubuntu-latest
@@ -40,7 +40,7 @@ jobs:
             adb exec-out screencap -p > calendar-screenshot.png; adb shell input swipe 900 1400 300 1400 5000 & sleep 2; adb exec-out screencap -p > calendar-swipe-screenshot.png; wait; sleep 1
             adb shell uiautomator dump /sdcard/window.xml; adb pull /sdcard/window.xml calendar-window.xml || true
       - name: Guard - calendar area must not be blank
-        run: pip install -q pillow && python3 scripts/check_calendar_screenshot.py calendar-screenshot.png
+        run: pip install -q pillow && python3 scripts/check_calendar_screenshot.py calendar-screenshot.png && python3 scripts/check_calendar_screenshot.py calendar-after-swipe-screenshot.png && python3 scripts/check_calendar_swipe.py calendar-screenshot.png calendar-swipe-screenshot.png calendar-after-swipe-screenshot.png && python3 scripts/check_calendar_screenshot.py calendar-screenshot.png
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -49,3 +49,8 @@ jobs:
             calendar-screenshot.png
             calendar-*.png
           if-no-files-found: warn
+      - name: Publish screenshot evidence branch
+        if: always() && github.event_name == 'pull_request'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          mkdir -p /tmp/calendar-evidence && cp calendar-*.png /tmp/calendar-evidence/ && cd /tmp/calendar-evidence && git init -q && git config user.email evidence@vuelty.local && git config user.name vuelty-evidence && git add . && git commit -qm 'Calendar screenshot evidence' && git push -f "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" HEAD:refs/heads/calendar-screenshot-evidence
