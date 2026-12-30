@@ -37,7 +37,7 @@ jobs:
             sleep 10
             adb shell input tap 336 830
             sleep 6
-            adb exec-out screencap -p > calendar-screenshot.png
+            adb exec-out screencap -p > calendar-screenshot.png; adb shell input swipe 900 1400 300 1400 5000 & sleep 2; adb exec-out screencap -p > calendar-swipe-screenshot.png; wait; sleep 1
             adb shell uiautomator dump /sdcard/window.xml; adb pull /sdcard/window.xml calendar-window.xml || true
       - name: Guard - calendar area must not be blank
         run: pip install -q pillow && python3 scripts/check_calendar_screenshot.py calendar-screenshot.png
@@ -47,5 +47,5 @@ jobs:
           name: calendar-screenshot
           path: |
             calendar-screenshot.png
-            calendar-window.xml
+            calendar-*.png
           if-no-files-found: warn
