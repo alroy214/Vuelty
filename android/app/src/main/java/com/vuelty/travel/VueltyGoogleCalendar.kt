@@ -19,6 +19,7 @@ internal data class GoogleCalendarRequest(
     val uri: URI,
     val body: JSONObject? = null,
     val freshMirror: Boolean = false,
+    val deadlineNanos: Long? = null,
 )
 internal data class GoogleCalendarResponse(val status: Int, val body: JSONObject = JSONObject())
 internal fun interface GoogleCalendarTransport {
@@ -133,6 +134,36 @@ internal class VueltyGoogleCalendarSession private constructor(
                 URI.create("https://www.googleapis.com" + intent.request.path),JSONObject(intent.request.body),freshMirror = true),
                 checkNotNull(accessToken))
         } ?: throw IOException("Calendar authority changed")
+
+
+    /** Only exact receipt-bound, metadata-only list GET. The lease CAS and account are checked immediately before wire. */
+    internal fun inboundList(coordinator:GoogleCalendarConnectionCoordinator,account:String,journal:RoomTripCalendarInboundJournal,
+        lease:TripCalendarInboundLease,revision:Long,syncToken:String?,pageToken:String?,deadlineNanos:Long,continueReview:()->Boolean):GoogleCalendarResponse =
+        coordinator.withEventAuthority(account,this,lease.binding){receipt,access->
+            if(receipt!=lease.ownership||access!=lease.access||journal.readLeaseReceipts(lease,revision)==null)
+                throw IOException("Calendar review changed")
+            val plan=(TripCalendarSyncPlan.listChanges(access,syncToken,pageToken) as? TripCalendarPlan.Request)?.request
+                ?:throw IOException("Invalid list request")
+            if(plan.method!=TripCalendarHttpMethod.GET||plan.body.isNotEmpty()||plan.headers.isNotEmpty())
+                throw IOException("Invalid list request")
+            if(!continueReview())throw IOException("Calendar review stopped")
+            transport.exchange(GoogleCalendarRequest(GoogleCalendarMethod.GET,
+                URI.create("https://www.googleapis.com"+plan.path),freshMirror=true,deadlineNanos=deadlineNanos),checkNotNull(accessToken))
+        }?:throw IOException("Calendar authority changed")
+
+    /** Only an actually established receipt ID, with a newer strong list version, can be read in detail. */
+    internal fun inboundReadEvent(coordinator:GoogleCalendarConnectionCoordinator,account:String,journal:RoomTripCalendarInboundJournal,
+        lease:TripCalendarInboundLease,revision:Long,remoteId:String,observedEtag:String,deadlineNanos:Long,continueReview:()->Boolean):GoogleCalendarResponse =
+        coordinator.withEventAuthority(account,this,lease.binding){receipt,access->
+            if(receipt!=lease.ownership||access!=lease.access||!validVueltyCalendarEtag(observedEtag))
+                throw IOException("Calendar review changed")
+            val known=journal.readLeaseReceipts(lease,revision)?.get(remoteId)?:throw IOException("Event ownership changed")
+            if(known.etag==observedEtag)throw IOException("Unchanged event")
+            val request=TripCalendarInboundWire.readEvent(lease.binding,remoteId)
+            if(!continueReview())throw IOException("Calendar review stopped")
+            transport.exchange(GoogleCalendarRequest(GoogleCalendarMethod.GET,
+                URI.create("https://www.googleapis.com"+request.path),freshMirror=true,deadlineNanos=deadlineNanos),checkNotNull(accessToken))
+        }?:throw IOException("Calendar authority changed")
 
     @Synchronized
     internal fun resumeReviewFrom(storedCursor: String?) {
@@ -339,11 +370,18 @@ private object GoogleCalendarHttps : GoogleCalendarTransport {
         val uri = request.uri
         require(uri.scheme == "https" && uri.rawAuthority == "www.googleapis.com" &&
             uri.rawPath.startsWith("/calendar/v3/calendars") && uri.fragment == null)
+        val deadline=request.deadlineNanos
+        require(deadline==null||request.method==GoogleCalendarMethod.GET&&request.freshMirror&&request.body==null)
+        fun timeout():Int {
+            val remaining=deadline?.let { it-System.nanoTime() }
+            if(remaining!=null&&remaining<=0L)throw IOException("Calendar review timed out")
+            return if(remaining==null)8_000 else minOf(8_000L,maxOf(1L,remaining/1_000_000L)).toInt()
+        }
         val connection = uri.toURL().openConnection() as HttpsURLConnection
         try {
             connection.instanceFollowRedirects = false
-            connection.connectTimeout = 8_000
-            connection.readTimeout = 8_000
+            connection.connectTimeout = timeout()
+            connection.readTimeout = timeout()
             connection.requestMethod = request.method.name
             if (request.freshMirror) {
                 connection.useCaches = false
@@ -358,12 +396,15 @@ private object GoogleCalendarHttps : GoogleCalendarTransport {
                 connection.outputStream.use { out -> out.write(bytes) }
             }
             val status = connection.responseCode
+            timeout()
             if (status !in 200..299) return GoogleCalendarResponse(status)
             val payload = connection.inputStream.use { input ->
                 val out = java.io.ByteArrayOutputStream()
                 val buffer = ByteArray(8_192)
                 while (true) {
+                    timeout()
                     val count = input.read(buffer)
+                    timeout()
                     if (count < 0) break
                     if (out.size() + count > 1_048_576) throw IOException("Calendar response too large")
                     out.write(buffer, 0, count)
