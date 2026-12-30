@@ -112,7 +112,7 @@ jobs:
           if-no-files-found: ignore
 
   unsigned-google-drive-pair:
-    if: github.event_name == 'workflow_dispatch' && inputs.unsigned_google_drive_pair == true
+    if: github.event_name == 'workflow_dispatch' && inputs.unsigned_google_drive_pair == true && github.ref == 'refs/heads/review/vuelty-sync-saf'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -155,4 +155,186 @@ jobs:
         with:
           name: google-drive-unsigned-manifest-evidence
           path: ${{ runner.temp }}/vuelty-google-drive-pair-proof/
+          if-no-files-found: ignore
+  unsigned-google-integration-matrix:
+    if: github.event_name == 'workflow_dispatch' && inputs.unsigned_google_drive_pair == true && github.ref == 'refs/heads/review/vuelty-google-integration'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify workflow-only dispatch and exact reviewed source
+        env:
+          FOCUSED_ORIGINAL: ${{ inputs.focused_linked_refresh }}
+          FOCUSED_UI: ${{ inputs.focused_linked_refresh_ui }}
+        run: |
+          set -euo pipefail
+          test "$FOCUSED_ORIGINAL" = false
+          test "$FOCUSED_UI" = false
+          expected=b2b6bb685f9b159e5e1842d6a10f2931408283b2
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$expected"
+          test "$(git diff --name-only "$expected" HEAD)" = .github/workflows/android-instrumentation.yml
+          git checkout --detach "$expected"
+          test "$(git rev-parse HEAD)" = "$expected"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+          cache-read-only: true
+      - name: Build four unsigned Normal Preview variants and collect compiled evidence
+        run: |
+          set -euo pipefail
+          bash scripts/bootstrap-shared-preferences.sh
+          proof="$RUNNER_TEMP/vuelty-google-matrix"
+          mkdir -p "$proof"
+          tools=$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -1 | xargs dirname)
+          analyzer="$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer"
+          test -x "$analyzer"; test -x "$tools/apksigner"; test -x "$tools/dexdump"
+          for mode in off drive calendar both; do
+            d=false; c=false; policy=preview_guide_network
+            if [[ "$mode" == drive || "$mode" == both ]]; then d=true; policy=preview_guide_google_drive_network; fi
+            if [[ "$mode" == calendar || "$mode" == both ]]; then c=true; fi
+            if [[ "$mode" == calendar ]]; then policy=preview_guide_google_calendar_network; fi
+            mkdir "$proof/$mode"
+            args=(-PvueltyChannel=preview -PvueltyVersionCode=10004 -PvueltyModelRuntime=none "-PvueltyGoogleDrivePreview=$d" "-PvueltyGoogleCalendarNormalPreview=$c")
+            gradle --no-daemon -p android :app:clean :app:assembleRelease "${args[@]}"
+            gradle --no-daemon -p android :app:dependencies --configuration releaseRuntimeClasspath "${args[@]}" > "$proof/$mode/dependencies.txt"
+            mapfile -t apks < <(find android/app/build/outputs/apk/release -maxdepth 1 -type f -name '*.apk')
+            test "${#apks[@]}" -eq 1
+            apk="$RUNNER_TEMP/$mode.apk"
+            cp "${apks[0]}" "$apk"
+            if "$tools/apksigner" verify "$apk"; then echo 'Unexpected signed APK'; exit 1; fi
+            mapfile -t packaged < <(find android/app/build/intermediates/packaged_manifests -name AndroidManifest.xml -type f)
+            mapfile -t merged < <(find android/app/build/intermediates/merged_manifest -name AndroidManifest.xml -type f)
+            test "${#packaged[@]}" -eq 1; test "${#merged[@]}" -eq 1
+            cp "${packaged[0]}" "$proof/$mode/packaged-manifest.xml"
+            cp "${merged[0]}" "$proof/$mode/merged-manifest.xml"
+            "$analyzer" manifest print "$apk" > "$proof/$mode/apk-manifest.xml"
+            "$tools/aapt" dump xmltree "$apk" AndroidManifest.xml > "$proof/$mode/manifest-tree.txt"
+            "$tools/aapt" dump --values resources "$apk" > "$RUNNER_TEMP/$mode-resource-table.txt"
+            export MATRIX_POLICY="$policy" MATRIX_MODE="$mode" MATRIX_PROOF="$proof"
+            policy_path="$(python3 - <<'PY'
+          import os, sys, pathlib
+          sys.path.insert(0,'scripts')
+          import vuelty_google_drive_pair_audit as audit
+          policy=os.environ['MATRIX_POLICY']; mode=os.environ['MATRIX_MODE']
+          audit.POLICY['calendar']='preview_guide_google_calendar_network'
+          p=pathlib.Path(os.environ['MATRIX_PROOF'])/mode
+          t=pathlib.Path(os.environ['RUNNER_TEMP'])/(mode+'-resource-table.txt')
+          print(audit.resolve_policy((p/'manifest-tree.txt').read_text(),t.read_text(),policy)[1])
+          PY
+            )"
+            "$analyzer" resources xml --file "/$policy_path" "$apk" > "$proof/$mode/network.xml"
+            unzip -Z1 "$apk" | grep -E '^classes([0-9]+)?\.dex$' | while read -r dex; do
+              unzip -p "$apk" "$dex" > "$RUNNER_TEMP/probe.dex"
+              "$tools/dexdump" "$RUNNER_TEMP/probe.dex" > "$RUNNER_TEMP/probe.dump"
+              grep 'Class descriptor' "$RUNNER_TEMP/probe.dump"
+            done > "$proof/$mode/dex.txt"
+            find android/app/build -name 'GoogleCalendarConnectEntryKt*.class' -type f -print0 | xargs -0 -r javap -c -p > "$proof/$mode/calendar.bytecode"
+            find android/app/build \( -name 'GoogleTripPickerAuthorization*.class' -o -name 'GoogleTripDriveImportEntryKt*.class' -o -name 'GoogleTripLinkedRefreshEntryKt*.class' \) -type f -print0 | xargs -0 -r javap -c -p > "$proof/$mode/drive.bytecode"
+            test -s "$proof/$mode/calendar.bytecode"; test -s "$proof/$mode/drive.bytecode"
+          done
+      - name: Verify four built manifests, TLS, dependencies and exact OAuth call sites
+        run: |
+          set -euo pipefail
+          test -z "${PYTHONOPTIMIZE:-}"
+          python3 - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import pathlib,hashlib,os,re,sys,xml.etree.ElementTree as ET,zipfile
+          sys.path.insert(0,'scripts')
+          import vuelty_google_drive_pair_audit as audit
+          p=pathlib.Path(os.environ['RUNNER_TEMP'])/'vuelty-google-matrix'
+          ns=audit.ANDROID; modes=('off','drive','calendar','both')
+          cal_scope='https://www.googleapis.com/auth/calendar.app.created'
+          drive_scope='https://www.googleapis.com/auth/drive.file'
+          legacy='com.google.android.gms.auth.api.signin.RevocationBoundService'
+          forbidden_permissions={'android.permission.READ_CALENDAR','android.permission.WRITE_CALENDAR','android.permission.GET_ACCOUNTS','android.permission.READ_CONTACTS','android.permission.MANAGE_EXTERNAL_STORAGE'}
+          manifests=('merged-manifest.xml','packaged-manifest.xml','apk-manifest.xml')
+          baseline={}; active={}; ond=None
+          def exports(doc):
+              return {(e.tag,e.get(ns+'name'),e.get(ns+'permission')) for e in doc.find('application') if e.get(ns+'exported')=='true'}
+          for mode in modes:
+              d=mode in ('drive','both'); c=mode in ('calendar','both'); on=d or c
+              policy='preview_guide_google_drive_network' if d else 'preview_guide_google_calendar_network' if c else 'preview_guide_network'
+              path=p/mode; apk=pathlib.Path(os.environ['RUNNER_TEMP'])/(mode+'.apk')
+              with zipfile.ZipFile(apk) as z:
+                  names=z.namelist(); assert len(names)==len(set(names))
+                  assert not any(x.lower().endswith(('.litertlm','.tflite','.gguf','.safetensors','/liblitertlm_jni.so')) for x in names)
+                  assert not any(x.upper().startswith('META-INF/') and x.upper().endswith(('.RSA','.DSA','.EC','.SF')) for x in names)
+              net=ET.parse(path/'network.xml').getroot(); expected=audit.HOSTS+(audit.GOOGLE if d else ('www.googleapis.com',) if c else ())
+              domain=net.find('domain-config'); assert domain is not None
+              found=[x.text.strip() for x in domain.findall('domain')]; assert sorted(found)==sorted(expected),(mode,found,expected)
+              # Preserve original strict trust structure; calendar XML has the same ordered normal hosts with googleapis first.
+              if c and not d:
+                  nodes=list(domain.findall('domain')); anchor=domain.find('trust-anchors')
+                  assert anchor is not None and list(domain)[-1] is anchor
+                  for node in nodes: domain.remove(node)
+                  for hostname in audit.HOSTS: domain.insert(len(domain)-1,next(x for x in nodes if x.text.strip()==hostname))
+                  google=next(x for x in nodes if x.text.strip()=='www.googleapis.com')
+                  assert google.attrib=={'includeSubdomains':'false'} and len(google)==0
+                  audit.network(net,False)
+              else: audit.network(net,d)
+              assert legacy not in (path/'manifest-tree.txt').read_text()
+              for filename in manifests:
+                  doc=ET.parse(path/filename).getroot(); audit.verify_identity(doc,policy,filename!='apk-manifest.xml')
+                  app=doc.find('application'); assert not any(e.get(ns+'name')==legacy for e in app)
+                  perms=audit.permissions(doc); names={e.get(ns+'name') for e in doc if e.tag.startswith('uses-permission')}
+                  assert not names & forbidden_permissions
+                  ex=exports(doc)
+                  shape=audit.authority_parts(doc)
+                  if mode=='off': baseline[filename]=(perms,ex,shape)
+                  else:
+                      p0,e0,s0=baseline[filename]; assert perms==p0 and ex==e0,(mode,filename)
+                      assert shape['manifest-root']==s0['manifest-root'] and shape['application-attrs']==s0['application-attrs'],(mode,filename,'manifest/application attributes changed')
+                      assert all(x in shape['components'] for x in s0['components']), (mode,filename,'existing component changed')
+                      assert all(x in shape['application-other'] for x in s0['application-other']),(mode,filename,'existing metadata changed')
+                      # Root queries/declarations may not widen beyond the exact baseline.
+                      assert shape['root-other']==s0['root-other'],(mode,filename,'root declarations changed')
+                      print(mode,filename,'authority metadata/components delta', [k for k in shape if shape[k]!=s0[k]])
+                      extra=[e for e in app if e.tag in audit.COMPONENTS and audit.shape(e) not in s0['components']]
+                      assert all(e.get(ns+'exported')=='false' for e in extra),(mode,filename,'unexpected component')
+                      if mode=='drive': active[filename]=shape
+                      else: assert shape==active[filename],(mode,filename,'opt-in authority differs')
+              deps=(path/'dependencies.txt').read_text(); assert not re.search(r'\b(?:FAILED|UNRESOLVED|Could not resolve|Could not find)\b',deps,re.I)
+              assert ('com.google.android.gms:play-services-auth:22.0.0' in deps)==on
+              if mode=='drive': ond=deps
+              elif on: assert deps==ond,(mode,'different Google dependency graph')
+              dex=(path/'dex.txt').read_text(); assert ('Lcom/google/android/gms/auth/api/identity/AuthorizationRequest;' in dex)==on
+              cb=(path/'calendar.bytecode').read_text(); db=(path/'drive.bytecode').read_text()
+              assert ('GoogleCalendarConnectDialog' in cb)==c
+              assert ('GoogleTripPickerAuthorization' in db)==d
+              scope_pattern=r'https://www\.googleapis\.com/auth/[A-Za-z0-9._/-]+'
+              assert set(re.findall(scope_pattern,cb))==({cal_scope} if c else set()),(mode,'Calendar scope')
+              assert set(re.findall(scope_pattern,db))==({drive_scope} if d else set()),(mode,'Drive scope')
+              assert ('Lcom/vuelty/travel/GoogleTripPickerAuthorization;' in dex)==d
+              for text,enabled in [(cb,c),(db,d)]:
+                  assert ('setRequestedScopes' in text)==enabled and ('setOptOutIncludingGrantedScopes' in text)==enabled
+              for bad in ('refreshGoogleCalendarReview:','sendGoogleCalendarOutbound:','prepareGoogleCalendarOutbound:','GoogleCalendarInboundSelection:','GoogleCalendarLinkedConflictContent:'):
+                  assert bad not in cb,(mode,bad)
+              if c: assert 'connectAfterApprovalWithReceipt' in cb and 'disconnectGoogleCalendarReview' in cb
+              print(mode,'bytes',apk.stat().st_size,'sha256',hashlib.sha256(apk.read_bytes()).hexdigest(),'hosts',found,'added permissions/exports=0')
+          print('PASS four unsigned exact-source modes; OAuth request callsites remain independent; no provider access.')
+          PY
+      - name: Reject both opt-ins independently on Stable and AI
+        run: |
+          set -euo pipefail
+          for pair in 'stable none' 'preview preview' 'preview lab'; do
+            read -r channel model <<< "$pair"
+            for flag in vueltyGoogleDrivePreview vueltyGoogleCalendarNormalPreview; do
+              if gradle --no-daemon -p android :app:tasks -PvueltyChannel="$channel" -PvueltyVersionCode=10004 -PvueltyModelRuntime="$model" "-P$flag=true" > "$RUNNER_TEMP/google-reject.log" 2>&1; then
+                echo "Unexpected $flag acceptance on $pair"; exit 1
+              fi
+              grep -E 'Google (Drive|Calendar) opt-in is limited to the slim Normal Preview distribution.' "$RUNNER_TEMP/google-reject.log"
+            done
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: integrated-google-unsigned-evidence
+          path: ${{ runner.temp }}/vuelty-google-matrix/
           if-no-files-found: ignore
