@@ -30,6 +30,7 @@ import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.AccountPicker
 import com.google.android.gms.common.api.Scope
 import kotlinx.coroutines.CancellationException
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -39,7 +40,8 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
-private data class GoogleCalendarReview(val account: Account, val choice: GoogleCalendarConnectionChoice)
+private data class GoogleCalendarReview(val account: Account, val choice: GoogleCalendarConnectionChoice,
+    val retained:GoogleRememberedAccount.Lease?=null,val prior:GoogleCalendarBinding?=null)
 
 // Release-only: explicit receipt-bound create and read-only notices; no legacy callbacks or background sync.
 @Suppress("UNUSED_PARAMETER")
@@ -81,6 +83,21 @@ private fun GoogleCalendarConnectDialog(
         DeviceGoogleCalendarReviewCheckpointStore(context.applicationContext.noBackupFilesDir)
     }
     val task = rememberCoroutineScope()
+    val routes=remember(context){GoogleRememberedAccount.forApp(context)}
+    var retainedBinding by remember { mutableStateOf<GoogleCalendarBinding?>(null) }
+    var remembered by remember { mutableStateOf<GoogleRememberedAccount.Lease?>(null) }
+    var routeReady by remember { mutableStateOf(false) }
+    var forgetFailed by remember { mutableStateOf(false) }
+    val alive=remember { AtomicBoolean(true) }
+    LaunchedEffect(Unit) {
+        val saved=withContext(Dispatchers.IO){runCatching {
+            val binding=store.verifiedBinding()
+            binding to binding?.let { routes.load(GoogleRememberedRoute.calendar(it)) }
+        }.getOrNull()}
+        retainedBinding=saved?.first;remembered=saved?.second
+        forgetFailed=saved?.first?.let { routes.forgetPending(GoogleRememberedRoute.calendar(it)) }==true
+        routeReady=true
+    }
     var busy by remember { mutableStateOf(false) }
     var review by remember { mutableStateOf<GoogleCalendarReview?>(null) }
     var pending by remember { mutableStateOf<GoogleCalendarReview?>(null) }
@@ -99,6 +116,7 @@ private fun GoogleCalendarConnectDialog(
     DisposableEffect(Unit) {
         onDispose {
             validCallback = false
+            alive.set(false)
             // Disconnect releases only session memory; do not wait on an in-flight IO lock on the UI thread.
             installedSession.value?.let { current -> CoroutineScope(Dispatchers.IO).launch { current.disconnect() } }
         }
@@ -112,10 +130,17 @@ private fun GoogleCalendarConnectDialog(
         val approval = pending ?: return
         pending = null
         task.launch {
-            val candidate = runCatching {
-                VueltyGoogleCalendarSession.fromGoogleConsent(result.grantedScopes.orEmpty().toSet(),
+            val retained=approval.retained;val prior=approval.prior
+            val route=prior?.let { GoogleRememberedRoute.calendar(it) }
+            fun stillApproved()=alive.get()&&route!=null&&retained!=null&&routes.current(route,retained)
+            val candidate=withContext(Dispatchers.IO){runCatching {
+                require(!result.hasResolution()&&result.serverAuthCode.isNullOrEmpty()&&
+                    result.grantedScopes.orEmpty()==listOf(VUELTY_GOOGLE_CALENDAR_SCOPE))
+                if(retained!=null)VueltyGoogleCalendarSession.fromRetainedConsent(result.grantedScopes.orEmpty().toSet(),
+                    result.accessToken.orEmpty(),::stillApproved)
+                else VueltyGoogleCalendarSession.fromGoogleConsent(result.grantedScopes.orEmpty().toSet(),
                     result.accessToken.orEmpty())
-            }.getOrNull()
+            }.getOrNull()}
             if (candidate == null) {
                 busy = false
                 message = R.string.google_calendar_consent_failed
@@ -123,10 +148,14 @@ private fun GoogleCalendarConnectDialog(
             }
             var retain = false
             try {
-                val receipt = withContext(Dispatchers.IO) { store.connectAfterApprovalWithReceipt(approval.account.name, approval.choice, candidate) }
+                val receipt = withContext(Dispatchers.IO) {
+                    if(retained!=null)store.reconnectRetained(approval.account.name,checkNotNull(prior),candidate,::stillApproved)
+                    else store.connectAfterApprovalWithReceipt(approval.account.name, approval.choice, candidate)
+                }
                 if (!validCallback) return@launch
                 confirmedAccount = approval.account.name
                 ownership = receipt
+                retainedBinding=receipt
                 session = candidate
                 retain = true
                 message = R.string.google_calendar_connected
@@ -184,7 +213,7 @@ private fun GoogleCalendarConnectDialog(
         }
     }
     fun requestConsent(approval: GoogleCalendarReview) {
-        if (busy || review != approval) return
+        if (busy || review != approval || forgetFailed) return
         review = null
         pending = approval
         busy = true
@@ -197,7 +226,9 @@ private fun GoogleCalendarConnectDialog(
                 .addOnSuccessListener { result ->
                     if (!validCallback || pending != approval) return@addOnSuccessListener
                     val resolution = result.pendingIntent
-                    if (result.hasResolution() && resolution != null) {
+                    if(result.hasResolution()&&approval.retained!=null){
+                        pending=null;busy=false;message=R.string.google_route_reconnect_required
+                    } else if (result.hasResolution() && resolution != null) {
                         try {
                             consent.launch(IntentSenderRequest.Builder(resolution.intentSender).build())
                         } catch (_: Exception) {
@@ -231,6 +262,62 @@ private fun GoogleCalendarConnectDialog(
         message = result
     }
 
+    fun rememberConnected(){
+        val receipt=ownership?:return;val current=session?:return;val name=confirmedAccount?:return
+        if(busy||disconnecting||saving||forgetFailed)return
+        val route=GoogleRememberedRoute.calendar(receipt)
+        val enrollment=routes.beginExplicitEnrollment(route)
+        busy=true
+        task.launch {
+            try{
+                val stored=withContext(Dispatchers.IO){store.withVerifiedBinding(receipt) {
+                    routes.remember(route,enrollment,name){
+                        alive.get()&&receipt.accountKey==GoogleCalendarConnectionCoordinator.accountKey(name)
+                    }
+                }==true}
+                if(validCallback&&session===current&&ownership==receipt){
+                    val loaded=if(stored)withContext(Dispatchers.IO){routes.load(route)}else null
+                    if(validCallback&&session===current&&ownership==receipt){
+                        remembered=loaded
+                        message=if(loaded!=null)R.string.google_route_remembered else R.string.google_route_save_failed
+                    }
+                }
+            }finally{busy=false}
+        }
+    }
+    fun reconnectRemembered(){
+        val lease=remembered?:return;val prior=retainedBinding?:return
+        if(busy||disconnecting||saving||forgetFailed)return
+        busy=true
+        task.launch {
+            try{
+                val valid=withContext(Dispatchers.IO){store.verifiedBinding()==prior&&
+                    prior.accountKey==GoogleCalendarConnectionCoordinator.accountKey(lease.account)&&
+                    routes.current(GoogleRememberedRoute.calendar(prior),lease)}
+                if(!validCallback)return@launch
+                if(!valid){message=R.string.google_route_reconnect_required;return@launch}
+                val approval=GoogleCalendarReview(Account(lease.account,"com.google"),GoogleCalendarConnectionChoice.RECONNECT,lease,prior)
+                review=approval;busy=false;requestConsent(approval)
+            }catch(c:CancellationException){throw c}
+             catch(_:Exception){if(validCallback)message=R.string.google_route_reconnect_required}
+            finally{if(pending==null)busy=false}
+        }
+    }
+    fun forgetRemembered(){
+        val prior=retainedBinding?:return
+        if(busy||disconnecting||session!=null)return
+        busy=true
+        task.launch {
+            try{
+                val gone=withContext(Dispatchers.IO){routes.forget(GoogleRememberedRoute.calendar(prior))}
+                if(validCallback){
+                    forgetFailed=!gone
+                    if(gone)remembered=null
+                    message=if(gone)R.string.google_calendar_disconnected else R.string.google_route_forget_failed
+                }
+            }finally{busy=false}
+        }
+    }
     fun disconnectHere() {
         if (busy || disconnecting || saving) return
         val current = session ?: return
@@ -238,12 +325,21 @@ private fun GoogleCalendarConnectDialog(
         disconnecting = true
         task.launch {
             try {
-                withContext(Dispatchers.IO) { disconnectGoogleCalendarReview(account, current, store, checkpointStore) }
+                withContext(Dispatchers.IO) {
+                    val prior=retainedBinding
+                    val gone=prior==null||routes.forget(GoogleRememberedRoute.calendar(prior))
+                    disconnectGoogleCalendarReview(account, current, store, checkpointStore)
+                    check(gone)
+                }
+                remembered=null;forgetFailed=false
                 if (validCallback && session === current) forgetConnection(R.string.google_calendar_disconnected)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                if (validCallback && session === current) forgetConnection(R.string.google_calendar_disconnect_cache_failed)
+                if(validCallback&&session===current){
+                    forgetFailed=retainedBinding?.let { routes.forgetPending(GoogleRememberedRoute.calendar(it)) }==true
+                    forgetConnection(if(forgetFailed)R.string.google_route_forget_failed else R.string.google_calendar_disconnect_cache_failed)
+                }
             } finally {
                 disconnecting = false
             }
@@ -444,22 +540,34 @@ private fun GoogleCalendarConnectDialog(
                             modifier=Modifier.testTag("google-calendar-choose-event")) {
                             Text(stringResource(if(choices==null)R.string.google_calendar_event_choose else R.string.google_calendar_event_refresh))
                         } }
+                        if(remembered==null)item { TextButton(enabled=!busy&&!disconnecting&&!saving,onClick=::rememberConnected) {
+                            Text(stringResource(R.string.google_route_keep_connected))
+                        } }
+                        else item { Text(stringResource(R.string.google_route_remembered)) }
                         item { TextButton(enabled=!busy&&!disconnecting&&!saving,onClick=::disconnectHere) {
                             Text(stringResource(R.string.google_calendar_disconnect))
                         } }
                     }
                 }
-            } else Text(when {
+            } else Column {
+                Text(when {
                 proposal != null -> stringResource(
                     if (proposal.choice == GoogleCalendarConnectionChoice.CREATE) R.string.google_calendar_create_review
                     else R.string.google_calendar_reconnect_review, proposal.account.name)
                 busy -> stringResource(R.string.google_calendar_connecting)
+                forgetFailed -> stringResource(R.string.google_route_forget_failed)
                 message != 0 -> stringResource(message)
+                remembered!=null -> stringResource(R.string.google_route_remembered)
                 else -> stringResource(R.string.google_calendar_intro)
-            })
+                })
+                if(proposal==null&&(remembered!=null||forgetFailed)&&!busy) {
+                    TextButton(onClick=::forgetRemembered){Text(stringResource(if(forgetFailed)R.string.google_route_retry_forget else R.string.google_route_forget))}
+                }
+            }
         },
         confirmButton = {
             when {
+                forgetFailed -> Unit
                 proposal != null -> TextButton(onClick = { requestConsent(proposal) }) {
                     Text(stringResource(R.string.google_calendar_continue))
                 }
@@ -471,7 +579,9 @@ private fun GoogleCalendarConnectDialog(
                     }
                 }
                 session != null -> Unit
-                else -> TextButton(enabled = !busy, onClick = {
+                remembered!=null&&message!=R.string.google_route_reconnect_required&&message!=R.string.google_calendar_connect_failed ->
+                    TextButton(enabled=!busy&&routeReady,onClick=::reconnectRemembered){Text(stringResource(R.string.google_route_resume))}
+                else -> TextButton(enabled = !busy&&routeReady, onClick = {
                     message = 0
                     busy = true
                     try {
