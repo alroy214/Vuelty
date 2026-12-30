@@ -127,7 +127,7 @@ internal class VueltyGoogleCalendarSession private constructor(
         coordinator.withEventAuthority(account, this, intent.binding) { receipt,access ->
             requireMirrorAuthority(receipt,intent.binding,intent.event)
             if (receipt != intent.ownership || access != intent.access || intent.previous != null ||
-                !TripCalendarSyncPlan.isExactLockedMirrorCreate(intent.binding,intent.event,intent.request) ||
+                !TripCalendarSyncPlan.isExactConfirmedMirrorCreate(intent.binding,intent.event,intent.request) ||
                 !store.confirmReservedForWire(intent,expected)) throw IOException("Reservation changed")
             transport.exchange(GoogleCalendarRequest(GoogleCalendarMethod.POST,
                 URI.create("https://www.googleapis.com" + intent.request.path),JSONObject(intent.request.body),freshMirror = true),
