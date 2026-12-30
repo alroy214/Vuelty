@@ -24,7 +24,8 @@ internal class GoogleTripSelectedFileHttp private constructor(
     override val accountKey: String,
     override val grantedScopes: Set<String>,
     token: CharArray,
-    private val get: Get
+    private val get: Get,
+    private val continueRead: () -> Boolean = { true }
 ) : GoogleTripReadContract.SelectedFilePort {
     private val bearer=token.copyOf()
     @Volatile private var closed=false
@@ -46,9 +47,9 @@ internal class GoogleTripSelectedFileHttp private constructor(
     private val drive get()="https://www.googleapis.com/drive/v3/files/"+picked.fileId
     private val sheets get()="https://sheets.googleapis.com/v4/spreadsheets/"+picked.fileId
     private fun request(url:URL,max:Int):ByteArray {
-        check(!closed&&remaining(deadline)>0)
+        check(!closed&&remaining(deadline)>0&&continueRead())
         // Injected only for no-network fixtures; production getter below enforces HTTPS and bounds.
-        return get.bytes(url,bearer,max,deadline).also { require(it.size in 1..max);check(!closed&&remaining(deadline)>0) }
+        return get.bytes(url,bearer,max,deadline).also { require(it.size in 1..max);check(!closed&&remaining(deadline)>0&&continueRead()) }
     }
     override fun metadata():GoogleTripReadContract.Metadata {
         val bytes=request(query(drive,listOf("fields" to "id,mimeType,version,headRevisionId,isAppAuthorized,trashed,size",
@@ -171,7 +172,19 @@ internal class GoogleTripSelectedFileHttp private constructor(
         private val OWNED=listOf("Trip","Vuelty Sync","Stays","Budget","Checklist")
         /** Only a genuinely provider-issued trusted selection may call this later. */
         fun fromProviderSelection(picked:GoogleTripReadContract.Picked,accountKey:String,
-            scopes:Set<String>,accessToken:CharArray)=GoogleTripSelectedFileHttp(picked,accountKey,scopes.toSet(),accessToken,Get(::httpsGet))
+            scopes:Set<String>,accessToken:CharArray):GoogleTripReadContract.SelectedFilePort {
+            require(picked.evidence==GoogleTripReadContract.SelectionEvidence.PICKER)
+            return GoogleTripSelectedFileHttp(picked,accountKey,scopes.toSet(),accessToken,Get(::httpsGet))
+        }
+        /** Retained selection never fabricates a picker result; callers must verify current durable binding.
+         * Fresh self/account proof is performed before constructing this exact file-only port. */
+        internal fun fromRetainedBinding(prior:GoogleTripReadContract.Binding,accountKey:String,
+            scopes:Set<String>,accessToken:CharArray,continueRead:()->Boolean):GoogleTripReadContract.SelectedFilePort {
+            check(continueRead()&&prior.accountKey==accountKey)
+            val picked=GoogleTripReadContract.Picked(accountKey,prior.fileId,prior.mime,prior.selectionNonce,
+                GoogleTripReadContract.SelectionEvidence.RETAINED_BOUND)
+            return GoogleTripSelectedFileHttp(picked,accountKey,scopes.toSet(),accessToken,Get(::httpsGet),continueRead)
+        }
         internal fun fixture(picked:GoogleTripReadContract.Picked,accountKey:String,scopes:Set<String>,token:CharArray,get:Get)=
             GoogleTripSelectedFileHttp(picked,accountKey,scopes.toSet(),token,get)
 
