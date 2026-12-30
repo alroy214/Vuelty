@@ -43,7 +43,7 @@ class TripCalendarMutationJournalRoomTest {
     private val event get()=locked.calendarEvent()
     private val remoteId get()=stableVueltyGoogleEventId(id,locked.eventUid)
     private fun open()=Room.databaseBuilder(context,TravelDatabase::class.java,dbName).addMigrations(
-        TravelDatabase.MIGRATION_1_2,TravelDatabase.MIGRATION_2_3,TravelDatabase.MIGRATION_3_4,TravelDatabase.MIGRATION_4_5,TravelDatabase.MIGRATION_5_6,TravelDatabase.MIGRATION_6_7).build()
+        TravelDatabase.MIGRATION_1_2,TravelDatabase.MIGRATION_2_3,TravelDatabase.MIGRATION_3_4,TravelDatabase.MIGRATION_4_5,TravelDatabase.MIGRATION_5_6,TravelDatabase.MIGRATION_6_7,TravelDatabase.MIGRATION_7_8).build()
     @After fun cleanup(){context.deleteDatabase(dbName)}
     private inline fun <R> TravelDatabase.withFixture(block:(TravelDatabase)->R):R=try { block(this) } finally { close() }
     private fun raw(row:DriveSyncEvent)=EventRow(id,row.eventUid,row.title,row.start.date.toString(),row.start.time.toString(),
@@ -665,7 +665,8 @@ class TripCalendarMutationJournalRoomTest {
         assertEquals(next,current.workbook.core.events.single{it.eventUid==next.eventUid})
         return next
     }
-    private inner class PlanWireFixture:GoogleCalendarTransport {
+    private inner class PlanWireFixture(targetUid:String=planned.eventUid):GoogleCalendarTransport {
+        private val targetRemoteId=stableVueltyGoogleEventId(id,targetUid)
         var remote:JSONObject?=null;var conflict=false;var lost=false;var duringPatch:()->Unit={}
         val writes=mutableListOf<GoogleCalendarRequest>();var eventReads=0
         override fun exchange(request:GoogleCalendarRequest,token:String):GoogleCalendarResponse{
@@ -677,7 +678,7 @@ class TripCalendarMutationJournalRoomTest {
                 return GoogleCalendarResponse(200,JSONObject().put("id",calendar).put("etag","\"calendar-etag\"")
                     .put("labelProperties",JSONObject().put("eventLabels",org.json.JSONArray(TripCalendarSyncPlan.calendarCategoryLabels().map{JSONObject(it.json())}))))
             }
-            if(request.method==GoogleCalendarMethod.GET&&path==directory+"/"+planRemoteId){
+            if(request.method==GoogleCalendarMethod.GET&&path==directory+"/"+targetRemoteId){
                 eventReads++;assertNull(request.ifMatch)
                 return remote?.let{GoogleCalendarResponse(200,JSONObject(it.toString()))}?:GoogleCalendarResponse(404)
             }
@@ -689,16 +690,16 @@ class TripCalendarMutationJournalRoomTest {
             when(request.method){
                 GoogleCalendarMethod.POST->{
                     assertEquals(directory,path);assertNull(request.ifMatch);assertNull(remote)
-                    assertEquals(planRemoteId,body.getString("id"))
+                    assertEquals(targetRemoteId,body.getString("id"))
                 }
                 GoogleCalendarMethod.PATCH->{
-                    assertEquals(directory+"/"+planRemoteId,path);assertFalse(body.has("id"))
+                    assertEquals(directory+"/"+targetRemoteId,path);assertFalse(body.has("id"))
                     assertEquals(checkNotNull(remote).getString("etag"),request.ifMatch)
                     if(conflict)return GoogleCalendarResponse(412)
                 }
                 else->error("Unexpected plan request")
             }
-            val next=JSONObject(body.toString()).put("id",planRemoteId).put("eventType","default")
+            val next=JSONObject(body.toString()).put("id",targetRemoteId).put("eventType","default")
                 .put("etag","\"plan-"+writes.size+"\"")
             remote=next
             if(request.method==GoogleCalendarMethod.PATCH)duringPatch()
@@ -913,6 +914,212 @@ class TripCalendarMutationJournalRoomTest {
             assertEquals(TripCalendarMutationResult.REVIEW,runtime.createAfterApproval(recovery))
             assertEquals(reads,wire.eventReads);assertEquals(2,wire.writes.size)
             assertEquals(prior,store.pendingPlanForReview(binding,planRemoteId));session.disconnect()
+        }
+    }
+
+    private fun nativeTrip(db:TravelDatabase,start:LocalDate=first,end:LocalDate=first.plusDays(6)){
+        db.travelDao().create(TripRow(id,trip.title,trip.destination,start.toString(),end.toString(),1,"","EUR","","",false,0),emptyList(),emptyList())
+    }
+    private fun manuallyCreateNative(repo:TripRepository,event:Event){
+        val before=repo.workspace(id).calendar
+        assertTrue(repo.persistManualNativePlanCreation(id,event,before.revision,
+            CalendarSnapshot(before.revision+1,before.events+event),emptySet()))
+    }
+    private fun resolveNativeTiming(repo:TripRepository,event:Event,zone:ZoneId=ZoneId.of("Europe/Paris")){
+        val before=repo.workspace(id).calendar.revision
+        assertTrue(repo.setConfirmedDayZone(id,event.date,before,zone.id))
+        val revision=repo.workspace(id).calendar.revision
+        val ready=repo.nativePlanTimingReview(id,event,revision) as NativePlanTimingReview.Ready
+        assertTrue(repo.saveNativePlanTiming(ready,ready.startOffsets.single(),ready.endOffsets.single()))
+    }
+    @Test fun standaloneManualNativePlanCreatesThenDirectLocalEditPatchesAndReopens(){
+        val event=Event(title="Native manual plan",date=first.plusDays(3),start=LocalTime.of(9,0),
+            end=LocalTime.of(10,0),category=Category.SIGHTSEEING)
+        val wire=PlanWireFixture(event.id);val nativeId=stableVueltyGoogleEventId(id,event.id)
+        lateinit var origin:TripCalendarNativeOrigin;lateinit var receipt:TripCalendarEventReceipt
+        open().withFixture{db->
+            nativeTrip(db);val dao=db.travelDao();val repo=TripRepository(dao)
+            manuallyCreateNative(repo,event)
+            origin=checkNotNull(dao.nativeCalendarOrigin(id,event.id))
+            assertNull(dao.syncJournal(id));assertNull(dao.syncCanonicalState(id))
+            assertEquals(NativePlanTimingReview.NeedsZone,repo.nativePlanTimingReview(id,event,repo.workspace(id).calendar.revision))
+            val session=wire.connected();val runtime=RoomTripCalendarCreateRuntime(db,coordinator,account,session)
+            assertTrue(choices(db,session).rows.isEmpty())
+            resolveNativeTiming(repo,event)
+            val selection=choices(db,session).rows.single()
+            assertEquals("PLAN",selection.event.status);assertEquals("ALL",selection.event.scenario)
+            val approval=checkNotNull(selection.approval)
+            assertEquals(TripCalendarMutationResult.SAVED,runtime.createAfterApproval(approval))
+            val journal=checkNotNull(dao.calendarMutationJournal(id,binding.accountKey,calendar,nativeId))
+            assertEquals("NATIVE:"+origin.generation,journal.sourceMode)
+            val revision=repo.workspace(id).calendar.revision
+            val changed=event.copy(title="Native direct edit")
+            assertTrue(repo.persistManualClockEdit(id,event.id,CalendarSnapshot(revision+1,listOf(changed)),emptySet()))
+            val next=choices(db,session).rows.single()
+            assertEquals(TripCalendarCreateChoiceState.UPDATE_READY,next.state)
+            assertEquals(TripCalendarMutationResult.SAVED,runtime.createAfterApproval(checkNotNull(next.approval)))
+            assertEquals(listOf(GoogleCalendarMethod.POST,GoogleCalendarMethod.PATCH),wire.writes.map{it.method})
+            assertEquals(journal.remoteEtag,wire.writes.last().ifMatch)
+            val store=RoomTripCalendarMutationStore(db,coordinator,account,session)
+            receipt=checkNotNull(store.snapshot(binding,nativeId).receipt)
+            assertEquals(changed.title,receipt.base.title)
+            assertNull(dao.syncJournal(id));assertNull(dao.syncCanonicalState(id))
+            val current=checkNotNull(dao.trip(id));assertEquals(1,dao.advance(id,current.revision,current.revision+1))
+            assertEquals(TripCalendarCreateChoiceState.ALREADY_ADDED,choices(db,session).rows.single().state)
+            assertEquals(2,wire.writes.size);session.disconnect()
+        }
+        open().withFixture{db->
+            val dao=db.travelDao();val session=wire.connected()
+            assertEquals(origin,dao.nativeCalendarOrigin(id,event.id))
+            assertEquals(receipt,RoomTripCalendarMutationStore(db,coordinator,account,session).snapshot(binding,nativeId).receipt)
+            assertEquals(TripCalendarCreateChoiceState.ALREADY_ADDED,choices(db,session).rows.single().state)
+            assertEquals(2,wire.writes.size);session.disconnect()
+        }
+    }
+
+    @Test fun nativeOriginAndExplicitOverlapOffsetsRejectLegacyAndWrongRevision(){
+        val date=LocalDate.of(2031,10,26)
+        val event=Event(title="Manual overlap",date=date,start=LocalTime.of(2,15),end=LocalTime.of(2,45),category=Category.FOOD)
+        open().withFixture{db->
+            val gapDate=LocalDate.of(2031,3,30)
+            nativeTrip(db,gapDate,date.plusDays(2));val dao=db.travelDao();val repo=TripRepository(dao)
+            val legacy=event.copy(id=UUID.randomUUID().toString(),title="Legacy unknown",date=date.plusDays(1))
+            assertTrue(repo.persist(id,CalendarSnapshot(1,listOf(legacy)),emptySet()))
+            assertNull(dao.nativeCalendarOrigin(id,legacy.id))
+            assertEquals(NativePlanTimingReview.Unavailable,repo.nativePlanTimingReview(id,legacy,1))
+            manuallyCreateNative(repo,event)
+            assertEquals(NativePlanTimingReview.NeedsZone,repo.nativePlanTimingReview(id,event,2))
+            assertTrue(repo.setConfirmedDayZone(id,date,2,"Europe/Paris"))
+            val ready=repo.nativePlanTimingReview(id,event,3) as NativePlanTimingReview.Ready
+            val plus1=ZoneOffset.ofHours(1);val plus2=ZoneOffset.ofHours(2)
+            assertEquals(setOf(plus1,plus2),ready.startOffsets.toSet());assertEquals(setOf(plus1,plus2),ready.endOffsets.toSet())
+            assertFalse(repo.saveNativePlanTiming(ready,plus1,plus2))
+            assertFalse(repo.saveNativePlanTiming(ready,ZoneOffset.UTC,plus1))
+            assertEquals(3L,repo.workspace(id).calendar.revision)
+            assertTrue(repo.saveNativePlanTiming(ready,plus2,plus1))
+            assertFalse(repo.saveNativePlanTiming(ready,plus2,plus1))
+            val session=PlanWireFixture(event.id).connected()
+            assertEquals(listOf(event.id),choices(db,session).rows.map{it.event.eventUid})
+            val origin=checkNotNull(dao.nativeCalendarOrigin(id,event.id))
+            val lockedEvent=Event(title="Locked manual event",date=date.plusDays(2),start=LocalTime.of(9,0),
+                end=LocalTime.of(10,0),category=Category.SIGHTSEEING,locked=true)
+            manuallyCreateNative(repo,lockedEvent)
+            assertNull(dao.nativeCalendarOrigin(id,lockedEvent.id))
+            assertEquals(NativePlanTimingReview.Unavailable,repo.nativePlanTimingReview(id,lockedEvent,repo.workspace(id).calendar.revision))
+            val gap=Event(title="Manual DST gap",date=gapDate,start=LocalTime.of(2,15),end=LocalTime.of(3,45),category=Category.SIGHTSEEING)
+            manuallyCreateNative(repo,gap)
+            val gapRevision=repo.workspace(id).calendar.revision
+            assertTrue(repo.setConfirmedDayZone(id,gapDate,gapRevision,"Europe/Paris"))
+            assertNotNull(dao.nativeCalendarOrigin(id,gap.id))
+            assertEquals(NativePlanTimingReview.InvalidClock,repo.nativePlanTimingReview(id,gap,repo.workspace(id).calendar.revision))
+            assertNull(dao.event(id,gap.id)?.travelTiming)
+            assertEquals(listOf(event.id),choices(db,session).rows.map{it.event.eventUid})
+            // Known protected metadata blocks even explicitly marked resolved ordinary rows.
+            dao.putMeta(MetaRow(originalLocalScheduleKey(id,event.id),EventCompletion.fromPlanned(event).encode()))
+            assertTrue(choices(db,session).rows.isEmpty())
+            val before=repo.workspace(id).calendar
+            assertTrue(repo.persist(id,CalendarSnapshot(before.revision+1,before.events.filterNot{it.id==event.id}),emptySet()))
+            assertNull(dao.nativeCalendarOrigin(id,event.id))
+            manuallyCreateNative(repo,event)
+            assertNotEquals(origin,dao.nativeCalendarOrigin(id,event.id))
+            val rereview=repo.nativePlanTimingReview(id,event,repo.workspace(id).calendar.revision) as NativePlanTimingReview.Ready
+            assertTrue(repo.saveNativePlanTiming(rereview,plus2,plus1))
+            assertEquals(listOf(event.id),choices(db,session).rows.map{it.event.eventUid})
+            dao.putMeta(MetaRow("synthetic-unknown-metadata","do-not-interpret"))
+            assertTrue(choices(db,session).rows.isEmpty())
+            assertEquals(NativePlanTimingReview.Unavailable,repo.nativePlanTimingReview(id,gap,repo.workspace(id).calendar.revision))
+            session.disconnect()
+        }
+    }
+
+    @Test fun standaloneOriginReceiptHoldsAcrossActualWorkbookLinkAndSameUidRecreation(){
+        val event=Event(title="Native standalone",date=first.plusDays(3),start=LocalTime.of(9,0),end=LocalTime.of(10,0),
+            category=Category.SIGHTSEEING)
+        val wire=PlanWireFixture(event.id);val nativeId=stableVueltyGoogleEventId(id,event.id)
+        open().withFixture{db->
+            nativeTrip(db);val dao=db.travelDao();val repo=TripRepository(dao)
+            manuallyCreateNative(repo,event);resolveNativeTiming(repo,event)
+            val session=wire.connected();val runtime=RoomTripCalendarCreateRuntime(db,coordinator,account,session)
+            assertEquals(TripCalendarMutationResult.SAVED,runtime.createAfterApproval(checkNotNull(choices(db,session).rows.single().approval)))
+            val journal=checkNotNull(dao.calendarMutationJournal(id,binding.accountKey,calendar,nativeId))
+            val oldGeneration=checkNotNull(dao.nativeCalendarOrigin(id,event.id))
+            val revision=repo.workspace(id).calendar.revision
+            assertTrue(repo.persist(id,CalendarSnapshot(revision+1,emptyList()),emptySet()))
+            manuallyCreateNative(repo,event);resolveNativeTiming(repo,event)
+            assertNotEquals(oldGeneration,dao.nativeCalendarOrigin(id,event.id))
+            assertTrue(choices(db,session).rows.isEmpty())
+            val store=RoomTripCalendarMutationStore(db,coordinator,account,session)
+            assertTrue(store.snapshot(binding,nativeId).pending);assertNull(store.snapshot(binding,nativeId).current)
+            val nativeRow=planned.copy(eventUid=event.id,title=event.title,city="",location="",notes="",scenario="ALL",
+                timePrecision=DriveSyncPrecision.CONFIRMED,activityType="")
+            val before=book(listOf(nativeRow))
+            val added=planned.copy(eventUid="linked-new-plan",title="Workbook new plan",
+                start=endpoint.copy(date=first.plusDays(4)),end=endpoint.copy(date=first.plusDays(4),time=LocalTime.of(10,0)))
+            val anchor=checkNotNull(repo.syncAnchor(id))
+            val base=TripSyncIntegration.Base(workbookBinding,before)
+            val local=TripSyncIntegration.Local(anchor.trip.revision,before)
+            val remote=TripSyncIntegration.Remote(workbookBinding.selectedFileId,workbookBinding.format,"new-link",book(listOf(nativeRow,added)))
+            val approved=checkNotNull(repo.prepareSyncDraftReview(anchor,workbookBinding,base,local,remote))
+            assertEquals(TripSyncDraftResult.STAGED,repo.stageReviewedSyncDraft(anchor,workbookBinding,base,local,remote,approved.approvalKey))
+            assertNull(store.snapshot(binding,nativeId).current)
+            val review=repo.prepareCanonicalSync(id) as TripSyncCanonicalReview.Ready
+            assertEquals(TripSyncCanonicalResult.COMMITTED,repo.commitReviewedCanonicalSync(id,review.approvalKey))
+            assertNull(store.snapshot(binding,nativeId).current)
+            assertNull(RoomTripCalendarInboundJournal(db,coordinator,account,session).begin(binding))
+            assertEquals(journal,dao.calendarMutationJournal(id,binding.accountKey,calendar,nativeId))
+            assertEquals(1,wire.writes.size);session.disconnect()
+        }
+    }
+
+    @Test fun nativeMigration7to8PreservesLinkedTypedPendingReceiptAndCursorWithoutInventingOrigin(){
+        lateinit var receipt:TripCalendarJournalRow
+        lateinit var pending:TripCalendarJournalRow
+        lateinit var checkpoint:TripCalendarInboundCheckpointRow
+        val wire=PlanWireFixture()
+        Room.inMemoryDatabaseBuilder(context,TravelDatabase::class.java).build().withFixture{db->
+            seed(db,unknownMeta=false);val dao=db.travelDao();val session=wire.connected()
+            val runtime=RoomTripCalendarCreateRuntime(db,coordinator,account,session)
+            val store=RoomTripCalendarMutationStore(db,coordinator,account,session)
+            assertEquals(TripCalendarMutationResult.SAVED,apply(store,Port()))
+            receipt=checkNotNull(dao.calendarMutationJournal(id,binding.accountKey,calendar,remoteId))
+            val cursor=RoomTripCalendarInboundJournal(db,coordinator,account,session)
+            val lease=checkNotNull(cursor.begin(binding))
+            assertEquals(TripCalendarInboundStage.ADVANCED,cursor.stage(lease,listOf(
+                TripCalendarInboundPage.Data(inboundRequest(null),calendar,listOf(inboundRemote()),null,"v7-cursor"))))
+            checkpoint=checkNotNull(dao.calendarInboundCheckpoint(id,binding.accountKey,calendar))
+            assertEquals(TripCalendarMutationResult.SAVED,runtime.createAfterApproval(approved(db,session,planned.calendarEvent())))
+            val intended=changedPlan(db,"Typed v7 pending").calendarEvent()
+            wire.conflict=true
+            assertEquals(TripCalendarMutationResult.CONFLICT,runtime.createAfterApproval(approved(db,session,intended)))
+            pending=checkNotNull(dao.calendarMutationJournal(id,binding.accountKey,calendar,planRemoteId))
+            assertNotNull(pending.pendingPlanIntent);assertNull(pending.sourceMode)
+            createV4FromSynthetic(db.openHelper.readableDatabase)
+            context.openOrCreateDatabase(dbName,0,null).use{old->
+                old.setForeignKeyConstraintsEnabled(true)
+                old.execSQL("CREATE TABLE IF NOT EXISTS trip_calendar_event_journal (tripId TEXT NOT NULL, accountKey TEXT NOT NULL, calendarId TEXT NOT NULL, remoteId TEXT NOT NULL, eventUid TEXT NOT NULL, receiptCells TEXT, remoteEtag TEXT, pendingKey TEXT, PRIMARY KEY(tripId,accountKey,calendarId,remoteId), FOREIGN KEY(tripId) REFERENCES trips(id) ON UPDATE NO ACTION ON DELETE CASCADE)")
+                old.execSQL("ALTER TABLE trip_calendar_event_journal ADD COLUMN pendingPlanIntent TEXT DEFAULT NULL")
+                old.execSQL("CREATE TABLE IF NOT EXISTS trip_calendar_retired_scope (digest TEXT NOT NULL PRIMARY KEY)")
+                old.execSQL("CREATE TABLE IF NOT EXISTS trip_calendar_inbound_checkpoint (tripId TEXT NOT NULL, accountKey TEXT NOT NULL, calendarId TEXT NOT NULL, cursor TEXT NOT NULL, generation INTEGER NOT NULL, receiptKey TEXT NOT NULL, stagedNotices TEXT, stagedAtLocalKey TEXT, PRIMARY KEY(tripId,accountKey,calendarId), FOREIGN KEY(tripId) REFERENCES trips(id) ON UPDATE NO ACTION ON DELETE CASCADE)")
+                for(row in listOf(receipt,pending))old.execSQL(
+                    "INSERT INTO trip_calendar_event_journal(tripId,accountKey,calendarId,remoteId,eventUid,receiptCells,remoteEtag,pendingKey,pendingPlanIntent) VALUES(?,?,?,?,?,?,?,?,?)",
+                    arrayOf(row.tripId,row.accountKey,row.calendarId,row.remoteId,row.eventUid,row.receiptCells,row.remoteEtag,row.pendingKey,row.pendingPlanIntent))
+                old.execSQL("INSERT INTO trip_calendar_inbound_checkpoint(tripId,accountKey,calendarId,cursor,generation,receiptKey,stagedNotices,stagedAtLocalKey) VALUES(?,?,?,?,?,?,?,?)",
+                    arrayOf(checkpoint.tripId,checkpoint.accountKey,checkpoint.calendarId,checkpoint.cursor,checkpoint.generation,checkpoint.receiptKey,checkpoint.stagedNotices,checkpoint.stagedAtLocalKey))
+                old.version=7
+            }
+            session.disconnect()
+        }
+        open().withFixture{db->
+            val dao=db.travelDao()
+            assertEquals(receipt,dao.calendarMutationJournal(id,binding.accountKey,calendar,remoteId))
+            assertEquals(pending,dao.calendarMutationJournal(id,binding.accountKey,calendar,planRemoteId))
+            assertEquals(checkpoint,dao.calendarInboundCheckpoint(id,binding.accountKey,calendar))
+            assertTrue(dao.events(id).all{dao.nativeCalendarOrigin(id,it.id)==null})
+            val session=wire.connected()
+            val store=RoomTripCalendarMutationStore(db,coordinator,account,session)
+            assertNotNull(store.pendingPlanForReview(binding,planRemoteId))
+            assertNotNull(choices(db,session).rows.single{it.event.eventUid==planned.eventUid}.approval?.recoveryKey)
+            session.disconnect()
         }
     }
 
