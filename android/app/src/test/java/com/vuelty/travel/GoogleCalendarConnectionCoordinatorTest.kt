@@ -93,17 +93,17 @@ class GoogleCalendarConnectionCoordinatorTest {
         assertEquals(listOf(GoogleCalendarMethod.GET), fixture.calls.map { it.method })
     }
 
-    private fun verified(id: String = created, etag: String = "etag-first") =
+    private fun verified(id: String = created, etag: String = "\"etag-first\"") =
         GoogleCalendarResponse(200, JSONObject().put("id", id).put("etag", etag))
 
     @Test
     fun receiptPersistsOnlyAfterExactReadbackAndRestartNeverCreatesAgain() {
         val disk = Memory()
-        val fixture = Fixture(calendar(created), verified(), verified(etag = "etag-second"))
+        val fixture = Fixture(calendar(created), verified(), verified(etag = "\"etag-second\""))
         val setup = GoogleCalendarConnectionCoordinator(disk)
         val live = fixture.session()
         val first = setup.connectAfterApprovalWithReceipt(account, GoogleCalendarConnectionChoice.CREATE, live) { 100L }
-        assertEquals(GoogleCalendarBinding(GoogleCalendarConnectionCoordinator.accountKey(account), created, "etag-first", 100L), first)
+        assertEquals(GoogleCalendarBinding(GoogleCalendarConnectionCoordinator.accountKey(account), created, "\"etag-first\"", 100L), first)
         assertEquals(first, disk.load())
         assertEquals(created, live.verifiedCalendarId())
         live.disconnect()
@@ -112,7 +112,7 @@ class GoogleCalendarConnectionCoordinatorTest {
         val restart = GoogleCalendarConnectionCoordinator(disk)
         assertEquals(GoogleCalendarConnectionChoice.RECONNECT, restart.choice(account))
         val second = restart.connectAfterApprovalWithReceipt(account, GoogleCalendarConnectionChoice.RECONNECT, fixture.session()) { 200L }
-        assertEquals(first.copy(etag = "etag-second", verifiedAtEpochMillis = 200L), second)
+        assertEquals(first.copy(etag = "\"etag-second\"", verifiedAtEpochMillis = 200L), second)
         assertEquals(second, disk.load())
         assertEquals(listOf(GoogleCalendarMethod.POST, GoogleCalendarMethod.GET, GoogleCalendarMethod.GET), fixture.calls.map { it.method })
         assertEquals("/calendar/v3/calendars", fixture.calls[0].uri.path)
@@ -163,11 +163,13 @@ class GoogleCalendarConnectionCoordinatorTest {
 
     @Test
     fun wrongIdAndMissingOrMalformedEtagDoNotReplacePreviousReceipt() {
-        val original = GoogleCalendarBinding(GoogleCalendarConnectionCoordinator.accountKey(account), created, "prior", 50L)
+        val original = GoogleCalendarBinding(GoogleCalendarConnectionCoordinator.accountKey(account), created, "\"prior\"", 50L)
         val disk = Memory().apply { save(original) }
         val fixture = Fixture(verified("other@group.calendar.google.com"), calendar(created), verified(etag = " "),
-            GoogleCalendarResponse(200, JSONObject().put("id", created).put("etag", 12)))
-        repeat(4) {
+            GoogleCalendarResponse(200, JSONObject().put("id", created).put("etag", 12)),
+            verified(etag = "*"), verified(etag = "W/\"weak\""),
+            verified(etag = "\"one\",\"two\""), verified(etag = "unquoted"))
+        repeat(8) {
             val live = fixture.session()
             assertThrows(java.io.IOException::class.java) {
                 GoogleCalendarConnectionCoordinator(disk).connectAfterApprovalWithReceipt(account, GoogleCalendarConnectionChoice.RECONNECT, live) { 100L }
@@ -203,18 +205,30 @@ class GoogleCalendarConnectionCoordinatorTest {
     }
 
     @Test
+    fun strongEtagAcceptsOnlyOneQuotedOpaqueValueAndPreservesExactBytes() {
+        val exact = "\"A,*-_.~\""
+        assertTrue(validVueltyCalendarEtag(exact))
+        assertTrue(validVueltyCalendarEtag("\"\""))
+        listOf("*", "W/\"weak\"", "\"a\",\"b\"", "unquoted", "\"a\nb\"", "\"a b\"", "\"a\"b\"").forEach {
+            assertFalse(it, validVueltyCalendarEtag(it))
+        }
+        val receipt = GoogleCalendarBinding(GoogleCalendarConnectionCoordinator.accountKey(account), created, exact, 100L)
+        assertEquals(exact, decodeGoogleCalendarBinding(encodeGoogleCalendarBinding(receipt)).etag)
+    }
+
+    @Test
     fun boundedReceiptCodecReadsLegacyAndRejectsPartialOrWrongType() {
         val key = GoogleCalendarConnectionCoordinator.accountKey(account)
         val old = JSONObject().put("version", 1).put("accountKey", key).put("calendarId", created)
         assertEquals(GoogleCalendarBinding(key, created), decodeGoogleCalendarBinding(old.toString()))
-        val receipt = GoogleCalendarBinding(key, created, "etag", 100L)
+        val receipt = GoogleCalendarBinding(key, created, "\"etag\"", 100L)
         val encoded = encodeGoogleCalendarBinding(receipt)
         assertEquals(receipt, decodeGoogleCalendarBinding(encoded))
         assertFalse(encoded.contains(account))
         assertFalse(encoded.contains("fixture-token"))
         assertThrows(IllegalStateException::class.java) { decodeGoogleCalendarBinding(old.put("etag", "only").toString()) }
         assertThrows(IllegalStateException::class.java) { decodeGoogleCalendarBinding(old.put("verifiedAtEpochMillis", "100").toString()) }
-        assertThrows(IllegalArgumentException::class.java) { GoogleCalendarBinding(key, null, "etag", 100L) }
+        assertThrows(IllegalArgumentException::class.java) { GoogleCalendarBinding(key, null, "\"etag\"", 100L) }
         assertThrows(IllegalArgumentException::class.java) { GoogleCalendarBinding(key, created, "x".repeat(257), 100L) }
     }
 }
