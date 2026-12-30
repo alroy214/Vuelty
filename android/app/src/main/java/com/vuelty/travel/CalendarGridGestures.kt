@@ -8,12 +8,18 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableFloatStateOf
 import kotlinx.coroutines.CoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.composed
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
@@ -68,6 +74,8 @@ private object CalendarSwipeClaim {
 private object CalendarSwipeMotion {
     var offsetX by mutableFloatStateOf(0f)
     var surfaceWidthPx = 0f
+    var hasPreviousPreview = true
+    var hasNextPreview = true
     var settleJob: Job? = null; var frameClock: androidx.compose.runtime.MonotonicFrameClock? = null; val scope get() = CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main + (frameClock ?: kotlin.coroutines.EmptyCoroutineContext))
 }
 
@@ -87,6 +95,77 @@ private object CalendarSwipeMotion {
  * out untouched, so scrolling the calendar still works, and a slow horizontal drag keeps
  * following the finger for as long as it lasts instead of expiring mid-gesture.
  */
+/** Which adjacent page a swipe offset is revealing: logical next/previous, or zero at rest. */
+internal fun calendarAdjacentPreviewPage(offsetPx: Float, rtl: Boolean): Long =
+    if (offsetPx == 0f) 0L else calendarSwipePage(offsetPx, rtl)
+
+/**
+ * Base translation for the adjacent-page preview: one full surface width to the side being
+ * uncovered. The preview content itself rides the shared swipe offset (its surfaces apply
+ * [pageFromCalendarSurface] too), so preview and outgoing page stay edge to edge.
+ */
+internal fun calendarAdjacentPreviewOffset(offsetPx: Float, surfaceWidthPx: Float): Float =
+    when {
+        offsetPx == 0f || surfaceWidthPx <= 0f -> 0f
+        offsetPx < 0f -> surfaceWidthPx
+        else -> -surfaceWidthPx
+    }
+
+/**
+ * Wraps a paging calendar surface so swiping reveals a live preview of the adjacent page
+ * (previous/next days) sliding in behind it instead of blank space. The preview is only
+ * composed while a swipe is in progress and is hidden from accessibility, since it
+ * duplicates the page that is about to arrive. A null preview marks the trip boundary:
+ * that side resists the drag and springs back instead of paging.
+ */
+@Composable
+internal fun CalendarAdjacentPreviewSurface(
+    modifier: Modifier = Modifier,
+    rtl: Boolean,
+    enabled: Boolean = true,
+    previousPreview: (@Composable () -> Unit)? = null,
+    nextPreview: (@Composable () -> Unit)? = null,
+    content: @Composable () -> Unit,
+) {
+    if (!enabled) {
+        Box(modifier) { content() }
+        return
+    }
+    SideEffect {
+        CalendarSwipeMotion.hasPreviousPreview = previousPreview != null
+        CalendarSwipeMotion.hasNextPreview = nextPreview != null
+    }
+    var surfaceWidthPx by remember { mutableFloatStateOf(0f) }
+    Box(
+        modifier
+            .clipToBounds()
+            .onSizeChanged {
+                surfaceWidthPx = it.width.toFloat()
+                if (it.width > CalendarSwipeMotion.surfaceWidthPx) {
+                    CalendarSwipeMotion.surfaceWidthPx = it.width.toFloat()
+                }
+            },
+    ) {
+        val offsetX = CalendarSwipeMotion.offsetX
+        val preview = when (calendarAdjacentPreviewPage(offsetX, rtl)) {
+            1L -> nextPreview
+            -1L -> previousPreview
+            else -> null
+        }
+        if (preview != null && surfaceWidthPx > 0f) {
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .clearAndSetSemantics { }
+                    .graphicsLayer {
+                        translationX = calendarAdjacentPreviewOffset(offsetX, surfaceWidthPx)
+                    },
+            ) { preview() }
+        }
+        content()
+    }
+}
+
 internal fun Modifier.pageFromCalendarSurface(rtl: Boolean, onPage: (Long) -> Unit): Modifier = composed {
     val currentRtl by rememberUpdatedState(rtl)
     val currentOnPage by rememberUpdatedState(onPage)
@@ -126,14 +205,17 @@ internal fun Modifier.pageFromCalendarSurface(rtl: Boolean, onPage: (Long) -> Un
                         }
                         if (locked) {
                             change.consume()
-                            CalendarSwipeMotion.offsetX = calendarSwipeOffset(
-                                total.x - dragOriginX,
-                                CalendarSwipeMotion.surfaceWidthPx,
-                            )
+                            val rawOffset = calendarSwipeOffset(total.x - dragOriginX, CalendarSwipeMotion.surfaceWidthPx)
+                                val hasPreview = if (calendarSwipePage(rawOffset, currentRtl) > 0L) {
+                                    CalendarSwipeMotion.hasNextPreview
+                                } else {
+                                    CalendarSwipeMotion.hasPreviousPreview
+                                }
+                                CalendarSwipeMotion.offsetX = if (hasPreview) rawOffset else rawOffset * 0.35f
                             if (event.type == PointerEventType.Release) {
                                 settled = true
                                 val elapsed = change.uptimeMillis - down.uptimeMillis
-                                val pageDelta =
+                                var pageDelta =
                                     if (abs(total.x) >= finishDistance ||
                                         (abs(total.x) >= flickDistance && elapsed <= 300L)
                                     ) {
@@ -141,6 +223,7 @@ internal fun Modifier.pageFromCalendarSurface(rtl: Boolean, onPage: (Long) -> Un
                                     } else {
                                         0L
                                     }
+                                if ((pageDelta > 0L && !CalendarSwipeMotion.hasNextPreview) || (pageDelta < 0L && !CalendarSwipeMotion.hasPreviousPreview)) pageDelta = 0L
                                 val width = CalendarSwipeMotion.surfaceWidthPx
                                 val exit = calendarSwipeExitOffset(total.x, width, pageDelta)
                                 CalendarSwipeMotion.settleJob = CalendarSwipeMotion.scope.launch {
