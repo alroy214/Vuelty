@@ -132,3 +132,39 @@ jobs:
           assert not (on[1]-off[1]), 'Unexpected exported components'
           print('PASS paired unsigned exact-source packaging and release connection-only call sites; no provider access.')
           PY
+  event_unit:
+    if: github.event.before == 'f6c0216ed08b23bc0666227e69c35f0f034851e2'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: f6c0216ed08b23bc0666227e69c35f0f034851e2
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+          cache-read-only: true
+      - name: Exact source and targeted synthetic Calendar fixtures
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = f6c0216ed08b23bc0666227e69c35f0f034851e2
+          bash scripts/bootstrap-shared-preferences.sh
+          gradle --no-daemon -p android :app:testDebugUnitTest --tests com.vuelty.travel.TripCalendarSyncPlanTest --tests com.vuelty.travel.GoogleCalendarConnectionCoordinatorTest
+          python3 - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import pathlib, xml.etree.ElementTree as ET
+          root = pathlib.Path('android/app/build/test-results/testDebugUnitTest')
+          for name, count in [('TripCalendarSyncPlanTest', 20), ('GoogleCalendarConnectionCoordinatorTest', 12)]:
+              reports = list(root.glob('TEST-*' + name + '.xml'))
+              assert len(reports) == 1, reports
+              suite = ET.parse(reports[0]).getroot()
+              assert suite.get('name') == 'com.vuelty.travel.' + name, suite.attrib
+              assert int(suite.get('tests', '0')) == count, suite.attrib
+              assert all(int(suite.get(key, '0')) == 0 for key in ('failures', 'errors', 'skipped')), suite.attrib
+              print('PASS', name, count, 'tests; failures=0 errors=0 skipped=0')
+          assert len(list(root.glob('TEST-*.xml'))) == 2, 'unexpected test suites'
+          PY
