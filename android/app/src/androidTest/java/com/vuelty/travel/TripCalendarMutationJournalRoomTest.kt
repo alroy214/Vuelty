@@ -848,6 +848,74 @@ class TripCalendarMutationJournalRoomTest {
         }
     }
 
+    @Test fun explicitPlanRecoveryAfterReopenChecksOnlyExactGetAndNeverResends(){
+        val wire=PlanWireFixture()
+        lateinit var prior:TripCalendarEventReceipt
+        lateinit var desired:TripCalendarSyncEvent
+        open().withFixture{db->
+            seed(db,unknownMeta=false);val session=wire.connected()
+            val runtime=RoomTripCalendarCreateRuntime(db,coordinator,account,session)
+            assertEquals(TripCalendarMutationResult.SAVED,runtime.createAfterApproval(approved(db,session,planned.calendarEvent())))
+            val store=RoomTripCalendarMutationStore(db,coordinator,account,session)
+            prior=checkNotNull(store.snapshot(binding,planRemoteId).receipt)
+            desired=changedPlan(db,"Recover acknowledged plan").calendarEvent()
+            var active=true;wire.duringPatch={active=false}
+            assertEquals(TripCalendarMutationResult.PENDING,runtime.createAfterApproval(approved(db,session,desired)){active})
+            assertEquals(2,wire.writes.size)
+            assertEquals(prior,checkNotNull(store.pendingPlanForReview(binding,planRemoteId)).second)
+            session.disconnect()
+        }
+        open().withFixture{db->
+            val session=wire.connected();val runtime=RoomTripCalendarCreateRuntime(db,coordinator,account,session)
+            val store=RoomTripCalendarMutationStore(db,coordinator,account,session)
+            val choice=choices(db,session).rows.single{it.event==desired}
+            assertEquals(TripCalendarCreateChoiceState.WAITING,choice.state)
+            val recovery=checkNotNull(choice.approval);assertNotNull(recovery.recoveryKey);assertEquals(prior,recovery.previous)
+            val before=checkNotNull(db.travelDao().readSyncAnchor(id))
+            val remote=JSONObject(checkNotNull(wire.remote).toString())
+            val reads=wire.eventReads
+            assertEquals(TripCalendarMutationResult.REVIEW,runtime.createAfterApproval(recovery.copy(recoveryKey="0".repeat(64))))
+            assertEquals(TripCalendarMutationResult.REVIEW,runtime.createAfterApproval(recovery){false})
+            assertEquals(reads,wire.eventReads)
+            wire.remote=null
+            assertEquals(TripCalendarMutationResult.PENDING,runtime.createAfterApproval(recovery))
+            wire.remote=JSONObject(remote.toString()).put("etag",prior.etag)
+            assertEquals(TripCalendarMutationResult.PENDING,runtime.createAfterApproval(recovery))
+            wire.remote=JSONObject(remote.toString()).put("summary","Different remote")
+            assertEquals(TripCalendarMutationResult.PENDING,runtime.createAfterApproval(recovery))
+            assertEquals(prior,checkNotNull(store.pendingPlanForReview(binding,planRemoteId)).second)
+            wire.remote=remote
+            assertEquals(TripCalendarMutationResult.SAVED,runtime.createAfterApproval(recovery))
+            assertEquals(reads+4,wire.eventReads);assertEquals(2,wire.writes.size)
+            assertNull(store.pendingPlanForReview(binding,planRemoteId))
+            assertEquals(desired,checkNotNull(store.snapshot(binding,planRemoteId).receipt).base)
+            assertEquals(TripCalendarMutationResult.REVIEW,runtime.createAfterApproval(recovery))
+            assertEquals(reads+4,wire.eventReads);assertEquals(2,wire.writes.size);assertEquals(before,db.travelDao().readSyncAnchor(id))
+            session.disconnect()
+        }
+    }
+
+    @Test fun pendingPlanWithChangedLinkedWorkbookCannotCheckOrResend(){
+        val wire=PlanWireFixture()
+        open().withFixture{db->
+            seed(db,unknownMeta=false);val dao=db.travelDao();val session=wire.connected()
+            val runtime=RoomTripCalendarCreateRuntime(db,coordinator,account,session)
+            assertEquals(TripCalendarMutationResult.SAVED,runtime.createAfterApproval(approved(db,session,planned.calendarEvent())))
+            val intended=changedPlan(db,"Pending while local edit").calendarEvent()
+            wire.conflict=true
+            assertEquals(TripCalendarMutationResult.CONFLICT,runtime.createAfterApproval(approved(db,session,intended)))
+            val recovery=checkNotNull(choices(db,session).rows.single{it.event==intended}.approval)
+            val store=RoomTripCalendarMutationStore(db,coordinator,account,session)
+            val prior=checkNotNull(store.pendingPlanForReview(binding,planRemoteId))
+            val trip=checkNotNull(dao.trip(id));dao.updateTrip(trip.copy(revision=trip.revision+1))
+            val reads=wire.eventReads
+            assertEquals(TripCalendarCreateChoices.WorkbookPending,runtime.reviewChoices(binding,trip.revision+1,checkNotNull(bindingMemory.load())))
+            assertEquals(TripCalendarMutationResult.REVIEW,runtime.createAfterApproval(recovery))
+            assertEquals(reads,wire.eventReads);assertEquals(2,wire.writes.size)
+            assertEquals(prior,store.pendingPlanForReview(binding,planRemoteId));session.disconnect()
+        }
+    }
+
     @Test fun ordinaryPlanMigration6to7PreservesReceiptPendingAndCursor(){
         lateinit var receipt:TripCalendarJournalRow
         lateinit var pending:TripCalendarJournalRow
