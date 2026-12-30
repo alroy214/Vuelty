@@ -50,7 +50,7 @@ internal fun CalendarMonthOverview(
     stays: List<Stay>,
     labels: CalendarDisplayDates,
     modifier: Modifier = Modifier,
-    onPage: (Long) -> Unit,
+    onPage: (Long) -> Unit, pagerOwnsSwipe: Boolean = false,
     onSelect: (LocalDate) -> Unit,
 ) {
     val eventsPerDay = remember(events) { events.groupingBy(Event::date).eachCount() }
@@ -152,7 +152,7 @@ internal fun CalendarRangeOverview(
     labels: CalendarDisplayDates,
     multiMonth: Boolean,
     modifier: Modifier = Modifier,
-    onPage: (Long) -> Unit,
+    onPage: (Long) -> Unit, pagerOwnsSwipe: Boolean = false,
     onSelect: (LocalDate) -> Unit,
 ) {
     val eventsPerDay = remember(events) { events.groupingBy(Event::date).eachCount() }
