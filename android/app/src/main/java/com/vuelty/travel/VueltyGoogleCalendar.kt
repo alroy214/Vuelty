@@ -261,7 +261,8 @@ internal fun validVueltyCalendarId(id: String): Boolean =
         id.endsWith("@group.calendar.google.com")
 
 internal fun validVueltyCalendarEtag(etag: String): Boolean =
-    etag.length in 1..256 && etag != "null" && etag.all { it.code in 0x21..0x7e }
+    etag.length in 2..256 && etag.first() == '"' && etag.last() == '"' &&
+        etag.substring(1, etag.lastIndex).all { it.code == 0x21 || it.code in 0x23..0x7e }
 
 private fun googleSegment(value: String) = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
 private fun GoogleCalendarResponse.ok(): JSONObject {
