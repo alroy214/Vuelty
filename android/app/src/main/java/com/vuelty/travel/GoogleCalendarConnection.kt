@@ -145,7 +145,7 @@ internal class GoogleCalendarConnectionCoordinator(private val store: GoogleCale
                     val pending = GoogleCalendarBinding(key, null)
                     store.save(pending)
                     check(store.load() == pending)
-                    val created = session.createCalendarAfterApproval(true)
+                    val created = session.createCalendarWithCategoryLabelsAfterApproval(true)
                     val known = GoogleCalendarBinding(key, created)
                     store.save(known)
                     check(store.load() == known)
