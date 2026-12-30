@@ -158,6 +158,7 @@ internal class GoogleCalendarConnectionCoordinator(private val store: GoogleCale
             val receipt = GoogleCalendarBinding(key, id, etag, now())
             store.save(receipt)
             check(store.load() == receipt) { "Calendar receipt did not persist" }
+            session.recordEventAuthorityReceipt(receipt)
             receipt
         } catch (failure: Exception) {
             session.disconnect()
@@ -173,6 +174,18 @@ internal class GoogleCalendarConnectionCoordinator(private val store: GoogleCale
             if (binding.accountKey != key || session.verifiedCalendarId() != id) return@synchronized null
             GoogleCalendarBoundDestination(key, id, session)
         }
+
+    /** Same lock ordering as connect; the session monitor prevents concurrent disconnect. */
+    internal fun <T> withEventAuthority(account:String, session:VueltyGoogleCalendarSession,
+        binding:TripCalendarSyncBinding, action:(GoogleCalendarBinding,TripCalendarAccess)->T):T? = synchronized(lock) {
+        val receipt=store.load() ?:return@synchronized null
+        if(receipt.accountKey!=accountKey(account) || receipt.accountKey!=binding.accountKey ||
+            receipt.calendarId!=binding.calendarId || receipt.verifiedAtEpochMillis==null ||
+            receipt.etag?.let(::validVueltyCalendarEtag)!=true)return@synchronized null
+        session.withEventAuthorityReceipt(receipt) {
+            action(receipt,TripCalendarAccess(binding,binding,setOf(VUELTY_GOOGLE_CALENDAR_SCOPE)))
+        }
+    }
 
     private fun decide(key: String, previous: GoogleCalendarBinding?) = when {
         previous == null -> GoogleCalendarConnectionChoice.CREATE
