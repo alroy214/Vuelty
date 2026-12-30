@@ -21,6 +21,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Job
+import java.util.concurrent.atomic.AtomicBoolean
 
 private enum class DriveImportStep { IDLE, SOURCE, ACCOUNT, CONSENT, AUTHORIZING, RESOLUTION, READING, REVIEW, COMMITTING, LOCAL_SAVED }
 
@@ -40,6 +42,10 @@ internal fun GoogleTripDriveImportEntry(context:Context,repository:TripRepositor
         GoogleTripDriveImport(repository){GoogleTripBindingStore.forApp(context)}
     }
     fun client()=Identity.getAuthorizationClient(context)
+    val routes=remember(context){GoogleRememberedAccount.forApp(context)}
+    var keepConnected by remember { mutableStateOf(false) }
+    var rememberFailed by remember { mutableStateOf(false) }
+    val alive=remember { AtomicBoolean(true) }
     var step by remember { mutableStateOf(DriveImportStep.IDLE) }
     var pending by remember { mutableStateOf<GoogleTripPickerAuthorization?>(null) }
     var chosen by remember { mutableStateOf<GoogleTripReadContract.Mime?>(null) }
@@ -57,12 +63,12 @@ internal fun GoogleTripDriveImportEntry(context:Context,repository:TripRepositor
         "לא ניתן לאשר את השמירה. יש לרענן את הטיולים לפני ניסיון נוסף.",
         "No se pudo confirmar el guardado. Actualiza los viajes antes de intentarlo de nuevo.")
     fun reset(message:String?=null){
-        pending?.cancel();pending=null;chosen=null;accountLabel=null;review=null;savedUid=null
+        pending?.cancel();pending=null;chosen=null;accountLabel=null;review=null;savedUid=null;keepConnected=false;rememberFailed=false
         generation++;step=DriveImportStep.IDLE;error=message;cancelRead=false
         latestWorking(false)
     }
     DisposableEffect(Unit){
-        onDispose{disposed=true;generation++;pending?.cancel();pending=null;accountLabel=null;latestWorking(false)}
+        onDispose{disposed=true;alive.set(false);generation++;pending?.cancel();pending=null;accountLabel=null;latestWorking(false)}
     }
     LaunchedEffect(step){latestWorking(step!=DriveImportStep.IDLE)}
     fun current(g:Long,request:GoogleTripPickerAuthorization,expected:DriveImportStep)=
@@ -80,7 +86,7 @@ internal fun GoogleTripDriveImportEntry(context:Context,repository:TripRepositor
                 }
                 if(!current(g,request,DriveImportStep.READING))return@launch
                 if(!latestEnabled||cancelRead){reset();return@launch}
-                pending=null;accountLabel=null
+                pending=null;if(!keepConnected)accountLabel=null
                 if(prepared==null)reset(readError)else{review=prepared;step=DriveImportStep.REVIEW}
             }catch(c:CancellationException){throw c}
              catch(_:Exception){if(current(g,request,DriveImportStep.READING))reset(if(cancelRead||!latestEnabled)null else readError)}
@@ -165,8 +171,11 @@ internal fun GoogleTripDriveImportEntry(context:Context,repository:TripRepositor
             text={Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
                 accountLabel?.let { Text(word("Selected account","חשבון שנבחר","Cuenta elegida")+": "+it) }
                 Text(word("Google will ask you to choose one file. Vuelty will show its trip details before saving anything. The source will not be changed.",
-                "גוגל יבקש לבחור קובץ אחד. וולטי יציג את פרטי הטיול לפני שמירה. הקובץ המקורי לא ישתנה.",
-                "Google te pedirá que elijas un archivo. Vuelty mostrará los datos del viaje antes de guardar. El archivo original no cambiará."))}},
+                    "גוגל יבקש לבחור קובץ אחד. וולטי יציג את פרטי הטיול לפני שמירה. הקובץ המקורי לא ישתנה.",
+                    "Google te pedirá que elijas un archivo. Vuelty mostrará los datos del viaje antes de guardar. El archivo original no cambiará."))
+                Row { Checkbox(checked=keepConnected,onCheckedChange={keepConnected=it})
+                    Text(word("Keep connected on this device","שמור את החיבור במכשיר זה","Mantener conexión en este dispositivo")) }
+            }},
             confirmButton={TextButton(enabled=enabled,onClick={authorize()}){Text(word("Continue to Google","המשך ל-Google","Continuar a Google"))}},
             dismissButton={TextButton(onClick={reset()}){Text(word("Cancel","ביטול","Cancelar"))}})
         DriveImportStep.AUTHORIZING,DriveImportStep.RESOLUTION,DriveImportStep.ACCOUNT->
@@ -182,13 +191,29 @@ internal fun GoogleTripDriveImportEntry(context:Context,repository:TripRepositor
             NewTripImportReviewDialog(selected.local,enabled,step==DriveImportStep.COMMITTING,onConfirm={
                 if(latestEnabled&&!disposed&&step==DriveImportStep.REVIEW&&review===selected){
                     val g=generation;step=DriveImportStep.COMMITTING
+                    val name=accountLabel.takeIf { keepConnected }
+                    val binding=selected.snapshot.binding;val route=GoogleRememberedRoute.drive(binding)
+                    val enroll=if(name!=null)routes.beginExplicitEnrollment(route)else null
                     scope.launch{
+                        val job=coroutineContext[Job]
                         try{
-                            val outcome=withContext(Dispatchers.IO){coordinator.commit(selected,selected.local.approvalKey)}
+                            val (outcome,remembered)=withContext(Dispatchers.IO){
+                                val result=coordinator.commit(selected,selected.local.approvalKey)
+                                val kept=if(enroll!=null&&name!=null&&result==GoogleTripDriveImport.Result.LINKED_LOCAL)
+                                    routes.remember(route,enroll,name){
+                                        alive.get()&&job?.isActive==true&&GoogleTripBindingStore.forApp(context)
+                                            .localEvidence(binding.tripUid,repository)==GoogleTripBindingStore.LocalEvidence.Matched(binding)
+                                    }
+                                    else enroll==null
+                                result to kept
+                            }
                             if(disposed||generation!=g)return@launch
                             val uid=selected.snapshot.binding.tripUid
                             when(outcome){
-                                GoogleTripDriveImport.Result.LINKED_LOCAL->{reset();latestImported(uid)}
+                                GoogleTripDriveImport.Result.LINKED_LOCAL->{
+                                    if(remembered){reset();latestImported(uid)}
+                                    else {rememberFailed=true;review=null;savedUid=uid;step=DriveImportStep.LOCAL_SAVED}
+                                }
                                 GoogleTripDriveImport.Result.SAVED_LOCAL_RECONNECT_REQUIRED->{
                                     review=null;savedUid=uid;step=DriveImportStep.LOCAL_SAVED
                                 }
@@ -202,7 +227,10 @@ internal fun GoogleTripDriveImportEntry(context:Context,repository:TripRepositor
         }
         DriveImportStep.LOCAL_SAVED->AlertDialog(onDismissRequest={},
             title={Text(word("Trip saved on this device","הטיול נשמר במכשיר","Viaje guardado en este dispositivo"))},
-            text={Text(word("The Google connection could not be confirmed. Your trip is saved; don't import it again.",
+            text={Text(if(rememberFailed)word("Your trip is saved. The connection could not be remembered on this device; reconnect later.",
+                "הטיול נשמר. לא ניתן לשמור את החיבור במכשיר; התחבר מחדש בהמשך.",
+                "Tu viaje está guardado. No se pudo recordar la conexión en este dispositivo; reconecta más tarde.")
+                else word("The Google connection could not be confirmed. Your trip is saved; don't import it again.",
                 "לא ניתן לאמת את החיבור לגוגל. הטיול נשמר; אין לייבא אותו שוב.",
                 "No se pudo confirmar la conexión de Google. Tu viaje está guardado; no lo importes otra vez."))},
             confirmButton={TextButton(onClick={val uid=savedUid;if(uid!=null){reset();latestImported(uid)}}){Text(word("Open trip","פתיחת טיול","Abrir viaje"))}})
