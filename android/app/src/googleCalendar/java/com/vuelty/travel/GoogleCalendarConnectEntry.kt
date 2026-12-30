@@ -42,6 +42,7 @@ internal fun GoogleCalendarConnectEntry(
     readDayZones: (Set<LocalDate>, Long) -> Map<LocalDate, ZoneId> = { _, _ -> emptyMap() },
     onApply: (GoogleCalendarInboundApproval) -> Unit = {},
     readOutboundVisit: (GoogleCalendarOutboundReview) -> GoogleCalendarVisit? = { null },
+    foreground: GoogleForegroundController? = null,
 ) {
     var open by remember { mutableStateOf(false) }
     OutlinedButton(onClick = { open = true },
