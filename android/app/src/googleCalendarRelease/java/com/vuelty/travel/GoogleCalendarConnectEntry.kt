@@ -107,7 +107,7 @@ private fun GoogleCalendarConnectDialog(
             }
             var retain = false
             try {
-                withContext(Dispatchers.IO) { store.connectAfterApproval(approval.account.name, approval.choice, candidate) }
+                withContext(Dispatchers.IO) { store.connectAfterApprovalWithReceipt(approval.account.name, approval.choice, candidate) }
                 if (!validCallback) return@launch
                 confirmedAccount = approval.account.name
                 session = candidate
