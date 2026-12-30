@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="google_calendar_event_choose">Elegir evento</string>
+    <string name="google_calendar_event_refresh">Actualizar eventos</string>
+    <string name="google_calendar_event_add">Añadir al calendario</string>
+    <string name="google_calendar_event_added">Añadido al calendario</string>
+    <string name="google_calendar_event_already_added">Añadido anteriormente</string>
+    <string name="google_calendar_event_waiting">Aún no se ha verificado. No se reenviará automáticamente.</string>
+    <string name="google_calendar_event_review_again">Comprueba el viaje y la conexión al calendario.</string>
+    <string name="google_calendar_event_empty">No hay eventos confirmados listos para añadir.</string>
+    <string name="google_calendar_event_working">Procesando…</string>
+    <string name="google_calendar_event_conflict">El calendario cambió. No se sobrescribió nada.</string>
+    <string name="google_calendar_event_starts">Inicio: %1$s, %2$s (%3$s)</string>
+    <string name="google_calendar_event_ends">Fin: %1$s, %2$s (%3$s)</string>
+    <string name="google_calendar_event_destination">Calendario Vuelty · %1$s</string>
+    <string name="google_calendar_event_location">Ubicación: %1$s</string>
+    <string name="google_calendar_event_notes">Notas: %1$s</string>
+</resources>
