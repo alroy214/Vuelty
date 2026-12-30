@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="google_calendar_event_choose">Choose event</string>
+    <string name="google_calendar_event_refresh">Refresh events</string>
+    <string name="google_calendar_event_add">Add to calendar</string>
+    <string name="google_calendar_event_added">Added to calendar</string>
+    <string name="google_calendar_event_already_added">Previously added</string>
+    <string name="google_calendar_event_waiting">Not yet verified. No automatic resend.</string>
+    <string name="google_calendar_event_review_again">Check the trip and calendar connection.</string>
+    <string name="google_calendar_event_empty">No confirmed events ready to add.</string>
+    <string name="google_calendar_event_working">Working…</string>
+    <string name="google_calendar_event_conflict">Calendar changed. Nothing was overwritten.</string>
+    <string name="google_calendar_event_starts">Starts: %1$s, %2$s (%3$s)</string>
+    <string name="google_calendar_event_ends">Ends: %1$s, %2$s (%3$s)</string>
+    <string name="google_calendar_event_destination">Vuelty calendar · %1$s</string>
+    <string name="google_calendar_event_location">Location: %1$s</string>
+    <string name="google_calendar_event_notes">Notes: %1$s</string>
+</resources>
