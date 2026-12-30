@@ -159,7 +159,7 @@ jobs:
   unsigned-google-integration-matrix:
     if: github.event_name == 'workflow_dispatch' && inputs.unsigned_google_drive_pair == true && github.ref == 'refs/heads/review/vuelty-google-integration'
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
         with:
@@ -173,13 +173,10 @@ jobs:
           set -euo pipefail
           test "$FOCUSED_ORIGINAL" = false
           test "$FOCUSED_UI" = false
-          expected=b2b6bb685f9b159e5e1842d6a10f2931408283b2
+          expected=0af1b26ba344afbc9ad744df11451fcc45f90a0a
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = 51cad51cad5c302efc514acadf65e6c66cb66413
-          test "$(git rev-parse HEAD^^)" = "$expected"
-          test "$(git rev-list --count "$expected"..HEAD)" = 2
-          test "$(git diff --name-only "$expected" HEAD^)" = .github/workflows/android-instrumentation.yml
-          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/android-instrumentation.yml
+          test "$(git rev-parse HEAD^)" = "$expected"
+          test "$(git rev-list --count "$expected"..HEAD)" = 1
           test "$(git diff --name-only "$expected" HEAD)" = .github/workflows/android-instrumentation.yml
           git checkout --detach "$expected"
           test "$(git rev-parse HEAD)" = "$expected"
@@ -221,7 +218,7 @@ jobs:
             cp "${merged[0]}" "$proof/$mode/merged-manifest.xml"
             "$analyzer" manifest print "$apk" > "$proof/$mode/apk-manifest.xml"
             "$tools/aapt" dump xmltree "$apk" AndroidManifest.xml > "$proof/$mode/manifest-tree.txt"
-            "$tools/aapt" dump --values resources "$apk" > "$RUNNER_TEMP/$mode-resource-table.txt"
+            "$tools/aapt" dump --values resources "$apk" > "$proof/$mode/resource-table.txt"
             export MATRIX_POLICY="$policy" MATRIX_MODE="$mode" MATRIX_PROOF="$proof"
             policy_path="$(python3 - <<'PY'
           import os, sys, pathlib
@@ -230,11 +227,11 @@ jobs:
           policy=os.environ['MATRIX_POLICY']; mode=os.environ['MATRIX_MODE']
           audit.POLICY['calendar']='preview_guide_google_calendar_network'
           p=pathlib.Path(os.environ['MATRIX_PROOF'])/mode
-          t=pathlib.Path(os.environ['RUNNER_TEMP'])/(mode+'-resource-table.txt')
+          t=p/'resource-table.txt'
           print(audit.resolve_policy((p/'manifest-tree.txt').read_text(),t.read_text(),policy)[1])
           PY
             )"
-            "$analyzer" resources xml --file "/$policy_path" "$apk" > "$proof/$mode/network.xml"
+            "$tools/aapt" dump xmltree "$apk" "$policy_path" > "$proof/$mode/network-tree.txt"
             unzip -Z1 "$apk" | grep -E '^classes([0-9]+)?\.dex$' | while read -r dex; do
               unzip -p "$apk" "$dex" > "$RUNNER_TEMP/probe.dex"
               "$tools/dexdump" "$RUNNER_TEMP/probe.dex" > "$RUNNER_TEMP/probe.dump"
@@ -262,6 +259,83 @@ jobs:
           baseline={}; active={}; ond=None
           def exports(doc):
               return {(e.tag,e.get(ns+'name'),e.get(ns+'permission')) for e in doc.find('application') if e.get(ns+'exported')=='true'}
+          def compiled_network(tree):
+              root=None; stack=[]
+              for raw in tree.splitlines():
+                  if not raw.strip(): continue
+                  indent=len(raw)-len(raw.lstrip()); line=raw.strip()
+                  elem=re.fullmatch(r'E: ([A-Za-z][A-Za-z0-9-]*) \(line=[0-9]+\)',line)
+                  if elem:
+                      while stack and indent<=stack[-1][0]: stack.pop()
+                      node=ET.Element(elem[1])
+                      if stack: stack[-1][1].append(node)
+                      else:
+                          assert root is None,'Multiple compiled policy roots'
+                          root=node
+                      stack.append((indent,node)); continue
+                  assert stack and indent>stack[-1][0],('Unexpected compiled policy row',line)
+                  node=stack[-1][1]
+                  attr=re.fullmatch(r'A: (cleartextTrafficPermitted|includeSubdomains)(?:\(0x[0-9a-fA-F]{8}\))?=\(type 0x12\)0x(0|ffffffff)(?:\s+\(Raw: "(?:true|false)"\))?',line)
+                  cert=re.fullmatch(r'A: src(?:\(0x[0-9a-fA-F]{8}\))?="system"(?: \(Raw: "system"\))?',line)
+                  data=re.fullmatch(r'C: "([A-Za-z0-9.-]+)"',line)
+                  if attr:
+                      assert attr[1] not in node.attrib
+                      node.set(attr[1],'false' if attr[2]=='0' else 'true')
+                  elif cert:
+                      assert 'src' not in node.attrib; node.set('src','system')
+                  elif data:
+                      assert node.tag=='domain' and node.text is None; node.text=data[1]
+                  else: raise AssertionError(('Unrecognized compiled policy row',line))
+              assert root is not None
+              return root
+          def resource_index(table):
+              ids={}; names={}
+              for row in table.splitlines():
+                  hit=re.fullmatch(r'\s*spec resource (0x[0-9a-fA-F]{8})\s+([A-Za-z0-9_.]+:[A-Za-z0-9_]+/[A-Za-z0-9_.]+):.*',row)
+                  if not hit: continue
+                  rid=int(hit[1],16); qualified=hit[2]
+                  assert rid not in ids and qualified not in names,('Ambiguous resource table',rid,qualified)
+                  ids[rid]=qualified; names[qualified]=rid
+              assert ids,'Missing resource table names'
+              return ids
+          def normalize_compiled_resources(doc, packaged, table):
+              allowed={('application','theme'):'@style/AppTheme',('application','icon'):'@mipmap/ic_launcher',('application','roundIcon'):'@mipmap/ic_launcher',('application','localeConfig'):'@xml/vuelty_locales',('meta-data','resource'):'@xml/preview_update_paths'}
+              index=resource_index(table)
+              expected_package='com.vuelty.travel.preview'
+              app=doc.find('application'); textapp=packaged.find('application')
+              assert app is not None and textapp is not None
+              pairs=[(app,textapp)]; providers=[x for x in app if x.tag=='provider']
+              for provider in providers:
+                  if provider.get(ns+'name')!='com.vuelty.travel.VueltyPreviewUpdateProvider': continue
+                  assert provider.get(ns+'authorities')=='com.vuelty.travel.preview.preview.updates' and provider.get(ns+'exported')=='false' and provider.get(ns+'grantUriPermissions')=='true'
+                  other=[x for x in textapp if x.tag=='provider' and x.get(ns+'name')==provider.get(ns+'name')]
+                  assert len(other)==1
+                  for meta in provider.findall('meta-data'):
+                      if meta.get(ns+'name')!='android.support.FILE_PROVIDER_PATHS': continue
+                      textmeta=[x for x in other[0].findall('meta-data') if x.get(ns+'name')==meta.get(ns+'name')]
+                      assert len(textmeta)==1; pairs.append((meta,textmeta[0]))
+              normalized=[]
+              for node,textnode in pairs:
+                  for tag,key in allowed:
+                      if node.tag!=tag: continue
+                      a=ns+key; value=node.get(a); expected=textnode.get(a)
+                      assert value and re.fullmatch(r'@ref/0x[0-9a-fA-F]{8}',value),(tag,key,'missing compiled local ref',value)
+                      rid=int(value.removeprefix('@ref/'),16)
+                      assert rid in index,(tag,key,'unknown resource ID',value)
+                      qualified=index[rid]
+                      assert expected==allowed[(tag,key)], (tag,key,'unexpected packaged resource',expected)
+                      assert qualified==expected_package+':'+expected[1:], (tag,key,value,qualified,expected)
+                      node.set(a,expected); normalized.append((tag,key,value,qualified))
+              assert len(normalized)==len(allowed),(len(normalized),normalized)
+              return normalized
+          def dependency_graph(text):
+              lines=text.splitlines()
+              start=[i for i,x in enumerate(lines) if x=="releaseRuntimeClasspath - Runtime classpath of '/release'."]
+              end=[i for i,x in enumerate(lines) if x=='(c) - A dependency constraint, not a dependency. The dependency affected by the constraint occurs elsewhere in the tree.']
+              assert len(start)==len(end)==1 and start[0]<end[0] and not lines[end[0]-1]
+              graph=tuple(lines[start[0]:end[0]-1])
+              assert len(graph)>100 and any(x.startswith('+--- ') for x in graph)
+              return graph
           for mode in modes:
               d=mode in ('drive','both'); c=mode in ('calendar','both'); on=d or c
               policy='preview_guide_google_drive_network' if d else 'preview_guide_google_calendar_network' if c else 'preview_guide_network'
@@ -270,22 +344,30 @@ jobs:
                   names=z.namelist(); assert len(names)==len(set(names))
                   assert not any(x.lower().endswith(('.litertlm','.tflite','.gguf','.safetensors','/liblitertlm_jni.so')) for x in names)
                   assert not any(x.upper().startswith('META-INF/') and x.upper().endswith(('.RSA','.DSA','.EC','.SF')) for x in names)
-              net=ET.parse(path/'network.xml').getroot(); expected=audit.HOSTS+(audit.GOOGLE if d else ('www.googleapis.com',) if c else ())
-              domain=net.find('domain-config'); assert domain is not None
-              found=[x.text.strip() for x in domain.findall('domain')]; assert sorted(found)==sorted(expected),(mode,found,expected)
-              # Preserve original strict trust structure; calendar XML has the same ordered normal hosts with googleapis first.
-              if c and not d:
-                  nodes=list(domain.findall('domain')); anchor=domain.find('trust-anchors')
-                  assert anchor is not None and list(domain)[-1] is anchor
-                  for node in nodes: domain.remove(node)
-                  for hostname in audit.HOSTS: domain.insert(len(domain)-1,next(x for x in nodes if x.text.strip()==hostname))
-                  google=next(x for x in nodes if x.text.strip()=='www.googleapis.com')
-                  assert google.attrib=={'includeSubdomains':'false'} and len(google)==0
-                  audit.network(net,False)
-              else: audit.network(net,d)
+              net=compiled_network((path/'network-tree.txt').read_text())
+              expected=audit.HOSTS+audit.GOOGLE if d else ('www.googleapis.com',)+audit.HOSTS if c else audit.HOSTS
+              assert net.tag=='network-security-config' and not net.attrib and not net.text
+              assert [x.tag for x in net]==['base-config','domain-config']
+              base,domain=list(net)
+              assert base.attrib==domain.attrib=={'cleartextTrafficPermitted':'false'}
+              assert not base.text and not domain.text
+              assert len(base)==1 and base[0].tag=='trust-anchors' and not base[0].attrib and not base[0].text and len(base[0])==0
+              domains=list(domain.findall('domain')); found=tuple(x.text for x in domains)
+              assert found==expected,(mode,found,expected)
+              assert all(x.attrib=={'includeSubdomains':'false'} and len(x)==0 for x in domains)
+              assert len(domain)==len(domains)+1 and domain[-1].tag=='trust-anchors'
+              anchors=domain[-1]; assert not anchors.attrib and not anchors.text and len(anchors)==1
+              assert anchors[0].tag=='certificates' and anchors[0].attrib=={'src':'system'} and not anchors[0].text and len(anchors[0])==0
               assert legacy not in (path/'manifest-tree.txt').read_text()
               for filename in manifests:
                   doc=ET.parse(path/filename).getroot(); audit.verify_identity(doc,policy,filename!='apk-manifest.xml')
+                  if filename=='apk-manifest.xml':
+                      audit.POLICY['calendar']='preview_guide_google_calendar_network'
+                      rid,archive_path=audit.resolve_policy((path/'manifest-tree.txt').read_text(),(path/'resource-table.txt').read_text(),policy)
+                      assert doc.find('application').get(ns+'networkSecurityConfig')=='@ref/0x'+rid
+                      with zipfile.ZipFile(apk) as z: assert archive_path in z.namelist()
+                      normalized=normalize_compiled_resources(doc,ET.parse(path/'packaged-manifest.xml').getroot(),(path/'resource-table.txt').read_text())
+                      print(mode,'compiled resource name evidence',normalized)
                   app=doc.find('application'); assert not any(e.get(ns+'name')==legacy for e in app)
                   perms=audit.permissions(doc); names={e.get(ns+'name') for e in doc if e.tag.startswith('uses-permission')}
                   assert not names & forbidden_permissions
@@ -301,15 +383,17 @@ jobs:
                       assert shape['root-other']==s0['root-other'],(mode,filename,'root declarations changed')
                       print(mode,filename,'authority metadata/components delta', [k for k in shape if shape[k]!=s0[k]])
                       extra=[e for e in app if e.tag in audit.COMPONENTS and audit.shape(e) not in s0['components']]
-                      assert all(e.get(ns+'exported')=='false' for e in extra),(mode,filename,'unexpected component')
+                      assert len(extra)==2 and all(e.tag=='activity' and e.get(ns+'exported')=='false' and e.get(ns+'permission') is None for e in extra),(mode,filename,'unexpected component')
+                      assert {e.get(ns+'name') for e in extra}=={'com.google.android.gms.auth.api.signin.internal.SignInHubActivity','com.google.android.gms.common.api.GoogleApiActivity'},(mode,filename,'unexpected Google activities')
                       if mode=='drive': active[filename]=shape
                       else: assert shape==active[filename],(mode,filename,'opt-in authority differs')
               deps=(path/'dependencies.txt').read_text(); assert not re.search(r'\b(?:FAILED|UNRESOLVED|Could not resolve|Could not find)\b',deps,re.I)
               auth=[line for line in deps.splitlines() if re.search(r'com\.google\.android\.gms:play-services-auth:',line)]
               assert bool(auth)==on,(mode,'unexpected or missing auth coordinate')
               assert all(re.search(r'com\.google\.android\.gms:play-services-auth:22\.0\.0(?:\s|$)',line) and ' -> ' not in line for line in auth),(mode,'auth substitution or unpinned version',auth)
-              if mode=='drive': ond=deps
-              elif on: assert deps==ond,(mode,'different Google dependency graph')
+              graph=dependency_graph(deps)
+              if mode=='drive': ond=graph
+              elif on: assert graph==ond,(mode,'different Google dependency graph')
               dex=(path/'dex.txt').read_text(); assert ('Lcom/google/android/gms/auth/api/identity/AuthorizationRequest;' in dex)==on
               cb=(path/'calendar.bytecode').read_text(); db=(path/'drive.bytecode').read_text()
               assert ('GoogleCalendarConnectDialog' in cb)==c
@@ -340,9 +424,74 @@ jobs:
               grep -E 'Google (Drive|Calendar) opt-in is limited to the slim Normal Preview distribution.' "$RUNNER_TEMP/google-reject.log"
             done
           done
+      - name: Execute exact planner and receipt unit fixtures
+        run: |
+          set -euo pipefail
+          gradle --no-daemon -p android :app:testDebugUnitTest --tests com.vuelty.travel.TripCalendarSyncPlanTest --tests com.vuelty.travel.GoogleCalendarConnectionCoordinatorTest
+          proof="$RUNNER_TEMP/vuelty-google-matrix/unit"
+          mkdir -p "$proof"
+          cp android/app/build/test-results/testDebugUnitTest/TEST-*.xml "$proof/"
+          python3 - "$proof" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          from pathlib import Path
+          from collections import Counter
+          import sys,xml.etree.ElementTree as ET
+          cases=[c for f in Path(sys.argv[1]).glob('TEST-*.xml') for c in ET.parse(f).iter('testcase')]
+          counts=Counter(c.get('classname') for c in cases)
+          assert counts=={'com.vuelty.travel.TripCalendarSyncPlanTest':21,'com.vuelty.travel.GoogleCalendarConnectionCoordinatorTest':12},counts
+          assert len({(c.get('classname'),c.get('name')) for c in cases})==33
+          assert all(c.find(t) is None for c in cases for t in ('skipped','failure','error'))
+          print('PASS 21 planner/mutation + 12 coordinator unit fixtures')
+          PY
+      - name: Assemble exact Debug app and Room instrumentation APKs before emulator
+        run: gradle --no-daemon -p android :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Enable hardware acceleration for isolated Room fixtures
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          test -r /dev/kvm && test -w /dev/kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: >-
+            gradle --no-daemon -p android :app:connectedDebugAndroidTest
+            '-Pandroid.testInstrumentationRunnerArguments.class=com.vuelty.travel.TripCalendarMutationJournalRoomTest,com.vuelty.travel.NewTripImportRoomTest#explicitPreviewThenOneAtomicCreatePreservesCanonicalWorkbookAndExactTiming,com.vuelty.travel.TravelTimingPersistenceTest#versionOneRowsMigrateWithoutInventingTiming,com.vuelty.travel.TripSyncCanonicalRoomTest#committedCanonicalRoundtripAndSafeProjectionSurviveReopen,com.vuelty.travel.TripSyncPersistenceRoomTest#migrationPreservesOldRowsAndDraftSurvivesReopenWithoutCalendarProjection'
+      - name: Verify exact six journal and four regression device results
+        run: |
+          set -euo pipefail
+          proof="$RUNNER_TEMP/vuelty-google-matrix/room"
+          mkdir -p "$proof"
+          cp -R android/app/build/outputs/androidTest-results/. "$proof/"
+          python3 - "$proof" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          from pathlib import Path
+          import sys,xml.etree.ElementTree as ET
+          expected={('TripCalendarMutationJournalRoomTest',m) for m in (
+            'confirmedMirrorReceiptReopensAndDoesNotAlterCanonicalOrLegacy',
+            'unresolvedLostAckSurvivesReopenAndNeverResends',
+            'changedLocalRevisionDuringWireRetainsPendingEvenAfterExactReadback',
+            'migration4to5PreservesEveryExistingRowAndCanonicalFingerprint',
+            'localDeleteScrubsJournalButDigestPreventsSameTripReimportReplay',
+            'exactReserveRejectsTamperedRequestAndStaleLocalRowBeforeWire')}
+          expected.update({
+            ('NewTripImportRoomTest','explicitPreviewThenOneAtomicCreatePreservesCanonicalWorkbookAndExactTiming'),
+            ('TravelTimingPersistenceTest','versionOneRowsMigrateWithoutInventingTiming'),
+            ('TripSyncCanonicalRoomTest','committedCanonicalRoundtripAndSafeProjectionSurviveReopen'),
+            ('TripSyncPersistenceRoomTest','migrationPreservesOldRowsAndDraftSurvivesReopenWithoutCalendarProjection')})
+          cases=[c for f in Path(sys.argv[1]).rglob('TEST-*.xml') for c in ET.parse(f).iter('testcase')]
+          actual={(c.get('classname'),c.get('name')) for c in cases}
+          assert len(cases)==10 and actual=={('com.vuelty.travel.'+cl,m) for cl,m in expected},actual
+          assert all(c.find(t) is None for c in cases for t in ('skipped','failure','error'))
+          print('PASS 6 actual Room journal/migration/restart fixtures + 4 targeted existing regressions')
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: integrated-google-unsigned-evidence
-          path: ${{ runner.temp }}/vuelty-google-matrix/
-          if-no-files-found: ignore
+          path: |
+            ${{ runner.temp }}/vuelty-google-matrix/
+            android/app/build/test-results/testDebugUnitTest/
+            android/app/build/outputs/androidTest-results/
+          if-no-files-found: error
