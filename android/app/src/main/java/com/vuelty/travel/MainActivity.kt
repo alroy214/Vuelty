@@ -717,27 +717,14 @@ class MainActivity:ComponentActivity(){
                     }
                     if (view != CalendarDisplay.FOUR_DAYS && canUseActions) scheduleActions(null, null)
                     if (view == CalendarDisplay.MONTH && resolvedSurface != "month") {
-                        CalendarRangeOverview(
-                            gridDays.first(), gridDays.last(), day, trip.start..trip.end, events, stays, labels,
-                            multiMonth = resolvedSurface == "long", modifier = Modifier.weight(1f), onPage = { delta -> pageFromSurface(delta) },
-                        ) { selectedDate ->
-                            day = selectedDate
-                            openDayDetail()
-                        }
-                    } else if (view == CalendarDisplay.MONTH) {
-                        CalendarMonthOverview(
-                            tripMonthRows(trip.start, trip.end, day, calendarLocale),
-                            day,
-                            events,
-                            stays,
-                            labels,
-                            Modifier.weight(1f),
-                            onPage = { delta -> pageFromSurface(delta) },
-                        ) { selectedDate ->
-                            day = selectedDate
-                            openDayDetail()
-                        }
-                    } else if (view == CalendarDisplay.WEEK) {
+                        CalendarAdjacentPreviewSurface(Modifier.weight(1f), calendarRtl, previousPreview = if (windowStart > trip.start) { { val previewDays = (0L until span).map { windowStart.minusDays(span - it) }.let { if (rangeExplicit) it else it.filter { d -> d <= trip.end } }; CalendarRangeOverview(previewDays.first(), previewDays.last(), previewDays.first(), trip.start..trip.end, events, stays, labels, multiMonth = resolvedSurface == "long", modifier = Modifier.fillMaxSize(), onPage = {}) {} } } else null, nextPreview = if (windowStart < lastWindowStart) { { val previewDays = (0L until span).map { windowStart.plusDays(span + it) }.let { if (rangeExplicit) it else it.filter { d -> d <= trip.end } }; CalendarRangeOverview(previewDays.first(), previewDays.last(), previewDays.first(), trip.start..trip.end, events, stays, labels, multiMonth = resolvedSurface == "long", modifier = Modifier.fillMaxSize(), onPage = {}) {} } } else null) {
+CalendarRangeOverview(gridDays.first(), gridDays.last(), day, trip.start..trip.end, events, stays, labels, multiMonth = resolvedSurface == "long", modifier = Modifier.fillMaxSize(), onPage = { delta -> pageFromSurface(delta) }) { selectedDate -> day = selectedDate; openDayDetail() }
+}
+} else if (view == CalendarDisplay.MONTH) {
+CalendarAdjacentPreviewSurface(Modifier.weight(1f), calendarRtl, previousPreview = if (java.time.YearMonth.from(day) > java.time.YearMonth.from(trip.start)) { { CalendarMonthOverview(tripMonthRows(trip.start, trip.end, day.minusMonths(1), calendarLocale), day.minusMonths(1), events, stays, labels, Modifier.fillMaxSize(), onPage = {}) {} } } else null, nextPreview = if (java.time.YearMonth.from(day) < java.time.YearMonth.from(trip.end)) { { CalendarMonthOverview(tripMonthRows(trip.start, trip.end, day.plusMonths(1), calendarLocale), day.plusMonths(1), events, stays, labels, Modifier.fillMaxSize(), onPage = {}) {} } } else null) {
+CalendarMonthOverview(tripMonthRows(trip.start, trip.end, day, calendarLocale), day, events, stays, labels, Modifier.fillMaxSize(), onPage = { delta -> pageFromSurface(delta) }) { selectedDate -> day = selectedDate; openDayDetail() }
+}
+} else if (view == CalendarDisplay.WEEK) {
                         key(week.first()) {
                             val revision = snapshot.revision
                             var arrivals by remember(repository, trip.id, week, revision) {
@@ -748,7 +735,8 @@ class MainActivity:ComponentActivity(){
                                     repository.savedTransitArrivalsByDay(trip.id, week.toSet(), revision)
                                 }
                             }
-                            CalendarWeekAgenda(week, day, events, calendarLocale, Modifier.weight(1f),
+                            CalendarAdjacentPreviewSurface(Modifier.weight(1f), calendarRtl, previousPreview = if (windowStart > trip.start) { { val previewWeek = (0L until span).map { windowStart.minusDays(span - it) }.let { if (rangeExplicit) it else it.filter { d -> d <= trip.end } }; CalendarWeekAgenda(previewWeek, previewWeek.firstOrNull() ?: day, events, calendarLocale, Modifier.fillMaxSize(), arrivals = null, stays = stays, onPage = {}, overnight = workspace.plannedOvernight, revision = revision, onOpenDay = {}, onEvent = {}, onArrival = { _, _ -> }) } } else null, nextPreview = if (windowStart < lastWindowStart) { { val previewWeek = (0L until span).map { windowStart.plusDays(span + it) }.let { if (rangeExplicit) it else it.filter { d -> d <= trip.end } }; CalendarWeekAgenda(previewWeek, previewWeek.firstOrNull() ?: day, events, calendarLocale, Modifier.fillMaxSize(), arrivals = null, stays = stays, onPage = {}, overnight = workspace.plannedOvernight, revision = revision, onOpenDay = {}, onEvent = {}, onArrival = { _, _ -> }) } } else null) {
+CalendarWeekAgenda(week, day, events, calendarLocale, Modifier.fillMaxSize(),
                                 arrivals = arrivals, stays = stays, onPage = { delta -> pageWeekFromSurface(delta) }, overnight = workspace.plannedOvernight,
                                 revision = revision, onOpenDay = {
                                     day = it
@@ -760,9 +748,11 @@ class MainActivity:ComponentActivity(){
                                         detail = current
                                     }
                                 })
-                        }
-                    } else if (view == CalendarDisplay.DAY) {
-                        Column(Modifier.weight(1f).fillMaxWidth().testTag("calendar-day-body")
+}
+}
+} else if (view == CalendarDisplay.DAY) {
+                        CalendarAdjacentPreviewSurface(Modifier.weight(1f), calendarRtl, previousPreview = if (day > trip.start) { { val previewDay = day.minusDays(1); Column(Modifier.fillMaxSize().pageFromCalendarSurface(calendarRtl) {}.padding(horizontal = 10.dp)) { Text(labels.longDay(previewDay), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 8.dp)); stays.filter { previewDay >= it.checkIn && previewDay < it.checkOut }.forEach { stay -> Text(stay.name, modifier = Modifier.padding(vertical = 4.dp)) }; events.filter { it.date == previewDay }.sortedBy { it.start }.forEach { event -> EventCard(event, Modifier.fillMaxWidth().padding(vertical = 4.dp).heightIn(min = 64.dp)) {} } } } } else null, nextPreview = if (day < trip.end) { { val previewDay = day.plusDays(1); Column(Modifier.fillMaxSize().pageFromCalendarSurface(calendarRtl) {}.padding(horizontal = 10.dp)) { Text(labels.longDay(previewDay), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 8.dp)); stays.filter { previewDay >= it.checkIn && previewDay < it.checkOut }.forEach { stay -> Text(stay.name, modifier = Modifier.padding(vertical = 4.dp)) }; events.filter { it.date == previewDay }.sortedBy { it.start }.forEach { event -> EventCard(event, Modifier.fillMaxWidth().padding(vertical = 4.dp).heightIn(min = 64.dp)) {} } } } } else null) {
+Column(Modifier.fillMaxSize().testTag("calendar-day-body")
                             .pageFromCalendarSurface(calendarRtl) { pageFromSurface(it) }
                             .padding(horizontal=10.dp).verticalScroll(rememberScrollState())){
                             Text(labels.longDay(day),fontSize=14.sp,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.padding(vertical=10.dp))
@@ -833,9 +823,10 @@ class MainActivity:ComponentActivity(){
                             }
                             if (dayEvents.isEmpty() && savedArrivals?.isEmpty() == true) {
                                 Text("No events", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                    }else{
+}
+}
+}
+}else{
                         Box(Modifier.weight(1f)){
                             gridState.SaveableStateProvider("four-day-grid") {
                                 val revision = snapshot.revision
@@ -856,7 +847,9 @@ class MainActivity:ComponentActivity(){
                                         if(problem!=null)notice=problem else moveProposal=candidate
                                     },
                                     timingRecords = workspace.eventsWithTimingRecord,
-                                    toolbar = scheduleActions,
+                                    previousDays = if (windowStart > trip.start) (0L until span).map { windowStart.minusDays(span - it) }.let { if (rangeExplicit) it else it.filter { d -> d <= trip.end } } else null,
+nextDays = if (windowStart < lastWindowStart) (0L until span).map { windowStart.plusDays(span + it) }.let { if (rangeExplicit) it else it.filter { d -> d <= trip.end } } else null,
+toolbar = scheduleActions,
                                     onResize = { candidate ->
                                         val issue = validate(candidate, events)
                                         if (issue != null) notice = issue
@@ -1231,10 +1224,13 @@ private fun CompactScheduleActions(
 @Composable private fun CalendarGrid(days:List<LocalDate>,selectedDay:LocalDate,events:List<Event>,stays:List<Stay>,trip:Trip,onEvent:(Event)->Unit,onStay:(Stay)->Unit,onDay:(LocalDate)->Unit,onSlot:(LocalDate,LocalTime)->Unit,onPage:(Long)->Unit,onMove:(Event)->Unit,
     timingRecords: Set<String>, arrivalCounts: Map<LocalDate, Int>, onResize: (Event) -> Unit,
     toolbar: @Composable (Float?, ((Float) -> Unit)?) -> Unit,
-){
+    previousDays: List<LocalDate>? = null, nextDays: List<LocalDate>? = null,
+    previewOnly: Boolean = false, initialScrollPx: Int? = null, initialZoom: Float? = null,
+    previewHourHeight: androidx.compose.ui.unit.Dp? = null,
+) {
     val density=LocalDensity.current
     val labels = rememberCalendarDisplayDates()
-    var zoom by rememberSaveable { mutableFloatStateOf(CALENDAR_ZOOM_DEFAULT) }
+    var zoom by rememberSaveable { mutableFloatStateOf(initialZoom ?: CALENDAR_ZOOM_DEFAULT) }
     val shown=events.filter{it.date in days && it.date in trip.start..trip.end}
     val firstHour=0
     val lastHour=24
@@ -1250,10 +1246,10 @@ private fun CompactScheduleActions(
             // Round down per column so the complete selected range fits the physical viewport.
             kotlin.math.floor((maxWidth - rail).toPx().coerceAtLeast(0f) / days.size.coerceAtLeast(1)).toDp()
         }
-        val hourHeight=((maxHeight-80.dp)/12).coerceIn(40.dp,64.dp)*zoom
+        val hourHeight=previewHourHeight ?: ((maxHeight-80.dp)/12).coerceIn(40.dp,64.dp)*zoom
         val hourPx=with(density){hourHeight.toPx()}
         // Initial focus is separate from the full scroll range; user scroll is retained.
-        val scroll=rememberScrollState(initial=(hourPx*initialHour).roundToInt())
+        val scroll=rememberScrollState(initial=initialScrollPx ?: (hourPx*initialHour).roundToInt())
         val scope = rememberCoroutineScope()
         var pendingZoomAnchor by remember { mutableStateOf<CalendarZoomAnchor?>(null) }
         val updateZoom: (Float, Float) -> Unit = { next, focalY ->
@@ -1284,7 +1280,13 @@ private fun CompactScheduleActions(
         val colPx=with(density){colWidth.toPx()}
         var dragPreview by remember(trip.id, days, hourPx, colPx) { mutableStateOf<Event?>(null) }
         Column(Modifier.fillMaxSize()){
-            toolbar(zoom) { updateZoom(it, 0f) }
+            if (!previewOnly) toolbar(zoom){ updateZoom(it,0f) }
+        CalendarAdjacentPreviewSurface(
+            modifier = Modifier.weight(1f).fillMaxWidth(), rtl = rtl, enabled = !previewOnly,
+            previousPreview = previousDays?.let { previewDays -> { CalendarGrid(previewDays, selectedDay, events, stays, trip, {}, {}, onDay = {}, onSlot = { _, _ -> }, onPage = {}, onMove = {}, timingRecords = timingRecords, arrivalCounts = arrivalCounts, onResize = {}, toolbar = { _, _ -> }, previewOnly = true, initialScrollPx = scroll.value, initialZoom = zoom, previewHourHeight = hourHeight) } },
+            nextPreview = nextDays?.let { previewDays -> { CalendarGrid(previewDays, selectedDay, events, stays, trip, {}, {}, onDay = {}, onSlot = { _, _ -> }, onPage = {}, onMove = {}, timingRecords = timingRecords, arrivalCounts = arrivalCounts, onResize = {}, toolbar = { _, _ -> }, previewOnly = true, initialScrollPx = scroll.value, initialZoom = zoom, previewHourHeight = hourHeight) } },
+        ) {
+        Column(Modifier.fillMaxSize()){
             Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).height(44.dp)
                 .testTag("calendar-grid-dates").pageFromCalendarSurface(rtl) { currentPage(it) },
                 verticalAlignment=Alignment.CenterVertically){
@@ -1483,6 +1485,8 @@ private fun CompactScheduleActions(
                     }
                 }
             }
+        }
+        }
         }
         dragPreview?.let { candidate ->
             Box(
