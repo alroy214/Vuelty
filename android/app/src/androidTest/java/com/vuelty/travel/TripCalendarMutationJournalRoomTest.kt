@@ -525,4 +525,121 @@ class TripCalendarMutationJournalRoomTest {
             assertTrue(dao.readCanonicalSync(id) is TripSyncCanonicalRead.Current)
         }
     }
+
+    private inner class InboundWireFixture:GoogleCalendarTransport {
+        val calls=mutableListOf<GoogleCalendarRequest>()
+        var answer:(GoogleCalendarRequest)->GoogleCalendarResponse={error("Unexpected read")}
+        override fun exchange(request:GoogleCalendarRequest,token:String):GoogleCalendarResponse{
+            assertEquals("synthetic-token",token)
+            if(request.uri.path=="/calendar/v3/calendars"||request.uri.path=="/calendar/v3/calendars/"+calendar)
+                return GoogleCalendarResponse(200,JSONObject().put("id",calendar).put("etag","\"calendar-etag\""))
+            calls+=request
+            assertEquals(GoogleCalendarMethod.GET,request.method);assertNull(request.body)
+            assertTrue(request.freshMirror);assertNotNull(request.deadlineNanos)
+            assertEquals("www.googleapis.com",request.uri.host)
+            return answer(request)
+        }
+        fun connected():VueltyGoogleCalendarSession{
+            val s=VueltyGoogleCalendarSession.fromGoogleConsent(setOf(VUELTY_GOOGLE_CALENDAR_SCOPE),"synthetic-token",this)
+            coordinator.connectAfterApprovalWithReceipt(account,coordinator.choice(account),s){100L}
+            return s
+        }
+    }
+    private fun inboundMeta(uid:String,etag:String?="\"event-etag\"",status:String="confirmed"):JSONObject =
+        JSONObject().put("id",uid).put("status",status).apply{etag?.let{put("etag",it)}}
+    private fun inboundResponse(rows:List<JSONObject>,page:String?=null,sync:String?=null)=
+        GoogleCalendarResponse(200,JSONObject().put("items",org.json.JSONArray(rows)).apply{
+            page?.let{put("nextPageToken",it)};sync?.let{put("nextSyncToken",it)}
+        })
+    private fun inboundDetail(etag:String,title:String="Changed title")=
+        GoogleCalendarResponse(200,JSONObject(checkNotNull(TripCalendarSyncPlan.confirmedMirrorCreateRequest(binding,event)).body)
+            .put("etag",etag).put("summary",title).put("eventType","default"))
+    @Test fun inboundTransportUsesMetadataAndOnlyChangedOwnedDetailsThenRecoversPendingAfterReopen(){
+        val wire=InboundWireFixture()
+        val eventPath="/calendar/v3/calendars/"+calendar+"/events"
+        open().withFixture{db->
+            seed(db);val dao=db.travelDao();val before=dao.readSyncAnchor(id);val session=wire.connected()
+            assertEquals(TripCalendarMutationResult.SAVED,apply(RoomTripCalendarMutationStore(db,coordinator,account,session),Port()))
+            val owner=checkNotNull(bindingMemory.load());val revision=checkNotNull(dao.trip(id)).revision
+            val runtime=RoomTripCalendarInboundRuntime(db,coordinator,account,session)
+            wire.answer={r->
+                assertEquals(eventPath,r.uri.path)
+                assertTrue(r.uri.query.contains("fields=items(id,etag,status),nextPageToken,nextSyncToken"))
+                assertFalse(r.uri.query.contains("summary"));assertFalse(r.uri.query.contains("syncToken="))
+                inboundResponse(listOf(inboundMeta(remoteId),inboundMeta("ordinary-native")),sync="sync-1")
+            }
+            assertEquals(TripCalendarInboundRefresh.Unavailable,runtime.refreshAfterApproval(binding,revision,owner,false))
+            assertEquals(TripCalendarInboundRefresh.Unavailable,runtime.refreshAfterApproval(binding,revision,owner,true){false})
+            assertEquals(TripCalendarInboundRefresh.Unavailable,runtime.refreshAfterApproval(binding,revision+1,owner,true))
+            assertTrue(wire.calls.isEmpty())
+            val normalAnswer=wire.answer;var active=true
+            wire.answer={active=false;inboundResponse(listOf(inboundMeta(remoteId,"\"new-tag\"")),sync="discard-cancelled")}
+            assertEquals(TripCalendarInboundRefresh.Unavailable,runtime.refreshAfterApproval(binding,revision,owner,true){active})
+            assertEquals(1,wire.calls.size);assertNull(dao.calendarInboundCheckpoint(id,binding.accountKey,calendar))
+            wire.calls.clear();wire.answer=normalAnswer
+            assertEquals(TripCalendarInboundRefresh.Unchanged,runtime.refreshAfterApproval(binding,revision,owner,true))
+            assertEquals(1,wire.calls.size)
+            wire.answer={r->
+                if(r.uri.path==eventPath){
+                    when {
+                        r.uri.query.contains("syncToken=sync-1")->GoogleCalendarResponse(410)
+                        r.uri.query.contains("pageToken=page-2")->inboundResponse(listOf(inboundMeta("other-native")),sync="sync-2")
+                        else->inboundResponse(listOf(inboundMeta(remoteId,"\"new-tag\"")),page="page-2")
+                    }
+                }else{
+                    assertEquals(eventPath+"/"+remoteId,r.uri.path)
+                    assertTrue(r.uri.query.contains("maxAttendees=1"))
+                    assertTrue(r.uri.query.contains("attendees(self,responseStatus)"))
+                    inboundDetail("\"new-tag\"")
+                }
+            }
+            val result=runtime.refreshAfterApproval(binding,revision,owner,true) as TripCalendarInboundRefresh.Notices
+            assertEquals(TripCalendarInboundNoticeKind.CHANGED,result.pending.notices.single().kind)
+            assertEquals(2L,result.pending.generation);assertEquals(5,wire.calls.size)
+            assertEquals(1,wire.calls.count{it.uri.path==eventPath+"/"+remoteId})
+            val saved=checkNotNull(dao.calendarInboundCheckpoint(id,binding.accountKey,calendar))
+            assertEquals("sync-2",saved.cursor);assertFalse(checkNotNull(saved.stagedNotices).contains("Changed title"))
+            assertEquals(before,dao.readSyncAnchor(id))
+            session.disconnect()
+        }
+        open().withFixture{db->
+            val session=wire.connected();val dao=db.travelDao();val revision=checkNotNull(dao.trip(id)).revision
+            wire.answer={error("Pending review must not fetch")}
+            val result=RoomTripCalendarInboundRuntime(db,coordinator,account,session)
+                .refreshAfterApproval(binding,revision,checkNotNull(bindingMemory.load()),true) as TripCalendarInboundRefresh.Notices
+            assertEquals(2L,result.pending.generation);assertEquals(5,wire.calls.size)
+            session.disconnect()
+        }
+    }
+    @Test fun inboundTransportMismatchedDetailAndRepeatedMetadataCannotAdvanceAndCancellationNeedsReview(){
+        val wire=InboundWireFixture()
+        val eventPath="/calendar/v3/calendars/"+calendar+"/events"
+        open().withFixture{db->
+            seed(db);val dao=db.travelDao();val session=wire.connected()
+            assertEquals(TripCalendarMutationResult.SAVED,apply(RoomTripCalendarMutationStore(db,coordinator,account,session),Port()))
+            val owner=checkNotNull(bindingMemory.load());val revision=checkNotNull(dao.trip(id)).revision
+            val runtime=RoomTripCalendarInboundRuntime(db,coordinator,account,session)
+            wire.answer={r->if(r.uri.path==eventPath)
+                inboundResponse(listOf(inboundMeta(remoteId,"\"new-tag\"")),sync="discard")
+                else inboundDetail("\"later-tag\"")}
+            assertEquals(TripCalendarInboundRefresh.Unavailable,runtime.refreshAfterApproval(binding,revision,owner,true))
+            assertNull(dao.calendarInboundCheckpoint(id,binding.accountKey,calendar))
+            wire.answer={r->
+                assertEquals(eventPath,r.uri.path)
+                if(r.uri.query.contains("pageToken=page-2"))inboundResponse(listOf(inboundMeta("ordinary-native")),sync="discard2")
+                else inboundResponse(listOf(inboundMeta("ordinary-native")),page="page-2")
+            }
+            assertEquals(TripCalendarInboundRefresh.Unavailable,runtime.refreshAfterApproval(binding,revision,owner,true))
+            assertNull(dao.calendarInboundCheckpoint(id,binding.accountKey,calendar))
+            wire.answer={r->
+                assertEquals(eventPath,r.uri.path)
+                inboundResponse(listOf(inboundMeta(remoteId,null,"cancelled")),sync="real")
+            }
+            val result=runtime.refreshAfterApproval(binding,revision,owner,true) as TripCalendarInboundRefresh.Notices
+            assertEquals(TripCalendarInboundNoticeKind.CANCELLED,result.pending.notices.single().kind)
+            assertEquals(1L,result.pending.generation);assertEquals(raw(locked),dao.event(id,locked.eventUid))
+            assertEquals(5,wire.calls.size);assertEquals(1,wire.calls.count{it.uri.path==eventPath+"/"+remoteId})
+            session.disconnect()
+        }
+    }
 }
