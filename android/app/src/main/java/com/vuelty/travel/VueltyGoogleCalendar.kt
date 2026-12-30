@@ -60,6 +60,20 @@ internal class VueltyGoogleCalendarSession private constructor(
         calendarId = id
     }
 
+    /** Release receipt path: GET only the exact locally bound secondary calendar. */
+    @Synchronized
+    internal fun verifyCalendarReceiptAfterApproval(id: String, approved: Boolean): String {
+        check(approved) { "Calendar verification needs approval" }
+        require(validVueltyCalendarId(id))
+        check(calendarId == null || calendarId == id) { "Unexpected existing destination" }
+        val read = call(GoogleCalendarMethod.GET, "/calendars/${googleSegment(id)}?fields=id,etag").ok()
+        if (read.opt("id") != id) throw IOException("Unexpected calendar identity")
+        val etag = (read.opt("etag") as? String)?.takeIf(::validVueltyCalendarEtag)
+            ?: throw IOException("Missing or invalid calendar ETag")
+        calendarId = id
+        return etag
+    }
+
     @Synchronized
     internal fun resumeReviewFrom(storedCursor: String?) {
         check(accessToken != null && calendarId != null) { "No bound calendar" }
@@ -245,6 +259,10 @@ private fun JSONObject.optional(field: String) = optString(field, "").takeIf { i
 internal fun validVueltyCalendarId(id: String): Boolean =
     id.length in 1..300 && id != "primary" && id.all { it.isLetterOrDigit() || it in "_.@-" } &&
         id.endsWith("@group.calendar.google.com")
+
+internal fun validVueltyCalendarEtag(etag: String): Boolean =
+    etag.length in 2..256 && etag.first() == '"' && etag.last() == '"' &&
+        etag.substring(1, etag.lastIndex).all { it.code == 0x21 || it.code in 0x23..0x7e }
 
 private fun googleSegment(value: String) = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
 private fun GoogleCalendarResponse.ok(): JSONObject {
