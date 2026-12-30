@@ -186,8 +186,12 @@ internal object TripSyncCanonical {
             val event=row.visible()
             val timing=row.interval()
             if(row.status==DriveSyncStatus.CONFIRMED){
-                if(old!=null&&old.locked&&row.locked&&old.asEvent()==event&&timing!=null&&old.resolved()==timing)
-                    pending(TripSyncProjection.PROJECTED_EVENT)
+                // Mark an already visible confirmed row only when this is an exact no-op.
+                // Existing locked rows retain their protection; unlocked rows require confirmed timing and active scenario.
+                val selectedConfirmed=row.timePrecision==DriveSyncPrecision.CONFIRMED&&
+                    (row.scenario=="ALL"||row.scenario==t.selectedScenario)
+                if(old!=null&&old.locked==row.locked&&old.asEvent()==event&&timing!=null&&old.resolved()==timing&&
+                    (row.locked||selectedConfirmed))pending(TripSyncProjection.PROJECTED_EVENT)
                 else pending(TripSyncProjection.PENDING_PROTECTION)
                 continue
             }
