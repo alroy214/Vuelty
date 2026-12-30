@@ -321,7 +321,7 @@ private fun GoogleCalendarConnectDialog(
                 }
                 if(validCallback&&session===current&&ownership==receipt&&sameWorkspace(approval.binding.tripUid,revision)) {
                     message=when(result) {
-                        TripCalendarMutationResult.SAVED,TripCalendarMutationResult.NO_CHANGE -> if(approval.previous!=null)R.string.google_calendar_plan_updated else R.string.google_calendar_event_added
+                        TripCalendarMutationResult.SAVED,TripCalendarMutationResult.NO_CHANGE -> if(approval.recoveryKey!=null)R.string.google_calendar_recovery_verified else if(approval.previous!=null)R.string.google_calendar_plan_updated else R.string.google_calendar_event_added
                         TripCalendarMutationResult.PENDING -> R.string.google_calendar_event_waiting
                         TripCalendarMutationResult.CONFLICT -> R.string.google_calendar_event_conflict
                         TripCalendarMutationResult.REVIEW -> R.string.google_calendar_event_review_again
@@ -346,6 +346,7 @@ private fun GoogleCalendarConnectDialog(
                             Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
 
                                 if(selection.event.status=="PLAN")Text(stringResource(R.string.google_calendar_plan_tentative))
+                                if(selection.recoveryKey!=null)Text(stringResource(R.string.google_calendar_recovery_intro))
                                 selection.previous?.let { previous ->
                                     Text(stringResource(R.string.google_calendar_plan_previous))
                                     Text(previous.base.title)
@@ -362,7 +363,7 @@ private fun GoogleCalendarConnectDialog(
                                     if(previous.base.city.isNotBlank()&&previous.base.city!=previous.base.location)Text(previous.base.city)
                                     if(previous.base.location.isNotBlank())Text(stringResource(R.string.google_calendar_event_location,previous.base.location))
                                     if(previous.base.notes.isNotBlank())Text(stringResource(R.string.google_calendar_event_notes,previous.base.notes))
-                                    Text(stringResource(R.string.google_calendar_plan_new))
+                                    Text(stringResource(if(selection.recoveryKey!=null)R.string.google_calendar_recovery_intended else R.string.google_calendar_plan_new))
                                 }
                                 Text(selection.event.title)
                                 Text(stringResource(when(selection.event.category) {
@@ -410,6 +411,7 @@ private fun GoogleCalendarConnectDialog(
 
                         when(val available=choices) {
                             TripCalendarCreateChoices.Unavailable -> item { Text(stringResource(R.string.google_calendar_event_review_again)) }
+                            TripCalendarCreateChoices.WorkbookPending -> item { Text(stringResource(R.string.google_calendar_workbook_pending)) }
                             is TripCalendarCreateChoices.Available -> {
                                 if(available.rows.isEmpty())item { Text(stringResource(R.string.google_calendar_event_empty)) }
                                 items(available.rows,key={it.event.eventUid}) { choice ->
@@ -425,6 +427,7 @@ private fun GoogleCalendarConnectDialog(
                                             if(reviewedRevision==currentWorkspace.calendar.revision&&approval.binding.tripUid==currentWorkspace.trip.id)selected=approval
                                         }){Column(Modifier.fillMaxWidth()){
                                             Text(choice.event.title)
+                                            if(approval.recoveryKey!=null)Text(stringResource(R.string.google_calendar_recovery_action))
                                             if(choice.event.status=="PLAN")Text(stringResource(R.string.google_calendar_plan_planned))
                                             CalendarMirrorEndpoint(choice.event.start,R.string.google_calendar_event_starts)
                                         }}
@@ -464,7 +467,7 @@ private fun GoogleCalendarConnectDialog(
                     val approved=checkNotNull(selected)
                     TextButton(enabled=!busy&&!disconnecting&&!saving,onClick={addSelected(approved)},
                         modifier=Modifier.testTag("google-calendar-confirm-event")) {
-                        Text(stringResource(if(approved.previous!=null)R.string.google_calendar_plan_update else R.string.google_calendar_event_add))
+                        Text(stringResource(if(approved.recoveryKey!=null)R.string.google_calendar_recovery_action else if(approved.previous!=null)R.string.google_calendar_plan_update else R.string.google_calendar_event_add))
                     }
                 }
                 session != null -> Unit
