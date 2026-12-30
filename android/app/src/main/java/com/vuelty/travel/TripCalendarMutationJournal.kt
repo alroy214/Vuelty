@@ -354,6 +354,10 @@ internal object TripCalendarInboundProjection {
     }catch(_:Exception){null}
 }
 
+
+/** Established receipt version; never created from an event-list response. */
+internal data class TripCalendarInboundReadReceipt(val base:TripCalendarSyncEvent,val etag:String)
+
 /** Atomic cursor plus staged notices, not an inbox/apply or mutation entry. Pending notices block
  * another sweep until a future explicitly reviewed reconciliation transaction resolves them. */
 internal class RoomTripCalendarInboundJournal(private val db:TravelDatabase,
@@ -396,6 +400,37 @@ internal class RoomTripCalendarInboundJournal(private val db:TravelDatabase,
         val initial=checkpoint?.takeIf{it.receiptKey==knownKey}?.cursor
         TripCalendarInboundLease(binding,owner,access,key,knownKey,initial,checkpoint)
     }
+
+    /** Revalidate exact workspace and lease before any network read; no DB lock crosses the wire. */
+    internal fun readLeaseReceipts(lease:TripCalendarInboundLease,workspaceRevision:Long):Map<String,TripCalendarInboundReadReceipt>?=
+        authorized(lease.binding){owner,access->
+            val b=lease.binding;val before=row(b);val known=receipts(b)
+            if(owner!=lease.ownership||access!=lease.access||before!=lease.checkpoint||
+                (before!=null&&!validCheckpoint(b,before))||before?.stagedNotices!=null||
+                before?.stagedAtLocalKey!=null||before?.generation==Long.MAX_VALUE||
+                dao.readSyncAnchor(b.tripUid)?.trip?.revision!=workspaceRevision||
+                localKey(b,known)!=lease.localKey||receiptKey(known)!=lease.receiptKey||
+                before?.takeIf{it.receiptKey==lease.receiptKey}?.cursor!=lease.initialCursor)return@authorized null
+            try {
+                val result=mutableMapOf<String,TripCalendarInboundReadReceipt>()
+                val ids=mutableSetOf<String>()
+                for(r in known){
+                    if(r.tripId!=b.tripUid||r.accountKey!=b.accountKey||r.calendarId!=b.calendarId||
+                        !ids.add(r.remoteId)||r.remoteId!=stableVueltyGoogleEventId(b.tripUid,r.eventUid))return@authorized null
+                    if(r.pendingKey!=null){
+                        if(!Regex("[0-9a-f]{64}").matches(r.pendingKey)||r.receiptCells!=null||r.remoteEtag!=null)return@authorized null
+                        continue
+                    }
+                    val base=receiptEvent(r.receiptCells?:return@authorized null)
+                    val etag=r.remoteEtag?.takeIf(::validVueltyCalendarEtag)?:return@authorized null
+                    if(base.tripUid!=b.tripUid||base.eventUid!=r.eventUid||
+                        TripCalendarSyncPlan.confirmedMirrorCreateRequest(b,base)==null)return@authorized null
+                    result[r.remoteId]=TripCalendarInboundReadReceipt(base,etag)
+                }
+                result.takeIf{it.isNotEmpty()}
+            }catch(_:Exception){null}
+        }
+
     /** Current account can recover staged notices after reconnect, but stale local evidence is
      * reported, not accepted. There is deliberately no confirmation/apply/clear operation. */
     fun pending(binding:TripCalendarSyncBinding):TripCalendarInboundPending?=authorized(binding){_,_->
@@ -409,10 +444,11 @@ internal class RoomTripCalendarInboundJournal(private val db:TravelDatabase,
     /** If a proven incremental sequence returned 410, an independently complete full sequence
      * replaces only the cursor and stages changes; no absence is treated as deletion. */
     fun stage(lease:TripCalendarInboundLease,pages:List<TripCalendarInboundPage>,
-        fullAfterGone:List<TripCalendarInboundPage>?=null):TripCalendarInboundStage=
+        fullAfterGone:List<TripCalendarInboundPage>?=null,workspaceRevision:Long?=null,continueReview:()->Boolean={true}):TripCalendarInboundStage=
         authorized(lease.binding){owner,access->
             val b=lease.binding; val before=row(b); val known=receipts(b)
             if(owner!=lease.ownership||access!=lease.access||before!=lease.checkpoint||
+                (workspaceRevision!=null&&dao.readSyncAnchor(b.tripUid)?.trip?.revision!=workspaceRevision)||
                 localKey(b,known)!=lease.localKey||receiptKey(known)!=lease.receiptKey||
                 before?.takeIf{it.receiptKey==lease.receiptKey}?.cursor!=lease.initialCursor)return@authorized TripCalendarInboundStage.STALE
             if(before!=null&&!validCheckpoint(b,before)||before?.stagedNotices!=null||before?.stagedAtLocalKey!=null||
@@ -435,6 +471,7 @@ internal class RoomTripCalendarInboundJournal(private val db:TravelDatabase,
                 catch(_:Exception){return@authorized TripCalendarInboundStage.INVALID}
             val next=TripCalendarInboundCheckpointRow(b.tripUid,b.accountKey,b.calendarId,complete.cursor,
                 (before?.generation?:0L)+1L,lease.receiptKey,staged,lease.localKey.takeIf{staged!=null})
+            if(!continueReview())return@authorized TripCalendarInboundStage.BLOCKED
             if(before==null)dao.insertCalendarInboundCheckpoint(next) else check(dao.updateCalendarInboundCheckpoint(next)==1)
             if(staged==null)TripCalendarInboundStage.ADVANCED else TripCalendarInboundStage.STAGED
         }?:TripCalendarInboundStage.BLOCKED
