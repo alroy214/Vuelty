@@ -104,6 +104,11 @@ def swipe_capture(prefix, y):
     shot(f"{prefix}-after-swipe.png")
     root = dump(f"{prefix}-after-swipe.xml")
     print(prefix, "after texts:", texts(root)[:40], flush=True)
+    if prefix == "calendar-default":
+        after = texts(root)
+        assert any("Day 5 morning" in t for t in after), "expected Day 5 page after swipe"
+        assert not any("Day 1 morning" in t for t in after), "Day 1 still visible after swipe"
+        print("GATE state-after-swipe PASS", flush=True)
     motion("DOWN", 830 if RTL else 250, y)
     time.sleep(0.2)
     drag_steps(830 if RTL else 250, 130 if RTL else 950, y, steps=10, pause=0.04)
