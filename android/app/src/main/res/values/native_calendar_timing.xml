@@ -1,0 +1,11 @@
+<resources>
+    <string name="native_calendar_timing_review">Review event time zone</string>
+    <string name="native_calendar_timing_zone_required">Confirm this day’s time zone first.</string>
+    <string name="native_calendar_timing_end_required">Set the event’s end time first.</string>
+    <string name="native_calendar_timing_invalid">These times cannot be resolved in the selected time zone.</string>
+    <string name="native_calendar_timing_start">Start: %1$s</string>
+    <string name="native_calendar_timing_end">End: %1$s</string>
+    <string name="native_calendar_timing_local_only">This saves only the time on this device. It does not send the event to Google.</string>
+    <string name="native_calendar_timing_save">Save event time</string>
+    <string name="native_calendar_timing_stale">The event changed. Review its time again.</string>
+</resources>
