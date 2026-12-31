@@ -179,7 +179,7 @@ def gate_checks():
     print("GATE vertical-scroll PASS", flush=True)
     adb("shell", "input", "swipe", "540", "800", "540", "1500", "600")
     time.sleep(1)
-    adb("shell", "input", "tap", "700", "430")
+    adb("shell", "input", "tap", "380" if RTL else "700", "430")
     time.sleep(1)
     shot("gate-day-tap.png")
     root = dump("gate-day-tap.xml")
