@@ -141,4 +141,57 @@ class GoogleRememberedAccountTest {
             assertNull(permissions.load(parent,renewed,provider,"trip-a"))
         }finally{dir.deleteRecursively()}
     }
+
+    @Test fun localCalendarObservationRequiresExactCurrentReadLeaseRouteAndTripOrigin(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val dir=File(context.cacheDir,"local-calendar-observation-"+UUID.randomUUID()).apply{check(mkdir())}
+        val key=SecretKeySpec(ByteArray(32){7},"AES")
+        val owner=GoogleCalendarBinding(GoogleCalendarConnectionCoordinator.accountKey(account),
+            "local-calendar@group.calendar.google.com","\"owner-etag\"",100L)
+        val parent=GoogleRememberedRoute.calendar(owner)
+        val selected=TripCalendarSyncBinding("local-trip",owner.accountKey,checkNotNull(owner.calendarId))
+        try{
+            val store=GoogleRememberedAccount.fixture(dir){key}
+            assertTrue(store.remember(parent,store.beginExplicitEnrollment(parent),account){true})
+            val lease=checkNotNull(store.load(parent))
+            val origin=TripGoogleForegroundOrigin(selected.tripUid,UUID.randomUUID().toString())
+            var liveOrigin:TripGoogleForegroundOrigin?=origin
+            val permission=GoogleForegroundPermission(store){uid->liveOrigin?.takeIf{it.tripId==uid}}
+            assertNull(permission.load(parent,lease,GoogleForegroundProvider.CALENDAR,selected.tripUid))
+            assertTrue(permission.enabledAfterExplicitApproval(parent,lease,GoogleForegroundProvider.CALENDAR,origin){true})
+            val access=checkNotNull(permission.load(parent,lease,GoogleForegroundProvider.CALENDAR,selected.tripUid))
+            var active=true;var verified:GoogleCalendarBinding?=owner;var reads=0
+            fun current(binding:TripCalendarSyncBinding=selected,expected:TripGoogleForegroundOrigin=origin,
+                exactAccess:GoogleForegroundPermission.Access=access)=calendarLocalObservationCurrent(binding,expected,
+                parent,lease,exactAccess,permission,{reads++;verified},{active})
+            assertTrue(current())
+            verified=owner.copy(etag="\"refreshed-etag\"",verifiedAtEpochMillis=101L)
+            assertTrue(current())
+            verified=owner.copy(calendarId="different-calendar@group.calendar.google.com")
+            assertFalse(current())
+            verified=owner
+            assertFalse(current(selected.copy(accountKey="0".repeat(64))))
+            assertFalse(current(selected.copy(tripUid="other-trip")))
+            val readsBefore=reads;active=false
+            assertFalse(current());assertEquals(readsBefore,reads)
+            active=true
+            // An offline/lifecycle transition while the local binding lookup is in progress
+            // invalidates its result; no cached permission can make the old token current.
+            assertFalse(calendarLocalObservationCurrent(selected,origin,parent,lease,access,permission,
+                {active=false;owner},{active}))
+            active=true
+            assertTrue(permission.enabledAfterExplicitApproval(parent,lease,GoogleForegroundProvider.DRIVE,origin){true})
+            val drive=checkNotNull(permission.load(parent,lease,GoogleForegroundProvider.DRIVE,selected.tripUid))
+            assertFalse(current(exactAccess=drive))
+            assertTrue(permission.disable(parent,lease,GoogleForegroundProvider.CALENDAR,origin))
+            assertFalse(current())
+            assertTrue(permission.enabledAfterExplicitApproval(parent,lease,GoogleForegroundProvider.CALENDAR,origin){true})
+            val renewed=checkNotNull(permission.load(parent,lease,GoogleForegroundProvider.CALENDAR,selected.tripUid))
+            assertFalse(current());assertTrue(current(exactAccess=renewed))
+            liveOrigin=origin.copy(generation=UUID.randomUUID().toString())
+            assertFalse(current(exactAccess=renewed))
+            assertTrue(store.forget(parent));assertFalse(current(exactAccess=renewed))
+        }finally{dir.deleteRecursively()}
+    }
+
 }

@@ -2,6 +2,7 @@ package com.vuelty.travel
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -71,4 +72,29 @@ class GoogleCalendarPreviewConnectionTest {
             directory.deleteRecursively()
         }
     }
+
+    @Test
+    fun localCalendarStatusShowsSeparateReviewAndOnlyExplicitOpen(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val local=mutableStateOf<TripCalendarLocalOutboxStatus?>(TripCalendarLocalOutboxStatus.ChangesToReview(1))
+        var opened=0;var retried=0;var toggled=0
+        compose.setContent { MaterialTheme {
+            GoogleForegroundStatusCard(GoogleForegroundCard(GoogleForegroundProvider.CALENDAR,true,false,false,
+                GoogleForegroundStatus.UNCHANGED, {toggled++}, {retried++}, {opened++},local.value))
+        } }
+        compose.onNodeWithText(context.getString(R.string.google_foreground_calendar_remote_unchanged)).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.google_foreground_local_changes)).assertIsDisplayed()
+        compose.runOnIdle{assertEquals(0,opened);assertEquals(0,retried);assertEquals(0,toggled)}
+        compose.onNodeWithText(context.getString(R.string.google_foreground_review)).performClick()
+        compose.runOnIdle{
+            assertEquals(1,opened);assertEquals(0,retried);assertEquals(0,toggled)
+            local.value=TripCalendarLocalOutboxStatus.Held(TripCalendarLocalOutboxStatus.Reason.PENDING_MUTATION)
+        }
+        compose.onNodeWithText(context.getString(R.string.google_foreground_local_pending)).assertIsDisplayed()
+        compose.runOnIdle{local.value=null}
+        compose.onNodeWithText(context.getString(R.string.google_foreground_local_pending)).assertDoesNotExist()
+        compose.onNodeWithText(context.getString(R.string.google_foreground_open)).assertIsDisplayed()
+        compose.runOnIdle{assertEquals(1,opened);assertEquals(0,retried);assertEquals(0,toggled)}
+    }
+
 }
