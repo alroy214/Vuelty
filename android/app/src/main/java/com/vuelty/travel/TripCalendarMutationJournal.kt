@@ -294,6 +294,7 @@ internal class RoomTripCalendarMutationStore(private val db:TravelDatabase,
     internal fun reserveWithReview(intent:TripCalendarMutationIntent,expected:TripCalendarMutationSnapshot,
         continueReview:()->Boolean):Boolean =
         authorized(intent.binding){ownership,access->
+            if(!session.permitsExplicitMutation())return@authorized false
             if(!matches(intent,expected)||load(intent.binding,intent.remoteId,ownership,access)!=expected)return@authorized false
             val saved=row(intent.binding,intent.remoteId)
             if((saved==null)!=(intent.previous==null)||saved?.pendingKey!=null||saved?.pendingPlanIntent!=null||
@@ -312,6 +313,7 @@ internal class RoomTripCalendarMutationStore(private val db:TravelDatabase,
     /** Exact exclusive reservation and same local/authority/receipt immediately before wire. */
     internal fun confirmReservedForWire(intent:TripCalendarMutationIntent,expected:TripCalendarMutationSnapshot):Boolean =
         authorized(intent.binding){ownership,access->
+            if(!session.permitsExplicitMutation())return@authorized false
             if(!matches(intent,expected))return@authorized false
             val saved=row(intent.binding,intent.remoteId)?:return@authorized false
             validCalendarJournalRow(intent.binding,saved)&&saved.sourceMode==expected.sourceMode&&saved.pendingKey==fingerprint(intent,expected)&&
@@ -324,6 +326,7 @@ internal class RoomTripCalendarMutationStore(private val db:TravelDatabase,
     internal fun commitWithReview(intent:TripCalendarMutationIntent,expected:TripCalendarMutationSnapshot,
         receipt:TripCalendarEventReceipt,continueReview:()->Boolean):Boolean =
         authorized(intent.binding){ownership,access->
+            if(!session.permitsExplicitMutation())return@authorized false
             if(!matches(intent,expected)||receipt.binding!=intent.binding||receipt.remoteId!=intent.remoteId||
                 receipt.base!=intent.event||!validVueltyCalendarEtag(receipt.etag)||
                 (intent.previous!=null&&receipt.etag==intent.previous.etag))return@authorized false
@@ -359,6 +362,7 @@ internal class RoomTripCalendarMutationStore(private val db:TravelDatabase,
     internal fun completeRecovery(approval:TripCalendarCreateApproval,expected:TripCalendarMutationSnapshot,
         verified:TripCalendarEventReceipt,continueReview:()->Boolean):Boolean =
         authorized(approval.binding){owner,access->
+            if(!session.permitsExplicitMutation())return@authorized false
             val b=approval.binding;val id=stableVueltyGoogleEventId(b.tripUid,approval.event.eventUid)
             if(recoveryMatches(approval,owner,access)!=expected||verified.binding!=b||verified.remoteId!=id||
                 verified.base!=approval.event||!validVueltyCalendarEtag(verified.etag)||verified.etag==approval.previous?.etag)
@@ -836,7 +840,7 @@ internal class RoomNativeSentPatchRecoveryRuntime(private val db: TravelDatabase
 
     fun resolveAfterExplicitReadApproval(review: NativeSentPatchRecoveryReview, approved: Boolean,
         continueReview: () -> Boolean): TripCalendarMutationResult {
-        if (!approved || !continueReview()) return TripCalendarMutationResult.REVIEW
+        if (!session.permitsExplicitMutation() || !approved || !continueReview()) return TripCalendarMutationResult.REVIEW
         return coordinator.withEventAuthority(account, session, review.binding) { owner, access ->
             val b = review.binding
             val sent = review.sent

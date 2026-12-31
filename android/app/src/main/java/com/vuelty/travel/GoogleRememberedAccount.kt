@@ -19,6 +19,10 @@ import org.json.JSONArray
 internal class GoogleRememberedRoute private constructor(internal val aad: ByteArray) {
     internal val key: String = MessageDigest.getInstance("SHA-256").digest(aad)
         .joinToString("") { "%02x".format(it.toInt() and 255) }
+    /** Identity check only; it never establishes that a Calendar was actually verified. */
+    internal fun matchesCalendarIdentity(accountKey:String,calendarId:String):Boolean =
+        aad.contentEquals(JSONArray(listOf("vuelty-account-route/1","calendar",accountKey,calendarId))
+            .toString().toByteArray(Charsets.UTF_8))
     companion object {
         fun drive(binding: GoogleTripReadContract.Binding) = GoogleRememberedRoute(
             JSONArray(listOf("vuelty-account-route/1", "drive", binding.accountKey, binding.fileId,
@@ -30,6 +34,17 @@ internal class GoogleRememberedRoute private constructor(internal val aad: ByteA
                 validTripGoogleForegroundGeneration(tripGeneration))
             return GoogleRememberedRoute(JSONArray(listOf("vuelty-foreground-read/1",parent.key,lease.generation,
                 provider.name,tripUid,tripGeneration)).toString().toByteArray(Charsets.UTF_8))
+        }
+        /** Separate purpose and generation for an explicitly enabled Calendar ordinary PLAN
+         * update. Disabling/re-enrolling the parent or read child cannot revive this route. */
+        internal fun calendarPlanUpdate(parent:GoogleRememberedRoute,parentLease:GoogleRememberedAccount.Lease,
+            readChild:GoogleRememberedRoute,readLease:GoogleRememberedAccount.Lease,
+            tripUid:String,tripGeneration:String):GoogleRememberedRoute {
+            require(Regex("[A-Za-z0-9][A-Za-z0-9_.:@-]{0,127}").matches(tripUid)&&
+                validTripGoogleForegroundGeneration(tripGeneration))
+            return GoogleRememberedRoute(JSONArray(listOf("vuelty-foreground-calendar-plan-update/1",
+                parent.key,parentLease.generation,readChild.key,readLease.generation,tripUid,tripGeneration))
+                .toString().toByteArray(Charsets.UTF_8))
         }
         fun calendar(binding: GoogleCalendarBinding): GoogleRememberedRoute {
             check(binding.verifiedAtEpochMillis != null && binding.etag?.let(::validVueltyCalendarEtag) == true)

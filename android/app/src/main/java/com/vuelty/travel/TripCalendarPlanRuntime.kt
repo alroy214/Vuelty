@@ -64,7 +64,7 @@ internal class RoomTripCalendarPlanRuntime(private val db:TravelDatabase,
      * never clear the pending journal and never cause another mutation. */
     fun recoverAfterApproval(approval:TripCalendarCreateApproval,continueReview:()->Boolean):TripCalendarMutationResult=
         coordinator.withEventAuthority(account,session,approval.binding){receipt,access->
-            if(!continueReview()||approval.ownership!=receipt)return@withEventAuthority TripCalendarMutationResult.REVIEW
+            if(!session.permitsExplicitMutation()||!continueReview()||approval.ownership!=receipt)return@withEventAuthority TripCalendarMutationResult.REVIEW
             val b=approval.binding;val event=approval.event
             val id=stableVueltyGoogleEventId(b.tripUid,event.eventUid)
             val store=RoomTripCalendarMutationStore(db,coordinator,account,session)
@@ -92,7 +92,7 @@ internal class RoomTripCalendarPlanRuntime(private val db:TravelDatabase,
 
     fun saveAfterApproval(approval:TripCalendarCreateApproval,continueReview:()->Boolean):TripCalendarMutationResult=
         coordinator.withEventAuthority(account,session,approval.binding){receipt,access->
-            if(receipt!=approval.ownership||!continueReview())return@withEventAuthority TripCalendarMutationResult.REVIEW
+            if(!session.permitsExplicitMutation()||receipt!=approval.ownership||!continueReview())return@withEventAuthority TripCalendarMutationResult.REVIEW
             val b=approval.binding;val event=approval.event
             val id=stableVueltyGoogleEventId(b.tripUid,event.eventUid)
             val store=RoomTripCalendarMutationStore(db,coordinator,account,session)

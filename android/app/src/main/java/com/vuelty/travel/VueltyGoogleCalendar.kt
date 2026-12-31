@@ -34,7 +34,10 @@ internal class VueltyGoogleCalendarSession private constructor(
     private var accessToken: String?,
     private val transport: GoogleCalendarTransport,
     private val continueAccess: () -> Boolean = { true },
+    private val foregroundReadOnly: Boolean = false,
 ) {
+    /** A separate automatically retained read session must never become manual mutation authority. */
+    internal fun permitsExplicitMutation():Boolean = !foregroundReadOnly
     // Only an actual calendars.insert response from this session can establish the destination.
     private var calendarId: String? = null
     private var creationAttempted = false
@@ -51,6 +54,7 @@ internal class VueltyGoogleCalendarSession private constructor(
         createCalendar(approved, TripCalendarSyncPlan.calendarCategoryLabels())
 
     private fun createCalendar(approved: Boolean, labels: List<TripCalendarLabel>?): String {
+        check(permitsExplicitMutation()) { "Foreground Calendar session is read-only" }
         check(approved) { "Calendar creation needs approval" }
         calendarId?.let { return it }
         check(!creationAttempted) { "Calendar creation outcome is uncertain; do not retry automatically" }
@@ -129,6 +133,7 @@ internal class VueltyGoogleCalendarSession private constructor(
         intent: TripCalendarMutationIntent, expected: TripCalendarMutationSnapshot,
         store: RoomTripCalendarMutationStore): GoogleCalendarResponse =
         coordinator.withEventAuthority(account, this, intent.binding) { receipt,access ->
+            if (!permitsExplicitMutation()) throw IOException("Foreground Calendar session is read-only")
             requireMirrorAuthority(receipt,intent.binding,intent.event)
             if (receipt != intent.ownership || access != intent.access || intent.previous != null ||
                 !TripCalendarSyncPlan.isExactConfirmedMirrorCreate(intent.binding,intent.event,intent.request) ||
@@ -145,6 +150,7 @@ internal class VueltyGoogleCalendarSession private constructor(
         intent:TripCalendarMutationIntent,expected:TripCalendarMutationSnapshot,
         store:RoomTripCalendarMutationStore,continueReview:()->Boolean):GoogleCalendarResponse =
         coordinator.withEventAuthority(account,this,intent.binding){receipt,access->
+            if(!permitsExplicitMutation())throw IOException("Foreground Calendar session is read-only")
             requireMirrorAuthority(receipt,intent.binding,intent.event)
             if(receipt!=intent.ownership||access!=intent.access||
                 TripCalendarSyncPlan.ordinaryPlanRequest(intent.binding,intent.event,intent.previous,intent.selectedScenario)!=intent.request||
@@ -235,6 +241,7 @@ internal class VueltyGoogleCalendarSession private constructor(
      */
     @Synchronized
     fun publishAfterApproval(approval: GoogleCalendarVisit, currentRevision: Long): GoogleCalendarPublish {
+        check(permitsExplicitMutation()) { "Foreground Calendar session is read-only" }
         if (approval.revision != currentRevision) return GoogleCalendarPublish.STALE
         val directory = eventPath()
         val body = approval.json()
@@ -300,6 +307,7 @@ internal class VueltyGoogleCalendarSession private constructor(
     /** All direct transport entry points must pass the same remembered lease immediately before wire.
      * A disconnection after transmission leaves the existing durable mutation pending, never retried. */
     private fun exchangeRemembered(request:GoogleCalendarRequest,token:String):GoogleCalendarResponse {
+        check(permitsExplicitMutation()||request.method==GoogleCalendarMethod.GET) { "Foreground Calendar session is read-only" }
         check(continueAccess()) { "Connection no longer remembered" }
         return transport.exchange(request,token).also { check(continueAccess()) }
     }
@@ -318,6 +326,16 @@ internal class VueltyGoogleCalendarSession private constructor(
             check(continueAccess())
             return VueltyGoogleCalendarSession(token,transport,continueAccess)
         }
+        /** Automatic foreground authorization uses this factory only. Manual retained dialog
+         * remains a separate explicitly approved session; no wider Google grant is requested. */
+        internal fun fromForegroundReadConsent(result:Set<String>,token:String,continueAccess:()->Boolean,
+            transport:GoogleCalendarTransport=GoogleCalendarHttps):VueltyGoogleCalendarSession {
+            require(result==setOf(VUELTY_GOOGLE_CALENDAR_SCOPE))
+            require(token.isNotBlank()&&token.length<=4096&&token.none{it.isWhitespace()||it.isISOControl()})
+            check(continueAccess())
+            return VueltyGoogleCalendarSession(token,transport,continueAccess,foregroundReadOnly=true)
+        }
+
     }
 }
 
