@@ -404,7 +404,8 @@ private class ForegroundCalendarWriteAuthority(
     init {
         require(candidate.binding==access.scope.binding&&candidate.origin==access.scope.origin&&
             candidate.remoteId==stableVueltyGoogleEventId(candidate.binding.tripUid,candidate.eventUid)&&
-            validNativeCalendarMode(candidate.sourceMode)&&validVueltyCalendarEtag(candidate.priorEtag))
+            validNativeCalendarMode(candidate.sourceMode)&&validVueltyCalendarEtag(candidate.priorEtag)&&
+            candidate.manualBoundary?.let{writerCandidateAfterManualBoundary(candidate,it,access.lease.generation)}!=false)
     }
     fun current()=permission.current(access,active)
     fun transactionWitness()=permission.transactionWitness(access,active)

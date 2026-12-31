@@ -303,7 +303,7 @@ internal class RoomTripCalendarMutationStore(private val db:TravelDatabase,
             intent.request.headers!=mapOf("If-Match" to candidate.priorEtag)||
             !session.foregroundTransactionWitness())return false
         val selected=scanLocalCalendarOutbox(dao,candidate.binding,candidate.origin,true,
-            candidate.remoteId.takeIf{ownReservation}).candidate
+            candidate.remoteId.takeIf{ownReservation},candidate.manualBoundary).candidate
         return selected==candidate&&session.foregroundTransactionWitness()
     }
 
@@ -312,7 +312,7 @@ internal class RoomTripCalendarMutationStore(private val db:TravelDatabase,
     internal fun foregroundUpdateApproval(candidate:NativeCalendarForegroundUpdateCandidate):TripCalendarCreateApproval? =
         authorized(candidate.binding){owner,access->
             if(session.foregroundCandidate()!=candidate||!session.foregroundTransactionWitness()||
-                scanLocalCalendarOutbox(dao,candidate.binding,candidate.origin,true).candidate!=candidate)
+                scanLocalCalendarOutbox(dao,candidate.binding,candidate.origin,true,manualBoundary=candidate.manualBoundary).candidate!=candidate)
                 return@authorized null
             val expected=load(candidate.binding,candidate.remoteId,owner,access)
             val event=expected.current?:return@authorized null
@@ -730,7 +730,7 @@ internal class RoomTripCalendarInboundJournal(private val db:TravelDatabase,
  * together; no write, optimistic remote assertion or retry originates here. */
 internal fun readLocalCalendarOutbox(db: TravelDatabase, binding: TripCalendarSyncBinding,
     expectedOrigin: TripGoogleForegroundOrigin, stillSelected: () -> Boolean): TripCalendarLocalOutboxStatus =
-    readLocalCalendarOutboxProjection(db, binding, expectedOrigin, false, stillSelected).status
+    readLocalCalendarOutboxProjection(db, binding, expectedOrigin, false, stillSelected=stillSelected).status
 
 /** An exact, local-only revalidation key. Not an approval or mutation request. It intentionally
  * contains no event payload, OAuth token, mutable session, or provider response. An eventual writer
@@ -741,7 +741,56 @@ internal data class NativeCalendarForegroundUpdateCandidate internal constructor
     val eventUid: String, val remoteId: String, val sourceMode: String,
     val tripRevision: Long, val localRevisionKey: String, val priorEtag: String,
     val priorReceiptKey: String, val checkpointKey: String?,
+    val eventProjectionKey:String,
+    val manualBoundary:NativeCalendarWriterManualBoundary?=null,
 )
+
+/** Manual-boundary identity excludes whole-trip revision, receipt, checkpoint and unrelated
+ * event/metadata/stay changes. It includes only this established native row's persisted values,
+ * incarnation and its selected day zone, which can change the event's actual clock meaning. */
+private fun nativeCalendarLocalEventKey(dao:TravelDao,anchor:TripSyncAnchor,row:EventRow,mode:String):String =
+    TripSyncPersistence.digest(listOf("native-calendar-local-event/1",mode,row.tripId,row.id,row.title,
+        row.date,row.start,row.end,row.category,row.location,row.notes,row.locked.toString(),row.travelTiming,
+        dao.readConfirmedDayZone(row.tripId,java.time.LocalDate.parse(row.date),anchor.trip.revision)?.id))
+
+/** Only a local pre-release snapshot, never a provider receipt or mutation authority. */
+internal data class NativeCalendarWriterManualBoundary(
+    val binding:TripCalendarSyncBinding,val origin:TripGoogleForegroundOrigin,val writerGeneration:String,
+    val eventKeys:Map<String,String>,
+)
+
+/** Capture all established native row fingerprints in one Room transaction, regardless of
+ * staged inbound/pending holds. Such holds remain authoritative for selection; clearing one
+ * alone does not create a local edit. Missing or malformed evidence gives no automatic admission. */
+internal fun captureNativeCalendarWriterManualBoundary(db:TravelDatabase,
+    permission:GoogleCalendarForegroundWritePermission,access:GoogleCalendarForegroundWritePermission.Access,
+    active:()->Boolean):NativeCalendarWriterManualBoundary? {
+    val scope=access.scope;val b=scope.binding
+    if(!permission.current(access,active))return null
+    val boundary=db.runInTransaction(Callable<NativeCalendarWriterManualBoundary?> {
+        val dao=db.travelDao()
+        if(dao.googleForegroundOrigin(b.tripUid)!=scope.origin||!NativeTripCalendarProjection.standalone(dao,b.tripUid))return@Callable null
+        val anchor=dao.readSyncAnchor(b.tripUid)?.takeUnless{it.trip.demo||it.trip.revision<0}?:return@Callable null
+        val known=dao.calendarInboundReceipts(b.tripUid,b.accountKey,b.calendarId)
+        if(known.size>256||known.sumOf(::inboundReceiptBytes)>5_000_000L||
+            known.map{it.remoteId}.distinct().size!=known.size||known.any{!validCalendarJournalRow(b,it)})
+            return@Callable null
+        val keys=linkedMapOf<String,String>()
+        for(saved in known){
+            // A pending create without an established receipt cannot be an automatic PATCH.
+            if(saved.receiptCells==null||saved.remoteEtag==null)continue
+            val row=anchor.events.singleOrNull{it.id==saved.eventUid}?:return@Callable null
+            val origin=dao.nativeCalendarOrigin(b.tripUid,row.id)?:return@Callable null
+            val mode="NATIVE:"+origin.generation
+            if(!validNativeCalendarMode(mode)||saved.sourceMode!=mode||origin.tripId!=b.tripUid||
+                origin.eventUid!=row.id||dao.retiredCalendarMutationScope(retiredCalendarScope(b.tripUid,b.accountKey,b.calendarId,saved.remoteId))!=null)
+                return@Callable null
+            keys[saved.remoteId]=nativeCalendarLocalEventKey(dao,anchor,row,mode)
+        }
+        NativeCalendarWriterManualBoundary(b,scope.origin,access.lease.generation,keys.toMap())
+    })
+    return boundary.takeIf{permission.current(access,active)}
+}
 
 private data class LocalCalendarOutboxProjection(
     val status: TripCalendarLocalOutboxStatus,
@@ -755,21 +804,25 @@ private data class LocalCalendarOutboxProjection(
 internal fun selectNativeCalendarForegroundUpdate(db: TravelDatabase,
     permission: GoogleCalendarForegroundWritePermission,
     access: GoogleCalendarForegroundWritePermission.Access,
+    manualBoundary:NativeCalendarWriterManualBoundary?=null,
     active: () -> Boolean): NativeCalendarForegroundUpdateCandidate? {
     val scope = access.scope
-    return readLocalCalendarOutboxProjection(db, scope.binding, scope.origin, true) {
+    if(manualBoundary!=null&&(manualBoundary.binding!=scope.binding||manualBoundary.origin!=scope.origin||
+            manualBoundary.writerGeneration!=access.lease.generation))return null
+    return readLocalCalendarOutboxProjection(db, scope.binding, scope.origin, true,manualBoundary) {
         permission.current(access, active)
     }.candidate
 }
 
 private fun readLocalCalendarOutboxProjection(db: TravelDatabase, binding: TripCalendarSyncBinding,
     expectedOrigin: TripGoogleForegroundOrigin, includeCandidate: Boolean,
+    manualBoundary:NativeCalendarWriterManualBoundary?=null,
     stillSelected: () -> Boolean): LocalCalendarOutboxProjection {
     val unavailable = LocalCalendarOutboxProjection(TripCalendarLocalOutboxStatus.Unavailable)
     if (expectedOrigin.tripId != binding.tripUid ||
         !validTripGoogleForegroundGeneration(expectedOrigin.generation) || !stillSelected()) return unavailable
     val result = db.runInTransaction(Callable {
-        scanLocalCalendarOutbox(db.travelDao(),binding,expectedOrigin,includeCandidate)
+        scanLocalCalendarOutbox(db.travelDao(),binding,expectedOrigin,includeCandidate,manualBoundary=manualBoundary)
     })
     // Full permission validation is outside the Room transaction.
     return if (stillSelected()) result else unavailable
@@ -778,7 +831,8 @@ private fun readLocalCalendarOutboxProjection(db: TravelDatabase, binding: TripC
 /** Caller owns exactly one Room transaction. No user callback or provider access. ownReservedRemoteId
  * is only supplied after the caller already verified its exact journal fingerprint and intent. */
 private fun scanLocalCalendarOutbox(dao:TravelDao,binding:TripCalendarSyncBinding,
-    expectedOrigin:TripGoogleForegroundOrigin,includeCandidate:Boolean,ownReservedRemoteId:String?=null):LocalCalendarOutboxProjection {
+    expectedOrigin:TripGoogleForegroundOrigin,includeCandidate:Boolean,ownReservedRemoteId:String?=null,
+    manualBoundary:NativeCalendarWriterManualBoundary?=null):LocalCalendarOutboxProjection {
     val unavailable=LocalCalendarOutboxProjection(TripCalendarLocalOutboxStatus.Unavailable)
     fun held(reason: TripCalendarLocalOutboxStatus.Reason) =
         LocalCalendarOutboxProjection(TripCalendarLocalOutboxStatus.Held(reason))
@@ -844,8 +898,13 @@ private fun scanLocalCalendarOutbox(dao:TravelDao,binding:TripCalendarSyncBindin
                     projection.revisionKey, prior.etag,
                     TripSyncPersistence.digest(listOf("native-foreground-update-receipt/1",saved.receiptCells,saved.remoteEtag)),
                     checkpoint?.let { TripSyncPersistence.digest(listOf("native-foreground-update-checkpoint/1",
-                        it.tripId,it.accountKey,it.calendarId,it.cursor,it.generation.toString(),it.receiptKey)) })
-                if (firstCandidate == null || candidate.remoteId < firstCandidate.remoteId)
+                        it.tripId,it.accountKey,it.calendarId,it.cursor,it.generation.toString(),it.receiptKey)) },
+                    nativeCalendarLocalEventKey(dao,anchor,row,projection.mode),manualBoundary)
+                // A suppressed dirty lower-ID row remains visible to local review but must
+                // not shadow another newly edited eligible row. Every changed row still
+                // passes the same whole-trip validity and patchability checks above.
+                if ((manualBoundary==null||writerCandidateAfterManualBoundary(candidate,manualBoundary,manualBoundary.writerGeneration))&&
+                    (firstCandidate == null || candidate.remoteId < firstCandidate.remoteId))
                     firstCandidate = candidate
             }
         }
