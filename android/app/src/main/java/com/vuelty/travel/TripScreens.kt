@@ -28,6 +28,9 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun TripHome(context: Context, options: VueltyAppearanceBindings) {
@@ -45,6 +48,24 @@ internal fun TripHome(
     var backupWorking by remember { mutableStateOf(false) }
     var importWorking by remember { mutableStateOf(false) }
     var refreshBinding by remember { mutableStateOf<GoogleTripReadContract.Binding?>(null) }
+    var refreshOpening by remember{mutableStateOf(false)}
+    var refreshOwner by remember{mutableStateOf<Any?>(null)}
+    var refreshTransferred by remember{mutableStateOf(false)}
+    DisposableEffect(Unit){onDispose{if(!refreshTransferred)refreshOwner?.let{GoogleForegroundReadArbiter.releaseManual(it)}}}
+    val refreshScope=rememberCoroutineScope()
+    fun openLinkedRefresh(binding:GoogleTripReadContract.Binding){
+        if(refreshOpening||refreshBinding!=null||refreshOwner!=null)return
+        refreshOpening=true;refreshTransferred=false
+        val owner=Any()
+        refreshScope.launch(start=CoroutineStart.UNDISPATCHED){
+            try{
+                GoogleForegroundReadArbiter.acquireManual(owner)
+                refreshOwner=owner;refreshBinding=binding
+            }catch(c:CancellationException){GoogleForegroundReadArbiter.releaseManual(owner);throw c}
+             catch(_:Exception){GoogleForegroundReadArbiter.releaseManual(owner)}
+            finally{refreshOpening=false}
+        }
+    }
     val labels = rememberCalendarDisplayDates()
     val model:TripHomeViewModel=viewModel(factory=TripHomeViewModel.factory(context,repository))
     val ui by model.state.collectAsStateWithLifecycle()
@@ -53,7 +74,7 @@ internal fun TripHome(
     val draft=ui.draft
     val deleting=ui.deleting
     val error=ui.error
-    val busy=ui.busy||importWorking||refreshBinding!=null
+    val busy=ui.busy||importWorking||refreshBinding!=null||refreshOpening||refreshOwner!=null
     LaunchedEffect(model){model.load()}
     val current=active
     if(current!=null){
@@ -84,7 +105,7 @@ internal fun TripHome(
                         Text(stringResource(R.string.trip_home_create))
                     }
                     NewTripImportEntry(context,repository,
-                        enabled=!ui.busy && refreshBinding==null && draft==null && deleting==null && !appearanceOpen,
+                        enabled=!ui.busy && refreshBinding==null && !refreshOpening && refreshOwner==null && draft==null && deleting==null && !appearanceOpen,
                         onWorkingChanged={importWorking=it},onImported=model::openImportedTrip)
                 }
                 if(!busy&&trips!=null) {
@@ -112,7 +133,7 @@ internal fun TripHome(
                                                 enabled=!busy&&draft==null&&deleting==null&&!appearanceOpen,
                                                 onSelect={binding->
                                                     if(!busy&&draft==null&&deleting==null&&!appearanceOpen&&binding.tripUid==trip.id){
-                                                        optionsOpen=false;refreshBinding=binding
+                                                        optionsOpen=false;openLinkedRefresh(binding)
                                                     }
                                                 })
                                             DropdownMenuItem(
@@ -140,10 +161,16 @@ internal fun TripHome(
     }
     // A refresh hides the lazy list; keep the request and review outside it.
     refreshBinding?.let { binding -> key(binding.tripUid) {
+        val owner=refreshOwner
+        DisposableEffect(owner){if(owner!=null)refreshTransferred=true;onDispose{}}
         GoogleTripLinkedRefreshEntry(context,repository,binding,
             enabled=!ui.busy&&!importWorking&&draft==null&&deleting==null&&!appearanceOpen,
             onFinished={refreshBinding=null},
-            onUpdated={uid->refreshBinding=null;model.openImportedTrip(uid)})
+            onUpdated={uid->refreshBinding=null;model.openImportedTrip(uid)},
+            onDisposed={
+                if(owner!=null)GoogleForegroundReadArbiter.releaseManual(owner)
+                if(refreshOwner===owner){refreshOwner=null;refreshTransferred=false}
+            })
     }}
     if (appearanceOpen && options != null) {
         VueltyAppearanceDialog(
