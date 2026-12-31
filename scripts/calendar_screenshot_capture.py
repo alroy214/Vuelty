@@ -158,6 +158,35 @@ def set_two_day_window():
     time.sleep(2)
 
 
+def gate_checks():
+    root = dump("gate-before.xml")
+    assert any("Day 1 morning" in t for t in texts(root)), "gate: expected Day 1 page"
+    y = 700
+    motion("DOWN", 200 if RTL else 880, y)
+    drag_steps(200 if RTL else 880, 320 if RTL else 760, y, steps=8, pause=0.08)
+    shot("gate-partial-mid.png")
+    motion("UP", 320 if RTL else 760, y)
+    time.sleep(2)
+    shot("gate-partial-after.png")
+    root = dump("gate-partial-after.xml")
+    assert any("Day 1 morning" in t for t in texts(root)), "gate: partial drag changed page"
+    print("GATE partial-drag-settles-back PASS", flush=True)
+    adb("shell", "input", "swipe", "540", "1500", "540", "800", "600")
+    time.sleep(1)
+    shot("gate-vertical-scroll.png")
+    root = dump("gate-vertical.xml")
+    assert any("Day 1" in t for t in texts(root)), "gate: vertical scroll lost page"
+    print("GATE vertical-scroll PASS", flush=True)
+    adb("shell", "input", "swipe", "540", "800", "540", "1500", "600")
+    time.sleep(1)
+    adb("shell", "input", "tap", "700", "430")
+    time.sleep(1)
+    shot("gate-day-tap.png")
+    root = dump("gate-day-tap.xml")
+    assert any("Day 1" in t for t in texts(root)), "gate: day tap lost page"
+    print("GATE day-tap PASS", flush=True)
+
+
 def main():
     deadline = time.time() + 90
     opened = False
