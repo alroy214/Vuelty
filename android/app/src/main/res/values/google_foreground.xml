@@ -15,4 +15,9 @@
     <string name="google_foreground_open">Open connection</string>
     <string name="google_foreground_attention">Google connection needs attention</string>
     <string name="google_foreground_disable_failed">Could not disable automatic checks. Try again; no checks will run in this session until resolved.</string>
+    <string name="google_foreground_calendar_remote_unchanged">Last check: no Google Calendar changes</string>
+    <string name="google_foreground_local_changes">Local changes to review</string>
+    <string name="google_foreground_local_pending">An earlier update needs verification</string>
+    <string name="google_foreground_local_inbound">Review Google changes first</string>
+    <string name="google_foreground_local_held">Local updates are on hold</string>
 </resources>
