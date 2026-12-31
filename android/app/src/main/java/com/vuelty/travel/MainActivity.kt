@@ -115,7 +115,7 @@ class MainActivity:ComponentActivity(){
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
+        super.onCreate(savedInstanceState); DemoSeed.longTrip = intent.getBooleanExtra("vuelty_long_sample", false)
         val fromNotification = consumeUpdateNotice(intent)
         showSystemUpdate = fromNotification || savedInstanceState?.getBoolean("vuelty.systemUpdateOpen") == true
         val appearance = AppearancePreferences(this)
