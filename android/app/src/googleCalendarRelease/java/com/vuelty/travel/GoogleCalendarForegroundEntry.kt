@@ -12,6 +12,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.collect
 import kotlin.coroutines.resume
 
 private data class CalendarForegroundRoute(val binding:GoogleCalendarBinding,val route:GoogleRememberedRoute,
@@ -94,7 +95,8 @@ internal fun googleCalendarForegroundSupported()=BuildConfig.GOOGLE_CALENDAR_PRE
             origin!=null&&permission.disablePending(key,lease,GoogleForegroundProvider.CALENDAR,origin),trip,origin)
     }.getOrNull()}
     val refresh=controller.localRefresh
-    LaunchedEffect(tripUid,refresh){route=loadRoute()}
+    var loadedRefresh by remember(tripUid){mutableStateOf<Long?>(null)}
+    LaunchedEffect(tripUid,refresh){route=loadRoute();loadedRefresh=refresh}
     val selected=route
     val ticket=controller.ticket(GoogleForegroundProvider.CALENDAR)
     val access=selected?.access
@@ -110,6 +112,39 @@ internal fun googleCalendarForegroundSupported()=BuildConfig.GOOGLE_CALENDAR_PRE
         }catch(c:CancellationException){throw c}
          catch(_:Exception){if(controller.current(ticket))status=GoogleForegroundStatus.UNAVAILABLE}
         finally{working=false}
+    }
+    // Local observation has its own lifetime and never calls readForegroundCalendar, retry,
+    // authorize or the existing mutation/recovery runtime. It also resumes after manual dismissal
+    // without manufacturing a provider ticket. A fresh state cell clears old values immediately.
+    val localToken=controller.localObservationToken()
+    val localRoute=selected?.takeIf{loadedRefresh==refresh&&!changing&&!it.forgetFailed&&it.access!=null}
+    val localStatus=remember(tripUid,localRoute,localToken,refresh){
+        mutableStateOf<TripCalendarLocalOutboxStatus?>(null)
+    }
+    LaunchedEffect(localRoute,localToken,refresh){
+        val picked=localRoute?:return@LaunchedEffect
+        val localAccess=picked.access?:return@LaunchedEffect
+        val origin=picked.origin?:return@LaunchedEffect
+        val token=localToken?:return@LaunchedEffect
+        val calendarId=picked.binding.calendarId?:return@LaunchedEffect
+        val binding=TripCalendarSyncBinding(tripUid,picked.binding.accountKey,calendarId)
+        val job=currentCoroutineContext()
+        // Exact selected existing read-only route; receipt ETag/time may refresh for the same
+        // account/calendar, but parent/child lease generations and trip incarnation may not change.
+        // All disk and keystore checks run on IO, not under the Room observation transaction.
+        fun stillSelected()=calendarLocalObservationCurrent(binding,origin,picked.route,picked.lease,
+            localAccess,permission,store::verifiedBinding){
+            job.isActive&&controller.currentLocalObservation(token)
+        }
+        try{
+            val db=withContext(Dispatchers.IO){TravelDatabase.get(context.applicationContext)}
+            RoomTripCalendarLocalOutbox(db).observe(binding,origin,::stillSelected).collect{value->
+                localStatus.value=if(withContext(Dispatchers.IO){stillSelected()}&&
+                    controller.currentLocalObservation(token)&&value!=TripCalendarLocalOutboxStatus.Unavailable)value else null
+            }
+        }catch(c:CancellationException){throw c}
+        catch(_:Exception){localStatus.value=null}
+        finally{localStatus.value=null}
     }
     val row=selected?:return null
     return GoogleForegroundCard(GoogleForegroundProvider.CALENDAR,row.access!=null,working||changing,row.forgetFailed,status,
@@ -131,5 +166,6 @@ internal fun googleCalendarForegroundSupported()=BuildConfig.GOOGLE_CALENDAR_PRE
                     }finally{changing=false}
                 }
             }
-        },retry={controller.retry(GoogleForegroundProvider.CALENDAR)},open=controller::requestCalendarOpen)
+        },retry={controller.retry(GoogleForegroundProvider.CALENDAR)},open=controller::requestCalendarOpen,
+        localOutboxStatus=localStatus.value.takeIf{localRoute!=null&&localToken!=null})
 }
