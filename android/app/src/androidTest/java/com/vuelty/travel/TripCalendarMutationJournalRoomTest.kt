@@ -1679,4 +1679,45 @@ class TripCalendarMutationJournalRoomTest {
         }
     }
 
+
+    @Test fun foregroundReadSessionCannotReserveOrTransmitManualCalendarPlanUpdate(){
+        val event=Event(title="Read only session fixture",date=first.plusDays(3),start=LocalTime.of(9,0),
+            end=LocalTime.of(10,0),category=Category.SIGHTSEEING)
+        val wire=PlanWireFixture(event.id);val remoteId=stableVueltyGoogleEventId(id,event.id)
+        open().withFixture{db->
+            nativeTrip(db);val dao=db.travelDao();val repo=TripRepository(dao)
+            manuallyCreateNative(repo,event);resolveNativeTiming(repo,event)
+            val manual=wire.connected()
+            val manualRuntime=RoomTripCalendarCreateRuntime(db,coordinator,account,manual)
+            assertEquals(TripCalendarMutationResult.SAVED,manualRuntime.createAfterApproval(checkNotNull(choices(db,manual).rows.single().approval)))
+            val prior=checkNotNull(dao.calendarMutationJournal(id,binding.accountKey,calendar,remoteId))
+            val changed=event.copy(title="Local edit not authorized for foreground write")
+            assertTrue(repo.persistManualClockEdit(id,event.id,CalendarSnapshot(repo.workspace(id).calendar.revision+1,listOf(changed)),emptySet()))
+            manual.disconnect()
+            val read=VueltyGoogleCalendarSession.fromForegroundReadConsent(setOf(VUELTY_GOOGLE_CALENDAR_SCOPE),
+                "synthetic-token",{true},wire)
+            val oldOwner=checkNotNull(bindingMemory.load())
+            val owner=coordinator.reconnectRetained(account,oldOwner,read,{true}){500L}
+            assertFalse(read.permitsExplicitMutation())
+            val store=RoomTripCalendarMutationStore(db,coordinator,account,read)
+            val runtime=RoomTripCalendarCreateRuntime(db,coordinator,account,read)
+            val approval=checkNotNull(choices(db,read).rows.single().approval)
+            val expected=store.snapshot(binding,remoteId)
+            val desired=checkNotNull(TripCalendarSyncPlan.ordinaryPlanRequest(binding,approval.event,approval.previous,"ALL"))
+            val intent=TripCalendarMutationIntent(binding,approval.event,remoteId,approval.previous,desired,owner,
+                checkNotNull(expected.access),"ALL")
+            assertEquals(TripCalendarHttpMethod.PATCH,desired.method)
+            val calls=wire.exchanges;val anchor=checkNotNull(dao.readSyncAnchor(id))
+            assertEquals(TripCalendarMutationResult.REVIEW,runtime.createAfterApproval(approval))
+            assertEquals(TripCalendarMutationResult.REVIEW,RoomTripCalendarPlanRuntime(db,coordinator,account,read).saveAfterApproval(approval){true})
+            assertFalse(store.reserve(intent,expected))
+            try{read.planWrite(coordinator,account,intent,expected,store){true};fail("Read session accepted PATCH")}
+            catch(expectedFailure:IOException){assertTrue(expectedFailure.message.orEmpty().contains("read-only"))}
+            assertEquals(calls,wire.exchanges);assertEquals(1,wire.writes.size)
+            assertEquals(prior,dao.calendarMutationJournal(id,binding.accountKey,calendar,remoteId))
+            assertEquals(anchor,dao.readSyncAnchor(id));assertEquals(changed.title,dao.event(id,event.id)?.title)
+            read.disconnect()
+        }
+    }
+
 }

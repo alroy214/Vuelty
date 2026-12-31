@@ -194,4 +194,146 @@ class GoogleRememberedAccountTest {
         }finally{dir.deleteRecursively()}
     }
 
+
+    @Test fun calendarPlanWriterOptInIsSeparateAndNeverFollowsReadOrTripGeneration(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val dir=File(context.cacheDir,"calendar-writer-permission-"+UUID.randomUUID()).apply{check(mkdir())}
+        val key=SecretKeySpec(ByteArray(32){8},"AES")
+        val owner=GoogleCalendarBinding(GoogleCalendarConnectionCoordinator.accountKey(account),
+            "write-fixture@group.calendar.google.com","\"owner-etag\"",100L)
+        val parent=GoogleRememberedRoute.calendar(owner)
+        val binding=TripCalendarSyncBinding("writer-trip",owner.accountKey,checkNotNull(owner.calendarId))
+        try{
+            val routes=GoogleRememberedAccount.fixture(dir){key}
+            assertTrue(routes.remember(parent,routes.beginExplicitEnrollment(parent),account){true})
+            val parentLease=checkNotNull(routes.load(parent))
+            val origin=TripGoogleForegroundOrigin(binding.tripUid,UUID.randomUUID().toString())
+            var liveOrigin:TripGoogleForegroundOrigin?=origin
+            val readPermission=GoogleForegroundPermission(routes){uid->liveOrigin?.takeIf{it.tripId==uid}}
+            var selected:GoogleCalendarBinding?=owner
+            var active=true
+            val writer=GoogleCalendarForegroundWritePermission(routes,readPermission){selected}
+            assertNull(readPermission.load(parent,parentLease,GoogleForegroundProvider.CALENDAR,binding.tripUid))
+            assertTrue(readPermission.enabledAfterExplicitApproval(parent,parentLease,GoogleForegroundProvider.CALENDAR,origin){true})
+            val read=checkNotNull(readPermission.load(parent,parentLease,GoogleForegroundProvider.CALENDAR,binding.tripUid))
+            val scope=GoogleCalendarForegroundWritePermission.Scope(binding,origin,read)
+            assertTrue(readPermission.enabledAfterExplicitApproval(parent,parentLease,GoogleForegroundProvider.DRIVE,origin){true})
+            val drive=checkNotNull(readPermission.load(parent,parentLease,GoogleForegroundProvider.DRIVE,binding.tripUid))
+            val forged=GoogleForegroundPermission.Access(drive.parent,drive.parentLease,drive.child,drive.permissionLease,
+                GoogleForegroundProvider.CALENDAR,drive.tripUid,drive.tripGeneration)
+            assertNull(writer.beginExplicitEnrollment(scope.copy(read=forged)){active})
+            assertNull(writer.load(scope){active})
+            val denied=checkNotNull(writer.beginExplicitEnrollment(scope){active})
+            assertFalse(writer.enabledAfterExplicitApproval(denied,{active}){false})
+            assertNull(writer.load(scope){active})
+            // Test-only callback injects dismissal at the store's own pre-write approval check.
+            val dismissed=checkNotNull(writer.beginExplicitEnrollment(scope){active})
+            var approvalChecks=0
+            assertFalse(writer.enabledAfterExplicitApproval(dismissed,{active}){
+                if(++approvalChecks==2)active=false
+                true
+            })
+            assertEquals(2,approvalChecks);active=true
+            assertNull(writer.load(scope){active})
+            val stale=checkNotNull(writer.beginExplicitEnrollment(scope){active})
+            assertTrue(writer.disable(scope))
+            assertFalse(writer.enabledAfterExplicitApproval(stale,{active}){true})
+            assertNull(writer.load(scope){active})
+            val initial=checkNotNull(writer.beginExplicitEnrollment(scope){active})
+            assertTrue(writer.enabledAfterExplicitApproval(initial,{active}){true})
+            val first=checkNotNull(writer.load(scope){active})
+            assertNotEquals(read.child.key,first.route.key)
+            assertTrue(writer.current(first){active});assertTrue(readPermission.current(read))
+            val reopenedRoutes=GoogleRememberedAccount.fixture(dir){key}
+            val reopenedRead=GoogleForegroundPermission(reopenedRoutes){uid->liveOrigin?.takeIf{it.tripId==uid}}
+            val reopenedWriter=GoogleCalendarForegroundWritePermission(reopenedRoutes,reopenedRead){selected}
+            val reopenedLease=checkNotNull(reopenedRoutes.load(parent))
+            val reopenedAccess=checkNotNull(reopenedRead.load(parent,reopenedLease,GoogleForegroundProvider.CALENDAR,binding.tripUid))
+            val reopenedScope=GoogleCalendarForegroundWritePermission.Scope(binding,origin,reopenedAccess)
+            assertTrue(reopenedWriter.current(checkNotNull(reopenedWriter.load(reopenedScope){active})){active})
+            active=false
+            assertFalse(writer.current(first){active});assertNull(writer.load(scope){active})
+            active=true
+            selected=owner.copy(etag="\"renewed-etag\"",verifiedAtEpochMillis=101L)
+            assertTrue(writer.current(first){active})
+            selected=owner.copy(calendarId="different-calendar@group.calendar.google.com")
+            assertFalse(writer.current(first){active})
+            assertNull(writer.load(scope.copy(binding=binding.copy(calendarId=checkNotNull(selected?.calendarId)))){active})
+            selected=owner
+            val wrong=scope.copy(binding=binding.copy(calendarId="different-calendar@group.calendar.google.com"))
+            assertFalse(writer.disable(wrong));assertTrue(writer.current(first){active})
+            assertTrue(writer.disable(scope))
+            assertFalse(writer.current(first){active});assertTrue(readPermission.current(read))
+            assertNull(writer.load(scope){active})
+            assertFalse(writer.enabledAfterExplicitApproval(initial,{active}){true})
+            assertTrue(writer.enabledAfterExplicitApproval(checkNotNull(writer.beginExplicitEnrollment(scope){active}),{active}){true})
+            val second=checkNotNull(writer.load(scope){active})
+            assertNotEquals(first.lease.generation,second.lease.generation)
+            assertFalse(writer.current(first){active})
+            assertTrue(readPermission.disable(parent,parentLease,GoogleForegroundProvider.CALENDAR,origin))
+            assertFalse(writer.current(second){active})
+            assertTrue(readPermission.enabledAfterExplicitApproval(parent,parentLease,GoogleForegroundProvider.CALENDAR,origin){true})
+            val newRead=checkNotNull(readPermission.load(parent,parentLease,GoogleForegroundProvider.CALENDAR,binding.tripUid))
+            val newScope=scope.copy(read=newRead)
+            assertNull(writer.load(newScope){active})
+            assertTrue(writer.enabledAfterExplicitApproval(checkNotNull(writer.beginExplicitEnrollment(newScope){active}),{active}){true})
+            val third=checkNotNull(writer.load(newScope){active})
+            assertNotEquals(second.route.key,third.route.key)
+            liveOrigin=origin.copy(generation=UUID.randomUUID().toString())
+            assertFalse(writer.current(third){active})
+            assertTrue(readPermission.enabledAfterExplicitApproval(parent,parentLease,GoogleForegroundProvider.CALENDAR,checkNotNull(liveOrigin)){true})
+            val recreatedRead=checkNotNull(readPermission.load(parent,parentLease,GoogleForegroundProvider.CALENDAR,binding.tripUid))
+            val recreated=scope.copy(origin=checkNotNull(liveOrigin),read=recreatedRead)
+            assertNull(writer.load(recreated){active})
+            assertTrue(routes.forget(parent));assertFalse(writer.current(third){active})
+            assertTrue(routes.remember(parent,routes.beginExplicitEnrollment(parent),account){true})
+            val newParentLease=checkNotNull(routes.load(parent))
+            assertTrue(readPermission.enabledAfterExplicitApproval(parent,newParentLease,GoogleForegroundProvider.CALENDAR,checkNotNull(liveOrigin)){true})
+            val enrolled=checkNotNull(readPermission.load(parent,newParentLease,GoogleForegroundProvider.CALENDAR,binding.tripUid))
+            assertNull(writer.load(recreated.copy(read=enrolled)){active})
+        }finally{dir.deleteRecursively()}
+    }
+
+
+    @Test fun writerRevocationDuringSecondVerifiedBindingLookupInvalidatesExactAccess(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val dir=File(context.cacheDir,"calendar-writer-race-"+UUID.randomUUID()).apply{check(mkdir())}
+        val key=SecretKeySpec(ByteArray(32){9},"AES")
+        val owner=GoogleCalendarBinding(GoogleCalendarConnectionCoordinator.accountKey(account),
+            "write-race@group.calendar.google.com","\"owner-etag\"",100L)
+        val parent=GoogleRememberedRoute.calendar(owner)
+        val binding=TripCalendarSyncBinding("writer-race-trip",owner.accountKey,checkNotNull(owner.calendarId))
+        val origin=TripGoogleForegroundOrigin(binding.tripUid,UUID.randomUUID().toString())
+        try{
+            val routes=GoogleRememberedAccount.fixture(dir){key}
+            assertTrue(routes.remember(parent,routes.beginExplicitEnrollment(parent),account){true})
+            val lease=checkNotNull(routes.load(parent))
+            val readPermission=GoogleForegroundPermission(routes){uid->origin.takeIf{it.tripId==uid}}
+            assertTrue(readPermission.enabledAfterExplicitApproval(parent,lease,GoogleForegroundProvider.CALENDAR,origin){true})
+            val read=checkNotNull(readPermission.load(parent,lease,GoogleForegroundProvider.CALENDAR,binding.tripUid))
+            val scope=GoogleCalendarForegroundWritePermission.Scope(binding,origin,read)
+            var lookups=0
+            var inject=false
+            lateinit var writer:GoogleCalendarForegroundWritePermission
+            writer=GoogleCalendarForegroundWritePermission(routes,readPermission){
+                if(inject && ++lookups==2)assertTrue(writer.disable(scope))
+                owner
+            }
+            assertTrue(writer.enabledAfterExplicitApproval(checkNotNull(writer.beginExplicitEnrollment(scope){true}),{true}){true})
+            val first=checkNotNull(writer.load(scope){true})
+            assertTrue(writer.current(first){true})
+            // The second verifiedBinding lookup happens after the first exact writer lease check.
+            inject=true
+            assertFalse(writer.current(first){true})
+            assertEquals(2,lookups)
+            inject=false
+            assertTrue(readPermission.current(read))
+            assertNull(writer.load(scope){true})
+            assertTrue(writer.enabledAfterExplicitApproval(checkNotNull(writer.beginExplicitEnrollment(scope){true}),{true}){true})
+            val next=checkNotNull(writer.load(scope){true})
+            assertNotEquals(first.lease.generation,next.lease.generation)
+            assertFalse(writer.current(first){true})
+            assertTrue(writer.current(next){true})
+        }finally{dir.deleteRecursively()}
+    }
 }
