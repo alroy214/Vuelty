@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="google_route_keep_connected">Mantener conexión en este dispositivo</string>
+    <string name="google_route_remembered">Conexión recordada en este dispositivo</string>
+    <string name="google_route_resume">Reanudar conexión</string>
+    <string name="google_route_forget">Olvidar conexión en este dispositivo</string>
+    <string name="google_route_reconnect_required">Google requiere reconectar. Elige de nuevo la cuenta original.</string>
+    <string name="google_route_save_failed">No se pudo cambiar la conexión recordada.</string>
+    <string name="google_route_forget_failed">No se pudo olvidar la conexión. No se reanudará la conexión recordada. Inténtalo de nuevo.</string>
+    <string name="google_route_retry_forget">Volver a olvidar</string>
+</resources>
