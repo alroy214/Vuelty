@@ -77,4 +77,54 @@ class GoogleForegroundTriggerTest {
         assertNull(GoogleForegroundReadArbiter.read({false}){error("stale work")})
         assertEquals(7,GoogleForegroundReadArbiter.read({true}){7})
     }
+
+    @Test fun localObservationLifetimeCannotReviveAndManualDismissalDoesNotIssueProviderTicket(){
+        val gate=GoogleForegroundLocalObservationGate()
+        val eligible=GoogleForegroundEnvironment("trip-one",true,true,false)
+        val running=GoogleForegroundTransition().observe(eligible)
+        val first=checkNotNull(gate.observe(running.environment))
+        assertTrue(gate.current(first))
+        val retried=running.retry(GoogleForegroundProvider.CALENDAR)
+        assertSame(first,gate.observe(retried.environment))
+        val manual=retried.observe(eligible.copy(manualOwner=true))
+        assertNull(gate.observe(manual.environment));assertFalse(gate.current(first))
+        val dismissed=manual.observe(eligible)
+        assertNull(dismissed.drive);assertNull(dismissed.calendar)
+        val second=checkNotNull(gate.observe(dismissed.environment))
+        assertNotSame(first,second);assertTrue(gate.current(second))
+        val offline=dismissed.observe(eligible.copy(validatedNetwork=false))
+        assertNull(gate.observe(offline.environment));assertFalse(gate.current(second))
+        val resumed=offline.observe(eligible)
+        val third=checkNotNull(gate.observe(resumed.environment));assertNotSame(second,third)
+        assertNull(gate.observe(eligible.copy(resumed=false)));assertFalse(gate.current(third))
+        val fourth=checkNotNull(gate.observe(eligible));assertNotSame(first,fourth)
+        val another=checkNotNull(gate.observe(eligible.copy(tripUid="trip-two")))
+        assertFalse(gate.current(fourth));assertTrue(gate.current(another))
+    }
+
+    @Test fun localAttentionDoesNotClaimRemoteSuccessOrFollowDriveOrDisabledCalendar(){
+        val base=GoogleForegroundCard(GoogleForegroundProvider.CALENDAR,true,false,false,
+            GoogleForegroundStatus.UNCHANGED,{}, {}, {})
+        assertFalse(base.needsAttention);assertFalse(base.reviewAvailable)
+        val changed=base.copy(localOutboxStatus=TripCalendarLocalOutboxStatus.ChangesToReview(2))
+        assertEquals(GoogleForegroundStatus.UNCHANGED,changed.status)
+        assertTrue(changed.needsAttention);assertTrue(changed.reviewAvailable)
+        assertEquals(GoogleForegroundLocalAttention.CHANGES,changed.localAttention)
+        assertFalse(changed.copy(optedIn=false).needsAttention)
+        assertNull(changed.copy(forgetFailed=true).localAttention)
+        assertNull(changed.copy(provider=GoogleForegroundProvider.DRIVE).localAttention)
+        for(result in listOf(TripCalendarLocalOutboxStatus.NoLocalChanges,TripCalendarLocalOutboxStatus.NoEstablishedMirrors,
+            TripCalendarLocalOutboxStatus.Unavailable)){
+            assertFalse(base.copy(localOutboxStatus=result).needsAttention)
+        }
+        assertEquals(GoogleForegroundLocalAttention.PENDING,base.copy(localOutboxStatus=TripCalendarLocalOutboxStatus.Held(
+            TripCalendarLocalOutboxStatus.Reason.PENDING_MUTATION)).localAttention)
+        assertEquals(GoogleForegroundLocalAttention.INBOUND,base.copy(localOutboxStatus=TripCalendarLocalOutboxStatus.Held(
+            TripCalendarLocalOutboxStatus.Reason.INBOUND_REVIEW)).localAttention)
+        assertEquals(GoogleForegroundLocalAttention.HELD,base.copy(localOutboxStatus=TripCalendarLocalOutboxStatus.Held(
+            TripCalendarLocalOutboxStatus.Reason.ROW_UNAVAILABLE)).localAttention)
+        assertTrue(changed.copy(status=GoogleForegroundStatus.RECONNECT).needsAttention)
+        assertEquals(GoogleForegroundStatus.RECONNECT,changed.copy(status=GoogleForegroundStatus.RECONNECT).status)
+    }
+
 }
