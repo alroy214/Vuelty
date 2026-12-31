@@ -1,43 +1,135 @@
 name: Android persistence instrumentation
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - 'android/shared-preferences.rev'
-      - 'scripts/bootstrap-shared-preferences.sh'
-      - 'scripts/vuelty_persistence_instrumentation.sh'
-      - 'android/app/src/androidTest/**'
-      - 'android/app/src/main/java/com/vuelty/travel/TripRepository.kt'
-      - 'android/app/src/main/java/com/vuelty/travel/CalendarWorkspaceRepository.kt'
-      - 'android/app/src/main/**'
-      - 'android/app/src/debug/**'
-      - 'android/app/src/previewDistribution/**'
-      - 'android/app/src/withoutTravelModel/**'
-      - 'android/engine-companion/src/main/aidl/**'
-      - 'android/**/*.gradle'
-      - 'android/**/*.gradle.kts'
-      - 'android/**/gradle.properties'
-      - 'android/**/gradlew'
-      - 'android/**/gradlew.bat'
-      - 'android/**/gradle/**'
-      - 'android/app/lint.xml'
-      - '.github/workflows/android-instrumentation.yml'
+    inputs:
+      focused_google_calendar_writer_runtime:
+        description: 'Run exact dormant writer runtime and retained read-only/manual regressions (isolated QA ref only)'
+        type: boolean
+        required: true
+        default: false
+      reviewed_workflow_child:
+        description: 'Exact reviewed workflow-only child commit SHA (40 hex)'
+        type: string
+        required: true
 permissions:
   contents: read
 concurrency:
-  group: persistence-${{ github.ref }}
-  cancel-in-progress: true
+  group: google-calendar-writer-runtime-proof-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
-  persistence:
+  google-calendar-writer-runtime-proof:
+    if: github.event_name == 'workflow_dispatch' && inputs.focused_google_calendar_writer_runtime == true && github.ref == 'refs/heads/review/vuelty-foreground-writer-runtime-source'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2 # Include both parents for the exact PR merge comparison.
-      - name: Provision pinned shared preferences
-        working-directory: .
-        run: bash scripts/bootstrap-shared-preferences.sh
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Bind exactly one workflow-only commit to independently reviewed source
+        env:
+          REVIEWED_WORKFLOW_CHILD: ${{ inputs.reviewed_workflow_child }}
+        run: |
+          set -euo pipefail
+          expected=d47bdf6e7e93bb259f1b66c23f9412d4d43ccd72
+          [[ "$expected" =~ ^[0-9a-f]{40}$ ]]
+          test "$GITHUB_REF" = refs/heads/review/vuelty-foreground-writer-runtime-source
+          [[ "$REVIEWED_WORKFLOW_CHILD" =~ ^[0-9a-f]{40}$ ]]
+          test "$REVIEWED_WORKFLOW_CHILD" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$expected"
+          test "$(git rev-list --parents -n 1 HEAD | awk '{print NF}')" = 2
+          test "$(git rev-list --count "$expected"..HEAD)" = 1
+          test "$(git diff --name-only "$expected" HEAD)" = .github/workflows/android-instrumentation.yml
+          git checkout --detach "$expected"
+          test "$(git rev-parse HEAD)" = "$expected"
+          # Exact reviewed 7-path runtime delta manifest SHA256: 6b11a136e67c4ba9c6c668b461d09204c17d5ddc4211e14f4825139445cae7bd
+          writer_base=ccf4209572c6860644e162e0436ebd0eb3173c01
+          first_child=04947423cc0dbac190b5217ea218f3794b5858a2
+          test "$(git rev-parse "$expected^")" = "$first_child"
+          test "$(git rev-parse "$first_child^")" = "$writer_base"
+          test "$(git rev-list --parents -n 1 "$expected" | awk '{print NF}')" = 2
+          test "$(git rev-list --parents -n 1 "$first_child" | awk '{print NF}')" = 2
+          test "$(git rev-list --count "$writer_base".."$expected")" = 2
+          diff -u <(cat <<'RUNTIME_PATHS'
+          android/app/src/androidTest/java/com/vuelty/travel/GoogleRememberedAccountTest.kt
+          android/app/src/androidTest/java/com/vuelty/travel/TripCalendarMutationJournalRoomTest.kt
+          android/app/src/main/java/com/vuelty/travel/GoogleCalendarForegroundWritePermission.kt
+          android/app/src/main/java/com/vuelty/travel/GoogleRememberedAccount.kt
+          android/app/src/main/java/com/vuelty/travel/TripCalendarMutationJournal.kt
+          android/app/src/main/java/com/vuelty/travel/TripCalendarPlanRuntime.kt
+          android/app/src/main/java/com/vuelty/travel/VueltyGoogleCalendar.kt
+          RUNTIME_PATHS
+          ) <(git diff --name-only "$writer_base" "$expected" | LC_ALL=C sort)
+          # Independently reviewed dormant-writer foundation 12-path manifest SHA256: 770dfd80d9aadee61591f8cd599197972f679abbf2f5b07dc09061628385f183
+          # This source must differ only by the reviewed writer-consent foundation and runtime from exact Main.
+          baseline=913c1c99903db41ebe287efbbb221700e5bf8903
+          git merge-base --is-ancestor "$baseline" "$expected"
+          diff -u <(cat <<'PATHS'
+          android/app/src/androidTest/java/com/vuelty/travel/GoogleRememberedAccountTest.kt
+          android/app/src/androidTest/java/com/vuelty/travel/TripCalendarMutationJournalRoomTest.kt
+          android/app/src/googleCalendarRelease/java/com/vuelty/travel/GoogleCalendarForegroundEntry.kt
+          android/app/src/main/java/com/vuelty/travel/GoogleCalendarConnection.kt
+          android/app/src/main/java/com/vuelty/travel/GoogleCalendarForegroundWritePermission.kt
+          android/app/src/main/java/com/vuelty/travel/GoogleRememberedAccount.kt
+          android/app/src/main/java/com/vuelty/travel/TripCalendarCreateRuntime.kt
+          android/app/src/main/java/com/vuelty/travel/TripCalendarMutationJournal.kt
+          android/app/src/main/java/com/vuelty/travel/TripCalendarPlanRuntime.kt
+          android/app/src/main/java/com/vuelty/travel/VueltyGoogleCalendar.kt
+          android/app/src/test/java/com/vuelty/travel/GoogleCalendarConnectionCoordinatorTest.kt
+          android/app/src/test/java/com/vuelty/travel/VueltyGoogleCalendarTest.kt
+          PATHS
+          ) <(git diff --name-only "$baseline" "$expected" | LC_ALL=C sort)
+          sha256sum -c <<'HASHES'
+          07cb2b098ae868a24fa65b9928c8ccad6b4773b47ce98fa35c1695c1dd12d3fa  android/app/src/androidTest/java/com/vuelty/travel/GoogleRememberedAccountTest.kt
+          d793d61c111c7a028b5dee89d43ba4adc1f1570f621b5730475022391accd237  android/app/src/androidTest/java/com/vuelty/travel/TripCalendarMutationJournalRoomTest.kt
+          c439209df698d5088a27ad72e67ba65a0b6dcf8ba2a942ec1278abca65e64913  android/app/src/googleCalendarRelease/java/com/vuelty/travel/GoogleCalendarForegroundEntry.kt
+          1e264e33fa31f2589b459867850d3f69a0045a11a847c57d2ff80da553a215c4  android/app/src/main/java/com/vuelty/travel/GoogleCalendarConnection.kt
+          200ff6610756635f277a042c57356d0d43ac8a143397c4950c54c033c870e1a9  android/app/src/main/java/com/vuelty/travel/GoogleCalendarForegroundWritePermission.kt
+          a19eb54f10eb1bd0bffcdcf91fcb30ee2f5af2056f4f3e18f69921f21949dbea  android/app/src/main/java/com/vuelty/travel/GoogleRememberedAccount.kt
+          15d2329ac4a38f460900afe039d74727578ac55c07e0843530e9789e94895990  android/app/src/main/java/com/vuelty/travel/TripCalendarCreateRuntime.kt
+          f022246a958f7480a654c8c87752e98c7df3c1478e3f19e86e0a55f675ff9499  android/app/src/main/java/com/vuelty/travel/TripCalendarMutationJournal.kt
+          180b27f0afc974e9771555fee474a687f95de7f055a71b87e71f5ef87967dc84  android/app/src/main/java/com/vuelty/travel/TripCalendarPlanRuntime.kt
+          8029bf2750eea0973d7a93a209126a446d171b5090f679a2ae83dca00c73714e  android/app/src/main/java/com/vuelty/travel/VueltyGoogleCalendar.kt
+          0e70945e947dfd133fe6c092af8f0de55dd5428026fae00a4fac77022575e281  android/app/src/test/java/com/vuelty/travel/GoogleCalendarConnectionCoordinatorTest.kt
+          e19e4223f257be83f2fce296f4a802a2547b0bfd08767ab00c5580852d890f0b  android/app/src/test/java/com/vuelty/travel/VueltyGoogleCalendarTest.kt
+          HASHES
+          # Git tree modes, not browser ZIP extraction metadata: all twelve exact source files regular nonexecutable.
+          while IFS= read -r file; do
+            test "$(git ls-tree "$expected" -- "$file" | awk '{print $1}')" = 100644
+          done <<'MODES'
+          android/app/src/androidTest/java/com/vuelty/travel/GoogleRememberedAccountTest.kt
+          android/app/src/androidTest/java/com/vuelty/travel/TripCalendarMutationJournalRoomTest.kt
+          android/app/src/googleCalendarRelease/java/com/vuelty/travel/GoogleCalendarForegroundEntry.kt
+          android/app/src/main/java/com/vuelty/travel/GoogleCalendarConnection.kt
+          android/app/src/main/java/com/vuelty/travel/GoogleCalendarForegroundWritePermission.kt
+          android/app/src/main/java/com/vuelty/travel/GoogleRememberedAccount.kt
+          android/app/src/main/java/com/vuelty/travel/TripCalendarCreateRuntime.kt
+          android/app/src/main/java/com/vuelty/travel/TripCalendarMutationJournal.kt
+          android/app/src/main/java/com/vuelty/travel/TripCalendarPlanRuntime.kt
+          android/app/src/main/java/com/vuelty/travel/VueltyGoogleCalendar.kt
+          android/app/src/test/java/com/vuelty/travel/GoogleCalendarConnectionCoordinatorTest.kt
+          android/app/src/test/java/com/vuelty/travel/VueltyGoogleCalendarTest.kt
+          MODES
+          echo "Exact source $expected and reviewed 12 combined path hashes/modes and 7-path runtime delta; synthetic only, no provider or signer."
+      - name: Prove KVM character device access before any build
+        run: |
+          set -euo pipefail
+          proof="$RUNNER_TEMP/vuelty-calendar-writer-consent-proof"
+          mkdir -p "$proof"
+          {
+            echo "Runner image: ${ImageOS:-unknown} ${ImageVersion:-unknown}"
+            id
+            ls -l /dev/kvm || true
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+            sudo udevadm control --reload-rules || { echo 'KVM_UDEV_RELOAD_FAILED'; exit 1; }
+            sudo udevadm trigger --name-match=kvm || { echo 'KVM_UDEV_TRIGGER_FAILED'; exit 1; }
+            sudo udevadm settle --timeout=15 || { echo 'KVM_UDEV_SETTLE_TIMEOUT'; exit 1; }
+            ls -l /dev/kvm || true
+            if [[ ! -c /dev/kvm ]]; then echo 'KVM_DEVICE_MISSING_OR_NOT_CHARACTER'; exit 1; fi
+            if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then echo 'KVM_DEVICE_ACCESS_UNAVAILABLE'; exit 1; fi
+            echo 'PASS KVM device access; actual acceleration checked after SDK provisioning'
+          } 2>&1 | tee "$proof/kvm.txt"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -45,37 +137,144 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.13'
-      # Resolve dependencies and build both APKs before booting the emulator.
-      # The connected test task below still installs and runs the full suite.
-      - name: Assemble app and instrumentation APKs
-        working-directory: android
-        run: gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
-      - name: Check instrumentation command syntax
-        run: bash -n scripts/vuelty_persistence_instrumentation.sh
-      - name: Enable hardware acceleration
+          cache-read-only: true
+      - name: Bootstrap pinned local dependency and compile paired unsigned Normal Releases
         run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
+          set -euo pipefail
+          bash scripts/bootstrap-shared-preferences.sh
+          proof="$RUNNER_TEMP/vuelty-calendar-writer-consent-proof/release"
+          mkdir -p "$proof"
+          signer="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
+          test -x "$signer"
+          aapt="$(dirname "$signer")/aapt"
+          test -x "$aapt"
+          for mode in false true; do
+            gradle --no-daemon -p android :app:assembleRelease -PvueltyChannel=preview -PvueltyVersionCode=10004 -PvueltyModelRuntime=none -PvueltyGoogleDrivePreview="$mode" -PvueltyGoogleCalendarNormalPreview="$mode"
+            mapfile -t apks < <(find android/app/build/outputs/apk/release -name '*.apk' -type f)
+            test "${#apks[@]}" = 1
+            apk="${apks[0]}"
+            [[ "$apk" == *-unsigned.apk ]]
+            unzip -tq "$apk" > "$proof/$mode-zip.txt"
+            "$aapt" dump badging "$apk" > "$proof/$mode-badging.txt"
+            grep -F "package: name='com.vuelty.travel.preview' versionCode='10004'" "$proof/$mode-badging.txt"
+            if "$signer" verify --verbose "$apk" > "$proof/$mode-signature.txt" 2>&1; then
+              echo "Unexpected signed Release APK"; exit 1
+            fi
+            grep -Ei 'Missing META-INF/MANIFEST.MF|No JAR signatures|No signatures' "$proof/$mode-signature.txt"
+            sha256sum "$apk" > "$proof/$mode-apk.sha256"
+            grep -E "GOOGLE_CALENDAR_PREVIEW_ENABLED = $mode;" android/app/build/generated/source/buildConfig/release/com/vuelty/travel/BuildConfig.java
+            echo "PASS unsigned Normal Preview compile both flags=$mode" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+      - name: Run exactly two foreground read-only JVM fixtures
+        run: |
+          set -euo pipefail
+          proof="$RUNNER_TEMP/vuelty-calendar-writer-consent-proof/unit"
+          mkdir -p "$proof"
+          gradle --no-daemon -p android :app:testDebugUnitTest \
+            --tests 'com.vuelty.travel.VueltyGoogleCalendarTest.automaticForegroundCalendarSessionIsGetOnlyButManualRetainedConsentRemainsExplicit' \
+            --tests 'com.vuelty.travel.GoogleCalendarConnectionCoordinatorTest.foregroundReadSessionCannotReserveCalendarCreationThroughEitherEntry'
+          cp -R android/app/build/test-results/testDebugUnitTest/. "$proof/"
+          python3 - "$proof" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          from pathlib import Path
+          import sys,xml.etree.ElementTree as ET
+          expected={
+            ('com.vuelty.travel.VueltyGoogleCalendarTest','automaticForegroundCalendarSessionIsGetOnlyButManualRetainedConsentRemainsExplicit'),
+            ('com.vuelty.travel.GoogleCalendarConnectionCoordinatorTest','foregroundReadSessionCannotReserveCalendarCreationThroughEitherEntry'),
+          }
+          reports=sorted(Path(sys.argv[1]).rglob('TEST-*.xml'))
+          if not reports:
+              raise SystemExit('Missing JVM foreground read-only XML results')
+          cases=[]
+          for report in reports:
+              tree=ET.parse(report)
+              for suite in tree.iter('testsuite'):
+                  for attr in ('failures','errors','skipped','disabled'):
+                      if int(suite.get(attr,'0')) != 0:
+                          raise SystemExit(f'{report}: nonzero {attr}')
+                  if suite.get('tests') is not None and int(suite.get('tests')) != len(list(suite.iter('testcase'))):
+                      raise SystemExit(f'{report}: suite count mismatch')
+              cases.extend(tree.iter('testcase'))
+          actual={(c.get('classname'),c.get('name')) for c in cases}
+          if len(cases)!=2 or actual!=expected:
+              raise SystemExit(f'Expected exactly 2 JVM foreground read-only selectors; observed {len(cases)}: {actual}')
+          if any(c.find(t) is not None for c in cases for t in ('skipped','failure','error')):
+              raise SystemExit('JVM foreground read-only test skipped, failed or errored')
+          print('PASS 2 exact JVM foreground read-only fixtures')
+          PY
+      - name: Assemble Debug app and focused dormant writer runtime fixtures
+        run: |
+          set -euo pipefail
+          gradle --no-daemon -p android :app:assembleDebug :app:assembleDebugAndroidTest
       - uses: reactivecircus/android-emulator-runner@v2
-        env:
-          VUELTY_PERSISTENCE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          VUELTY_PROVE_EMBEDDED_ASK: ${{ github.event_name == 'pull_request' && (github.head_ref == 'review/unified-ask-offline-settings' || github.head_ref == 'fix/schedule-seven-day-arbitrary-range') }}
         with:
           api-level: 35
           arch: x86_64
           target: google_apis
           disable-animations: true
-          script: bash scripts/vuelty_persistence_instrumentation.sh
+          disable-linux-hw-accel: false
+          pre-emulator-launch-script: >-
+            bash -euo pipefail -c 'proof="$RUNNER_TEMP/vuelty-calendar-writer-consent-proof";
+            { emulator="$ANDROID_HOME/emulator/emulator";
+            test -x "$emulator" || { echo "ANDROID_EMULATOR_NOT_PROVISIONED"; exit 1; };
+            "$emulator" -accel-check || { echo "KVM_ACCEL_CHECK_FAILED"; exit 1; };
+            echo "PASS actual KVM emulator acceleration before launch"; } 2>&1 | tee "$proof/accel.txt";
+            touch "$proof/accel-passed"'
+          script: >-
+            test -f "$RUNNER_TEMP/vuelty-calendar-writer-consent-proof/accel-passed" &&
+            gradle --no-daemon -p android :app:connectedDebugAndroidTest
+            '-Pandroid.testInstrumentationRunnerArguments.class=com.vuelty.travel.GoogleRememberedAccountTest#calendarPlanWriterOptInIsSeparateAndNeverFollowsReadOrTripGeneration,com.vuelty.travel.GoogleRememberedAccountTest#writerRevocationDuringSecondVerifiedBindingLookupInvalidatesExactAccess,com.vuelty.travel.TripCalendarMutationJournalRoomTest#foregroundReadSessionCannotReserveOrTransmitManualCalendarPlanUpdate,com.vuelty.travel.TripCalendarMutationJournalRoomTest#foregroundWriterSelectsOnlyEstablishedPatchWithExactCurrentLease,com.vuelty.travel.TripCalendarMutationJournalRoomTest#foregroundWriterSelectionHoldsStagedInboundAndRetiredTrip,com.vuelty.travel.TripCalendarMutationJournalRoomTest#foregroundWriterConditionalPatchRequiresOwnReservationAndReadback,com.vuelty.travel.TripCalendarMutationJournalRoomTest#foregroundWriterConflictHoldsWithoutSecondPatchOrReadback,com.vuelty.travel.TripCalendarMutationJournalRoomTest#foregroundWriterRevalidatesNewInboundHoldAtReservationBoundary,com.vuelty.travel.TripCalendarMutationJournalRoomTest#foregroundWriterLostAcknowledgementHoldsWithoutAutomaticReadbackOrReplay,com.vuelty.travel.TripCalendarMutationJournalRoomTest#foregroundWriterRevocationBeforeAndAfterPatchStopsWithoutReplay,com.vuelty.travel.TripCalendarMutationJournalRoomTest#foregroundWriterFinalRoomCheckRejectsEditDuringPostConfirmFullPermissionLookup,com.vuelty.travel.TripCalendarMutationJournalRoomTest#foregroundWriterClaimWithoutActualWireReadbackCannotCommitFabricatedReceipt,com.vuelty.travel.GoogleRememberedAccountTest#ambiguousRememberWriteCannotRestorePriorEpochWitness,com.vuelty.travel.TripCalendarMutationJournalRoomTest#foregroundWriterFailedReadbackConsumesAckAndDeniesDirectRetry,com.vuelty.travel.TripCalendarMutationJournalRoomTest#ordinaryPlanCreatesTentativeThenConditionalPatchAndLostAckReadbackExactlyOnce'
+      - name: Verify exactly fifteen native writer runtime and retained regression fixtures
+        run: |
+          set -euo pipefail
+          proof="$RUNNER_TEMP/vuelty-calendar-writer-consent-proof/room"
+          mkdir -p "$proof"
+          cp -R android/app/build/outputs/androidTest-results/. "$proof/"
+          python3 - "$proof" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          from pathlib import Path
+          import sys,xml.etree.ElementTree as ET
+          expected={
+            ('com.vuelty.travel.GoogleRememberedAccountTest','calendarPlanWriterOptInIsSeparateAndNeverFollowsReadOrTripGeneration'),
+            ('com.vuelty.travel.GoogleRememberedAccountTest','writerRevocationDuringSecondVerifiedBindingLookupInvalidatesExactAccess'),
+            ('com.vuelty.travel.TripCalendarMutationJournalRoomTest','foregroundReadSessionCannotReserveOrTransmitManualCalendarPlanUpdate'),
+            ('com.vuelty.travel.TripCalendarMutationJournalRoomTest','foregroundWriterSelectsOnlyEstablishedPatchWithExactCurrentLease'),
+            ('com.vuelty.travel.TripCalendarMutationJournalRoomTest','foregroundWriterSelectionHoldsStagedInboundAndRetiredTrip'),
+            ('com.vuelty.travel.TripCalendarMutationJournalRoomTest','foregroundWriterConditionalPatchRequiresOwnReservationAndReadback'),
+            ('com.vuelty.travel.TripCalendarMutationJournalRoomTest','foregroundWriterConflictHoldsWithoutSecondPatchOrReadback'),
+            ('com.vuelty.travel.TripCalendarMutationJournalRoomTest','foregroundWriterRevalidatesNewInboundHoldAtReservationBoundary'),
+            ('com.vuelty.travel.TripCalendarMutationJournalRoomTest','foregroundWriterLostAcknowledgementHoldsWithoutAutomaticReadbackOrReplay'),
+            ('com.vuelty.travel.TripCalendarMutationJournalRoomTest','foregroundWriterRevocationBeforeAndAfterPatchStopsWithoutReplay'),
+            ('com.vuelty.travel.TripCalendarMutationJournalRoomTest','foregroundWriterFinalRoomCheckRejectsEditDuringPostConfirmFullPermissionLookup'),
+            ('com.vuelty.travel.TripCalendarMutationJournalRoomTest','foregroundWriterClaimWithoutActualWireReadbackCannotCommitFabricatedReceipt'),
+            ('com.vuelty.travel.GoogleRememberedAccountTest','ambiguousRememberWriteCannotRestorePriorEpochWitness'),
+            ('com.vuelty.travel.TripCalendarMutationJournalRoomTest','foregroundWriterFailedReadbackConsumesAckAndDeniesDirectRetry'),
+            ('com.vuelty.travel.TripCalendarMutationJournalRoomTest','ordinaryPlanCreatesTentativeThenConditionalPatchAndLostAckReadbackExactlyOnce'),
+          }
+          reports=sorted(Path(sys.argv[1]).rglob('TEST-*.xml'))
+          if not reports:
+              raise SystemExit('Missing native writer runtime XML results')
+          cases=[]
+          for report in reports:
+              tree=ET.parse(report)
+              for suite in tree.iter('testsuite'):
+                  for attr in ('failures','errors','skipped','disabled'):
+                      if int(suite.get(attr,'0')) != 0:
+                          raise SystemExit(f'{report}: nonzero {attr}')
+                  if suite.get('tests') is not None and int(suite.get('tests')) != len(list(suite.iter('testcase'))):
+                      raise SystemExit(f'{report}: suite count mismatch')
+              cases.extend(tree.iter('testcase'))
+          actual={(c.get('classname'),c.get('name')) for c in cases}
+          if len(cases)!=15 or actual!=expected:
+              raise SystemExit(f'Expected exactly 15 native writer runtime selectors; observed {len(cases)}: {actual}')
+          if any(c.find(t) is not None for c in cases for t in ('skipped','failure','error')):
+              raise SystemExit('native writer runtime test skipped, failed or errored')
+          print('PASS 15 exact native writer runtime and retained regression fixtures')
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: persistence-test-results
-          path: android/app/build/outputs/androidTest-results/
-          if-no-files-found: ignore
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: embedded-ask-test-results
-          path: ${{ runner.temp }}/vuelty-embedded-ask-results/
-          if-no-files-found: ignore
+          name: google-calendar-writer-runtime-proof
+          path: |
+            ${{ runner.temp }}/vuelty-calendar-writer-consent-proof/
+            android/app/build/test-results/testDebugUnitTest/
+            android/app/build/outputs/androidTest-results/
+          if-no-files-found: error
