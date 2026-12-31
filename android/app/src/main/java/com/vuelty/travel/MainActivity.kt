@@ -1385,7 +1385,7 @@ private fun CompactScheduleActions(
         Column(Modifier.fillMaxSize()){
             toolbar(zoom) { updateZoom(it, 0f) }
             Box(Modifier.weight(1f).clipToBounds()) {
-                val previewWidthPx = with(density) { maxWidth.toPx() }
+                val previewWidthPx = with(density) { (rail + colWidth * days.size).toPx() }
                 listOf(-1, 1).forEach { direction ->
                     val neighborDays = days.map { it.plusDays((direction * days.size).toLong()) }
                     if (neighborDays.any { it in trip.start..trip.end }) {
