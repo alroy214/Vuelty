@@ -32,6 +32,9 @@ import kotlinx.coroutines.launch
 internal fun calendarSwipePage(distance: Float, rtl: Boolean): Long =
     if ((distance < 0f) != rtl) 1L else -1L
 
+/** Read-only view of the proven finger-following offset, for rendering-only adjacent preview. */
+internal fun calendarSwipeOffsetXPx(): Float = CalendarSwipeMotion.offsetX
+
 /**
  * How far the calendar follows the finger: one-to-one with the drag, never past one full
  * surface width, so a long pull cannot fling the page further than the page itself.

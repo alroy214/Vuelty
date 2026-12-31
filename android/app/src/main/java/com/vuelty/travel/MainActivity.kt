@@ -61,6 +61,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -1228,6 +1231,102 @@ private fun CompactScheduleActions(
 }
 
 @OptIn(ExperimentalLayoutApi::class)
+/**
+ * Rendering-only adjacent page shown while the proven swipe offset moves the current
+ * grid. Fully inert: no gesture detectors, no clickable/scrollable children, no
+ * SideEffect writes, semantics cleared. The offset is read only inside the
+ * graphicsLayer lambda, so drag frames do not recompose this content.
+ */
+@Composable private fun CalendarAdjacentPreview(
+    days: List<LocalDate>, events: List<Event>, stays: List<Stay>, trip: Trip,
+    direction: Int, widthPx: Float, railDp: Float, colWidthDp: Float,
+    hourHeightDp: Float, hours: Int, firstHour: Int,
+    arrivalCounts: Map<LocalDate, Int>, scrollPx: () -> Int,
+    weekday: (LocalDate) -> String, dayNumber: (LocalDate) -> String
+) {
+    val scheme = MaterialTheme.colorScheme
+    Column(
+        Modifier.fillMaxSize().clearAndSetSemantics {}
+            .graphicsLayer { translationX = calendarSwipeOffsetXPx() + direction * widthPx }
+            .background(scheme.background)
+    ) {
+        Row(Modifier.fillMaxWidth().height(44.dp)) {
+            Spacer(Modifier.width(railDp.dp))
+            days.forEach { d ->
+                Column(
+                    Modifier.width(colWidthDp.dp).fillMaxHeight(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text(weekday(d), fontSize = 11.sp, color = scheme.onSurfaceVariant)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(dayNumber(d), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                        val arrivals = arrivalCounts[d] ?: 0
+                        if (arrivals > 0) Text(" ✈$arrivals", fontSize = 10.sp, color = scheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth().height(30.dp)) {
+            Spacer(Modifier.width(railDp.dp))
+            days.forEach { d ->
+                Box(Modifier.width(colWidthDp.dp).fillMaxHeight().padding(2.dp)) {
+                    val stay = stays.firstOrNull { !d.isBefore(it.checkIn) && d.isBefore(it.checkOut) }
+                    if (stay != null) Box(
+                        Modifier.fillMaxSize().background(scheme.secondaryContainer, RoundedCornerShape(6.dp))
+                            .padding(horizontal = 4.dp), contentAlignment = Alignment.CenterStart
+                    ) { Text(stay.name, fontSize = 9.sp, maxLines = 1, color = scheme.onSecondaryContainer) }
+                }
+            }
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(scheme.outlineVariant))
+        Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
+            Row(
+                Modifier.fillMaxWidth().height((hourHeightDp * hours).dp)
+                    .graphicsLayer { translationY = -scrollPx().toFloat() }
+            ) {
+                Column(Modifier.width(railDp.dp)) {
+                    repeat(hours) { h ->
+                        Box(Modifier.fillMaxWidth().height(hourHeightDp.dp)) {
+                            Text(
+                                "%02d:00".format(firstHour + h), fontSize = 10.sp,
+                                color = scheme.onSurfaceVariant,
+                                modifier = Modifier.align(Alignment.TopEnd).padding(end = 4.dp)
+                            )
+                        }
+                    }
+                }
+                days.forEach { d ->
+                    Box(Modifier.width(colWidthDp.dp).fillMaxHeight()) {
+                        Column(Modifier.fillMaxSize()) {
+                            repeat(hours) {
+                                Box(Modifier.fillMaxWidth().height(hourHeightDp.dp)) {
+                                    Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(1.dp).background(scheme.outlineVariant))
+                                }
+                            }
+                        }
+                        Box(Modifier.align(Alignment.TopStart).width(1.dp).fillMaxHeight().background(scheme.outlineVariant))
+                        events.filter { it.date == d && it.date in trip.start..trip.end }.forEach { e ->
+                            val top = ((e.start.minutes() - firstHour * 60) / 60f * hourHeightDp).coerceAtLeast(0f)
+                            val dur = ((e.end?.minutes() ?: (e.start.minutes() + 60)) - e.start.minutes()).coerceAtLeast(30)
+                            val cardH = (dur / 60f * hourHeightDp).coerceAtLeast(24f)
+                            val tint = e.category.tint()
+                            Box(
+                                Modifier.offset(y = top.dp).padding(horizontal = 2.dp)
+                                    .width((colWidthDp - 4f).dp).height(cardH.dp)
+                                    .background(tint.copy(alpha = .28f), RoundedCornerShape(6.dp))
+                                    .border(1.dp, tint, RoundedCornerShape(6.dp)).padding(4.dp)
+                            ) {
+                                Text(e.title, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 2)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable private fun CalendarGrid(days:List<LocalDate>,selectedDay:LocalDate,events:List<Event>,stays:List<Stay>,trip:Trip,onEvent:(Event)->Unit,onStay:(Stay)->Unit,onDay:(LocalDate)->Unit,onSlot:(LocalDate,LocalTime)->Unit,onPage:(Long)->Unit,onMove:(Event)->Unit,
     timingRecords: Set<String>, arrivalCounts: Map<LocalDate, Int>, onResize: (Event) -> Unit,
     toolbar: @Composable (Float?, ((Float) -> Unit)?) -> Unit,
@@ -1285,7 +1384,23 @@ private fun CompactScheduleActions(
         var dragPreview by remember(trip.id, days, hourPx, colPx) { mutableStateOf<Event?>(null) }
         Column(Modifier.fillMaxSize()){
             toolbar(zoom) { updateZoom(it, 0f) }
-            Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).height(44.dp)
+            Box(Modifier.weight(1f).clipToBounds()) {
+                val previewWidthPx = with(density) { maxWidth.toPx() }
+                listOf(-1, 1).forEach { direction ->
+                    val neighborDays = days.map { it.plusDays((direction * days.size).toLong()) }
+                    if (neighborDays.any { it in trip.start..trip.end }) {
+                        CalendarAdjacentPreview(
+                            days = neighborDays, events = events, stays = stays, trip = trip,
+                            direction = if (rtl) -direction else direction, widthPx = previewWidthPx,
+                            railDp = rail.value, colWidthDp = colWidth.value,
+                            hourHeightDp = hourHeight.value, hours = hours, firstHour = firstHour,
+                            arrivalCounts = arrivalCounts, scrollPx = { scroll.value },
+                            weekday = { labels.weekday(it) }, dayNumber = { labels.dayNumber(it) }
+                        )
+                    }
+                }
+                Column(Modifier.fillMaxSize()) {
+                Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).height(44.dp)
                 .testTag("calendar-grid-dates").pageFromCalendarSurface(rtl) { currentPage(it) },
                 verticalAlignment=Alignment.CenterVertically){
                 val jumpLabel = stringResource(R.string.calendar_jump_to_hour)
@@ -1484,6 +1599,7 @@ private fun CompactScheduleActions(
                 }
             }
         }
+        }}
         dragPreview?.let { candidate ->
             Box(
                 Modifier.align(Alignment.BottomCenter).padding(8.dp).testTag("calendar-drag-preview")
