@@ -295,6 +295,39 @@ class GoogleRememberedAccountTest {
     }
 
 
+    @Test fun ambiguousRememberWriteCannotRestorePriorEpochWitness() {
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val dir=File(context.cacheDir,"remember-epoch-race-"+UUID.randomUUID()).apply{check(mkdir())}
+        val route=GoogleRememberedRoute.drive(binding.copy(selectionNonce="epoch-"+UUID.randomUUID()))
+        val actual=SecretKeySpec(ByteArray(32){4},"AES")
+        val wrong=SecretKeySpec(ByteArray(32){5},"AES")
+        var inject=false;var failedReadbacks=0
+        val store=GoogleRememberedAccount.fixture(dir){create->
+            if(!create&&inject){failedReadbacks++;wrong}else actual
+        }
+        try {
+            assertTrue(store.remember(route,store.beginExplicitEnrollment(route),account){true})
+            val old=checkNotNull(store.load(route));assertTrue(store.unchangedEpoch(route,old))
+            val oldBytes=dir.listFiles()!!.single().readBytes()
+            val enrollment=store.beginExplicitEnrollment(route)
+            inject=true
+            // Durable ciphertext is written using the actual key, but verification decrypt uses
+            // wrong key and reports failure. Prior epoch must already be invalidated.
+            assertFalse(store.remember(route,enrollment,account){true})
+            assertEquals(1,failedReadbacks)
+            assertFalse(store.unchangedEpoch(route,old))
+            assertFalse(oldBytes.contentEquals(dir.listFiles()!!.single().readBytes()))
+            inject=false
+            assertFalse(store.current(route,old))
+            assertFalse(store.remember(route,enrollment,account){true})
+            val next=store.beginExplicitEnrollment(route)
+            assertTrue(store.remember(route,next,account){true})
+            val renewed=checkNotNull(store.load(route))
+            assertTrue(store.current(route,renewed));assertTrue(store.unchangedEpoch(route,renewed))
+            assertFalse(store.unchangedEpoch(route,old))
+        }finally{dir.deleteRecursively()}
+    }
+
     @Test fun writerRevocationDuringSecondVerifiedBindingLookupInvalidatesExactAccess(){
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val dir=File(context.cacheDir,"calendar-writer-race-"+UUID.randomUUID()).apply{check(mkdir())}
