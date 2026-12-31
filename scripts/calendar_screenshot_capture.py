@@ -33,9 +33,18 @@ def adb(*args, timeout=60):
     return subprocess.run(["adb", *args], capture_output=True, timeout=timeout)
 
 def dump(name):
-    adb("shell", "uiautomator", "dump", f"/sdcard/{name}.xml")
-    adb("pull", f"/sdcard/{name}.xml", f"{name}.xml")
-    return ET.parse(f"{name}.xml").getroot()
+    # uiautomator intermittently fails with "null root node" while the
+    # window is still settling; retry instead of failing the proof.
+    last = None
+    for attempt in range(6):
+        adb("shell", "uiautomator", "dump", f"/sdcard/{name}.xml")
+        adb("pull", f"/sdcard/{name}.xml", f"{name}.xml")
+        try:
+            return ET.parse(f"{name}.xml").getroot()
+        except Exception as exc:
+            last = exc
+            time.sleep(1.5)
+    raise last
 
 def center(el):
     m = re.findall(r"\d+", el.get("bounds"))
