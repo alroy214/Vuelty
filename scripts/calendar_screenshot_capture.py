@@ -119,16 +119,17 @@ def drag_up(x, y):
     time.sleep(1.2)
 
 def swipe_capture(prefix, y):
-    shot(f"calendar-{prefix}-rest")
+    file_prefix = "default" if prefix == "default4" else prefix
+    shot(f"calendar-{file_prefix}-rest")
     # Swipe to the next page: left in LTR, right in RTL. Slow, diagonal,
     # starting mid-screen on the scrollable/event surface, with a short
     # dwell first -- the shape of a real finger swipe.
     x_from, x_to = (130, 830) if RTL else (830, 180)
     drag_steps(x_from, (x_from + x_to) // 2, y, steps=12, y_to=y + 70, dwell=0.25)
-    shot(f"calendar-{prefix}-midswipe")
+    shot(f"calendar-{file_prefix}-mid-swipe")
     drag_steps((x_from + x_to) // 2, x_to, y + 70, steps=12, y_to=y + 140)
     drag_up(x_to, y + 140)
-    shot(f"calendar-{prefix}-after")
+    shot(f"calendar-{file_prefix}-after-swipe")
     root = dump(f"ui-{prefix}-after")
     print(prefix, "after dates:", sorted(date_labels(root)), "texts:", texts(root)[:40])
     if prefix == "default4":
@@ -203,7 +204,7 @@ def gate_checks():
     assert "5" in date_labels(root), "partial drag should settle back"
     print("GATE partial-drag settle-back PASS")
     # Vertical drag: grid scrolls, page does not change.
-    before = open("calendar-default4-rest.png", "rb").read() if os.path.exists("calendar-default4-rest.png") else b""
+    before = open("calendar-default-rest.png", "rb").read() if os.path.exists("calendar-default-rest.png") else b""
     adb("shell", "input", "swipe", "540", "1500", "540", "700", "600")
     time.sleep(1.2)
     shot("calendar-gate-vertical")
