@@ -34,7 +34,8 @@ jobs:
           script: |
             adb install -r android/app/build/outputs/apk/debug/app-debug.apk
             adb shell am start -W -n com.vuelty.travel/.MainActivity --ez vuelty_long_sample true
-            python3 scripts/calendar_screenshot_capture.py && adb shell settings put global debug.force_rtl 1 && adb shell am force-stop com.vuelty.travel && adb shell pm clear com.vuelty.travel && adb shell am start -W -n com.vuelty.travel/.MainActivity --ez vuelty_long_sample true && mkdir -p rtl && cd rtl && CAL_RTL=1 python3 ../scripts/calendar_screenshot_capture.py && cd .. && adb shell settings put global debug.force_rtl 0
+            python3 scripts/calendar_screenshot_capture.py && adb shell settings put global debug.force_rtl 1 && adb shell cmd locale set-app-locales com.vuelty.travel --locales he-IL; adb reboot; adb wait-for-device; for i in $(seq 1 60); do [ "$(adb shell getprop sys.boot_completed | tr -d '
+')" = "1" ] && break; sleep 5; done; adb shell am force-stop com.vuelty.travel && adb shell pm clear com.vuelty.travel && adb shell am start -W -n com.vuelty.travel/.MainActivity --ez vuelty_long_sample true && mkdir -p rtl && cd rtl && CAL_RTL=1 python3 ../scripts/calendar_screenshot_capture.py && cd .. && adb shell settings put global debug.force_rtl 0
       - name: Guard calendar screenshots
         run: |
           python3 -m pip install --quiet Pillow
