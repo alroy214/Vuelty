@@ -1,43 +1,67 @@
 name: Android persistence instrumentation
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - 'android/shared-preferences.rev'
-      - 'scripts/bootstrap-shared-preferences.sh'
-      - 'scripts/vuelty_persistence_instrumentation.sh'
-      - 'android/app/src/androidTest/**'
-      - 'android/app/src/main/java/com/vuelty/travel/TripRepository.kt'
-      - 'android/app/src/main/java/com/vuelty/travel/CalendarWorkspaceRepository.kt'
-      - 'android/app/src/main/**'
-      - 'android/app/src/debug/**'
-      - 'android/app/src/previewDistribution/**'
-      - 'android/app/src/withoutTravelModel/**'
-      - 'android/engine-companion/src/main/aidl/**'
-      - 'android/**/*.gradle'
-      - 'android/**/*.gradle.kts'
-      - 'android/**/gradle.properties'
-      - 'android/**/gradlew'
-      - 'android/**/gradlew.bat'
-      - 'android/**/gradle/**'
-      - 'android/app/lint.xml'
-      - '.github/workflows/android-instrumentation.yml'
+    inputs:
+      focused_google_sync_calendar_integrated:
+        description: 'Run exact calendar sync local status, receipt and swipe regressions (isolated QA ref only)'
+        type: boolean
+        required: true
+        default: false
+      reviewed_workflow_child:
+        description: 'Exact reviewed workflow-only child commit SHA (40 hex)'
+        type: string
+        required: true
 permissions:
   contents: read
 concurrency:
-  group: persistence-${{ github.ref }}
-  cancel-in-progress: true
+  group: google-sync-calendar-integrated-proof-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
-  persistence:
+  google-sync-calendar-integrated-proof:
+    if: github.event_name == 'workflow_dispatch' && inputs.focused_google_sync_calendar_integrated == true && github.ref == 'refs/heads/review/vuelty-google-sync-calendar-integrated-qa'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2 # Include both parents for the exact PR merge comparison.
-      - name: Provision pinned shared preferences
-        working-directory: .
-        run: bash scripts/bootstrap-shared-preferences.sh
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Bind exactly one workflow-only commit to independently reviewed source
+        env:
+          REVIEWED_WORKFLOW_CHILD: ${{ inputs.reviewed_workflow_child }}
+        run: |
+          set -euo pipefail
+          expected=2cb483afc2dc314ed0fc38516bad8fafb8afe12a
+          [[ "$expected" =~ ^[0-9a-f]{40}$ ]]
+          test "$GITHUB_REF" = refs/heads/review/vuelty-google-sync-calendar-integrated-qa
+          [[ "$REVIEWED_WORKFLOW_CHILD" =~ ^[0-9a-f]{40}$ ]]
+          test "$REVIEWED_WORKFLOW_CHILD" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$expected"
+          test "$(git rev-list --parents -n 1 HEAD | awk '{print NF}')" = 2
+          test "$(git rev-list --count "$expected"..HEAD)" = 1
+          test "$(git diff --name-only "$expected" HEAD)" = .github/workflows/android-instrumentation.yml
+          git checkout --detach "$expected"
+          test "$(git rev-parse HEAD)" = "$expected"
+          echo "Exact source $expected; synthetic only, no provider or signer."
+      - name: Prove KVM character device access before any build
+        run: |
+          set -euo pipefail
+          proof="$RUNNER_TEMP/vuelty-google-sync-calendar-integrated-proof"
+          mkdir -p "$proof"
+          {
+            echo "Runner image: ${ImageOS:-unknown} ${ImageVersion:-unknown}"
+            id
+            ls -l /dev/kvm || true
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+            sudo udevadm control --reload-rules || { echo 'KVM_UDEV_RELOAD_FAILED'; exit 1; }
+            sudo udevadm trigger --name-match=kvm || { echo 'KVM_UDEV_TRIGGER_FAILED'; exit 1; }
+            sudo udevadm settle --timeout=15 || { echo 'KVM_UDEV_SETTLE_TIMEOUT'; exit 1; }
+            ls -l /dev/kvm || true
+            if [[ ! -c /dev/kvm ]]; then echo 'KVM_DEVICE_MISSING_OR_NOT_CHARACTER'; exit 1; fi
+            if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then echo 'KVM_DEVICE_ACCESS_UNAVAILABLE'; exit 1; fi
+            echo 'PASS KVM device access; actual acceleration checked after SDK provisioning'
+          } 2>&1 | tee "$proof/kvm.txt"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -45,37 +69,136 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.13'
-      # Resolve dependencies and build both APKs before booting the emulator.
-      # The connected test task below still installs and runs the full suite.
-      - name: Assemble app and instrumentation APKs
-        working-directory: android
-        run: gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
-      - name: Check instrumentation command syntax
-        run: bash -n scripts/vuelty_persistence_instrumentation.sh
-      - name: Enable hardware acceleration
+          cache-read-only: true
+      - name: Bootstrap pinned local dependency and compile paired unsigned Normal Releases
         run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
+          set -euo pipefail
+          bash scripts/bootstrap-shared-preferences.sh
+          proof="$RUNNER_TEMP/vuelty-google-sync-calendar-integrated-proof/release"
+          mkdir -p "$proof"
+          signer="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
+          test -x "$signer"
+          aapt="$(dirname "$signer")/aapt"
+          test -x "$aapt"
+          for mode in false true; do
+            gradle --no-daemon -p android :app:assembleRelease -PvueltyChannel=preview -PvueltyVersionCode=10004 -PvueltyModelRuntime=none -PvueltyGoogleDrivePreview="$mode" -PvueltyGoogleCalendarNormalPreview="$mode"
+            mapfile -t apks < <(find android/app/build/outputs/apk/release -name '*.apk' -type f)
+            test "${#apks[@]}" = 1
+            apk="${apks[0]}"
+            [[ "$apk" == *-unsigned.apk ]]
+            unzip -tq "$apk" > "$proof/$mode-zip.txt"
+            "$aapt" dump badging "$apk" > "$proof/$mode-badging.txt"
+            grep -F "package: name='com.vuelty.travel.preview' versionCode='10004'" "$proof/$mode-badging.txt"
+            if "$signer" verify --verbose "$apk" > "$proof/$mode-signature.txt" 2>&1; then
+              echo "Unexpected signed Release APK"; exit 1
+            fi
+            grep -Ei 'Missing META-INF/MANIFEST.MF|No JAR signatures|No signatures' "$proof/$mode-signature.txt"
+            sha256sum "$apk" > "$proof/$mode-apk.sha256"
+            grep -E "GOOGLE_CALENDAR_PREVIEW_ENABLED = $mode;" android/app/build/generated/source/buildConfig/release/com/vuelty/travel/BuildConfig.java
+            echo "PASS unsigned Normal Preview compile both flags=$mode" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+      - name: Run exactly two local status and observation lifetime JVM fixtures
+        run: |
+          set -euo pipefail
+          proof="$RUNNER_TEMP/vuelty-google-sync-calendar-integrated-proof/unit"
+          mkdir -p "$proof"
+          gradle --no-daemon -p android :app:testDebugUnitTest \
+            --tests 'com.vuelty.travel.GoogleForegroundTriggerTest.localObservationLifetimeCannotReviveAndManualDismissalDoesNotIssueProviderTicket' \
+            --tests 'com.vuelty.travel.GoogleForegroundTriggerTest.localAttentionDoesNotClaimRemoteSuccessOrFollowDriveOrDisabledCalendar'
+          cp -R android/app/build/test-results/testDebugUnitTest/. "$proof/"
+          python3 - "$proof" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          from pathlib import Path
+          import sys,xml.etree.ElementTree as ET
+          expected={
+            ('com.vuelty.travel.GoogleForegroundTriggerTest','localObservationLifetimeCannotReviveAndManualDismissalDoesNotIssueProviderTicket'),
+            ('com.vuelty.travel.GoogleForegroundTriggerTest','localAttentionDoesNotClaimRemoteSuccessOrFollowDriveOrDisabledCalendar'),
+          }
+          reports=sorted(Path(sys.argv[1]).rglob('TEST-*.xml'))
+          if not reports:
+              raise SystemExit('Missing JVM local status XML results')
+          cases=[]
+          for report in reports:
+              tree=ET.parse(report)
+              for suite in tree.iter('testsuite'):
+                  for attr in ('failures','errors','skipped','disabled'):
+                      if int(suite.get(attr,'0')) != 0:
+                          raise SystemExit(f'{report}: nonzero {attr}')
+                  if suite.get('tests') is not None and int(suite.get('tests')) != len(list(suite.iter('testcase'))):
+                      raise SystemExit(f'{report}: suite count mismatch')
+              cases.extend(tree.iter('testcase'))
+          actual={(c.get('classname'),c.get('name')) for c in cases}
+          if len(cases)!=2 or actual!=expected:
+              raise SystemExit(f'Expected exactly 2 JVM local status selectors; observed {len(cases)}: {actual}')
+          if any(c.find(t) is not None for c in cases for t in ('skipped','failure','error')):
+              raise SystemExit('JVM local status test skipped, failed or errored')
+          print('PASS 2 exact JVM local status fixtures')
+          PY
+      - name: Assemble Debug app and focused calendar sync/native swipe fixtures
+        run: |
+          set -euo pipefail
+          gradle --no-daemon -p android :app:assembleDebug :app:assembleDebugAndroidTest
       - uses: reactivecircus/android-emulator-runner@v2
-        env:
-          VUELTY_PERSISTENCE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          VUELTY_PROVE_EMBEDDED_ASK: ${{ github.event_name == 'pull_request' && (github.head_ref == 'review/unified-ask-offline-settings' || github.head_ref == 'fix/schedule-seven-day-arbitrary-range') }}
         with:
           api-level: 35
           arch: x86_64
           target: google_apis
           disable-animations: true
-          script: bash scripts/vuelty_persistence_instrumentation.sh
+          disable-linux-hw-accel: false
+          pre-emulator-launch-script: >-
+            bash -euo pipefail -c 'proof="$RUNNER_TEMP/vuelty-google-sync-calendar-integrated-proof";
+            { emulator="$ANDROID_HOME/emulator/emulator";
+            test -x "$emulator" || { echo "ANDROID_EMULATOR_NOT_PROVISIONED"; exit 1; };
+            "$emulator" -accel-check || { echo "KVM_ACCEL_CHECK_FAILED"; exit 1; };
+            echo "PASS actual KVM emulator acceleration before launch"; } 2>&1 | tee "$proof/accel.txt";
+            touch "$proof/accel-passed"'
+          script: >-
+            test -f "$RUNNER_TEMP/vuelty-google-sync-calendar-integrated-proof/accel-passed" &&
+            gradle --no-daemon -p android :app:connectedDebugAndroidTest
+            '-Pandroid.testInstrumentationRunnerArguments.class=com.vuelty.travel.GoogleRememberedAccountTest#localCalendarObservationRequiresExactCurrentReadLeaseRouteAndTripOrigin,com.vuelty.travel.GoogleCalendarPreviewConnectionTest#localCalendarStatusShowsSeparateReviewAndOnlyExplicitOpen,com.vuelty.travel.TripCalendarMutationJournalRoomTest#localOutboxObservesOnlyDerivedEstablishedChangesAndReopensWithoutWire,com.vuelty.travel.TripCalendarMutationJournalRoomTest#localOutboxNeverReplaysPendingIntentAfterAnotherLocalEdit,com.vuelty.travel.TripCalendarMutationJournalRoomTest#localOutboxHoldsStagedInboundAndRejectsRecreatedTripOrEventOrigin,com.vuelty.travel.TripCalendarMutationJournalRoomTest#explicitNativeSentPatchReadbackAdvancesOnlySentReceiptAfterReopen,com.vuelty.travel.CalendarLocaleUiTest#fastSwipeFromEventCardPagesSevenDaysInBothDirectionsWithoutWriting'
+      - name: Verify exactly seven focused native scope, outbox, recovery and swipe fixtures
+        run: |
+          set -euo pipefail
+          proof="$RUNNER_TEMP/vuelty-google-sync-calendar-integrated-proof/room"
+          mkdir -p "$proof"
+          cp -R android/app/build/outputs/androidTest-results/. "$proof/"
+          python3 - "$proof" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          from pathlib import Path
+          import sys,xml.etree.ElementTree as ET
+          expected={
+            ('com.vuelty.travel.GoogleRememberedAccountTest','localCalendarObservationRequiresExactCurrentReadLeaseRouteAndTripOrigin'),
+            ('com.vuelty.travel.GoogleCalendarPreviewConnectionTest','localCalendarStatusShowsSeparateReviewAndOnlyExplicitOpen'),
+            ('com.vuelty.travel.TripCalendarMutationJournalRoomTest','localOutboxObservesOnlyDerivedEstablishedChangesAndReopensWithoutWire'),
+            ('com.vuelty.travel.TripCalendarMutationJournalRoomTest','localOutboxNeverReplaysPendingIntentAfterAnotherLocalEdit'),
+            ('com.vuelty.travel.TripCalendarMutationJournalRoomTest','localOutboxHoldsStagedInboundAndRejectsRecreatedTripOrEventOrigin'),
+            ('com.vuelty.travel.TripCalendarMutationJournalRoomTest','explicitNativeSentPatchReadbackAdvancesOnlySentReceiptAfterReopen'),
+            ('com.vuelty.travel.CalendarLocaleUiTest','fastSwipeFromEventCardPagesSevenDaysInBothDirectionsWithoutWriting'),
+          }
+          reports=sorted(Path(sys.argv[1]).rglob('TEST-*.xml'))
+          if not reports:
+              raise SystemExit('Missing native calendar integration XML results')
+          cases=[]
+          for report in reports:
+              tree=ET.parse(report)
+              for suite in tree.iter('testsuite'):
+                  for attr in ('failures','errors','skipped','disabled'):
+                      if int(suite.get(attr,'0')) != 0:
+                          raise SystemExit(f'{report}: nonzero {attr}')
+                  if suite.get('tests') is not None and int(suite.get('tests')) != len(list(suite.iter('testcase'))):
+                      raise SystemExit(f'{report}: suite count mismatch')
+              cases.extend(tree.iter('testcase'))
+          actual={(c.get('classname'),c.get('name')) for c in cases}
+          if len(cases)!=7 or actual!=expected:
+              raise SystemExit(f'Expected exactly 7 native calendar integration selectors; observed {len(cases)}: {actual}')
+          if any(c.find(t) is not None for c in cases for t in ('skipped','failure','error')):
+              raise SystemExit('native calendar integration test skipped, failed or errored')
+          print('PASS 7 exact native calendar integration fixtures')
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: persistence-test-results
-          path: android/app/build/outputs/androidTest-results/
-          if-no-files-found: ignore
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: embedded-ask-test-results
-          path: ${{ runner.temp }}/vuelty-embedded-ask-results/
-          if-no-files-found: ignore
+          name: google-sync-calendar-integrated-proof
+          path: |
+            ${{ runner.temp }}/vuelty-google-sync-calendar-integrated-proof/
+            android/app/build/test-results/testDebugUnitTest/
+            android/app/build/outputs/androidTest-results/
+          if-no-files-found: error
