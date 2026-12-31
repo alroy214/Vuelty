@@ -1327,7 +1327,7 @@ private fun CompactScheduleActions(
     }
 }
 
-@Composable private fun CalendarGrid(days:List<LocalDate>,selectedDay:LocalDate,events:List<Event>,stays:List<Stay>,trip:Trip,onEvent:(Event)->Unit,onStay:(Stay)->Unit,onDay:(LocalDate)->Unit,onSlot:(LocalDate,LocalTime)->Unit,onPage:(Long)->Unit,onMove:(Event)->Unit,
+@OptIn(ExperimentalLayoutApi::class)@Composable private fun CalendarGrid(days:List<LocalDate>,selectedDay:LocalDate,events:List<Event>,stays:List<Stay>,trip:Trip,onEvent:(Event)->Unit,onStay:(Stay)->Unit,onDay:(LocalDate)->Unit,onSlot:(LocalDate,LocalTime)->Unit,onPage:(Long)->Unit,onMove:(Event)->Unit,
     timingRecords: Set<String>, arrivalCounts: Map<LocalDate, Int>, onResize: (Event) -> Unit,
     toolbar: @Composable (Float?, ((Float) -> Unit)?) -> Unit,
 ){
