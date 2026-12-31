@@ -9,6 +9,7 @@ import java.io.FileNotFoundException
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -98,6 +99,11 @@ internal class GoogleRememberedAccount private constructor(
     fun current(route: GoogleRememberedRoute, lease: Lease): Boolean = synchronized(lock) {
         load(route)?.let { it.account == lease.account && it.generation == lease.generation && it.epoch==lease.epoch } == true
     }
+    /** Process-local revocation witness only. Full encrypted route validation must precede use;
+     * epoch cannot prove permission or survive a process restart as authority. No I/O or lock. */
+    internal fun unchangedEpoch(route:GoogleRememberedRoute,lease:Lease):Boolean =
+        route.key !in changingRoutes && (epochs[route.key]?:0L)==lease.epoch &&
+            route.key !in changingRoutes && (epochs[route.key]?:0L)==lease.epoch
     /** Local-only transaction: the user may forget before or after it, never during its authorized commit.
      * Do not call any provider or other remembered route within this callback. */
     fun <T> whileCurrent(route:GoogleRememberedRoute,lease:Lease,action:()->T):T?=synchronized(lock) {
@@ -113,7 +119,11 @@ internal class GoogleRememberedAccount private constructor(
         synchronized(lock) {
             if (route.key in blockedRoutes || enrollment.key != route.key || enrollment.epoch != (epochs[route.key] ?: 0L) ||
                 !validName(name) || !stillApproved()) return@synchronized false
-            runCatching {
+            changingRoutes.add(route.key)
+            // Invalidate the prior witness before any encryption/file transition. Even a
+            // durable write followed by failed verification must never restore the old epoch.
+            epochs[route.key] = enrollment.epoch + 1
+            try { runCatching {
                 val key = checkNotNull(encryptionKey(route,true))
                 val cipher = Cipher.getInstance("AES/GCM/NoPadding")
                 cipher.init(Cipher.ENCRYPT_MODE, key)
@@ -128,9 +138,8 @@ internal class GoogleRememberedAccount private constructor(
                 try { output.write(bytes); target.finishWrite(output) }
                 catch (failure: Exception) { target.failWrite(output); throw failure }
                 check(read(route)?.generation == generation)
-                epochs[route.key] = enrollment.epoch + 1
                 true
-            }.getOrDefault(false)
+            }.getOrDefault(false) } finally { changingRoutes.remove(route.key) }
         }
 
     /** No calendar/event/remote-file receipt is erased; this only disables remembered authorization. */
@@ -146,7 +155,8 @@ internal class GoogleRememberedAccount private constructor(
 
     companion object {
         private val lock=Any()
-        private val epochs=mutableMapOf<String,Long>()
+        private val epochs=ConcurrentHashMap<String,Long>()
+        private val changingRoutes=ConcurrentHashMap.newKeySet<String>()
         private val blockedRoutes=mutableSetOf<String>()
         private const val PREFIX="vuelty-remembered-google-account-v1-"
         private fun alias(route:GoogleRememberedRoute)=PREFIX+route.key

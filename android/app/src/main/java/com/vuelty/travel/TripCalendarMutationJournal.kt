@@ -289,12 +289,59 @@ internal class RoomTripCalendarMutationStore(private val db:TravelDatabase,
         if(intent.event.status=="PLAN")pendingPlanCells(TripCalendarPendingPlan(intent.event,checkNotNull(expected.localRevisionKey),
             intent.ownership,intent.selectedScenario))else null
 
+    /** Only the exact separately admitted native PATCH may use the writer session.
+     * Re-scan the whole selected trip in the existing transaction before reservation/wire/receipt.
+     * Full generation and ownership checks are outside Room; only process epoch witness here. */
+    private fun writerSelectionCurrent(intent:TripCalendarMutationIntent,expected:TripCalendarMutationSnapshot,
+        ownReservation:Boolean):Boolean {
+        val candidate=session.foregroundCandidate()?:return false
+        if(candidate.binding!=intent.binding||candidate.eventUid!=intent.event.eventUid||
+            candidate.remoteId!=intent.remoteId||candidate.sourceMode!=expected.sourceMode||
+            candidate.localRevisionKey!=expected.localRevisionKey||intent.event.status!="PLAN"||
+            intent.selectedScenario!="ALL"||intent.previous?.etag!=candidate.priorEtag||
+            intent.request.method!=TripCalendarHttpMethod.PATCH||
+            intent.request.headers!=mapOf("If-Match" to candidate.priorEtag)||
+            !session.foregroundTransactionWitness())return false
+        val selected=scanLocalCalendarOutbox(dao,candidate.binding,candidate.origin,true,
+            candidate.remoteId.takeIf{ownReservation}).candidate
+        return selected==candidate&&session.foregroundTransactionWitness()
+    }
+
+    /** Select the exact revalidated candidate inside the same authorized Room transaction.
+     * Caller cannot nominate another row or POST; no implicit manual approval. */
+    internal fun foregroundUpdateApproval(candidate:NativeCalendarForegroundUpdateCandidate):TripCalendarCreateApproval? =
+        authorized(candidate.binding){owner,access->
+            if(session.foregroundCandidate()!=candidate||!session.foregroundTransactionWitness()||
+                scanLocalCalendarOutbox(dao,candidate.binding,candidate.origin,true).candidate!=candidate)
+                return@authorized null
+            val expected=load(candidate.binding,candidate.remoteId,owner,access)
+            val event=expected.current?:return@authorized null
+            val prior=expected.receipt?:return@authorized null
+            if(expected.pending||expected.sourceMode!=candidate.sourceMode||
+                expected.localRevisionKey!=candidate.localRevisionKey||prior.etag!=candidate.priorEtag||
+                event.eventUid!=candidate.eventUid||event.status!="PLAN"||expected.selectedScenario!="ALL"||
+                TripCalendarSyncPlan.ordinaryPlanRequest(candidate.binding,event,prior,"ALL")?.method!=TripCalendarHttpMethod.PATCH||
+                !session.foregroundTransactionWitness())return@authorized null
+            TripCalendarCreateApproval(candidate.binding,event,owner,candidate.localRevisionKey,prior)
+        }
+
+    // In-memory only, held by the exact store instance that personally committed the reservation.
+    // Reopening a store/session with an existing pending row cannot remint this witness.
+    private val freshWriterReservation=java.util.concurrent.atomic.AtomicReference<Pair<TripCalendarMutationIntent,TripCalendarMutationSnapshot>?>(null)
+    private val claimedWriterReservation=java.util.concurrent.atomic.AtomicReference<Pair<TripCalendarMutationIntent,TripCalendarMutationSnapshot>?>(null)
+    internal fun claimFreshWriterReservation(intent:TripCalendarMutationIntent,expected:TripCalendarMutationSnapshot):Boolean {
+        if(session.foregroundCandidate()==null||!session.foregroundTransactionWitness())return false
+        val witness=freshWriterReservation.get()?:return false
+        return witness==(intent to expected)&&freshWriterReservation.compareAndSet(witness,null)&&
+            claimedWriterReservation.compareAndSet(null,witness)
+    }
+
     override fun reserve(intent:TripCalendarMutationIntent,expected:TripCalendarMutationSnapshot):Boolean =
         reserveWithReview(intent,expected){true}
     internal fun reserveWithReview(intent:TripCalendarMutationIntent,expected:TripCalendarMutationSnapshot,
-        continueReview:()->Boolean):Boolean =
-        authorized(intent.binding){ownership,access->
-            if(!session.permitsExplicitMutation())return@authorized false
+        continueReview:()->Boolean):Boolean {
+        val reserved=authorized(intent.binding){ownership,access->
+            if(!session.permitsExplicitMutation()&&!writerSelectionCurrent(intent,expected,false))return@authorized false
             if(!matches(intent,expected)||load(intent.binding,intent.remoteId,ownership,access)!=expected)return@authorized false
             val saved=row(intent.binding,intent.remoteId)
             if((saved==null)!=(intent.previous==null)||saved?.pendingKey!=null||saved?.pendingPlanIntent!=null||
@@ -304,21 +351,26 @@ internal class RoomTripCalendarMutationStore(private val db:TravelDatabase,
             val next=(saved?:TripCalendarJournalRow(intent.binding.tripUid,intent.binding.accountKey,
                 intent.binding.calendarId,intent.remoteId,intent.event.eventUid,null,null,null))
                 .copy(pendingKey=key,pendingPlanIntent=pending,sourceMode=expected.sourceMode)
-            if(!validCalendarJournalRow(intent.binding,next)||!continueReview())return@authorized false
+            if(!validCalendarJournalRow(intent.binding,next)||!continueReview()||
+                (!session.permitsExplicitMutation()&&!session.foregroundTransactionWitness()))return@authorized false
             if(saved==null)dao.insertCalendarMutationJournal(next)
             else check(dao.updateCalendarMutationJournal(next)==1)
             true
         }?:false
+        return reserved&&(session.permitsExplicitMutation()||
+            session.foregroundTransactionWitness()&&freshWriterReservation.compareAndSet(null,intent to expected))
+    }
 
     /** Exact exclusive reservation and same local/authority/receipt immediately before wire. */
     internal fun confirmReservedForWire(intent:TripCalendarMutationIntent,expected:TripCalendarMutationSnapshot):Boolean =
         authorized(intent.binding){ownership,access->
-            if(!session.permitsExplicitMutation())return@authorized false
+            if(!session.permitsExplicitMutation()&&session.foregroundCandidate()==null)return@authorized false
             if(!matches(intent,expected))return@authorized false
             val saved=row(intent.binding,intent.remoteId)?:return@authorized false
             validCalendarJournalRow(intent.binding,saved)&&saved.sourceMode==expected.sourceMode&&saved.pendingKey==fingerprint(intent,expected)&&
                 saved.pendingPlanIntent==intendedPlan(intent,expected)&&readStoredReceipt(intent.binding,saved)==expected.receipt&&
-                load(intent.binding,intent.remoteId,ownership,access)==expected.copy(pending=true)
+                load(intent.binding,intent.remoteId,ownership,access)==expected.copy(pending=true)&&
+                (session.permitsExplicitMutation()||writerSelectionCurrent(intent,expected,true))
         }?:false
 
     override fun commit(intent:TripCalendarMutationIntent,expected:TripCalendarMutationSnapshot,receipt:TripCalendarEventReceipt):Boolean =
@@ -326,16 +378,21 @@ internal class RoomTripCalendarMutationStore(private val db:TravelDatabase,
     internal fun commitWithReview(intent:TripCalendarMutationIntent,expected:TripCalendarMutationSnapshot,
         receipt:TripCalendarEventReceipt,continueReview:()->Boolean):Boolean =
         authorized(intent.binding){ownership,access->
-            if(!session.permitsExplicitMutation())return@authorized false
+            if(!session.permitsExplicitMutation()&&session.foregroundCandidate()==null)return@authorized false
             if(!matches(intent,expected)||receipt.binding!=intent.binding||receipt.remoteId!=intent.remoteId||
                 receipt.base!=intent.event||!validVueltyCalendarEtag(receipt.etag)||
                 (intent.previous!=null&&receipt.etag==intent.previous.etag))return@authorized false
             val saved=row(intent.binding,intent.remoteId)?:return@authorized false
             if(!validCalendarJournalRow(intent.binding,saved)||saved.sourceMode!=expected.sourceMode||saved.pendingKey!=fingerprint(intent,expected)||
                 saved.pendingPlanIntent!=intendedPlan(intent,expected)||readStoredReceipt(intent.binding,saved)!=expected.receipt||
-                load(intent.binding,intent.remoteId,ownership,access)!=expected.copy(pending=true))return@authorized false
+                load(intent.binding,intent.remoteId,ownership,access)!=expected.copy(pending=true)||
+                (!session.permitsExplicitMutation()&&(claimedWriterReservation.get()!=(intent to expected)||
+                    !writerSelectionCurrent(intent,expected,true))))return@authorized false
             val completed=saved.copy(receiptCells=receiptCells(receipt.base),remoteEtag=receipt.etag,pendingKey=null,pendingPlanIntent=null)
-            if(!validCalendarJournalRow(intent.binding,completed)||!continueReview())return@authorized false
+            if(!validCalendarJournalRow(intent.binding,completed)||!continueReview()||
+                (!session.permitsExplicitMutation()&&(!session.foregroundTransactionWitness()||
+                    !session.consumeForegroundReadbackProof(this,intent,expected,receipt)||
+                    !session.foregroundTransactionWitness())))return@authorized false
             check(dao.updateCalendarMutationJournal(completed)==1)
             true
         }?:false
@@ -672,68 +729,130 @@ internal class RoomTripCalendarInboundJournal(private val db:TravelDatabase,
  * call the mutation store/session or create an intent. The trip lifetime and all evidence are read
  * together; no write, optimistic remote assertion or retry originates here. */
 internal fun readLocalCalendarOutbox(db: TravelDatabase, binding: TripCalendarSyncBinding,
-    expectedOrigin: TripGoogleForegroundOrigin, stillSelected: () -> Boolean): TripCalendarLocalOutboxStatus {
-    val unavailable = TripCalendarLocalOutboxStatus.Unavailable
+    expectedOrigin: TripGoogleForegroundOrigin, stillSelected: () -> Boolean): TripCalendarLocalOutboxStatus =
+    readLocalCalendarOutboxProjection(db, binding, expectedOrigin, false, stillSelected).status
+
+/** An exact, local-only revalidation key. Not an approval or mutation request. It intentionally
+ * contains no event payload, OAuth token, mutable session, or provider response. An eventual writer
+ * must revalidate its revision, origin, prior tag, staged checkpoint and exclusive reservation
+ * in the admission transaction, then conditionally PATCH and verify readback. Never cache/replay. */
+internal data class NativeCalendarForegroundUpdateCandidate internal constructor(
+    val binding: TripCalendarSyncBinding, val origin: TripGoogleForegroundOrigin,
+    val eventUid: String, val remoteId: String, val sourceMode: String,
+    val tripRevision: Long, val localRevisionKey: String, val priorEtag: String,
+    val priorReceiptKey: String, val checkpointKey: String?,
+)
+
+private data class LocalCalendarOutboxProjection(
+    val status: TripCalendarLocalOutboxStatus,
+    val candidate: NativeCalendarForegroundUpdateCandidate? = null,
+)
+
+/** Separately consented exact writer scope only. Current authority checked before and after
+ * the Room transaction; no permission/coordinator work under that transaction. Inbound notices,
+ * uncertain pending writes and any invalid/retired/protected source hold the selected trip.
+ * Return only one stable deterministic established PATCH key, never a create or a replay. */
+internal fun selectNativeCalendarForegroundUpdate(db: TravelDatabase,
+    permission: GoogleCalendarForegroundWritePermission,
+    access: GoogleCalendarForegroundWritePermission.Access,
+    active: () -> Boolean): NativeCalendarForegroundUpdateCandidate? {
+    val scope = access.scope
+    return readLocalCalendarOutboxProjection(db, scope.binding, scope.origin, true) {
+        permission.current(access, active)
+    }.candidate
+}
+
+private fun readLocalCalendarOutboxProjection(db: TravelDatabase, binding: TripCalendarSyncBinding,
+    expectedOrigin: TripGoogleForegroundOrigin, includeCandidate: Boolean,
+    stillSelected: () -> Boolean): LocalCalendarOutboxProjection {
+    val unavailable = LocalCalendarOutboxProjection(TripCalendarLocalOutboxStatus.Unavailable)
     if (expectedOrigin.tripId != binding.tripUid ||
         !validTripGoogleForegroundGeneration(expectedOrigin.generation) || !stillSelected()) return unavailable
-    val result = db.runInTransaction(Callable<TripCalendarLocalOutboxStatus> {
-        val dao = db.travelDao()
-        fun held(reason: TripCalendarLocalOutboxStatus.Reason) = TripCalendarLocalOutboxStatus.Held(reason)
-        if (expectedOrigin.tripId != binding.tripUid ||
-            !validTripGoogleForegroundGeneration(expectedOrigin.generation) ||
-            dao.googleForegroundOrigin(binding.tripUid) != expectedOrigin) return@Callable unavailable
-        val anchor = dao.readSyncAnchor(binding.tripUid) ?: return@Callable unavailable
-        if (anchor.trip.demo || anchor.trip.revision < 0) return@Callable unavailable
-        if (!NativeTripCalendarProjection.standalone(dao, binding.tripUid))
-            return@Callable held(TripCalendarLocalOutboxStatus.Reason.SOURCE_CHANGED)
-
-        val checkpoint = dao.calendarInboundCheckpoint(binding.tripUid, binding.accountKey, binding.calendarId)
-        if (checkpoint != null) {
-            // Staged/partially staged notices are never cleared, ignored or converted into local writes.
-            if (checkpoint.stagedNotices != null || checkpoint.stagedAtLocalKey != null)
-                return@Callable held(TripCalendarLocalOutboxStatus.Reason.INBOUND_REVIEW)
-            if (checkpoint.tripId != binding.tripUid || checkpoint.accountKey != binding.accountKey ||
-                checkpoint.calendarId != binding.calendarId || checkpoint.generation <= 0L || checkpoint.generation == Long.MAX_VALUE ||
-                checkpoint.cursor.isBlank() || checkpoint.cursor.length > 4096 ||
-                checkpoint.cursor.any(Char::isISOControl) ||
-                !Regex("[0-9a-f]{64}").matches(checkpoint.receiptKey))
-                return@Callable held(TripCalendarLocalOutboxStatus.Reason.INVALID_EVIDENCE)
-        }
-
-        val known = dao.calendarInboundReceipts(binding.tripUid, binding.accountKey, binding.calendarId)
-        if (known.size > 256 || known.sumOf(::inboundReceiptBytes) > 5_000_000L ||
-            known.map { it.remoteId }.distinct().size != known.size ||
-            known.any { !validCalendarJournalRow(binding, it) })
-            return@Callable held(TripCalendarLocalOutboxStatus.Reason.INVALID_EVIDENCE)
-        // A prior uncertain transmission blocks review admission across this selected trip.
-        // No regeneration from a newer row; no old pending intent payload reaches the caller.
-        if (known.any { it.pendingKey != null })
-            return@Callable held(TripCalendarLocalOutboxStatus.Reason.PENDING_MUTATION)
-        if (known.isEmpty()) return@Callable TripCalendarLocalOutboxStatus.NoEstablishedMirrors
-        var changed = 0
-        for (saved in known) {
-            if (saved.sourceMode == null ||
-                dao.retiredCalendarMutationScope(retiredCalendarScope(binding.tripUid, binding.accountKey,
-                    binding.calendarId, saved.remoteId)) != null)
-                return@Callable held(TripCalendarLocalOutboxStatus.Reason.SOURCE_CHANGED)
-            val prior = try { readStoredReceipt(binding, saved) } catch (_: Exception) { null }
-                ?: return@Callable held(TripCalendarLocalOutboxStatus.Reason.INVALID_EVIDENCE)
-            if (TripCalendarSyncPlan.ordinaryPlanCreateRequest(binding, prior.base, "ALL") == null)
-                return@Callable held(TripCalendarLocalOutboxStatus.Reason.ROW_UNAVAILABLE)
-            val row = anchor.events.singleOrNull { it.id == saved.eventUid }
-                ?: return@Callable held(TripCalendarLocalOutboxStatus.Reason.ROW_UNAVAILABLE)
-            val projection = NativeTripCalendarProjection.read(dao, binding, anchor, row, prior, saved.sourceMode)
-                ?: return@Callable held(TripCalendarLocalOutboxStatus.Reason.ROW_UNAVAILABLE)
-            if (projection.mode != saved.sourceMode)
-                return@Callable held(TripCalendarLocalOutboxStatus.Reason.SOURCE_CHANGED)
-            if (projection.event != prior.base) changed++
-        }
-        if (changed == 0) TripCalendarLocalOutboxStatus.NoLocalChanges
-        else TripCalendarLocalOutboxStatus.ChangesToReview(changed)
+    val result = db.runInTransaction(Callable {
+        scanLocalCalendarOutbox(db.travelDao(),binding,expectedOrigin,includeCandidate)
     })
-    // Never hold a Room transaction while checking the parent/permission lease; that callback
-    // belongs to the active read-only route, not to a new authorization or provider operation.
+    // Full permission validation is outside the Room transaction.
     return if (stillSelected()) result else unavailable
+}
+
+/** Caller owns exactly one Room transaction. No user callback or provider access. ownReservedRemoteId
+ * is only supplied after the caller already verified its exact journal fingerprint and intent. */
+private fun scanLocalCalendarOutbox(dao:TravelDao,binding:TripCalendarSyncBinding,
+    expectedOrigin:TripGoogleForegroundOrigin,includeCandidate:Boolean,ownReservedRemoteId:String?=null):LocalCalendarOutboxProjection {
+    val unavailable=LocalCalendarOutboxProjection(TripCalendarLocalOutboxStatus.Unavailable)
+    fun held(reason: TripCalendarLocalOutboxStatus.Reason) =
+        LocalCalendarOutboxProjection(TripCalendarLocalOutboxStatus.Held(reason))
+    if (expectedOrigin.tripId != binding.tripUid ||
+        !validTripGoogleForegroundGeneration(expectedOrigin.generation) ||
+        dao.googleForegroundOrigin(binding.tripUid) != expectedOrigin) return unavailable
+    val anchor = dao.readSyncAnchor(binding.tripUid) ?: return unavailable
+    if (anchor.trip.demo || anchor.trip.revision < 0) return unavailable
+    if (!NativeTripCalendarProjection.standalone(dao, binding.tripUid))
+        return held(TripCalendarLocalOutboxStatus.Reason.SOURCE_CHANGED)
+
+    val checkpoint = dao.calendarInboundCheckpoint(binding.tripUid, binding.accountKey, binding.calendarId)
+    if (checkpoint != null) {
+        // Staged/partially staged notices are never cleared, ignored or converted into local writes.
+        if (checkpoint.stagedNotices != null || checkpoint.stagedAtLocalKey != null)
+            return held(TripCalendarLocalOutboxStatus.Reason.INBOUND_REVIEW)
+        if (checkpoint.tripId != binding.tripUid || checkpoint.accountKey != binding.accountKey ||
+            checkpoint.calendarId != binding.calendarId || checkpoint.generation <= 0L || checkpoint.generation == Long.MAX_VALUE ||
+            checkpoint.cursor.isBlank() || checkpoint.cursor.length > 4096 ||
+            checkpoint.cursor.any(Char::isISOControl) ||
+            !Regex("[0-9a-f]{64}").matches(checkpoint.receiptKey))
+            return held(TripCalendarLocalOutboxStatus.Reason.INVALID_EVIDENCE)
+    }
+
+    val known = dao.calendarInboundReceipts(binding.tripUid, binding.accountKey, binding.calendarId)
+    if (known.size > 256 || known.sumOf(::inboundReceiptBytes) > 5_000_000L ||
+        known.map { it.remoteId }.distinct().size != known.size ||
+        known.any { !validCalendarJournalRow(binding, it) })
+        return held(TripCalendarLocalOutboxStatus.Reason.INVALID_EVIDENCE)
+    // A prior uncertain transmission blocks review admission across this selected trip.
+    // No regeneration from a newer row; no old pending intent payload reaches the caller.
+    if (known.any { it.pendingKey != null && it.remoteId != ownReservedRemoteId })
+        return held(TripCalendarLocalOutboxStatus.Reason.PENDING_MUTATION)
+    if (known.isEmpty()) return LocalCalendarOutboxProjection(TripCalendarLocalOutboxStatus.NoEstablishedMirrors)
+    var changed = 0
+    var firstCandidate: NativeCalendarForegroundUpdateCandidate? = null
+    var allChangesPatchable = true
+    for (saved in known) {
+        if (saved.sourceMode == null ||
+            dao.retiredCalendarMutationScope(retiredCalendarScope(binding.tripUid, binding.accountKey,
+                binding.calendarId, saved.remoteId)) != null)
+            return held(TripCalendarLocalOutboxStatus.Reason.SOURCE_CHANGED)
+        val prior = try { readStoredReceipt(binding, saved) } catch (_: Exception) { null }
+            ?: return held(TripCalendarLocalOutboxStatus.Reason.INVALID_EVIDENCE)
+        if (TripCalendarSyncPlan.ordinaryPlanCreateRequest(binding, prior.base, "ALL") == null)
+            return held(TripCalendarLocalOutboxStatus.Reason.ROW_UNAVAILABLE)
+        val row = anchor.events.singleOrNull { it.id == saved.eventUid }
+            ?: return held(TripCalendarLocalOutboxStatus.Reason.ROW_UNAVAILABLE)
+        val projection = NativeTripCalendarProjection.read(dao, binding, anchor, row, prior, saved.sourceMode)
+            ?: return held(TripCalendarLocalOutboxStatus.Reason.ROW_UNAVAILABLE)
+        if (projection.mode != saved.sourceMode)
+            return held(TripCalendarLocalOutboxStatus.Reason.SOURCE_CHANGED)
+        if (projection.event != prior.base) {
+            changed++
+            if (!includeCandidate) continue
+            val request = TripCalendarSyncPlan.ordinaryPlanRequest(binding, projection.event, prior, "ALL")
+            if (request == null || request.method != TripCalendarHttpMethod.PATCH ||
+                request.headers != mapOf("If-Match" to prior.etag)) {
+                allChangesPatchable = false
+            } else {
+                val candidate = NativeCalendarForegroundUpdateCandidate(binding, expectedOrigin,
+                    saved.eventUid, saved.remoteId, projection.mode, anchor.trip.revision,
+                    projection.revisionKey, prior.etag,
+                    TripSyncPersistence.digest(listOf("native-foreground-update-receipt/1",saved.receiptCells,saved.remoteEtag)),
+                    checkpoint?.let { TripSyncPersistence.digest(listOf("native-foreground-update-checkpoint/1",
+                        it.tripId,it.accountKey,it.calendarId,it.cursor,it.generation.toString(),it.receiptKey)) })
+                if (firstCandidate == null || candidate.remoteId < firstCandidate.remoteId)
+                    firstCandidate = candidate
+            }
+        }
+    }
+    return if (changed == 0) LocalCalendarOutboxProjection(TripCalendarLocalOutboxStatus.NoLocalChanges)
+    else LocalCalendarOutboxProjection(TripCalendarLocalOutboxStatus.ChangesToReview(changed),
+        firstCandidate.takeIf { allChangesPatchable })
 }
 
 /** Separate explicit readback review of an uncertain native PATCH after the local trip advanced.

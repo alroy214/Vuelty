@@ -52,6 +52,15 @@ internal class GoogleCalendarForegroundWritePermission(
             store.current(route,access.lease)&&active()
     }
 
+    /** Only a revocation witness for an already fully admitted Access. No Room, coordinator,
+     * encrypted-file reads or provider. Every network boundary separately checks current(). */
+    internal fun transactionWitness(access:Access,active:()->Boolean):Boolean {
+        val read=access.scope.read
+        return active()&&store.unchangedEpoch(read.parent,read.parentLease)&&
+            store.unchangedEpoch(read.child,read.permissionLease)&&
+            store.unchangedEpoch(access.route,access.lease)&&active()
+    }
+
     /** Capture this local epoch before presenting the separate explicit opt-in. An old approval
      * callback may not mint a new enrollment after the writer has been disabled. */
     fun beginExplicitEnrollment(scope:Scope,active:()->Boolean):Enrollment? {
