@@ -252,7 +252,10 @@ def main():
     print("trip texts:", texts(root)[:40])
     if not any("View:" in t for t in texts(root)) and not tap_id(root, "tab-calendar"):
         assert tap_text(root, "Schedule") or tap_text(root, "Calendar"), f"Schedule tab not found: {texts(root)}"
-    root = wait_for("ui-calendar", ["4 days", "View:"])
+    for attempt in range(3):
+        root = dump("ui-calendar")
+        if any("View:" in t for t in texts(root)): break
+        root = open_sample(root)
     print("calendar dates:", sorted(date_labels(root)), "texts:", texts(root)[:40])
     if "View: Calendar" not in texts(root): tap_text(root, "View:", exact=False); root = wait_for("ui-view-menu", ["Calendar"]); tap_text(root, "Calendar"); root = dump("ui-calendar-reset")
     if "4 days" not in texts(root): set_window_days(4); root = dump("ui-calendar-reset")
