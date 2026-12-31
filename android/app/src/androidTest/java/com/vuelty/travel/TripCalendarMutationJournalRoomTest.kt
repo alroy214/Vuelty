@@ -13,8 +13,12 @@ import java.time.ZoneOffset
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.collect
@@ -1656,6 +1660,272 @@ class TripCalendarMutationJournalRoomTest {
             val access=checkNotNull(writer.load(scope){true})
             val candidate=checkNotNull(selectNativeCalendarForegroundUpdate(db,writer,access){true})
             test(writer,scope,access,candidate)
+        }
+    }
+
+    @Test fun foregroundWriterProductionBridgeUsesCommittedExactSelectionAndNoninteractiveGrant() {
+        val event=Event(title="Writer production bridge",date=first.plusDays(3),start=LocalTime.of(9,0),
+            end=LocalTime.of(10,0),category=Category.SIGHTSEEING)
+        val wire=PlanWireFixture(event.id)
+        open().withFixture{db->
+            withEstablishedWriterUpdate(db,wire,event){writer,_,access,candidate->
+                val dao=db.travelDao()
+                val prior=checkNotNull(dao.calendarMutationJournal(id,binding.accountKey,calendar,candidate.remoteId))
+                val initial=wire.exchanges;var authorizations=0
+                val auth=ForegroundCalendarWriterAuthorization(listOf(VUELTY_GOOGLE_CALENDAR_SCOPE),"synthetic-token",false,false)
+                runBlocking {
+                    assertEquals(GoogleCalendarWriterStatus.UNAVAILABLE,sendNativeCalendarForegroundUpdate(
+                        db,coordinator,writer,access,candidate,{false},{authorizations++;auth},wire))
+                    assertEquals(0,authorizations);assertEquals(initial,wire.exchanges)
+                    assertEquals(GoogleCalendarWriterStatus.RECONNECT,sendNativeCalendarForegroundUpdate(
+                        db,coordinator,writer,access,candidate,{true},{authorizations++;
+                            ForegroundCalendarWriterAuthorization(listOf(VUELTY_GOOGLE_CALENDAR_SCOPE),
+                                "synthetic-token",true,false)},wire))
+                    assertEquals(1,authorizations);assertEquals(initial,wire.exchanges)
+                    assertEquals(GoogleCalendarWriterStatus.READY,sendNativeCalendarForegroundUpdate(
+                        db,coordinator,writer,access,candidate,{true},{authorizations++;auth},wire))
+                    assertEquals(2,authorizations)
+                    val completed=checkNotNull(dao.calendarMutationJournal(id,binding.accountKey,calendar,candidate.remoteId))
+                    assertNull(completed.pendingKey);assertNotEquals(prior.remoteEtag,completed.remoteEtag)
+                    assertEquals(wire.remote?.getString("etag"),completed.remoteEtag)
+                    assertEquals(GoogleCalendarMethod.PATCH,wire.writes.last().method)
+                    assertEquals(prior.remoteEtag,wire.writes.last().ifMatch)
+                    assertEquals(2,wire.writes.size)
+                    val exchanges=wire.exchanges
+                    assertEquals(GoogleCalendarWriterStatus.STALE,sendNativeCalendarForegroundUpdate(
+                        db,coordinator,writer,access,candidate,{true},{authorizations++;auth},wire))
+                    assertEquals(2,authorizations);assertEquals(exchanges,wire.exchanges)
+                }
+            }
+        }
+    }
+
+    @Test fun foregroundWriterProductionBridgeHoldsConflictAcrossCandidateObservationWithoutReplay(){
+        val event=Event(title="Writer bridge conflict",date=first.plusDays(3),start=LocalTime.of(9,0),
+            end=LocalTime.of(10,0),category=Category.SIGHTSEEING)
+        val wire=PlanWireFixture(event.id)
+        open().withFixture{db->
+            withEstablishedWriterUpdate(db,wire,event){writer,_,access,candidate->
+                val dao=db.travelDao()
+                val prior=checkNotNull(dao.calendarMutationJournal(id,binding.accountKey,calendar,candidate.remoteId))
+                val gate=GoogleCalendarWriterAdmission()
+                val generation=access.lease.generation
+                var authorizations=0
+                val auth=ForegroundCalendarWriterAuthorization(listOf(VUELTY_GOOGLE_CALENDAR_SCOPE),"synthetic-token",false,false)
+                runBlocking {
+                    val channel=Channel<NativeCalendarForegroundUpdateCandidate?>(Channel.UNLIMITED)
+                    val collector=launch { RoomTripCalendarLocalOutbox(db).observeWriter(writer,access){true}.collect{channel.send(it)} }
+                    try{
+                        assertEquals(candidate,withTimeout(5000){channel.receive()})
+                        assertTrue(gate.begin(generation));wire.conflict=true
+                        val result=sendNativeCalendarForegroundUpdate(db,coordinator,writer,access,candidate,
+                            {true},{authorizations++;auth},wire)
+                        assertEquals(GoogleCalendarWriterStatus.REVIEW,result)
+                        gate.complete(generation,false)
+                        assertTrue(gate.held(generation));assertFalse(gate.begin(generation))
+                        assertEquals(1,authorizations);assertEquals(2,wire.writes.size)
+                        val pending=checkNotNull(dao.calendarMutationJournal(id,binding.accountKey,calendar,candidate.remoteId))
+                        assertNotNull(pending.pendingKey);assertEquals(prior.remoteEtag,pending.remoteEtag)
+                        assertNull(withTimeout(5000){channel.receive()})
+                        val exchanges=wire.exchanges
+                        assertEquals(GoogleCalendarWriterStatus.STALE,sendNativeCalendarForegroundUpdate(
+                            db,coordinator,writer,access,candidate,{true},{authorizations++;auth},wire))
+                        assertEquals(1,authorizations);assertEquals(exchanges,wire.exchanges)
+                        assertEquals(pending,dao.calendarMutationJournal(id,binding.accountKey,calendar,candidate.remoteId))
+                    }finally{collector.cancelAndJoin();channel.close()}
+                }
+            }
+        }
+    }
+
+    @Test fun foregroundWriterManualBoundaryCapturesBeforeReleaseAndOnlyEventEditWakes(){
+        val event=Event(title="Writer manual boundary",date=first.plusDays(3),start=LocalTime.of(9,0),
+            end=LocalTime.of(10,0),category=Category.SIGHTSEEING)
+        val wire=PlanWireFixture(event.id)
+        open().withFixture{db->
+            withEstablishedWriterUpdate(db,wire,event){writer,_,access,candidate->
+                val dao=db.travelDao();val repo=TripRepository(dao)
+                val generation=access.lease.generation
+                runBlocking {
+                    val release=CompletableDeferred<Unit>()
+                    val captured=CompletableDeferred<NativeCalendarWriterManualBoundary>()
+                    val mainScope=CoroutineScope(coroutineContext+Dispatchers.Main.immediate)
+                    val controller=withContext(Dispatchers.Main.immediate){
+                        GoogleForegroundController(id,mainScope).also{it.observe(true,true)}
+                    }
+                    try{
+                        withContext(Dispatchers.Main.immediate){
+                            controller.registerWriterManualBoundary{active->
+                                val baseline=withContext(Dispatchers.IO){
+                                    checkNotNull(captureNativeCalendarWriterManualBoundary(db,writer,access,active))}
+                                captured.complete(baseline)
+                                release.await()
+                                baseline
+                            }
+                            assertTrue(controller.beginManual());controller.awaitManual()
+                            controller.transferManualToDialog()
+                            controller.endManual()
+                            assertNull(controller.localObservationToken())
+                        }
+                        val boundary=withTimeout(5000){captured.await()}
+                        assertFalse(writerCandidateAfterManualBoundary(candidate,boundary,generation))
+                        assertNull(selectNativeCalendarForegroundUpdate(db,writer,access,boundary){true})
+                        val waiter=async(start=CoroutineStart.UNDISPATCHED){GoogleForegroundReadArbiter.read({true}){42}}
+                        assertFalse(waiter.isCompleted)
+                        val before=wire.exchanges
+                        // A real unrelated local commit advances the whole trip revision only.
+                        manuallyCreateNative(repo,event.copy(id="unrelated-boundary-row",title="Unrelated",date=event.date.plusDays(1)))
+                        val unrelated=checkNotNull(selectNativeCalendarForegroundUpdate(db,writer,access){true})
+                        assertNotEquals(candidate.localRevisionKey,unrelated.localRevisionKey)
+                        assertEquals(candidate.eventProjectionKey,unrelated.eventProjectionKey)
+                        assertFalse(writerCandidateAfterManualBoundary(unrelated,boundary,generation))
+                        assertNull(selectNativeCalendarForegroundUpdate(db,writer,access,boundary){true})
+                        // A valid-shape synthetic cursor/receipt invalidation is local-only, not
+                        // an event edit and cannot admit an existing stale queued candidate.
+                        val checkpoint=TripCalendarInboundCheckpointRow(id,binding.accountKey,calendar,"fixture-boundary",1,
+                            "a".repeat(64),null,null)
+                        dao.insertCalendarInboundCheckpoint(checkpoint)
+                        val cursorOnly=checkNotNull(selectNativeCalendarForegroundUpdate(db,writer,access){true})
+                        assertNotEquals(unrelated.checkpointKey,cursorOnly.checkpointKey)
+                        assertEquals(unrelated.eventProjectionKey,cursorOnly.eventProjectionKey)
+                        assertFalse(writerCandidateAfterManualBoundary(cursorOnly,boundary,generation))
+                        assertNull(selectNativeCalendarForegroundUpdate(db,writer,access,boundary){true})
+                        // Genuine edit immediately after the captured boundary, even BEFORE
+                        // manual ownership is released, is not suppressed by a late baseline.
+                        val snapshot=repo.workspace(id).calendar
+                        val edited=snapshot.events.map{if(it.id==event.id)it.copy(title="Exact new event edit")else it}
+                        assertTrue(repo.persistManualClockEdit(id,event.id,CalendarSnapshot(snapshot.revision+1,edited),emptySet()))
+                        val next=checkNotNull(selectNativeCalendarForegroundUpdate(db,writer,access,boundary){true})
+                        assertEquals(boundary,next.manualBoundary)
+                        assertNotEquals(candidate.eventProjectionKey,next.eventProjectionKey)
+                        assertTrue(writerCandidateAfterManualBoundary(next,boundary,generation))
+                        assertFalse(writerCandidateAfterManualBoundary(next,boundary,"wrong-generation"))
+                        assertEquals(before,wire.exchanges)
+                        release.complete(Unit);assertEquals(42,withTimeout(5000){waiter.await()})
+                        val token=withContext(Dispatchers.Main.immediate){
+                            assertEquals(boundary,controller.writerManualBoundary)
+                            assertNull(controller.ticket(GoogleForegroundProvider.CALENDAR))
+                            checkNotNull(controller.localObservationToken())
+                        }
+                        val result=sendNativeCalendarForegroundUpdate(db,coordinator,writer,access,next,
+                            {controller.currentLocalObservation(token)},{ForegroundCalendarWriterAuthorization(
+                                listOf(VUELTY_GOOGLE_CALENDAR_SCOPE),"synthetic-token",false,false)},wire)
+                        assertEquals(GoogleCalendarWriterStatus.READY,result)
+                        assertEquals("Exact new event edit",wire.remote?.getString("summary"))
+                        assertEquals(2,wire.writes.size)
+                        assertEquals(GoogleCalendarMethod.PATCH,wire.writes.last().method)
+                        // Disposal must not unlock an actually transferred manual session.
+                        withContext(Dispatchers.Main.immediate){
+                            assertTrue(controller.beginManual());controller.awaitManual()
+                            controller.transferManualToDialog();controller.dispose()
+                        }
+                        val disposedWaiter=async(start=CoroutineStart.UNDISPATCHED){GoogleForegroundReadArbiter.read({true}){7}}
+                        assertFalse(disposedWaiter.isCompleted)
+                        withContext(Dispatchers.Main.immediate){controller.endManual()}
+                        assertEquals(7,withTimeout(5000){disposedWaiter.await()})
+                    }finally{
+                        release.complete(Unit)
+                        withContext(Dispatchers.Main.immediate){controller.dispose();controller.endManual()}
+                    }
+                }
+            }
+        }
+    }
+
+    @Test fun foregroundWriterManualBoundarySelectsNewHigherIdAndDeliberateReversal(){
+        val ordered=listOf("boundary-native-a","boundary-native-b").sortedBy{stableVueltyGoogleEventId(id,it)}
+        val a=Event(id=ordered[0],title="Earlier linked row",date=first.plusDays(3),start=LocalTime.of(9,0),
+            end=LocalTime.of(10,0),category=Category.SIGHTSEEING)
+        val b=a.copy(id=ordered[1],title="Second linked row",date=first.plusDays(4))
+        val wireA=PlanWireFixture(a.id);val wireB=PlanWireFixture(b.id)
+        open().withFixture{db->
+            withEstablishedWriterUpdate(db,wireA,a){writer,_,access,_->
+                val dao=db.travelDao();val repo=TripRepository(dao)
+                manuallyCreateNative(repo,b);resolveNativeTiming(repo,b)
+                val manualB=wireB.connected()
+                try{
+                    assertEquals(TripCalendarMutationResult.SAVED,RoomTripCalendarCreateRuntime(db,coordinator,account,manualB)
+                        .createAfterApproval(checkNotNull(choices(db,manualB).rows.single{it.event.eventUid==b.id}.approval)))
+                }finally{manualB.disconnect()}
+                val lower=checkNotNull(selectNativeCalendarForegroundUpdate(db,writer,access){true})
+                assertEquals(a.id,lower.eventUid)
+                val boundary=checkNotNull(captureNativeCalendarWriterManualBoundary(db,writer,access){true})
+                assertEquals(2,boundary.eventKeys.size)
+                assertNull(selectNativeCalendarForegroundUpdate(db,writer,access,boundary){true})
+                assertNull(selectNativeCalendarForegroundUpdate(db,writer,access,boundary.copy(writerGeneration="wrong")){true})
+                val aBefore=wireA.exchanges
+                val oldB=checkNotNull(wireB.remote).getString("etag")
+                val snapshot=repo.workspace(id).calendar
+                assertTrue(repo.persistManualClockEdit(id,b.id,CalendarSnapshot(snapshot.revision+1,
+                    snapshot.events.map{if(it.id==b.id)it.copy(title="Genuine higher-ID edit")else it}),emptySet()))
+                assertEquals(a.id,selectNativeCalendarForegroundUpdate(db,writer,access){true}?.eventUid)
+                val higher=checkNotNull(selectNativeCalendarForegroundUpdate(db,writer,access,boundary){true})
+                assertEquals(b.id,higher.eventUid);assertEquals(boundary,higher.manualBoundary)
+                assertTrue(higher.remoteId>lower.remoteId)
+                val auth=ForegroundCalendarWriterAuthorization(listOf(VUELTY_GOOGLE_CALENDAR_SCOPE),"synthetic-token",false,false)
+                runBlocking {
+                    val beforeReads=wireB.eventReads
+                    assertEquals(GoogleCalendarWriterStatus.READY,sendNativeCalendarForegroundUpdate(
+                        db,coordinator,writer,access,higher,{true},{auth},wireB))
+                    assertEquals(beforeReads+2,wireB.eventReads)
+                    assertEquals(2,wireB.writes.size);assertEquals(GoogleCalendarMethod.PATCH,wireB.writes.last().method)
+                    assertEquals(oldB,wireB.writes.last().ifMatch)
+                    assertEquals("Genuine higher-ID edit",wireB.remote?.getString("summary"))
+                    val newBoundary=writerBoundaryAfterVerifiedSave(boundary,higher)
+                    assertNull(selectNativeCalendarForegroundUpdate(db,writer,access,newBoundary){true})
+                    assertEquals(boundary.eventKeys[lower.remoteId],newBoundary.eventKeys[lower.remoteId])
+                    val newB=checkNotNull(wireB.remote).getString("etag")
+                    // User explicitly changes B back to its boundary-era value; after the
+                    // verified first PATCH that is a new edit, not a stale candidate.
+                    val next=repo.workspace(id).calendar
+                    assertTrue(repo.persistManualClockEdit(id,b.id,CalendarSnapshot(next.revision+1,
+                        next.events.map{if(it.id==b.id)it.copy(title=b.title)else it}),emptySet()))
+                    val reversal=checkNotNull(selectNativeCalendarForegroundUpdate(db,writer,access,newBoundary){true})
+                    assertEquals(b.id,reversal.eventUid)
+                    assertEquals(boundary.eventKeys[reversal.remoteId],reversal.eventProjectionKey)
+                    assertEquals(GoogleCalendarWriterStatus.READY,sendNativeCalendarForegroundUpdate(
+                        db,coordinator,writer,access,reversal,{true},{auth},wireB))
+                    assertEquals(beforeReads+4,wireB.eventReads)
+                    assertEquals(3,wireB.writes.size);assertEquals(newB,wireB.writes.last().ifMatch)
+                    assertEquals(b.title,wireB.remote?.getString("summary"))
+                    assertNull(selectNativeCalendarForegroundUpdate(db,writer,access,
+                        writerBoundaryAfterVerifiedSave(newBoundary,reversal)){true})
+                }
+                assertEquals(aBefore,wireA.exchanges);assertEquals(1,wireA.writes.size)
+                assertEquals(a.id,selectNativeCalendarForegroundUpdate(db,writer,access){true}?.eventUid)
+            }
+        }
+    }
+
+    @Test fun canceledManualOpeningNeverCapturesBoundaryWithoutArbiterOwnership()=runBlocking {
+        val other=Any()
+        GoogleForegroundReadArbiter.acquireManual(other)
+        val mainScope=CoroutineScope(coroutineContext+Dispatchers.Main.immediate)
+        var captures=0
+        val controller=withContext(Dispatchers.Main.immediate){
+            GoogleForegroundController(id,mainScope).also{
+                it.observe(true,true)
+                it.registerWriterManualBoundary{captures++;null}
+                assertTrue(it.beginManual())
+            }
+        }
+        try{
+            val awaiting=async(Dispatchers.Main.immediate,start=CoroutineStart.UNDISPATCHED){controller.awaitManual()}
+            assertFalse(awaiting.isCompleted)
+            awaiting.cancelAndJoin()
+            withContext(Dispatchers.Main.immediate){
+                controller.endManual()
+                assertEquals(0,captures);assertNull(controller.writerManualBoundary)
+                assertNull(controller.ticket(GoogleForegroundProvider.CALENDAR))
+                assertNotNull(controller.localObservationToken())
+            }
+            val otherStillOwns=async(start=CoroutineStart.UNDISPATCHED){GoogleForegroundReadArbiter.read({true}){9}}
+            assertFalse(otherStillOwns.isCompleted)
+            GoogleForegroundReadArbiter.releaseManual(other)
+            assertEquals(9,withTimeout(5000){otherStillOwns.await()})
+        }finally{
+            GoogleForegroundReadArbiter.releaseManual(other)
+            withContext(Dispatchers.Main.immediate){controller.dispose()}
         }
     }
 

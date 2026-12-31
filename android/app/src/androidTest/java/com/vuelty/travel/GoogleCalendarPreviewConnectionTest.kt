@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -95,6 +97,25 @@ class GoogleCalendarPreviewConnectionTest {
         compose.onNodeWithText(context.getString(R.string.google_foreground_local_pending)).assertDoesNotExist()
         compose.onNodeWithText(context.getString(R.string.google_foreground_open)).assertIsDisplayed()
         compose.runOnIdle{assertEquals(1,opened);assertEquals(0,retried);assertEquals(0,toggled)}
+    }
+
+    @Test fun separateWriterSwitchDefaultsOffAndRequiresExplicitUserAction(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val enabled=mutableStateOf(false)
+        var writerToggles=0;var readToggles=0;var opened=0;var retried=0
+        compose.setContent { MaterialTheme {
+            GoogleForegroundStatusCard(GoogleForegroundCard(GoogleForegroundProvider.CALENDAR,true,false,false,
+                GoogleForegroundStatus.UNCHANGED,{readToggles++},{retried++},{opened++},
+                writer=GoogleCalendarForegroundWriterCard(enabled.value,"fixture@example.invalid",true,false,false,
+                    GoogleCalendarWriterStatus.READY,{enabled.value=it;writerToggles++})))
+        } }
+        compose.onNodeWithTag("google-calendar-foreground-writer").assertIsOff()
+        compose.onNodeWithText(context.getString(R.string.google_foreground_writer_explanation)).assertIsDisplayed()
+        compose.runOnIdle{assertEquals(0,writerToggles);assertEquals(0,readToggles)}
+        compose.onNodeWithTag("google-calendar-foreground-writer").performClick().assertIsOn()
+        compose.runOnIdle{assertEquals(1,writerToggles);assertEquals(0,readToggles);assertEquals(0,opened);assertEquals(0,retried)}
+        compose.onNodeWithTag("google-calendar-foreground-writer").performClick().assertIsOff()
+        compose.runOnIdle{assertEquals(2,writerToggles);assertEquals(0,readToggles)}
     }
 
 }
