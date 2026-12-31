@@ -9,6 +9,11 @@ import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
@@ -676,7 +681,7 @@ class TripCalendarMutationJournalRoomTest {
     }
     private inner class PlanWireFixture(targetUid:String=planned.eventUid):GoogleCalendarTransport {
         private val targetRemoteId=stableVueltyGoogleEventId(id,targetUid)
-        var remote:JSONObject?=null;var conflict=false;var lost=false;var duringPatch:()->Unit={};var afterEventRead:()->Unit={}
+        var remote:JSONObject?=null;var conflict=false;var lost=false;var duringPatch:()->Unit={};var afterEventRead:()->Unit={};var beforeEventPost:()->Unit={}
         val writes=mutableListOf<GoogleCalendarRequest>();var eventReads=0;var exchanges=0
         override fun exchange(request:GoogleCalendarRequest,token:String):GoogleCalendarResponse{
             exchanges++
@@ -703,6 +708,7 @@ class TripCalendarMutationJournalRoomTest {
                 GoogleCalendarMethod.POST->{
                     assertEquals(directory,path);assertNull(request.ifMatch);assertNull(remote)
                     assertEquals(targetRemoteId,body.getString("id"))
+                    beforeEventPost()
                 }
                 GoogleCalendarMethod.PATCH->{
                     assertEquals(directory+"/"+targetRemoteId,path);assertFalse(body.has("id"))
@@ -1314,12 +1320,39 @@ class TripCalendarMutationJournalRoomTest {
                     val session=wire.connected()
                     val runtime=RoomTripCalendarCreateRuntime(db,coordinator,account,session)
                     val revision=repo.workspace(id).calendar.revision
-                    assertEquals(TripCalendarMutationResult.SAVED,runtime.createAfterApproval(checkNotNull(choices(db,session).rows.single().approval)))
+                    val approval=checkNotNull(choices(db,session).rows.single().approval)
+                    val postEntered=CountDownLatch(1);val releasePost=CountDownLatch(1)
+                    wire.beforeEventPost={
+                        postEntered.countDown()
+                        check(releasePost.await(30,TimeUnit.SECONDS)) { "Timed out waiting for pending observation" }
+                    }
+                    // The real production path commits its Room reservation before the synthetic
+                    // POST. Pause only that fake exchange on IO; the local observer has no
+                    // coordinator/session lock and must witness the committed HOLD, not skip it.
+                    val creation=async(Dispatchers.IO){runtime.createAfterApproval(approval)}
+                    try{
+                        assertTrue(withContext(Dispatchers.IO){postEntered.await(10,TimeUnit.SECONDS)})
+                        assertFalse(creation.isCompleted)
+                        assertEquals(TripCalendarLocalOutboxStatus.Held(TripCalendarLocalOutboxStatus.Reason.PENDING_MUTATION),next())
+                        val reserved=checkNotNull(dao.calendarMutationJournal(id,binding.accountKey,calendar,nativeId))
+                        assertNotNull(reserved.pendingKey);assertNotNull(reserved.pendingPlanIntent)
+                        assertNull(reserved.receiptCells);assertNull(reserved.remoteEtag)
+                        assertEquals(revision,repo.workspace(id).calendar.revision)
+                        assertEquals(TripCalendarLocalOutboxStatus.Held(TripCalendarLocalOutboxStatus.Reason.PENDING_MUTATION),
+                            outbox.read(binding,origin){true})
+                    }finally{releasePost.countDown()}
+                    assertEquals(TripCalendarMutationResult.SAVED,withTimeout(10_000){creation.await()})
+                    wire.beforeEventPost={}
                     session.disconnect()
                     assertEquals(revision,repo.workspace(id).calendar.revision)
-                    assertEquals(TripCalendarLocalOutboxStatus.NoLocalChanges,next())
-                    saved=checkNotNull(dao.calendarMutationJournal(id,binding.accountKey,calendar,nativeId))
+                    // Strict terminal observation after the committed receipt; no broad filtering.
                     val exchanges=wire.exchanges
+                    assertEquals(TripCalendarLocalOutboxStatus.NoLocalChanges,next())
+                    assertEquals(TripCalendarLocalOutboxStatus.NoLocalChanges,outbox.read(binding,origin){true})
+                    saved=checkNotNull(dao.calendarMutationJournal(id,binding.accountKey,calendar,nativeId))
+                    assertNull(saved.pendingKey);assertNull(saved.pendingPlanIntent)
+                    assertNotNull(saved.receiptCells);assertNotNull(saved.remoteEtag)
+                    assertEquals(1,wire.writes.size);assertEquals(exchanges,wire.exchanges)
                     val changed=event.copy(title="Edit while offline")
                     val before=repo.workspace(id).calendar
                     assertTrue(repo.persistManualClockEdit(id,event.id,CalendarSnapshot(before.revision+1,listOf(changed)),emptySet()))
