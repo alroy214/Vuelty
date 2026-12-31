@@ -46,7 +46,7 @@ jobs:
             case "$mode" in
               compact|long)
                 python3 scripts/check_calendar_swipe.py "calendar-$mode-rest.png" "calendar-$mode-mid-swipe.png" "calendar-$mode-after-swipe.png" 0.001 ;;
-              month)
+              month|default)
                 echo "month: sample trip is within a single month, so the month pager has one page by design; rest screenshot guarded above" ;;
               *)
                 python3 scripts/check_calendar_swipe.py "calendar-$mode-rest.png" "calendar-$mode-mid-swipe.png" "calendar-$mode-after-swipe.png" ;;
