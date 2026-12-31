@@ -20,4 +20,11 @@
     <string name="google_foreground_local_pending">עדכון קודם דורש אימות</string>
     <string name="google_foreground_local_inbound">קודם יש לבדוק שינויים בגוגל</string>
     <string name="google_foreground_local_held">עדכונים מקומיים בהמתנה</string>
+    <string name="google_foreground_writer_account">חשבון היומן: %1$s</string>
+    <string name="google_foreground_writer_opt_in">שלח שינויים אוטומטית</string>
+    <string name="google_foreground_writer_explanation">לטיול הזה בלבד. עדכון אירועים מקושרים מתאימים ביומן Vuelty בזמן שהטיול פתוח ומחובר. אירועים חדשים או מחוקים דורשים בדיקה.</string>
+    <string name="google_foreground_writer_sending">שולחת עדכון…</string>
+    <string name="google_foreground_writer_review">העדכונים האוטומטיים נעצרו. יש לבדוק את החיבור לפני הפעלה מחדש.</string>
+    <string name="google_foreground_writer_disable_failed">לא ניתן לבטל עדכונים אוטומטיים. נסה שוב; העדכונים מושהים בהפעלה זו.</string>
+    <string name="google_foreground_writer_enable_failed">לא ניתן להפעיל עדכונים אוטומטיים.</string>
 </resources>
