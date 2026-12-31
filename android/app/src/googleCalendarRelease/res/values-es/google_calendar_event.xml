@@ -7,7 +7,7 @@
     <string name="google_calendar_event_already_added">Añadido anteriormente</string>
     <string name="google_calendar_event_waiting">Aún no se ha verificado. No se reenviará automáticamente.</string>
     <string name="google_calendar_event_review_again">Comprueba el viaje y la conexión al calendario.</string>
-    <string name="google_calendar_event_empty">No hay eventos confirmados listos para añadir.</string>
+    <string name="google_calendar_event_empty">No hay eventos listos para añadir o actualizar.</string>
     <string name="google_calendar_event_working">Procesando…</string>
     <string name="google_calendar_event_conflict">El calendario cambió. No se sobrescribió nada.</string>
     <string name="google_calendar_event_starts">Inicio: %1$s, %2$s (%3$s)</string>
@@ -15,4 +15,24 @@
     <string name="google_calendar_event_destination">Calendario Vuelty · %1$s</string>
     <string name="google_calendar_event_location">Ubicación: %1$s</string>
     <string name="google_calendar_event_notes">Notas: %1$s</string>
+    <string name="google_calendar_inbound_review">Comprobar cambios de Google</string>
+    <string name="google_calendar_inbound_unchanged">No hay cambios en los eventos añadidos por Vuelty.</string>
+    <string name="google_calendar_inbound_unavailable">No se pudieron comprobar los cambios. Añade un evento o vuelve a conectar e inténtalo de nuevo.</string>
+    <string name="google_calendar_inbound_notice">Cambios para revisar. No se modificó tu viaje.</string>
+    <string name="google_calendar_inbound_stale">Tu viaje cambió desde esta revisión. No se aplicó nada.</string>
+    <string name="google_calendar_inbound_missing">El evento ya no está en este viaje</string>
+    <string name="google_calendar_inbound_changed">Modificado en Google Calendar</string>
+    <string name="google_calendar_inbound_cancelled">Cancelado en Google Calendar</string>
+    <string name="google_calendar_inbound_conflict">Requiere revisión</string>
+    <string name="google_calendar_plan_tentative">Evento planificado · no es una reserva confirmada</string>
+    <string name="google_calendar_plan_previous">Última copia verificada en Google</string>
+    <string name="google_calendar_plan_new">Enviar esta versión</string>
+    <string name="google_calendar_plan_update">Actualizar en Google Calendar</string>
+    <string name="google_calendar_plan_planned">Planificado</string>
+    <string name="google_calendar_plan_updated">Actualizado en Google Calendar</string>
+    <string name="google_calendar_recovery_action">Verificar en Google Calendar</string>
+    <string name="google_calendar_recovery_intro">Comprueba solo la versión aprobada anteriormente. No se volverá a enviar.</string>
+    <string name="google_calendar_recovery_intended">Versión aprobada anteriormente</string>
+    <string name="google_calendar_recovery_verified">Verificado en Google Calendar</string>
+    <string name="google_calendar_workbook_pending">Resuelve los cambios del archivo vinculado antes de enviar o verificar este evento. No se intentó realizar ningún cambio nuevo en el calendario.</string>
 </resources>
