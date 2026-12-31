@@ -95,12 +95,12 @@ def drag_steps(x_from, x_to, y, steps, pause):
 
 
 def swipe_capture(prefix, y):
-    motion("DOWN", 130 if RTL else 950, y)
+    motion("DOWN", 260 if RTL else 820, y)
     time.sleep(0.3)
-    drag_steps(130 if RTL else 950, 480 if RTL else 600, y, steps=14, pause=0.08)
+    drag_steps(260 if RTL else 820, 480 if RTL else 600, y, steps=14, pause=0.08)
     shot(f"{prefix}-mid-swipe.png")
-    drag_steps(480 if RTL else 600, 830 if RTL else 250, y, steps=14, pause=0.08)
-    motion("UP", 830 if RTL else 250, y)
+    drag_steps(480 if RTL else 600, 900 if RTL else 180, y, steps=14, pause=0.08)
+    motion("UP", 900 if RTL else 180, y)
     time.sleep(2)
     shot(f"{prefix}-after-swipe.png")
     root = dump(f"{prefix}-after-swipe.xml")
@@ -110,10 +110,10 @@ def swipe_capture(prefix, y):
         assert any("Day 5 morning" in t for t in after), "expected Day 5 page after swipe"
         assert not any("Day 1 morning" in t for t in after), "Day 1 still visible after swipe"
         print("GATE state-after-swipe PASS", flush=True)
-    motion("DOWN", 830 if RTL else 250, y)
+    motion("DOWN", 900 if RTL else 180, y)
     time.sleep(0.2)
-    drag_steps(830 if RTL else 250, 130 if RTL else 950, y, steps=10, pause=0.04)
-    motion("UP", 130 if RTL else 950, y)
+    drag_steps(900 if RTL else 180, 260 if RTL else 820, y, steps=10, pause=0.04)
+    motion("UP", 260 if RTL else 820, y)
     time.sleep(2)
 
 
