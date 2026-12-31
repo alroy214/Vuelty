@@ -150,9 +150,10 @@ def swipe_capture(prefix, y):
         print("GATE grid swipe back to Jun 5-6 PASS")
 
 def capture_mode(prefix, label, y):
+    if prefix == "grid": swipe_capture(prefix, y); return
     root = dump(f"ui-{prefix}")
     if not tap_text(root, label):
-        root = dump(f"ui-{prefix}-b")
+        tap_text(root, "View:", exact=False); root = wait_for(f"ui-{prefix}-menu", [label])
         if not tap_text(root, label):
             print(prefix, "mode chip not found; texts:", texts(root)[:40])
             return
