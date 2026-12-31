@@ -12,4 +12,5 @@ internal fun GoogleCalendarConnectEntry(
     readDayZones: (Set<LocalDate>, Long) -> Map<LocalDate, ZoneId>,
     onApply: (GoogleCalendarInboundApproval) -> Unit,
     readOutboundVisit: (GoogleCalendarOutboundReview) -> GoogleCalendarVisit?,
+    foreground: GoogleForegroundController? = null,
 ) = Unit
