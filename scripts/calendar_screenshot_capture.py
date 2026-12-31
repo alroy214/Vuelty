@@ -193,7 +193,7 @@ def main():
     while time.time() < deadline:
         root = dump("home-window.xml")
         print("home texts:", texts(root)[:40], flush=True)
-        if find(root, contains=("תצוגה" if RTL else "View:")) is not None:
+        if find(root, contains="View:") is not None or find(root, contains="תצוגה") is not None:
             opened = True
             break
         deny = find(root, text="Don't allow")
@@ -201,7 +201,7 @@ def main():
             tap(deny, "Don't allow")
             time.sleep(2)
             continue
-        sample = find(root, contains=("צפייה בטיול לדוגמה" if RTL else "Explore an optional sample trip"))
+        sample = find(root, contains="Explore an optional sample trip") or find(root, contains="צפייה בטיול לדוגמה")
         if sample is not None:
             shot("home.png")
             tap(sample, "Explore an optional sample trip")
@@ -215,7 +215,7 @@ def main():
     while time.time() < deadline:
         root = dump("calendar-window.xml")
         print("calendar texts:", texts(root)[:40], flush=True)
-        if find(root, contains=("תצוגה" if RTL else "View:")) is not None:
+        if find(root, contains="View:") is not None or find(root, contains="תצוגה") is not None:
             break
         time.sleep(3)
     else:
