@@ -130,4 +130,37 @@ class VueltyGoogleCalendarTest {
     }
 
     private fun ok(body: JSONObject) = GoogleCalendarResponse(200, body)
+
+    @Test fun automaticForegroundCalendarSessionIsGetOnlyButManualRetainedConsentRemainsExplicit(){
+        val calendar="read-fixture@group.calendar.google.com"
+        val wire=Wire(ok(JSONObject().put("id",calendar)))
+        var current=true
+        val read=VueltyGoogleCalendarSession.fromForegroundReadConsent(setOf(VUELTY_GOOGLE_CALENDAR_SCOPE),
+            "fixture-token",{current},wire)
+        assertFalse(read.permitsExplicitMutation())
+        assertThrows(IllegalArgumentException::class.java){
+            VueltyGoogleCalendarSession.fromForegroundReadConsent(setOf(VUELTY_GOOGLE_CALENDAR_SCOPE,"calendar"),
+                "fixture-token",{true},wire)
+        }
+        assertThrows(IllegalStateException::class.java){read.createCalendarAfterApproval(true)}
+        assertThrows(IllegalStateException::class.java){read.createCalendarWithCategoryLabelsAfterApproval(true)}
+        assertTrue(wire.requests.isEmpty())
+        read.reconnectAfterApproval(calendar,true)
+        val visit=checkNotNull(GoogleCalendarVisit.approved(trip,8,tokyo,true))
+        assertThrows(IllegalStateException::class.java){read.publishAfterApproval(visit,8)}
+        assertEquals(listOf(GoogleCalendarMethod.GET),wire.requests.map{it.method})
+        current=false
+        assertThrows(IllegalStateException::class.java){read.readChangesAfterApproval(true)}
+        assertEquals(1,wire.requests.size)
+        read.disconnect()
+        val manualWire=Wire(ok(JSONObject().put("id",calendar)),ok(visit.json()))
+        val manual=VueltyGoogleCalendarSession.fromRetainedConsent(setOf(VUELTY_GOOGLE_CALENDAR_SCOPE),
+            "fixture-token",{true},manualWire)
+        assertTrue(manual.permitsExplicitMutation())
+        manual.reconnectAfterApproval(calendar,true)
+        assertEquals(GoogleCalendarPublish.INSERTED,manual.publishAfterApproval(visit,8))
+        assertEquals(listOf(GoogleCalendarMethod.GET,GoogleCalendarMethod.POST),manualWire.requests.map{it.method})
+        manual.disconnect()
+    }
+
 }
