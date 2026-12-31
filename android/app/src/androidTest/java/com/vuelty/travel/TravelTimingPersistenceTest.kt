@@ -156,7 +156,7 @@ class TravelTimingPersistenceTest {
     }
 
     private fun open() = Room.databaseBuilder(context, TravelDatabase::class.java, databaseName)
-        .addMigrations(TravelDatabase.MIGRATION_1_2, TravelDatabase.MIGRATION_2_3, TravelDatabase.MIGRATION_3_4,TravelDatabase.MIGRATION_4_5)
+        .addMigrations(TravelDatabase.MIGRATION_1_2, TravelDatabase.MIGRATION_2_3, TravelDatabase.MIGRATION_3_4,TravelDatabase.MIGRATION_4_5,TravelDatabase.MIGRATION_5_6,TravelDatabase.MIGRATION_6_7,TravelDatabase.MIGRATION_7_8,TravelDatabase.MIGRATION_8_9)
         .build()
 
     private fun createLegacySchema(db: SQLiteDatabase) {
