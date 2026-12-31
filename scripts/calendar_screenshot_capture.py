@@ -201,7 +201,7 @@ def main():
             tap(deny, "Don't allow")
             time.sleep(2)
             continue
-        sample = find(root, contains="Explore an optional sample trip") or find(root, contains="צפייה בטיול לדוגמה")
+        sample = find(root, contains="Explore an optional sample trip"); sample = sample if sample is not None else find(root, contains="צפייה בטיול לדוגמה")
         if sample is not None:
             shot("home.png")
             tap(sample, "Explore an optional sample trip")
