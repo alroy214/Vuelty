@@ -41,6 +41,24 @@ internal data class GoogleForegroundTransition(
     }
 }
 
+
+/** Distinct local observation lifetime, not a provider ticket. Manual dismissal can resume a
+ * Room-only observer without creating a provider retry/eligibility edge. Tokens cannot revive
+ * after offline/pause/manual/trip ABA, even if the environment is subsequently identical. */
+internal class GoogleForegroundLocalObservationGate {
+    private var environment: GoogleForegroundEnvironment? = null
+    @Volatile private var current: Any? = null
+    // Owner thread only; current(token) can be checked from IO.
+    fun observe(next: GoogleForegroundEnvironment): Any? {
+        if (environment != next) {
+            environment = next
+            current = if (next.eligible) Any() else null
+        }
+        return current
+    }
+    fun current(token: Any): Boolean = current === token
+}
+
 internal enum class GoogleForegroundAuthDisposition { STOP, RECONNECT, AUTHORIZED }
 internal fun foregroundAuthDisposition(active:Boolean,hasResolution:Boolean,scopes:List<String>,
     expected:String,hasServerCode:Boolean):GoogleForegroundAuthDisposition=when {

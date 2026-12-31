@@ -52,3 +52,22 @@ internal class GoogleForegroundPermission(private val store:GoogleRememberedAcco
         provider:GoogleForegroundProvider,expected:TripGoogleForegroundOrigin):Boolean =
         store.forgetPending(child(parent,lease,provider,expected.tripId,expected.generation))
 }
+
+/** Selected-trip local Calendar observation only. The caller supplies the current verified *local*
+ * binding lookup and active lifetime check; neither may authorize, reconnect or call a provider.
+ * A refreshed calendar receipt with the same selected route is fine; neither the parent nor
+ * child permission generation nor the trip incarnation may change. Run off the UI thread. */
+internal fun calendarLocalObservationCurrent(binding:TripCalendarSyncBinding,origin:TripGoogleForegroundOrigin,
+    parent:GoogleRememberedRoute,lease:GoogleRememberedAccount.Lease,access:GoogleForegroundPermission.Access,
+    permission:GoogleForegroundPermission,verifiedBinding:()->GoogleCalendarBinding?,active:()->Boolean):Boolean {
+    if(!active()||access.provider!=GoogleForegroundProvider.CALENDAR||access.tripUid!=binding.tripUid||
+        origin.tripId!=binding.tripUid||origin.generation!=access.tripGeneration||
+        access.parent.key!=parent.key||access.parentLease!==lease||
+        GoogleCalendarConnectionCoordinator.accountKey(lease.account)!=binding.accountKey||
+        !permission.current(access))return false
+    val current=verifiedBinding()?:return false
+    if(current.accountKey!=binding.accountKey||current.calendarId!=binding.calendarId||
+        current.verifiedAtEpochMillis==null||current.etag?.let(::validVueltyCalendarEtag)!=true||
+        GoogleRememberedRoute.calendar(current).key!=parent.key)return false
+    return active()&&permission.current(access)&&active()
+}

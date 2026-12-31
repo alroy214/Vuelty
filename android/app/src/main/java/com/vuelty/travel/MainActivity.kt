@@ -604,7 +604,7 @@ class MainActivity:ComponentActivity(){
         Column(Modifier.fillMaxSize().padding(padding).then(
             if (tab == 0) Modifier.semantics { testTagsAsResourceId = true } else Modifier
         )){
-            if(syncCards.any{it.optedIn&&it.status in setOf(GoogleForegroundStatus.CHANGES,GoogleForegroundStatus.RECONNECT,GoogleForegroundStatus.WAITING)}){
+            if(syncCards.any{it.needsAttention}){
                 TextButton(enabled=!busy,onClick={syncPanel=true},modifier=Modifier.fillMaxWidth().testTag("google-foreground-review-banner")){
                     Text(stringResource(R.string.google_foreground_attention))
                 }

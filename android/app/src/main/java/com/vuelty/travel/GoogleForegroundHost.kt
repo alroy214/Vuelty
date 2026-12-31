@@ -29,7 +29,14 @@ internal class GoogleForegroundController(private val tripUid:String) {
     var calendarOpen by mutableStateOf(false);private set
     private var manualToken:Any?=null
     private var manualTransferred=false
-    private fun publish(next:GoogleForegroundTransition){latest=next;state=next}
+    private val localObservation=GoogleForegroundLocalObservationGate()
+    private var localObservationToken by mutableStateOf<Any?>(null)
+    private fun publish(next:GoogleForegroundTransition){
+        localObservationToken=localObservation.observe(next.environment)
+        latest=next;state=next
+    }
+    fun localObservationToken():Any?=localObservationToken
+    fun currentLocalObservation(token:Any):Boolean=localObservation.current(token)
     fun observe(resumed:Boolean,network:Boolean){
         publish(state.observe(GoogleForegroundEnvironment(tripUid,resumed,network,state.environment.manualOwner)))
     }
@@ -114,8 +121,30 @@ internal enum class GoogleForegroundStatus {
 }
 internal data class GoogleForegroundCard(
     val provider:GoogleForegroundProvider,val optedIn:Boolean,val working:Boolean,val forgetFailed:Boolean,
-    val status:GoogleForegroundStatus,val toggle:(Boolean)->Unit,val retry:()->Unit,val open:()->Unit
-)
+    val status:GoogleForegroundStatus,val toggle:(Boolean)->Unit,val retry:()->Unit,val open:()->Unit,
+    val localOutboxStatus:TripCalendarLocalOutboxStatus?=null,
+){
+    val localAttention:GoogleForegroundLocalAttention? get() =
+        if(provider==GoogleForegroundProvider.CALENDAR&&optedIn&&!forgetFailed)
+            googleForegroundLocalAttention(localOutboxStatus) else null
+    val needsAttention:Boolean get()=optedIn&&(localAttention!=null||
+        status in setOf(GoogleForegroundStatus.CHANGES,GoogleForegroundStatus.RECONNECT,GoogleForegroundStatus.WAITING))
+    val reviewAvailable:Boolean get()=status==GoogleForegroundStatus.CHANGES||localAttention!=null
+}
+
+internal enum class GoogleForegroundLocalAttention { CHANGES, PENDING, INBOUND, HELD }
+
+/** No local status is a provider success, approval, action or connection error. */
+internal fun googleForegroundLocalAttention(status:TripCalendarLocalOutboxStatus?):GoogleForegroundLocalAttention? =
+    when(status){
+        is TripCalendarLocalOutboxStatus.ChangesToReview->GoogleForegroundLocalAttention.CHANGES
+        is TripCalendarLocalOutboxStatus.Held->when(status.reason){
+            TripCalendarLocalOutboxStatus.Reason.PENDING_MUTATION->GoogleForegroundLocalAttention.PENDING
+            TripCalendarLocalOutboxStatus.Reason.INBOUND_REVIEW->GoogleForegroundLocalAttention.INBOUND
+            else->GoogleForegroundLocalAttention.HELD
+        }
+        else->null
+    }
 @Composable internal fun GoogleForegroundStatusCard(card:GoogleForegroundCard?){
     if(card==null)return
     ElevatedCard(Modifier.fillMaxWidth().padding(vertical=4.dp)){
@@ -132,15 +161,23 @@ internal data class GoogleForegroundCard(
                 Text(stringResource(when(card.status){
                     GoogleForegroundStatus.READY->R.string.google_foreground_ready
                     GoogleForegroundStatus.CHECKING->R.string.google_foreground_checking
-                    GoogleForegroundStatus.UNCHANGED->R.string.google_foreground_unchanged
+                    GoogleForegroundStatus.UNCHANGED->if(card.provider==GoogleForegroundProvider.CALENDAR)R.string.google_foreground_calendar_remote_unchanged else R.string.google_foreground_unchanged
                     GoogleForegroundStatus.CHANGES->R.string.google_foreground_changes
                     GoogleForegroundStatus.RECONNECT->R.string.google_route_reconnect_required
                     GoogleForegroundStatus.WAITING->R.string.google_foreground_waiting
                     GoogleForegroundStatus.UNAVAILABLE->R.string.google_foreground_unavailable
                 }))
+                card.localAttention?.let{attention->
+                    Text(stringResource(when(attention){
+                        GoogleForegroundLocalAttention.CHANGES->R.string.google_foreground_local_changes
+                        GoogleForegroundLocalAttention.PENDING->R.string.google_foreground_local_pending
+                        GoogleForegroundLocalAttention.INBOUND->R.string.google_foreground_local_inbound
+                        GoogleForegroundLocalAttention.HELD->R.string.google_foreground_local_held
+                    }))
+                }
                 Row{
                     if(card.optedIn)TextButton(enabled=!card.working,onClick=card.retry){Text(stringResource(R.string.google_foreground_retry))}
-                    TextButton(enabled=!card.working,onClick=card.open){Text(stringResource(if(card.status==GoogleForegroundStatus.CHANGES)R.string.google_foreground_review else R.string.google_foreground_open))}
+                    TextButton(enabled=!card.working,onClick=card.open){Text(stringResource(if(card.reviewAvailable)R.string.google_foreground_review else R.string.google_foreground_open))}
                 }
             }
         }
