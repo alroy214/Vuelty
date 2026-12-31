@@ -70,6 +70,7 @@ def tap_text(root, text, exact=True):
     for el in root.iter("node"):
         value = el.get("text") or ""
         if (value == text) if exact else (text in value):
+            print("tap candidate", value, el.get("bounds"))
             x, y = center(el)
             adb("shell", "input", "tap", str(x), str(y))
             time.sleep(1.2)
@@ -228,7 +229,7 @@ def gate_checks():
         print("GATE tap skipped: no known event text found")
 
 def open_sample(root):
-    for x, y in [(540, 500), (540, 700), (540, 900), (200, 700), (880, 700)]:
+    for x, y in [(540, 1150), (540, 1350), (540, 1550)]:
         tap_text(root, "Sample itinerary", exact=False) or tap_id(root, "trip-card-sample") or tap_text(root, "Prague", exact=False)
         adb("shell", "input", "tap", str(x), str(y)); time.sleep(1.5)
         root = dump("ui-trip-retry")
