@@ -15,4 +15,9 @@
     <string name="google_foreground_open">Abrir conexión</string>
     <string name="google_foreground_attention">La conexión de Google necesita atención</string>
     <string name="google_foreground_disable_failed">No se pudo desactivar la revisión automática. Inténtalo de nuevo; no se comprobará durante esta sesión hasta resolverlo.</string>
+    <string name="google_foreground_calendar_remote_unchanged">Última revisión: sin cambios en Google Calendar</string>
+    <string name="google_foreground_local_changes">Cambios locales para revisar</string>
+    <string name="google_foreground_local_pending">Una actualización anterior necesita verificación</string>
+    <string name="google_foreground_local_inbound">Revisa primero los cambios de Google</string>
+    <string name="google_foreground_local_held">Las actualizaciones locales están en espera</string>
 </resources>
