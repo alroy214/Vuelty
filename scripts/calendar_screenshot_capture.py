@@ -11,7 +11,7 @@ custom-days dialog so every mode, including the default surface, has an
 adjacent page to drag in.
 Leaf XML elements are falsy: find() results are tested with is not None.
 """
-import re
+import re, os
 import shutil
 import subprocess
 import sys
@@ -28,6 +28,7 @@ MODES = [
 ]
 
 
+RTL = os.environ.get("CAL_RTL") == "1"
 def adb(*args, timeout=60):
     return subprocess.run(["adb", *args], capture_output=True, timeout=timeout)
 
