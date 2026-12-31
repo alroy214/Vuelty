@@ -54,7 +54,7 @@ private suspend fun readForegroundCalendar(context:Context,store:GoogleCalendarC
     }
     return withContext(Dispatchers.IO){
         if(!allowed()||store.verifiedBinding()!=prior)return@withContext GoogleForegroundStatus.UNAVAILABLE
-        val session=VueltyGoogleCalendarSession.fromRetainedConsent(result.grantedScopes.orEmpty().toSet(),
+        val session=VueltyGoogleCalendarSession.fromForegroundReadConsent(result.grantedScopes.orEmpty().toSet(),
             result.accessToken.orEmpty(),::allowed)
         try{
             val receipt=store.reconnectRetained(access.parentLease.account,prior,session,::allowed)
