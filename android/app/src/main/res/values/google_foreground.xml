@@ -20,4 +20,11 @@
     <string name="google_foreground_local_pending">An earlier update needs verification</string>
     <string name="google_foreground_local_inbound">Review Google changes first</string>
     <string name="google_foreground_local_held">Local updates are on hold</string>
+    <string name="google_foreground_writer_account">Calendar account: %1$s</string>
+    <string name="google_foreground_writer_opt_in">Send changes automatically</string>
+    <string name="google_foreground_writer_explanation">This trip only. Updates eligible linked events in your Vuelty calendar while open and online. New or deleted events need review.</string>
+    <string name="google_foreground_writer_sending">Sending an update…</string>
+    <string name="google_foreground_writer_review">Automatic updates paused. Review the connection before enabling again.</string>
+    <string name="google_foreground_writer_disable_failed">Could not disable automatic updates. Try again; updates are paused in this session.</string>
+    <string name="google_foreground_writer_enable_failed">Could not enable automatic updates.</string>
 </resources>
