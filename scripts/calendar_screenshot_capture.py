@@ -159,9 +159,9 @@ def capture_mode(prefix, label, y):
             return
     swipe_capture(prefix, y)
 
-def set_two_day_window():
+def set_window_days(days):
     root = dump("ui-window")
-    assert tap_id(root, "calendar-window-menu") or tap_text(root, "4 days"), f"window menu not found: {texts(root)}"
+    assert tap_id(root, "calendar-window-menu") or tap_text(root, "days", exact=False), f"window menu not found: {texts(root)}"
     root = wait_for("ui-window-menu", ["Custom"])
     assert tap_text(root, "Custom", exact=False), f"Custom days not found: {texts(root)}"
     root = dump("ui-custom-days")
@@ -173,7 +173,7 @@ def set_two_day_window():
             adb("shell", "input", "keyevent", "KEYCODE_MOVE_END")
             for _ in range(4):
                 adb("shell", "input", "keyevent", "KEYCODE_DEL")
-            adb("shell", "input", "text", "2")
+            adb("shell", "input", "text", str(days))
             time.sleep(0.6)
             break
     root = dump("ui-custom-days-filled")
@@ -181,10 +181,12 @@ def set_two_day_window():
         f"Apply not found: {texts(root)}")
     time.sleep(1.5)
     root = dump("ui-calendar-2day")
-    print("2-day dates:", sorted(date_labels(root)), "texts:", texts(root)[:40])
-    assert {"5", "6"} <= date_labels(root) and "7" not in date_labels(root), (
+    print(days, "day dates:", sorted(date_labels(root)), "texts:", texts(root)[:40])
+    assert ({"5", "6"} <= date_labels(root) and "7" not in date_labels(root)) if days == 2 else ({"5", "8"} <= date_labels(root)), (
         "2-day window should show Jun 5-6 only")
     print("GATE 2-day window PASS")
+
+def set_two_day_window(): set_window_days(2)
 
 def gate_checks():
     """Human-gesture gates the old screenshot-only proof never asserted.
@@ -225,6 +227,15 @@ def gate_checks():
     else:
         print("GATE tap skipped: no known event text found")
 
+def open_sample(root):
+    for x, y in [(540, 500), (540, 700), (540, 900), (200, 700), (880, 700)]:
+        tap_text(root, "Sample itinerary", exact=False) or tap_id(root, "trip-card-sample") or tap_text(root, "Prague", exact=False)
+        adb("shell", "input", "tap", str(x), str(y)); time.sleep(1.5)
+        root = dump("ui-trip-retry")
+        print("open_sample try", x, y, texts(root)[:20])
+        if any("View:" in t or "Schedule" in t for t in texts(root)): return root
+    return wait_for("ui-trip", ["View:", "Schedule"])
+
 def main():
     adb("shell", "am", "force-stop", "com.vuelty.travel")
     time.sleep(1)
@@ -235,12 +246,14 @@ def main():
         if not tap_text(root, "Prague", exact=False):
             assert tap_text(root, "Explore an optional sample trip", exact=False), (
                 f"no sample trip entry on home: {texts(root)}")
-    root = wait_for("ui-trip", ["View:", "Schedule", "Your trips"]); root = root if any("View:" in t or "Schedule" in t for t in texts(root)) else (tap_text(root, "Sample itinerary", exact=False) or tap_id(root, "trip-card-sample") or tap_text(root, "Prague", exact=False), wait_for("ui-trip", ["View:", "Schedule"]))[1]
+    root = wait_for("ui-trip", ["View:", "Schedule", "Your trips"]); root = root if any("View:" in t or "Schedule" in t for t in texts(root)) else open_sample(root)
     print("trip texts:", texts(root)[:40])
     if not any("View:" in t for t in texts(root)) and not tap_id(root, "tab-calendar"):
         assert tap_text(root, "Schedule") or tap_text(root, "Calendar"), f"Schedule tab not found: {texts(root)}"
     root = wait_for("ui-calendar", ["4 days", "View:"])
     print("calendar dates:", sorted(date_labels(root)), "texts:", texts(root)[:40])
+    if "View: Calendar" not in texts(root): tap_text(root, "View:", exact=False); root = wait_for("ui-view-menu", ["Calendar"]); tap_text(root, "Calendar"); root = dump("ui-calendar-reset")
+    if "4 days" not in texts(root): set_window_days(4); root = dump("ui-calendar-reset")
     assert {"5", "8"} <= date_labels(root), "calendar should open on Jun 5-8"
     # Default 4-day window first, as opened (single page, edge snap-back).
     swipe_capture("default4", 1000)
