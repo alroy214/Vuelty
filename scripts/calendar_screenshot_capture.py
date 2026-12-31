@@ -94,20 +94,20 @@ def drag_steps(x_from, x_to, y, steps, pause):
 
 
 def swipe_capture(prefix, y):
-    motion("DOWN", 950, y)
+    motion("DOWN", 130 if RTL else 950, y)
     time.sleep(0.3)
-    drag_steps(950, 600, y, steps=14, pause=0.08)
+    drag_steps(130 if RTL else 950, 480 if RTL else 600, y, steps=14, pause=0.08)
     shot(f"{prefix}-mid-swipe.png")
-    drag_steps(600, 250, y, steps=14, pause=0.08)
-    motion("UP", 250, y)
+    drag_steps(480 if RTL else 600, 830 if RTL else 250, y, steps=14, pause=0.08)
+    motion("UP", 830 if RTL else 250, y)
     time.sleep(2)
     shot(f"{prefix}-after-swipe.png")
     root = dump(f"{prefix}-after-swipe.xml")
     print(prefix, "after texts:", texts(root)[:40], flush=True)
-    motion("DOWN", 250, y)
+    motion("DOWN", 830 if RTL else 250, y)
     time.sleep(0.2)
-    drag_steps(250, 950, y, steps=10, pause=0.04)
-    motion("UP", 950, y)
+    drag_steps(830 if RTL else 250, 130 if RTL else 950, y, steps=10, pause=0.04)
+    motion("UP", 130 if RTL else 950, y)
     time.sleep(2)
 
 
@@ -188,8 +188,8 @@ def main():
         raise RuntimeError("calendar View control never appeared")
     time.sleep(2)
     shot("calendar-default4-rest.png")
-    set_two_day_window()
-    capture_mode("calendar-default", 1000)
+    # Default configuration: keep the app's default 4-day window (no forcing).
+    capture_mode("calendar-default", 700); gate_checks()
     shutil.copyfile("calendar-default-rest.png", "calendar-screenshot.png")
     shutil.copyfile("calendar-default-mid-swipe.png", "calendar-swipe-screenshot.png")
     shutil.copyfile("calendar-default-after-swipe.png", "calendar-after-swipe-screenshot.png")
