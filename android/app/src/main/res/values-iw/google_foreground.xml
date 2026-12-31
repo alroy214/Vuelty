@@ -15,4 +15,9 @@
     <string name="google_foreground_open">פתח את החיבור</string>
     <string name="google_foreground_attention">חיבור גוגל דורש תשומת לב</string>
     <string name="google_foreground_disable_failed">לא ניתן לבטל בדיקה אוטומטית. נסה שוב; לא תתבצע בדיקה בהפעלה זו עד לפתרון.</string>
+    <string name="google_foreground_calendar_remote_unchanged">בבדיקה האחרונה לא נמצאו שינויים ביומן גוגל</string>
+    <string name="google_foreground_local_changes">יש שינויים מקומיים לבדיקה</string>
+    <string name="google_foreground_local_pending">עדכון קודם דורש אימות</string>
+    <string name="google_foreground_local_inbound">קודם יש לבדוק שינויים בגוגל</string>
+    <string name="google_foreground_local_held">עדכונים מקומיים בהמתנה</string>
 </resources>
