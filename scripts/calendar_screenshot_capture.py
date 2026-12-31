@@ -1,21 +1,20 @@
 """Capture calendar rest / mid-swipe / after-swipe screenshots on an emulator.
 
 Navigation is by visible text / Compose test-tag resource-id from the
-uiautomator hierarchy. The only fixed coordinates are the pager drag,
-whose height is chosen per mode. The drag is explicit motionevent
-DOWN/MOVE/UP steps, so mid-swipe is taken with the finger still down.
-The sample trip is exactly 4 days, so the default 4-day window is a
-single page with no adjacent page inside the trip: swiping there must
-snap back (asserted). The window is then set to 2 days via the
-custom-days dialog so every mode has an adjacent page to drag in, and
-the grid swipe is asserted to actually page (Day 1-2 -> Day 3-4 ->
-back) with a slow, diagonal, dwell-first drag like a real finger.
+uiautomator hierarchy, polling until each screen is actually up. The
+only fixed coordinates are the pager drag, whose height is chosen per
+mode. The drag is explicit motionevent DOWN/MOVE/UP steps, so
+mid-swipe is taken with the finger still down. The sample trip is
+exactly 4 days (Jun 5-8), so the default 4-day window is a single
+page with no adjacent page inside the trip: swiping there must snap
+back (asserted by date labels). The window is then set to 2 days via
+the custom-days dialog so every mode has an adjacent page to drag in,
+and the grid swipe is asserted to actually page (Jun 5-6 -> Jun 7-8
+-> back) with a slow, diagonal, dwell-first drag like a real finger.
 Leaf XML elements are falsy: find() results are tested with is not None.
 """
 import re, os
-import shutil
 import subprocess
-import sys
 import time
 import xml.etree.ElementTree as ET
 
@@ -46,15 +45,30 @@ def dump(name):
             time.sleep(1.5)
     raise last
 
+def texts(root):
+    return [(el.get("text") or "") for el in root.iter("node") if el.get("text")]
+
+def wait_for(name, needles, timeout=40):
+    """Poll the hierarchy until any needle text appears."""
+    deadline = time.time() + timeout
+    root = dump(name)
+    while time.time() < deadline:
+        found = texts(root)
+        if any(n in t for n in needles for t in found):
+            return root
+        time.sleep(2)
+        root = dump(name)
+    print(name, "timed out waiting for", needles, "texts:", texts(root))
+    return root
+
 def center(el):
     m = re.findall(r"\d+", el.get("bounds"))
     x1, y1, x2, y2 = map(int, m)
     return (x1 + x2) // 2, (y1 + y2) // 2
 
-def tap_text(root, text, exact=True, desc=False):
-    attr = "content-desc" if desc else "text"
+def tap_text(root, text, exact=True):
     for el in root.iter("node"):
-        value = el.get(attr) or ""
+        value = el.get("text") or ""
         if (value == text) if exact else (text in value):
             x, y = center(el)
             adb("shell", "input", "tap", str(x), str(y))
@@ -76,8 +90,8 @@ def shot(name):
         f.write(adb("exec-out", "screencap", "-p").stdout)
     print(name, os.path.getsize(f"{name}.png"), "bytes")
 
-def texts(root):
-    return [(el.get("text") or "") for el in root.iter("node") if el.get("text")]
+def date_labels(root):
+    return {t for t in texts(root) if t in {"5", "6", "7", "8", "9"}}
 
 def drag_steps(x_from, x_to, y, steps=24, y_to=None, dwell=0.0):
     """Explicit DOWN/MOVE/UP so a screenshot can be taken mid-drag.
@@ -115,30 +129,25 @@ def swipe_capture(prefix, y):
     drag_up(x_to, y + 140)
     shot(f"calendar-{prefix}-after")
     root = dump(f"ui-{prefix}-after")
-    print(prefix, "after texts:", texts(root)[:40])
+    print(prefix, "after dates:", sorted(date_labels(root)), "texts:", texts(root)[:40])
     if prefix == "default4":
         # The 4-day sample trip fills the whole default window, so there
         # is no next page inside the trip: the swipe must snap back.
-        assert any("Day 1 morning" in t for t in texts(root)), (
-            "default 4-day window should snap back after edge swipe")
-        assert not any("Day 5" in t for t in texts(root)), (
-            "no Day 5 page exists in the 4-day sample trip")
+        assert {"5", "8"} <= date_labels(root), "default 4-day window should snap back"
+        assert "9" not in date_labels(root), "no Jun 9 page in the 4-day sample trip"
         print("GATE default4 edge snap-back PASS")
     if prefix == "grid":
-        # 2-day window: the same drag must page Day 1-2 -> Day 3-4.
-        assert any("Day 3 morning" in t for t in texts(root)), (
-            "expected Day 3 page after swipe in 2-day grid")
-        assert not any("Day 1 morning" in t for t in texts(root)), (
-            "Day 1 should be paged away in 2-day grid")
-        print("GATE grid swipe pages to Day 3 PASS")
+        # 2-day window: the same drag must page Jun 5-6 -> Jun 7-8.
+        assert {"7", "8"} <= date_labels(root), "expected Jun 7-8 after swipe in 2-day grid"
+        assert "5" not in date_labels(root), "Jun 5 should be paged away in 2-day grid"
+        print("GATE grid swipe pages to Jun 7-8 PASS")
     # Swipe back to rest.
     drag_steps(x_to, x_from, y + 140, steps=16, y_to=y, dwell=0.15)
     drag_up(x_from, y)
     if prefix == "grid":
         root = dump("ui-grid-back")
-        assert any("Day 1 morning" in t for t in texts(root)), (
-            "expected Day 1 page after swipe back in 2-day grid")
-        print("GATE grid swipe back to Day 1 PASS")
+        assert {"5", "6"} <= date_labels(root), "expected Jun 5-6 after swipe back"
+        print("GATE grid swipe back to Jun 5-6 PASS")
 
 def capture_mode(prefix, label, y):
     root = dump(f"ui-{prefix}")
@@ -151,15 +160,10 @@ def capture_mode(prefix, label, y):
 
 def set_two_day_window():
     root = dump("ui-window")
-    if not tap_id(root, "calendar-window-menu"):
-        print("window menu not found; texts:", texts(root)[:40])
-        return
-    root = dump("ui-window-menu")
-    if not tap_text(root, "Custom", exact=False):
-        print("Custom days not found; texts:", texts(root)[:40])
-        return
+    assert tap_id(root, "calendar-window-menu"), f"window menu not found: {texts(root)}"
+    root = wait_for("ui-window-menu", ["Custom"])
+    assert tap_text(root, "Custom", exact=False), f"Custom days not found: {texts(root)}"
     root = dump("ui-custom-days")
-    # The dialog has a numeric field; replace its value with 2.
     for el in root.iter("node"):
         if "EditText" in (el.get("class") or ""):
             x, y = center(el)
@@ -172,10 +176,14 @@ def set_two_day_window():
             time.sleep(0.6)
             break
     root = dump("ui-custom-days-filled")
-    if not (tap_text(root, "Apply") or tap_text(root, "OK") or tap_text(root, "Save")):
-        print("Apply not found; texts:", texts(root)[:40])
-        return
+    assert (tap_text(root, "Apply") or tap_text(root, "OK") or tap_text(root, "Save")), (
+        f"Apply not found: {texts(root)}")
     time.sleep(1.5)
+    root = dump("ui-calendar-2day")
+    print("2-day dates:", sorted(date_labels(root)), "texts:", texts(root)[:40])
+    assert {"5", "6"} <= date_labels(root) and "7" not in date_labels(root), (
+        "2-day window should show Jun 5-6 only")
+    print("GATE 2-day window PASS")
 
 def gate_checks():
     """Human-gesture gates the old screenshot-only proof never asserted.
@@ -188,7 +196,7 @@ def gate_checks():
     drag_steps(880, 800, 1000, steps=10, y_to=1030, dwell=0.2)
     drag_up(800, 1030)
     root = dump("ui-gate-partial")
-    assert any("Day 1 morning" in t for t in texts(root)), "partial drag should settle back"
+    assert "5" in date_labels(root), "partial drag should settle back"
     print("GATE partial-drag settle-back PASS")
     # Vertical drag: grid scrolls, page does not change.
     before = open("calendar-default4-rest.png", "rb").read() if os.path.exists("calendar-default4-rest.png") else b""
@@ -197,49 +205,47 @@ def gate_checks():
     shot("calendar-gate-vertical")
     after = open("calendar-gate-vertical.png", "rb").read()
     root = dump("ui-gate-vertical")
-    assert any("Day 1 morning" in t or "Day 2 morning" in t for t in texts(root)), (
-        "vertical scroll should not change the page")
+    assert "5" in date_labels(root), "vertical scroll should not change the page"
     assert after != before, "vertical drag should scroll the grid"
     print("GATE vertical scroll PASS")
     # Scroll back up, then tap an event: detail must open.
     adb("shell", "input", "swipe", "540", "700", "540", "1500", "600")
     time.sleep(1.2)
     root = dump("ui-gate-tap")
-    tapped = tap_text(root, "Day 1 morning")
-    if tapped:
-        root = dump("ui-gate-detail")
-        print("detail texts:", texts(root)[:40])
-        assert any("Day 1 morning" in t for t in texts(root)), "event detail should open on tap"
-        adb("shell", "input", "keyevent", "KEYCODE_BACK")
-        time.sleep(1.2)
-        print("GATE tap opens event PASS")
+    for title in ("Checkout", "Flight to Prague", "Day 1 morning"):
+        if tap_text(root, title, exact=False):
+            root = dump("ui-gate-detail")
+            print("detail texts:", texts(root)[:40])
+            assert any(title in t for t in texts(root)), "event detail should open on tap"
+            adb("shell", "input", "keyevent", "KEYCODE_BACK")
+            time.sleep(1.2)
+            print("GATE tap opens event PASS")
+            break
     else:
-        print("GATE tap skipped: event text not found")
+        print("GATE tap skipped: no known event text found")
 
 def main():
     adb("shell", "am", "force-stop", "com.vuelty.travel")
     time.sleep(1)
     adb("shell", "monkey", "-p", "com.vuelty.travel", "-c", "android.intent.category.LAUNCHER", "1")
-    time.sleep(4)
-    root = dump("ui-home")
+    root = wait_for("ui-home", ["Your trips", "Explore an optional sample trip", "Prague"])
     print("home texts:", texts(root)[:40])
     if not tap_id(root, "trip-card-sample"):
-        tap_text(root, "Sample", exact=False)
-    time.sleep(2)
-    root = dump("ui-trip")
+        if not tap_text(root, "Prague", exact=False):
+            assert tap_text(root, "Explore an optional sample trip", exact=False), (
+                f"no sample trip entry on home: {texts(root)}")
+    root = wait_for("ui-trip", ["Calendar", "Itinerary", "Overview"])
     print("trip texts:", texts(root)[:40])
     if not tap_id(root, "tab-calendar"):
-        tap_text(root, "Calendar")
-    time.sleep(2)
-    root = dump("ui-calendar")
-    print("calendar texts:", texts(root)[:40])
+        assert tap_text(root, "Calendar"), f"Calendar tab not found: {texts(root)}"
+    root = wait_for("ui-calendar", ["4 days", "View:"])
+    print("calendar dates:", sorted(date_labels(root)), "texts:", texts(root)[:40])
+    assert {"5", "8"} <= date_labels(root), "calendar should open on Jun 5-8"
     # Default 4-day window first, as opened (single page, edge snap-back).
     swipe_capture("default4", 1000)
     gate_checks()  # after the swipe-away-and-back, grid is at rest again
     # Then a 2-day window so every mode has an adjacent page to drag in.
     set_two_day_window()
-    root = dump("ui-calendar-2day")
-    print("2-day calendar texts:", texts(root)[:40])
     for prefix, label, y in MODES:
         capture_mode(prefix, label, y)
     print("done")
