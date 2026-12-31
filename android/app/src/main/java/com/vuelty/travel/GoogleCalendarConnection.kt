@@ -166,6 +166,33 @@ internal class GoogleCalendarConnectionCoordinator(private val store: GoogleCale
         }
     }
 
+    /** Local only; no account chooser, no provider access. An uncertain calendar never qualifies. */
+    internal fun verifiedBinding():GoogleCalendarBinding? = synchronized(lock) {
+        store.load()?.takeIf { it.calendarId!=null && it.verifiedAtEpochMillis!=null &&
+            it.etag?.let(::validVueltyCalendarEtag)==true }
+    }
+
+    internal fun <T> withVerifiedBinding(expected:GoogleCalendarBinding,action:()->T):T?=synchronized(lock){
+        if(verifiedBinding()!=expected)null else action()
+    }
+
+    /** Reconnect only. No code path to calendars.insert, even when GET is absent or revoked. */
+    internal fun reconnectRetained(account:String,expected:GoogleCalendarBinding,session:VueltyGoogleCalendarSession,
+        stillApproved:()->Boolean,now:()->Long=System::currentTimeMillis):GoogleCalendarBinding = synchronized(lock) {
+        check(stillApproved()&&verifiedBinding()==expected&&expected.accountKey==accountKey(account))
+        val id=checkNotNull(expected.calendarId)
+        check(session.verifiedCalendarId()==null)
+        try {
+            val etag=session.verifyCalendarReceiptAfterApproval(id,true)
+            check(stillApproved()&&verifiedBinding()==expected)
+            val receipt=GoogleCalendarBinding(expected.accountKey,id,etag,now())
+            store.save(receipt)
+            check(store.load()==receipt&&stillApproved())
+            session.recordEventAuthorityReceipt(receipt)
+            receipt
+        }catch(failure:Exception){session.disconnect();throw failure}
+    }
+
     internal fun boundDestination(account: String, session: VueltyGoogleCalendarSession): GoogleCalendarBoundDestination? =
         synchronized(lock) {
             val binding = store.load() ?: return@synchronized null
