@@ -160,7 +160,7 @@ def capture_mode(prefix, label, y):
 
 def set_two_day_window():
     root = dump("ui-window")
-    assert tap_id(root, "calendar-window-menu"), f"window menu not found: {texts(root)}"
+    assert tap_id(root, "calendar-window-menu") or tap_text(root, "4 days"), f"window menu not found: {texts(root)}"
     root = wait_for("ui-window-menu", ["Custom"])
     assert tap_text(root, "Custom", exact=False), f"Custom days not found: {texts(root)}"
     root = dump("ui-custom-days")
@@ -212,7 +212,7 @@ def gate_checks():
     adb("shell", "input", "swipe", "540", "700", "540", "1500", "600")
     time.sleep(1.2)
     root = dump("ui-gate-tap")
-    for title in ("Checkout", "Flight to Prague", "Day 1 morning"):
+    for title in ("Munich", "Checkout", "Flight to Prague", "Day 1 morning"):
         if tap_text(root, title, exact=False):
             root = dump("ui-gate-detail")
             print("detail texts:", texts(root)[:40])
@@ -234,7 +234,7 @@ def main():
         if not tap_text(root, "Prague", exact=False):
             assert tap_text(root, "Explore an optional sample trip", exact=False), (
                 f"no sample trip entry on home: {texts(root)}")
-    root = wait_for("ui-trip", ["View:", "Schedule", "Your trips"]); root = root if any("View:" in t or "Schedule" in t for t in texts(root)) else (tap_id(root, "trip-card-sample") or tap_text(root, "Prague", exact=False), wait_for("ui-trip", ["View:", "Schedule"]))[1]
+    root = wait_for("ui-trip", ["View:", "Schedule", "Your trips"]); root = root if any("View:" in t or "Schedule" in t for t in texts(root)) else (tap_text(root, "Sample itinerary", exact=False) or tap_id(root, "trip-card-sample") or tap_text(root, "Prague", exact=False), wait_for("ui-trip", ["View:", "Schedule"]))[1]
     print("trip texts:", texts(root)[:40])
     if not any("View:" in t for t in texts(root)) and not tap_id(root, "tab-calendar"):
         assert tap_text(root, "Schedule") or tap_text(root, "Calendar"), f"Schedule tab not found: {texts(root)}"
