@@ -193,7 +193,7 @@ def main():
     while time.time() < deadline:
         root = dump("home-window.xml")
         print("home texts:", texts(root)[:40], flush=True)
-        if find(root, contains="View:") is not None:
+        if find(root, contains=("תצוגה" if RTL else "View:")) is not None:
             opened = True
             break
         deny = find(root, text="Don't allow")
@@ -201,7 +201,7 @@ def main():
             tap(deny, "Don't allow")
             time.sleep(2)
             continue
-        sample = find(root, contains="Explore an optional sample trip")
+        sample = find(root, contains=("צפייה בטיול לדוגמה" if RTL else "Explore an optional sample trip"))
         if sample is not None:
             shot("home.png")
             tap(sample, "Explore an optional sample trip")
@@ -215,7 +215,7 @@ def main():
     while time.time() < deadline:
         root = dump("calendar-window.xml")
         print("calendar texts:", texts(root)[:40], flush=True)
-        if find(root, contains="View:") is not None:
+        if find(root, contains=("תצוגה" if RTL else "View:")) is not None:
             break
         time.sleep(3)
     else:
@@ -232,7 +232,7 @@ def main():
         root = dump(f"calendar-{surface}-before-menu.xml")
         button = find(root, rid="calendar-view-mode")
         if button is None:
-            button = find(root, contains="View:")
+            button = find(root, contains=("תצוגה" if RTL else "View:"))
         if button is None:
             raise RuntimeError(f"view-mode button not found before {surface}")
         tap(button, "view-mode button")
