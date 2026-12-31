@@ -1313,7 +1313,7 @@ class TripRepository internal constructor(
         dao.migrateLegacy(trip?.row(),events?.map{it.row("legacy-preview")}.orEmpty())
     }
     fun demo():Trip{
-        val trip=Trip(title="Prague → Berlin",destinations="Prague, Berlin",start=referenceDate,end=referenceDate.plusDays(3),demo=true)
+        val trip=Trip(title="Prague → Berlin",destinations="Prague, Berlin",start=referenceDate,end=referenceDate.plusDays(if (DemoSeed.longTrip) 11 else 3),demo=true)
         dao.create(trip.row(),demoEvents().map{it.row(trip.id)},listOf(
             Stay(name="Onefam Prague",checkIn=referenceDate,checkOut=referenceDate.plusDays(3)),
             Stay(name="Berlin Hostel",checkIn=referenceDate.plusDays(3),checkOut=referenceDate.plusDays(4))
