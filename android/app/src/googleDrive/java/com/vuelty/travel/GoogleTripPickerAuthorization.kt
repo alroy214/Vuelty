@@ -16,7 +16,9 @@ internal class GoogleTripPickerAuthorization private constructor(
     private val account:Account,
     private val mime:GoogleTripReadContract.Mime,
     private val prior:GoogleTripReadContract.Binding?,
-    private val nonce:String
+    private val nonce:String,
+    private val retained: Boolean = false,
+    private val continueRead: () -> Boolean = { true }
 ) {
     private enum class Phase { NEW, REQUESTED, COMPLETING, COMPLETE, CANCELLED }
     private val phase=AtomicReference(Phase.NEW)
@@ -31,7 +33,8 @@ internal class GoogleTripPickerAuthorization private constructor(
             .setAccount(account)
             .setRequestedScopes(listOf(Scope(GoogleTripReadContract.SCOPE)))
             .setOptOutIncludingGrantedScopes(true)
-            .setPrompt(AuthorizationRequest.Prompt.CONSENT)
+        if(retained)return builder.build()
+        builder.setPrompt(AuthorizationRequest.Prompt.CONSENT)
             .addResourceParameter(AuthorizationRequest.ResourceParameter.PICKER_OAUTH_TRIGGER,"true")
             .addResourceParameter(AuthorizationRequest.ResourceParameter.PICKER_MIMETYPES,mime.value)
         if(prior!=null)builder.addResourceParameter(AuthorizationRequest.ResourceParameter.PICKER_FILE_IDS,prior.fileId)
@@ -44,18 +47,25 @@ internal class GoogleTripPickerAuthorization private constructor(
      * returned scoped port then checks the actual MIME/identity/version through the existing contract.
      */
     fun complete(result:AuthorizationResult):GoogleTripReadContract.SelectedFilePort{
-        check(phase.compareAndSet(Phase.REQUESTED,Phase.COMPLETING))
+        check(continueRead()&&phase.compareAndSet(Phase.REQUESTED,Phase.COMPLETING))
         require(!result.hasResolution()&&result.serverAuthCode.isNullOrEmpty())
         val scopes=result.grantedScopes.orEmpty()
         require(scopes==listOf(GoogleTripReadContract.SCOPE))
-        val id=selectedSingleId(result.tokenResponseParams?.getString("picked_file_ids"),prior)
+        val raw=result.tokenResponseParams?.getString("picked_file_ids")
+        val id=if(retained){
+            require(raw==null)
+            checkNotNull(prior).fileId
+        }else selectedSingleId(raw,prior)
         val token=checkNotNull(result.accessToken).toCharArray()
         try {
+            check(continueRead())
             val key=GoogleTripSelectedFileHttp.verifiedAccountKey(account.name,scopes.toSet(),token)
-            check(phase.get()==Phase.COMPLETING)
+            check(continueRead()&&phase.get()==Phase.COMPLETING)
             require(prior==null||prior.accountKey==key)
-            val pick=GoogleTripReadContract.Picked(key,id,mime,nonce)
-            val port=GoogleTripSelectedFileHttp.fromProviderSelection(pick,key,scopes.toSet(),token)
+            val port=if(retained)GoogleTripSelectedFileHttp.fromRetainedBinding(checkNotNull(prior),
+                key,scopes.toSet(),token,continueRead)
+                else GoogleTripSelectedFileHttp.fromProviderSelection(GoogleTripReadContract.Picked(key,id,mime,nonce),
+                    key,scopes.toSet(),token)
             if(!phase.compareAndSet(Phase.COMPLETING,Phase.COMPLETE)){port.close();error("Picker request cancelled")}
             return port
         } finally {
@@ -74,6 +84,12 @@ internal class GoogleTripPickerAuthorization private constructor(
                 account.name.none { it.isWhitespace()||it.isISOControl() })
             require(prior==null||prior.mime==mime)
             return GoogleTripPickerAuthorization(account,mime,prior,prior?.selectionNonce?:UUID.randomUUID().toString())
+        }
+        /** Never used for an initial import. Fresh authorization of exactly the stored account and file. */
+        fun beginRetained(account:Account,prior:GoogleTripReadContract.Binding,continueRead:()->Boolean):GoogleTripPickerAuthorization {
+            require(account.type=="com.google"&&account.name.length in 1..320&&
+                account.name.none { it.isWhitespace()||it.isISOControl() })
+            return GoogleTripPickerAuthorization(account,prior.mime,prior,prior.selectionNonce,true,continueRead)
         }
         internal fun selectedSingleId(value:String?,prior:GoogleTripReadContract.Binding?):String{
             val id=checkNotNull(value)
