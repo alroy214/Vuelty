@@ -98,4 +98,18 @@ class GoogleTripReadContractTest {
         val exactText=g.read(sheet(rows(text("9007199254740992"))))
         assertEquals(9007199254740992L,exactText.workbook.extras.checklist.single().revision)
     }
+    @Test fun retainedSelectionRequiresExactPriorAndCurrentProviderAuthorization(){
+        val prior=g.read(csv()).binding
+        fun retained(acct:String=account,id:String=file,allowed:Boolean=true):Port {
+            val normal=csv("2",acct,authorized=allowed)
+            val pick=normal.picked.copy(fileId=id,evidence=GoogleTripReadContract.SelectionEvidence.RETAINED_BOUND)
+            return Port(acct,pick,normal.before,payload=normal.payload)
+        }
+        val initial=retained();denied(initial);assertEquals(0,initial.metadataReads)
+        val other=retained("b".repeat(64));denied(other,prior);assertEquals(0,other.metadataReads)
+        val wrongFile=retained(id="different-file");denied(wrongFile,prior);assertEquals(0,wrongFile.metadataReads)
+        val revoked=retained(allowed=false);denied(revoked,prior);assertEquals(0,revoked.dataReads)
+        val exact=retained();assertEquals("2",g.read(exact,prior).binding.version)
+        assertEquals(2,exact.metadataReads);assertEquals(1,exact.dataReads)
+    }
 }

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="google_route_keep_connected">שמור את החיבור במכשיר זה</string>
+    <string name="google_route_remembered">החיבור שמור במכשיר זה</string>
+    <string name="google_route_resume">המשך החיבור</string>
+    <string name="google_route_forget">שכח את החיבור במכשיר זה</string>
+    <string name="google_route_reconnect_required">גוגל דורשת חיבור מחדש. בחר שוב את החשבון המקורי.</string>
+    <string name="google_route_save_failed">לא ניתן לשנות את החיבור השמור.</string>
+    <string name="google_route_forget_failed">לא ניתן לשכוח את החיבור. החיבור השמור לא יחודש. נסה שוב.</string>
+    <string name="google_route_retry_forget">נסה לשכוח שוב</string>
+</resources>

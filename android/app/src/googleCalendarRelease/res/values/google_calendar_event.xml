@@ -7,7 +7,7 @@
     <string name="google_calendar_event_already_added">Previously added</string>
     <string name="google_calendar_event_waiting">Not yet verified. No automatic resend.</string>
     <string name="google_calendar_event_review_again">Check the trip and calendar connection.</string>
-    <string name="google_calendar_event_empty">No confirmed events ready to add.</string>
+    <string name="google_calendar_event_empty">No events ready to add or update.</string>
     <string name="google_calendar_event_working">Working…</string>
     <string name="google_calendar_event_conflict">Calendar changed. Nothing was overwritten.</string>
     <string name="google_calendar_event_starts">Starts: %1$s, %2$s (%3$s)</string>
@@ -15,4 +15,24 @@
     <string name="google_calendar_event_destination">Vuelty calendar · %1$s</string>
     <string name="google_calendar_event_location">Location: %1$s</string>
     <string name="google_calendar_event_notes">Notes: %1$s</string>
+    <string name="google_calendar_inbound_review">Check Google changes</string>
+    <string name="google_calendar_inbound_unchanged">No changes to events previously added by Vuelty.</string>
+    <string name="google_calendar_inbound_unavailable">Could not check changes. Add an event or reconnect and try again.</string>
+    <string name="google_calendar_inbound_notice">Changes to review. Nothing was changed in your trip.</string>
+    <string name="google_calendar_inbound_stale">Your trip has changed since this review. Nothing was applied.</string>
+    <string name="google_calendar_inbound_missing">Event no longer in this trip</string>
+    <string name="google_calendar_inbound_changed">Changed in Google Calendar</string>
+    <string name="google_calendar_inbound_cancelled">Cancelled in Google Calendar</string>
+    <string name="google_calendar_inbound_conflict">Needs review</string>
+    <string name="google_calendar_plan_tentative">Planned event · not a confirmed booking</string>
+    <string name="google_calendar_plan_previous">Last verified Google copy</string>
+    <string name="google_calendar_plan_new">Send this version</string>
+    <string name="google_calendar_plan_update">Update in Google Calendar</string>
+    <string name="google_calendar_plan_planned">Planned</string>
+    <string name="google_calendar_plan_updated">Updated in Google Calendar</string>
+    <string name="google_calendar_recovery_action">Verify Google Calendar</string>
+    <string name="google_calendar_recovery_intro">Check only the previously approved version. Nothing will be sent again.</string>
+    <string name="google_calendar_recovery_intended">Previously approved version</string>
+    <string name="google_calendar_recovery_verified">Verified in Google Calendar</string>
+    <string name="google_calendar_workbook_pending">Resolve the linked workbook changes before sending or checking this event. No new calendar change was attempted.</string>
 </resources>

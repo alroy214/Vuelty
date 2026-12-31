@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="google_route_keep_connected">Keep connected on this device</string>
+    <string name="google_route_remembered">Connection remembered on this device</string>
+    <string name="google_route_resume">Resume connection</string>
+    <string name="google_route_forget">Forget connection on this device</string>
+    <string name="google_route_reconnect_required">Google requires reconnection. Choose the original account again.</string>
+    <string name="google_route_save_failed">Could not change the remembered connection.</string>
+    <string name="google_route_forget_failed">Could not forget the connection. No remembered connection will be resumed. Try again.</string>
+    <string name="google_route_retry_forget">Try forgetting again</string>
+</resources>

@@ -79,5 +79,22 @@ To test the connection when Google provisioning is approved:
    If creation was interrupted after submission, Vuelty will not retry blindly.
    Do not clear the test app's data to bypass that guard.
 
-Remaining before active sync: signed-device consent and transfer verification,
-account-removal/recovery UX. No background sync is running.
+## Integrated local status and foreground review
+
+The separate, opt-in foreground reader uses only the selected app-created
+calendar and verified account/trip binding. It stages incoming changes for
+review; local event changes are observed in the durable journal. The compact
+status distinguishes pending local work from remote confirmation. Existing
+explicit review and send remain separate; the app does not automatically write
+provider events or grant sharing access. Manual actions retain their approval
+and duplicate/recovery guards.
+
+Focused integrated QA: [Run 673](https://github.com/alroy214/Vuelty/actions/runs/53033972836)
+passed paired unsigned Normal builds (off/on), two JVM fixtures and seven
+native fixtures including local receipt recovery and English/Hebrew calendar
+swipe. This is test/emulator evidence, not signed-device or real Google account
+acceptance.
+
+Remaining before full ongoing sync: explicit writer consent and a conditional
+update driver, inbound conflict resolution, linked workbook write verification,
+and signed-device provider consent/transfer/recovery. No background sync is running.

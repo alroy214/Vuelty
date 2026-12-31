@@ -59,4 +59,15 @@ class GoogleTripPickerIdentityTest {
             failed {key(body)}
         failed {key(valid,granted=scopes+"https://www.googleapis.com/auth/calendar.app.created")}
     }
+    @Test fun retainedAuthorizationUsesOriginalAccountExactScopeAndNoPickerConsentPrompt(){
+        val prior=GoogleTripReadContract.Binding("a".repeat(64),"expected",GoogleTripReadContract.Mime.SHEET,
+            "nonce","trip","1",null,"b".repeat(64))
+        val pending=GoogleTripPickerAuthorization.beginRetained(Account(email,"com.google"),prior){true}
+        val request=pending.request()
+        assertEquals(Account(email,"com.google"),request.account)
+        assertEquals(listOf(GoogleTripReadContract.SCOPE),request.requestedScopes.map{it.scopeUri})
+        assertNotEquals(AuthorizationRequest.Prompt.CONSENT,request.prompt)
+        assertNotEquals(AuthorizationRequest.Prompt.SELECT_ACCOUNT,request.prompt)
+        failed{pending.request()}
+    }
 }

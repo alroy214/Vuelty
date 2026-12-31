@@ -203,6 +203,13 @@ class MainActivity:ComponentActivity(){
     val stays=workspace.stays
     val events=snapshot.events
     val busy=ui.busy
+    val foreground=rememberGoogleForegroundController(trip.id)
+    val foregroundSupported=!trip.demo&&BuildConfig.NORMAL_PREVIEW_PUBLIC_GUIDE_ENABLED
+    val driveSyncCard=rememberGoogleDriveForeground(ctx,repository,trip.id,foregroundSupported&&googleDriveForegroundSupported(),foreground){model.load()}
+    val calendarSyncCard=rememberGoogleCalendarForeground(ctx,trip.id,foregroundSupported&&googleCalendarForegroundSupported(),foreground)
+    val syncCards=listOfNotNull(driveSyncCard,calendarSyncCard)
+    GoogleForegroundLifecycle(ctx,foreground,foregroundSupported&&syncCards.any{it.optedIn&&!it.forgetFailed})
+    var syncPanel by remember(trip.id){mutableStateOf(false)}
     var stayDraft by remember{mutableStateOf<Stay?>(null)}
     var stayDelete by remember{mutableStateOf<Stay?>(null)}
     var tab by rememberSaveable(trip.id){mutableIntStateOf(0)}
@@ -238,6 +245,7 @@ class MainActivity:ComponentActivity(){
         routeDetailOriginDay = null
     }
     var edit by remember{mutableStateOf<Event?>(null)}
+    var manualNewEditor by remember(trip.id){mutableStateOf<Pair<String,Long>?>(null)}
     var reviewedVisitEdit by remember { mutableStateOf<Event?>(null) }
     var sheet by remember{mutableStateOf("")}
     var notice by remember{mutableStateOf("")}
@@ -255,11 +263,17 @@ class MainActivity:ComponentActivity(){
             model.applyManualClockEdit(change, action, event.date.takeIf { action == CalendarAction.EDIT }) { next, protected ->
                 repository.persistManualClockEdit(trip.id, event.id, next, protected)
             }
+        } else if(action==CalendarAction.EDIT&&manualNewEditor==(event.id to revision)&&BuildConfig.GOOGLE_CALENDAR_PREVIEW_ENABLED) {
+            model.applyManualClockEdit(change,action,event.date){next,protected->
+                repository.persistManualNativePlanCreation(trip.id,event,revision,next,protected)
+            }
         } else commit(change, action, event.date)
     }
     fun newEvent(date:LocalDate=day,time:LocalTime=LocalTime.of(12,0)){
         if(date !in trip.start..trip.end){notice="Choose a date inside your trip.";return}
-        edit=Event(title="",date=date,start=time,end=time.plusHours(1).takeIf{it>time},category=Category.SIGHTSEEING)
+        val created=Event(title="",date=date,start=time,end=time.plusHours(1).takeIf{it>time},category=Category.SIGHTSEEING)
+        manualNewEditor=created.id to snapshot.revision
+        edit=created
     }
     val span = calendarPageSpan(windowDays, view == CalendarDisplay.FOUR_DAYS).toLong()
     // A window is a trip-anchored page, not a rolling range around the selected day.
@@ -348,7 +362,7 @@ class MainActivity:ComponentActivity(){
                     CalendarAction.GUIDE_WEEK->{completed.date?.let{day=it;tab=0};showAssistant=false}
                     CalendarAction.MOVE->moveProposal=null
                     CalendarAction.RESIZE->resizeProposal=null
-                    CalendarAction.EDIT->{completed.date?.let{day=it;tab=0};edit=null}
+                    CalendarAction.EDIT->{completed.date?.let{day=it;tab=0};edit=null;manualNewEditor=null}
                     CalendarAction.DELETE,CalendarAction.HISTORY,CalendarAction.REVIEWED_WALK_REMOVE->sheet=""
                     CalendarAction.SAVE_STAY->stayDraft=null
                     CalendarAction.DELETE_STAY->stayDelete=null
@@ -590,6 +604,11 @@ class MainActivity:ComponentActivity(){
         Column(Modifier.fillMaxSize().padding(padding).then(
             if (tab == 0) Modifier.semantics { testTagsAsResourceId = true } else Modifier
         )){
+            if(syncCards.any{it.needsAttention}){
+                TextButton(enabled=!busy,onClick={syncPanel=true},modifier=Modifier.fillMaxWidth().testTag("google-foreground-review-banner")){
+                    Text(stringResource(R.string.google_foreground_attention))
+                }
+            }
             if(tab!=0){
                 Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=4.dp),verticalAlignment=Alignment.CenterVertically){
                     IconButton(onClick=onTrips,enabled=!busy){Icon(Icons.Default.ArrowBack,"Your trips")};Text(trip.title,fontSize=20.sp,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
@@ -900,6 +919,9 @@ class MainActivity:ComponentActivity(){
                 }
                 else->{
                     Column(Modifier.fillMaxSize()) {
+                        if(syncCards.isNotEmpty())TextButton(enabled=!busy,onClick={syncPanel=true}){
+                            Text(stringResource(R.string.google_foreground_title))
+                        }
                         if (!trip.demo) GoogleCalendarConnectEntry(workspace, busy,
                             readDayZones = { dates, revision ->
                                 dates.mapNotNull { date ->
@@ -912,7 +934,8 @@ class MainActivity:ComponentActivity(){
                                         repository.persistGoogleCalendarInbound(approval, next)
                                     }
                                 }
-                            }, readOutboundVisit = repository::readGoogleCalendarOutbound)
+                            }, readOutboundVisit = repository::readGoogleCalendarOutbound,
+                            foreground=foreground.takeIf{foregroundSupported})
                         if (!trip.demo) {
                             OfflineTripWalletEntry(trip.id, calendarLocale)
                             TripIcsExportEntry(trip.id, repository)
@@ -927,6 +950,16 @@ class MainActivity:ComponentActivity(){
 
         }
     }
+    if(syncPanel&&syncCards.isNotEmpty())AlertDialog(onDismissRequest={syncPanel=false},
+        title={Text(stringResource(R.string.google_foreground_title))},
+        text={Column(Modifier.heightIn(max=420.dp).verticalScroll(rememberScrollState())){
+            syncCards.forEach{card->GoogleForegroundStatusCard(card.copy(open={
+                syncPanel=false
+                if(card.provider==GoogleForegroundProvider.CALENDAR)tab=3
+                card.open()
+            }))}
+        }},
+        confirmButton={TextButton(onClick={syncPanel=false}){Text(stringResource(android.R.string.ok))}})
     resizeProposal?.let { (revision, event) ->
         val stale = snapshot.revision != revision
         AlertDialog(
@@ -1018,6 +1051,14 @@ class MainActivity:ComponentActivity(){
                         }
                     }
                 }
+                if(BuildConfig.GOOGLE_CALENDAR_PREVIEW_ENABLED&&routeDetailHebrew==null&&!hasTimingRecord&&!busy){
+                    val timingFailure=stringResource(R.string.native_calendar_timing_stale)
+                    NativePlanTimingEntry(repository,trip.id,e,snapshot.revision){approval,startOffset,endOffset->
+                        model.confirmPlannerZone(e.date,approval.revision,timingFailure){
+                            repository.saveNativePlanTiming(approval,startOffset,endOffset)
+                        }
+                    }
+                }
                 if (canRecordCompletion) {
                     EventCompletionEntry(repository, trip.id, e, snapshot.revision)
                 }
@@ -1053,6 +1094,7 @@ class MainActivity:ComponentActivity(){
                     if (!e.locked) {
                         Button(onClick = {
                             detail = null
+                            manualNewEditor=null
                             if (reviewedVenueForEventId(e.id) != null) reviewedVisitEdit = e else edit = e
                         }, modifier = Modifier.testTag("calendar-event-edit")) { Text("Edit") }
                         Spacer(Modifier.width(8.dp))
@@ -1072,8 +1114,8 @@ class MainActivity:ComponentActivity(){
     }
     edit?.let{e->
         val revision=remember(e.id){snapshot.revision}
-        EventEditor(e,events,workspace.trip.start..workspace.trip.end,onClose={edit=null},onSave={changed->
-        if(e.locked&&changed!=e){edit=null;detail=null;notice="Protected event: changes not applied."}
+        EventEditor(e,events,workspace.trip.start..workspace.trip.end,onClose={edit=null;manualNewEditor=null},onSave={changed->
+        if(e.locked&&changed!=e){edit=null;manualNewEditor=null;detail=null;notice="Protected event: changes not applied."}
         else commitManualEdit(revision, changed, CalendarAction.EDIT)
     })}
     if(sheet.isNotEmpty()){

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="google_foreground_title">חיבורים לגוגל</string>
+    <string name="google_foreground_drive">Google Drive</string>
+    <string name="google_foreground_calendar">Google Calendar</string>
+    <string name="google_foreground_opt_in">בדוק שינויים בזמן שהטיול פתוח</string>
+    <string name="google_foreground_ready">מוכן</string>
+    <string name="google_foreground_checking">בודקת שינויים…</string>
+    <string name="google_foreground_unchanged">אין שינויים חדשים</string>
+    <string name="google_foreground_changes">יש שינויים לבדיקה</string>
+    <string name="google_foreground_waiting">נדרשת בדיקה או שעדיין אין אירועים מקושרים</string>
+    <string name="google_foreground_unavailable">לא ניתן לבדוק שינויים</string>
+    <string name="google_foreground_retry">בדוק עכשיו</string>
+    <string name="google_foreground_review">בדוק שינויים</string>
+    <string name="google_foreground_open">פתח את החיבור</string>
+    <string name="google_foreground_attention">חיבור גוגל דורש תשומת לב</string>
+    <string name="google_foreground_disable_failed">לא ניתן לבטל בדיקה אוטומטית. נסה שוב; לא תתבצע בדיקה בהפעלה זו עד לפתרון.</string>
+    <string name="google_foreground_calendar_remote_unchanged">בבדיקה האחרונה לא נמצאו שינויים ביומן גוגל</string>
+    <string name="google_foreground_local_changes">יש שינויים מקומיים לבדיקה</string>
+    <string name="google_foreground_local_pending">עדכון קודם דורש אימות</string>
+    <string name="google_foreground_local_inbound">קודם יש לבדוק שינויים בגוגל</string>
+    <string name="google_foreground_local_held">עדכונים מקומיים בהמתנה</string>
+</resources>

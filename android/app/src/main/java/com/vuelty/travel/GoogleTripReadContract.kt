@@ -17,12 +17,15 @@ internal object GoogleTripReadContract {
         CSV("text/csv",TripSyncIntegration.Format.CSV),
         SHEET("application/vnd.google-apps.spreadsheet",TripSyncIntegration.Format.GOOGLE_SHEETS)
     }
-    data class Picked(val accountKey:String,val fileId:String,val mime:Mime,val selectionNonce:String)
+    enum class SelectionEvidence { PICKER, RETAINED_BOUND }
+    data class Picked(val accountKey:String,val fileId:String,val mime:Mime,val selectionNonce:String,
+        val evidence:SelectionEvidence=SelectionEvidence.PICKER)
     /** Fresh scoped provider session. No token crosses or is persisted by this contract. */
     interface SelectedFilePort : AutoCloseable {
         val accountKey:String
         val grantedScopes:Set<String>
-        /** Must be issued by provider selection callback, never resolved from a user-entered ID. */
+        /** Original provider selection; RETAINED_BOUND requires the exact previously committed prior binding,
+         * fresh scoped account proof and current app authorization, never a user-entered ID. */
         val picked:Picked
         fun metadata():Metadata
         fun openBlob():InputStream
@@ -156,6 +159,7 @@ internal object GoogleTripReadContract {
         val pick=it.picked
         require(shaPattern.matches(pick.accountKey)&&pick.accountKey==it.accountKey&&
             it.grantedScopes==setOf(SCOPE)&&filePattern.matches(pick.fileId)&&stable(pick.selectionNonce))
+        require(pick.evidence==SelectionEvidence.PICKER || prior!=null)
         if(prior!=null)require(prior.accountKey==pick.accountKey&&prior.fileId==pick.fileId&&
             prior.mime==pick.mime&&prior.selectionNonce==pick.selectionNonce)
         val before=it.metadata();requireMetadata(before,pick)

@@ -7,7 +7,7 @@
     <string name="google_calendar_event_already_added">נוסף ליומן בעבר</string>
     <string name="google_calendar_event_waiting">התוצאה טרם אומתה. לא תתבצע שליחה חוזרת אוטומטית.</string>
     <string name="google_calendar_event_review_again">יש לבדוק את הטיול ואת החיבור ליומן.</string>
-    <string name="google_calendar_event_empty">אין אירועים מאושרים שמוכנים להוספה.</string>
+    <string name="google_calendar_event_empty">אין אירועים שמוכנים להוספה או לעדכון.</string>
     <string name="google_calendar_event_working">מתבצע…</string>
     <string name="google_calendar_event_conflict">היומן השתנה. שום אירוע לא נדרס.</string>
     <string name="google_calendar_event_starts">התחלה: %1$s, %2$s (%3$s)</string>
@@ -15,4 +15,24 @@
     <string name="google_calendar_event_destination">יומן Vuelty · %1$s</string>
     <string name="google_calendar_event_location">מיקום: %1$s</string>
     <string name="google_calendar_event_notes">הערות: %1$s</string>
+    <string name="google_calendar_inbound_review">בדיקת שינויים בגוגל</string>
+    <string name="google_calendar_inbound_unchanged">אין שינויים באירועים שנוספו דרך Vuelty.</string>
+    <string name="google_calendar_inbound_unavailable">לא ניתן לבדוק שינויים. יש להוסיף אירוע או להתחבר מחדש ולנסות שוב.</string>
+    <string name="google_calendar_inbound_notice">שינויים לבדיקה. דבר לא שונה בטיול שלך.</string>
+    <string name="google_calendar_inbound_stale">הטיול השתנה מאז הבדיקה. דבר לא הוחל.</string>
+    <string name="google_calendar_inbound_missing">האירוע כבר לא בטיול הזה</string>
+    <string name="google_calendar_inbound_changed">שונה ביומן Google</string>
+    <string name="google_calendar_inbound_cancelled">בוטל ביומן Google</string>
+    <string name="google_calendar_inbound_conflict">נדרשת בדיקה</string>
+    <string name="google_calendar_plan_tentative">אירוע מתוכנן · לא הזמנה מאושרת</string>
+    <string name="google_calendar_plan_previous">הגרסה האחרונה שאומתה בגוגל</string>
+    <string name="google_calendar_plan_new">שליחת הגרסה הזו</string>
+    <string name="google_calendar_plan_update">עדכון ביומן Google</string>
+    <string name="google_calendar_plan_planned">מתוכנן</string>
+    <string name="google_calendar_plan_updated">עודכן ביומן Google</string>
+    <string name="google_calendar_recovery_action">אימות ביומן Google</string>
+    <string name="google_calendar_recovery_intro">בדיקת הגרסה שאושרה בעבר בלבד. לא תתבצע שליחה חוזרת.</string>
+    <string name="google_calendar_recovery_intended">הגרסה שאושרה בעבר</string>
+    <string name="google_calendar_recovery_verified">אומת ביומן Google</string>
+    <string name="google_calendar_workbook_pending">יש לפתור את השינויים בקובץ המקושר לפני שליחה או בדיקה של האירוע. לא נעשה ניסיון נוסף לשנות את היומן.</string>
 </resources>

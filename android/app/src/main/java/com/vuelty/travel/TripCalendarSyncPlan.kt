@@ -238,7 +238,7 @@ internal object TripCalendarSyncPlan {
         if (listOfNotNull(syncToken, pageToken).any { it.isBlank() || it.length > 4096 || it.any(Char::isISOControl) })
             return review(TripCalendarReviewReason.INVALID_ROW)
         val query = "?showDeleted=true&singleEvents=false&maxResults=100&fields=" + segment(
-            "items(id,etag,status,summary,start,end,location,description,eventLabelId,eventType,attendees,recurrence,recurringEventId,extendedProperties(private)),nextPageToken,nextSyncToken") +
+            "items(id,etag,status),nextPageToken,nextSyncToken") +
             (syncToken?.let { "&syncToken=" + segment(it) } ?: "") + (pageToken?.let { "&pageToken=" + segment(it) } ?: "")
         return request(TripCalendarHttpMethod.GET, eventsPath(access.stored) + query)
     }
@@ -255,6 +255,38 @@ internal object TripCalendarSyncPlan {
         val label=labels(event.tripUid).single { it.name==event.category.name }
         return TripCalendarRequestPlan(TripCalendarHttpMethod.POST,eventsPath(binding)+"?eventLabelVersion=1&sendUpdates=none",
             body=eventFields(event,marker,label.id,start,end)+("id" to marker))
+    }
+
+
+    /** Only explicit ordinary planned rows may establish an editable mirror. */
+    internal fun ordinaryPlanCreateRequest(binding:TripCalendarSyncBinding,event:TripCalendarSyncEvent,
+        selectedScenario:String):TripCalendarRequestPlan? {
+        if(binding.tripUid!=event.tripUid||!validRow(event)||!syncKey(selectedScenario)||
+            event.status!="PLAN"||event.timePrecision !in setOf("CONFIRMED","PROPOSED")||event.locked||
+            event.deleted||!event.includeDefault||event.eventUid.startsWith("gcal-")||
+            (event.scenario!="ALL"&&event.scenario!=selectedScenario))return null
+        val start=event.start.resolved()?:return null;val end=event.end?.resolved()?:return null
+        if(!end.toInstant().isAfter(start.toInstant()))return null
+        val marker=stableVueltyGoogleEventId(event.tripUid,event.eventUid)
+        val label=labels(event.tripUid).single{it.name==event.category.name}
+        return TripCalendarRequestPlan(TripCalendarHttpMethod.POST,eventsPath(binding)+"?eventLabelVersion=1&sendUpdates=none",
+            body=eventFields(event,marker,label.id,start,end)+("id" to marker))
+    }
+    /** Durable receipt validation is about the recorded row, not a future scenario selection. */
+    internal fun receiptMirrorCreateRequest(binding:TripCalendarSyncBinding,event:TripCalendarSyncEvent):TripCalendarRequestPlan? =
+        confirmedMirrorCreateRequest(binding,event)?:ordinaryPlanCreateRequest(binding,event,event.scenario)
+
+    /** No downgrade, adoption, unselected scenario or protected PATCH. Exact prior strong tag. */
+    internal fun ordinaryPlanRequest(binding:TripCalendarSyncBinding,event:TripCalendarSyncEvent,
+        previous:TripCalendarEventReceipt?,selectedScenario:String):TripCalendarRequestPlan? {
+        val desired=ordinaryPlanCreateRequest(binding,event,selectedScenario)?:return null
+        if(previous==null)return desired
+        if(previous.binding!=binding||previous.remoteId!=stableVueltyGoogleEventId(binding.tripUid,event.eventUid)||
+            previous.base.eventUid!=event.eventUid||previous.base.revision>=event.revision||
+            !validVueltyCalendarEtag(previous.etag)||
+            ordinaryPlanCreateRequest(binding,previous.base,selectedScenario)==null)return null
+        return TripCalendarRequestPlan(TripCalendarHttpMethod.PATCH,eventsPath(binding)+"/"+segment(previous.remoteId)+
+            "?eventLabelVersion=1&sendUpdates=none",mapOf("If-Match" to previous.etag),desired.body-"id")
     }
 
     private fun eventFields(e: TripCalendarSyncEvent, id: String, label: String, start: OffsetDateTime, end: OffsetDateTime): Map<String, Any> {
@@ -307,7 +339,7 @@ internal data class TripCalendarMutationIntent(val binding: TripCalendarSyncBind
 /** One atomic durable lookup; not an Android storage implementation. */
 internal data class TripCalendarMutationSnapshot(val pending: Boolean, val receipt: TripCalendarEventReceipt?,
     val current: TripCalendarSyncEvent?, val ownership: GoogleCalendarBinding?, val access: TripCalendarAccess?,
-    val selectedScenario: String?, val localRevisionKey: String? = null)
+    val selectedScenario: String?, val localRevisionKey: String? = null,val sourceMode:String?=null)
 internal interface TripCalendarMutationStore {
     fun snapshot(binding: TripCalendarSyncBinding, remoteId: String): TripCalendarMutationSnapshot
     /** Recheck atomically before reporting no change; any pending or changed local/authority state fails. */

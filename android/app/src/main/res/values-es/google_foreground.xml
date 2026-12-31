@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="google_foreground_title">Conexiones de Google</string>
+    <string name="google_foreground_drive">Google Drive</string>
+    <string name="google_foreground_calendar">Google Calendar</string>
+    <string name="google_foreground_opt_in">Buscar cambios mientras este viaje esté abierto</string>
+    <string name="google_foreground_ready">Listo</string>
+    <string name="google_foreground_checking">Buscando cambios…</string>
+    <string name="google_foreground_unchanged">No hay cambios nuevos</string>
+    <string name="google_foreground_changes">Hay cambios para revisar</string>
+    <string name="google_foreground_waiting">Se requiere revisión o todavía no hay eventos vinculados</string>
+    <string name="google_foreground_unavailable">No se pudieron buscar cambios</string>
+    <string name="google_foreground_retry">Buscar ahora</string>
+    <string name="google_foreground_review">Revisar cambios</string>
+    <string name="google_foreground_open">Abrir conexión</string>
+    <string name="google_foreground_attention">La conexión de Google necesita atención</string>
+    <string name="google_foreground_disable_failed">No se pudo desactivar la revisión automática. Inténtalo de nuevo; no se comprobará durante esta sesión hasta resolverlo.</string>
+    <string name="google_foreground_calendar_remote_unchanged">Última revisión: sin cambios en Google Calendar</string>
+    <string name="google_foreground_local_changes">Cambios locales para revisar</string>
+    <string name="google_foreground_local_pending">Una actualización anterior necesita verificación</string>
+    <string name="google_foreground_local_inbound">Revisa primero los cambios de Google</string>
+    <string name="google_foreground_local_held">Las actualizaciones locales están en espera</string>
+</resources>

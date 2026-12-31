@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="google_foreground_title">Google connections</string>
+    <string name="google_foreground_drive">Google Drive</string>
+    <string name="google_foreground_calendar">Google Calendar</string>
+    <string name="google_foreground_opt_in">Check for changes while this trip is open</string>
+    <string name="google_foreground_ready">Ready</string>
+    <string name="google_foreground_checking">Checking for changes…</string>
+    <string name="google_foreground_unchanged">No new changes</string>
+    <string name="google_foreground_changes">Changes are available for review</string>
+    <string name="google_foreground_waiting">A review is needed or no events are linked yet</string>
+    <string name="google_foreground_unavailable">Could not check for changes</string>
+    <string name="google_foreground_retry">Check now</string>
+    <string name="google_foreground_review">Review changes</string>
+    <string name="google_foreground_open">Open connection</string>
+    <string name="google_foreground_attention">Google connection needs attention</string>
+    <string name="google_foreground_disable_failed">Could not disable automatic checks. Try again; no checks will run in this session until resolved.</string>
+    <string name="google_foreground_calendar_remote_unchanged">Last check: no Google Calendar changes</string>
+    <string name="google_foreground_local_changes">Local changes to review</string>
+    <string name="google_foreground_local_pending">An earlier update needs verification</string>
+    <string name="google_foreground_local_inbound">Review Google changes first</string>
+    <string name="google_foreground_local_held">Local updates are on hold</string>
+</resources>
