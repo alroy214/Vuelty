@@ -20,4 +20,11 @@
     <string name="google_foreground_local_pending">Una actualización anterior necesita verificación</string>
     <string name="google_foreground_local_inbound">Revisa primero los cambios de Google</string>
     <string name="google_foreground_local_held">Las actualizaciones locales están en espera</string>
+    <string name="google_foreground_writer_account">Cuenta del calendario: %1$s</string>
+    <string name="google_foreground_writer_opt_in">Enviar cambios automáticamente</string>
+    <string name="google_foreground_writer_explanation">Solo este viaje. Actualiza eventos vinculados compatibles en tu calendario Vuelty mientras esté abierto y en línea. Los eventos nuevos o eliminados requieren revisión.</string>
+    <string name="google_foreground_writer_sending">Enviando una actualización…</string>
+    <string name="google_foreground_writer_review">Actualizaciones automáticas en pausa. Revisa la conexión antes de activarlas de nuevo.</string>
+    <string name="google_foreground_writer_disable_failed">No se pudieron desactivar las actualizaciones automáticas. Inténtalo de nuevo; están en pausa durante esta sesión.</string>
+    <string name="google_foreground_writer_enable_failed">No se pudieron activar las actualizaciones automáticas.</string>
 </resources>
