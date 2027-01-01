@@ -108,6 +108,7 @@ internal class GoogleCalendarConnectionCoordinator(private val store: GoogleCale
         check(actual == approvedChoice) { "Connection approval changed" }
         when (actual) {
             GoogleCalendarConnectionChoice.CREATE -> {
+                check(session.permitsExplicitMutation()) { "Foreground Calendar session is read-only" }
                 // There is no provably idempotent calendars.insert. If process/network dies after
                 // sending, keep the marker; don't offer creation retry against an unknown result.
                 val pending = GoogleCalendarBinding(key, null)
@@ -142,6 +143,7 @@ internal class GoogleCalendarConnectionCoordinator(private val store: GoogleCale
         try {
             val id = when (actual) {
                 GoogleCalendarConnectionChoice.CREATE -> {
+                    check(session.permitsExplicitMutation()) { "Foreground Calendar session is read-only" }
                     val pending = GoogleCalendarBinding(key, null)
                     store.save(pending)
                     check(store.load() == pending)

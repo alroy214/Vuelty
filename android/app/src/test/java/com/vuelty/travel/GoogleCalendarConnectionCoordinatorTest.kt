@@ -289,4 +289,36 @@ class GoogleCalendarConnectionCoordinatorTest {
         assertEquals(listOf(GoogleCalendarMethod.GET),fixture.calls.map{it.method})
         assertEquals(receipt,disk.saved)
     }
+
+    @Test fun foregroundReadSessionCannotReserveCalendarCreationThroughEitherEntry(){
+        for(withReceipt in listOf(false,true)){
+            val disk=object:GoogleCalendarBindingStore{
+                var saved:GoogleCalendarBinding?=null
+                var saves=0
+                override fun load()=saved
+                override fun save(binding:GoogleCalendarBinding){saves++;saved=binding}
+            }
+            val setup=GoogleCalendarConnectionCoordinator(disk)
+            val fixture=Fixture(calendar(created),verified())
+            val read=VueltyGoogleCalendarSession.fromForegroundReadConsent(
+                setOf(VUELTY_GOOGLE_CALENDAR_SCOPE),"fixture-token",{true},fixture)
+            assertEquals(GoogleCalendarConnectionChoice.CREATE,setup.choice(account))
+            assertThrows(IllegalStateException::class.java){
+                if(withReceipt)setup.connectAfterApprovalWithReceipt(account,GoogleCalendarConnectionChoice.CREATE,read){100L}
+                else setup.connectAfterApproval(account,GoogleCalendarConnectionChoice.CREATE,read)
+            }
+            assertEquals(0,disk.saves);assertNull(disk.load());assertTrue(fixture.calls.isEmpty())
+            val reopened=GoogleCalendarConnectionCoordinator(disk)
+            assertEquals(GoogleCalendarConnectionChoice.CREATE,reopened.choice(account))
+            // The denial must not strand the legitimate fresh manual connection as uncertain.
+            if(withReceipt){
+                assertEquals(created,reopened.connectAfterApprovalWithReceipt(account,GoogleCalendarConnectionChoice.CREATE,fixture.session()){100L}.calendarId)
+                assertEquals(listOf(GoogleCalendarMethod.POST,GoogleCalendarMethod.GET),fixture.calls.map{it.method})
+            }else{
+                reopened.connectAfterApproval(account,GoogleCalendarConnectionChoice.CREATE,fixture.session())
+                assertEquals(listOf(GoogleCalendarMethod.POST),fixture.calls.map{it.method})
+            }
+            assertEquals(created,disk.load()?.calendarId)
+        }
+    }
 }

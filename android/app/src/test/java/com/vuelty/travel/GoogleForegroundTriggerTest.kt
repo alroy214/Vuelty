@@ -127,4 +127,15 @@ class GoogleForegroundTriggerTest {
         assertEquals(GoogleForegroundStatus.RECONNECT,changed.copy(status=GoogleForegroundStatus.RECONNECT).status)
     }
 
+    @Test fun writerSingleAdmissionHoldsFailureAndOnlyNewExplicitGenerationResetsIt(){
+        val gate=GoogleCalendarWriterAdmission()
+        assertTrue(gate.begin("first"));assertFalse(gate.begin("first"))
+        gate.complete("first",true);assertTrue(gate.begin("first"))
+        gate.complete("first",false)
+        assertTrue(gate.held("first"));assertFalse(gate.begin("first"))
+        assertTrue(gate.begin("second"));assertFalse(gate.held("second"))
+        gate.complete("first",false);assertFalse(gate.held("second"))
+        gate.complete("second",true);assertTrue(gate.begin("second"))
+    }
+
 }
