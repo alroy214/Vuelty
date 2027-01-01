@@ -20,6 +20,13 @@ data class StayRow(val tripId:String,val id:String,val name:String,val checkIn:S
 @Entity(tableName="metadata")
 data class MetaRow(@PrimaryKey val key:String,val value:String)
 
+/** Neutral local lifetime, independent of provider identity or consent. AUTOINCREMENT
+ * deliberately never reuses a committed generation after deletion, even for the same UID. */
+@Entity(tableName="trip_local_incarnation",foreignKeys=[ForeignKey(entity=TripRow::class,
+    parentColumns=["id"],childColumns=["tripId"],onDelete=ForeignKey.CASCADE)],
+    indices=[Index(value=["tripId"],unique=true)])
+data class TripLocalIncarnation(@PrimaryKey(autoGenerate=true) val generation:Long=0,val tripId:String)
+
 /** Local trip lifetime, not a provider identity. Never imported into an existing/recreated trip. */
 @Entity(tableName="trip_google_foreground_origin",foreignKeys=[ForeignKey(entity=TripRow::class,
     parentColumns=["id"],childColumns=["tripId"],onDelete=ForeignKey.CASCADE)])
@@ -93,7 +100,20 @@ abstract class TravelDao {
         tripId: String, eventId: String, start: String, end: String, notes: String, timing: String,
     ): Int
     @Query("SELECT * FROM stays WHERE tripId=:id ORDER BY checkIn,id") abstract fun stays(id:String):List<StayRow>
-    @Insert abstract fun insertTrip(row:TripRow)
+    @Insert(onConflict=OnConflictStrategy.ABORT) protected abstract fun insertTripRow(row:TripRow)
+    @Query("SELECT * FROM trip_local_incarnation WHERE tripId=:tripId")
+    internal abstract fun localTripIncarnation(tripId:String):TripLocalIncarnation?
+    @Insert(onConflict=OnConflictStrategy.ABORT)
+    protected abstract fun insertLocalTripIncarnation(row:TripLocalIncarnation):Long
+
+    /** All normal new trips, demos, legacy recovery and reviewed new-import writes enter here.
+     * The neutral generation is created atomically, never derived from imported trip data. */
+    @Transaction open fun insertTrip(row:TripRow){
+        insertTripRow(row)
+        check(trip(row.id)==row&&localTripIncarnation(row.id)==null)
+        val generation=insertLocalTripIncarnation(TripLocalIncarnation(tripId=row.id))
+        check(generation>0&&localTripIncarnation(row.id)==TripLocalIncarnation(generation,row.id))
+    }
     @Update abstract fun updateTrip(row:TripRow):Int
     @Upsert abstract fun upsertEvents(rows:List<EventRow>)
     @Insert(onConflict = OnConflictStrategy.ABORT) protected abstract fun insertReviewedVisit(row: EventRow)
@@ -102,6 +122,8 @@ abstract class TravelDao {
     @Query("DELETE FROM trips WHERE id=:id") protected abstract fun deleteTripRow(id:String):Int
     @Query("DELETE FROM stays WHERE tripId=:tripId AND id=:id") abstract fun deleteStay(tripId:String,id:String):Int
     @Query("UPDATE trips SET revision=:next WHERE id=:id AND revision=:expected") abstract fun advance(id:String,expected:Long,next:Long):Int
+    @Query("UPDATE trips SET revision=:next WHERE id=:id AND revision=:expected AND EXISTS(SELECT 1 FROM trip_local_incarnation WHERE tripId=:id AND generation=:generation)")
+    protected abstract fun advanceLocalLodgingIncarnation(id:String,expected:Long,next:Long,generation:Long):Int
     @Query("SELECT value FROM metadata WHERE `key`=:key") abstract fun meta(key:String):String?
     @Query("SELECT * FROM metadata WHERE SUBSTR(`key`,1,LENGTH(:prefix))=:prefix")
     protected abstract fun metadataWithPrefix(prefix: String): List<MetaRow>
@@ -245,7 +267,7 @@ abstract class TravelDao {
         val anchor=readSyncAnchor(tripId) ?:return TripNativeLodgingTransfer.ImportReview.Blocked(
             TripNativeLodgingTransfer.Block.INVALID_DOCUMENT_OR_TRIP)
         if(syncFileAlreadyBoundElsewhere(source.binding.selectedFileId,tripId))return TripNativeLodgingTransfer.ImportReview.Blocked(TripNativeLodgingTransfer.Block.INVALID_DOCUMENT_OR_TRIP)
-        return TripNativeLodgingTransfer.reviewImport(anchor,googleForegroundOrigin(tripId),source,book)
+        return TripNativeLodgingTransfer.reviewImport(anchor,localTripIncarnation(tripId),source,book)
     }
 
     @Transaction internal open fun reviewNativeLodgingExport(tripId:String,source:TripNativeLodgingTransfer.Source,
@@ -254,7 +276,7 @@ abstract class TravelDao {
             TripNativeLodgingTransfer.Block.INVALID_DOCUMENT_OR_TRIP)
         if(syncFileAlreadyBoundElsewhere(source.binding.selectedFileId,tripId))
             return TripNativeLodgingTransfer.ExportDecision.Blocked(TripNativeLodgingTransfer.Block.INVALID_DOCUMENT_OR_TRIP)
-        return TripNativeLodgingTransfer.reviewExport(anchor,googleForegroundOrigin(tripId),source,book)
+        return TripNativeLodgingTransfer.reviewExport(anchor,localTripIncarnation(tripId),source,book)
     }
 
     /** Recompute exact reviewed source/anchor in the write transaction. A missing lifetime
@@ -267,17 +289,17 @@ abstract class TravelDao {
         if(plan.additions.isEmpty())return TripNativeLodgingTransfer.Result.NO_CHANGE
         if(!plan.canCommit)return TripNativeLodgingTransfer.Result.BLOCKED
         val before=readSyncAnchor(tripId)?:return TripNativeLodgingTransfer.Result.STALE
-        if(before.trip.revision!=plan.revision||googleForegroundOrigin(tripId)!=plan.origin)
+        if(before.trip.revision!=plan.revision||localTripIncarnation(tripId)!=plan.origin)
             return TripNativeLodgingTransfer.Result.STALE
         val rows=plan.additions.map{it.row(tripId)}
         check(rows.none{it.id in before.stays.map(StayRow::id)})
-        check(advance(tripId,plan.revision,plan.revision+1)==1)
+        check(advanceLocalLodgingIncarnation(tripId,plan.revision,plan.revision+1,checkNotNull(plan.origin).generation)==1)
         rows.forEach(::upsertStay)
         // An ignored/partial SQLite insert rolls back *all* stays and the one revision CAS.
         val after=checkNotNull(readSyncAnchor(tripId))
         check(after==before.copy(trip=before.trip.copy(revision=plan.revision+1),
             stays=(before.stays+rows).sortedWith(compareBy(StayRow::checkIn,StayRow::id))))
-        check(googleForegroundOrigin(tripId)==plan.origin)
+        check(localTripIncarnation(tripId)==plan.origin)
         return TripNativeLodgingTransfer.Result.COMMITTED
     }
 
@@ -718,6 +740,7 @@ abstract class TravelDao {
         }
         val deleted = deleteTripRow(id)
         check(deleted==1)
+        check(localTripIncarnation(id)==null)
         if (deleted == 1) {
             deleteMetaPrefix(ConfirmedDayZone.tripPrefix(id))
             deleteMetaPrefix(eventCompletionPrefix(id))
@@ -1145,7 +1168,7 @@ abstract class TravelDao {
 }
 @Database(entities=[TripRow::class,EventRow::class,StayRow::class,MetaRow::class,
     TripSyncJournalRow::class,TripSyncDraftRow::class,TripSyncCanonicalState::class,
-    TripSyncCanonicalRow::class,TripCalendarJournalRow::class,TripCalendarRetiredScope::class,TripCalendarInboundCheckpointRow::class,TripCalendarNativeOrigin::class,TripGoogleForegroundOrigin::class],version=9,exportSchema=true)
+    TripSyncCanonicalRow::class,TripCalendarJournalRow::class,TripCalendarRetiredScope::class,TripCalendarInboundCheckpointRow::class,TripCalendarNativeOrigin::class,TripGoogleForegroundOrigin::class,TripLocalIncarnation::class],version=10,exportSchema=true)
 abstract class TravelDatabase:RoomDatabase(){
     abstract fun travelDao():TravelDao
     companion object{
@@ -1218,10 +1241,22 @@ abstract class TravelDatabase:RoomDatabase(){
                 db.execSQL("CREATE TABLE IF NOT EXISTS trip_google_foreground_origin (tripId TEXT NOT NULL PRIMARY KEY, generation TEXT NOT NULL, FOREIGN KEY(tripId) REFERENCES trips(id) ON UPDATE NO ACTION ON DELETE CASCADE)")
             }
         }
+        internal val MIGRATION_9_10=object:Migration(9,10){
+            override fun migrate(db:SupportSQLiteDatabase){
+                // Solely local lifetime identity. Existing trip rows, revision, Google origins,
+                // permissions and every canonical/event/stay payload remain unchanged.
+                db.execSQL("CREATE TABLE IF NOT EXISTS trip_local_incarnation (generation INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, tripId TEXT NOT NULL, FOREIGN KEY(tripId) REFERENCES trips(id) ON UPDATE NO ACTION ON DELETE CASCADE)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_trip_local_incarnation_tripId ON trip_local_incarnation(tripId)")
+                db.execSQL("INSERT INTO trip_local_incarnation(tripId) SELECT id FROM trips ORDER BY id")
+                db.query("SELECT COUNT(*) FROM trips LEFT JOIN trip_local_incarnation ON trips.id=trip_local_incarnation.tripId WHERE trip_local_incarnation.generation IS NULL OR trip_local_incarnation.generation<=0").use{cursor->
+                    check(cursor.moveToFirst()&&cursor.getLong(0)==0L)
+                }
+            }
+        }
         @Volatile private var instance:TravelDatabase?=null
         fun get(context:Context):TravelDatabase=instance?:synchronized(this){
             instance?:Room.databaseBuilder(context.applicationContext,TravelDatabase::class.java,"vuelty.db")
-                .addMigrations(MIGRATION_1_2,MIGRATION_2_3,MIGRATION_3_4,MIGRATION_4_5,MIGRATION_5_6,MIGRATION_6_7,MIGRATION_7_8,MIGRATION_8_9).build().also{instance=it}
+                .addMigrations(MIGRATION_1_2,MIGRATION_2_3,MIGRATION_3_4,MIGRATION_4_5,MIGRATION_5_6,MIGRATION_6_7,MIGRATION_7_8,MIGRATION_8_9,MIGRATION_9_10).build().also{instance=it}
         }
     }
 }

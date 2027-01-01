@@ -18,7 +18,7 @@ internal object TripNativeLodgingTransfer {
     sealed interface ImportReview {
         data class Blocked(val reason:Block):ImportReview
         data class Ready(val approvalKey:String,val source:Source,val tripId:String,val revision:Long,
-            val additions:List<Stay>,val unchanged:List<Stay>,val origin:TripGoogleForegroundOrigin?):ImportReview {
+            val additions:List<Stay>,val unchanged:List<Stay>,val origin:TripLocalIncarnation?):ImportReview {
             val canCommit:Boolean get()=origin!=null&&additions.isNotEmpty()
         }
     }
@@ -27,7 +27,7 @@ internal object TripNativeLodgingTransfer {
         data class Blocked(val reason:Block):ExportDecision
     }
     data class ExportReview(val approvalKey:String,val source:Source,val tripId:String,val revision:Long,
-        val workbook:TripSyncIntegration.Workbook,val origin:TripGoogleForegroundOrigin?):ExportDecision
+        val workbook:TripSyncIntegration.Workbook,val origin:TripLocalIncarnation?):ExportDecision
 
     private val metadata=listOf("city","area","scenario","status")
     private fun valid(source:Source,anchor:TripSyncAnchor,book:TripSyncIntegration.Workbook):Boolean {
@@ -48,17 +48,17 @@ internal object TripNativeLodgingTransfer {
         LocalDate.parse(row.end),row.travelers,row.budget,row.currency,row.interests,row.pace,row.demo)
     private fun plain(row:TripSyncExtras.Row)=row.nativeLodging!=null&&!row.deleted&&
         metadata.all{row.fields[it].orEmpty().isEmpty()}
-    private fun validOrigin(anchor:TripSyncAnchor,origin:TripGoogleForegroundOrigin?)=
-        origin==null||origin.tripId==anchor.trip.id&&validTripGoogleForegroundGeneration(origin.generation)
+    private fun validOrigin(anchor:TripSyncAnchor,origin:TripLocalIncarnation?)=
+        origin==null||origin.tripId==anchor.trip.id&&origin.generation>0
     private fun payload(book:TripSyncIntegration.Workbook)=TripSyncPersistence.payloadHash(TripSyncPersistence.encode(book))
-    private fun key(kind:String,source:Source,anchor:TripSyncAnchor,origin:TripGoogleForegroundOrigin?,
+    private fun key(kind:String,source:Source,anchor:TripSyncAnchor,origin:TripLocalIncarnation?,
         inputHash:String,outputHash:String)=TripSyncPersistence.digest(listOf(kind,source.binding.tripUid,
         source.binding.selectedFileId,source.binding.format.name,source.binding.selectionNonce,source.version,source.sha256,
-        anchor.trip.revision.toString(),TripSyncPersistence.anchorHash(anchor),origin?.generation,inputHash,outputHash))
+        anchor.trip.revision.toString(),TripSyncPersistence.anchorHash(anchor),origin?.generation?.toString(),inputHash,outputHash))
 
     /** All selected stays are explicit additions/no-ops. Whole selection blocks on a legacy,
      * protected/alternative/tombstoned row or collision; never reinterprets those rows. */
-    fun reviewImport(anchor:TripSyncAnchor,origin:TripGoogleForegroundOrigin?,source:Source,
+    fun reviewImport(anchor:TripSyncAnchor,origin:TripLocalIncarnation?,source:Source,
         book:TripSyncIntegration.Workbook):ImportReview {
         fun blocked(reason:Block)=ImportReview.Blocked(reason)
         return try {
@@ -90,7 +90,7 @@ internal object TripNativeLodgingTransfer {
     /** Project actual Room stays into a *separate copy* of the selected workbook. All other
      * cells are retained. A same-ID workbook row must already carry exactly equal native details;
      * never silently replace/convert a V1 row or manufacture booking metadata. */
-    fun reviewExport(anchor:TripSyncAnchor,origin:TripGoogleForegroundOrigin?,source:Source,
+    fun reviewExport(anchor:TripSyncAnchor,origin:TripLocalIncarnation?,source:Source,
         template:TripSyncIntegration.Workbook):ExportDecision {
         fun blocked(reason:Block)=ExportDecision.Blocked(reason)
         return try{
