@@ -157,9 +157,9 @@ abstract class TravelDao {
     @Query("SELECT COUNT(*) BETWEEN 1 AND 501 AND COALESCE(SUM(LENGTH(CAST(cells AS BLOB))),0)<=8000000 AND COALESCE(MAX(LENGTH(CAST(cells AS BLOB))),0)<=100000 FROM trip_sync_draft_rows WHERE tripId=:tripId")
     protected abstract fun checklistDraftBounded(tripId:String):Boolean
     @Query("SELECT * FROM trip_checklist_operation WHERE tripId=:tripId ORDER BY revision")
-    protected abstract fun checklistOperations(tripId:String):List<TripChecklistOperationRow>
+    internal abstract fun checklistOperations(tripId:String):List<TripChecklistOperationRow>
     @Insert(onConflict=OnConflictStrategy.ABORT)
-    protected abstract fun insertChecklistOperation(row:TripChecklistOperationRow)
+    internal abstract fun insertChecklistOperation(row:TripChecklistOperationRow)
 
     @Transaction internal open fun readChecklistState(tripId:String,binding:GoogleTripReadContract.Binding?):TripChecklistLocalStorage.State {
         val hasHistory=checklistOperationCount(tripId)>0
