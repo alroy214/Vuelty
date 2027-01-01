@@ -148,6 +148,87 @@ abstract class TravelDao {
         return marker
     }
 
+    @Query("SELECT COUNT(*) FROM trip_checklist_operation WHERE tripId=:tripId")
+    internal abstract fun checklistOperationCount(tripId:String):Int
+    @Query("SELECT COUNT(*)<=500 AND COALESCE(SUM(LENGTH(CAST(payload AS BLOB))),0)<=8000000 AND COALESCE(MAX(LENGTH(CAST(payload AS BLOB))),0)<=100000 FROM trip_checklist_operation WHERE tripId=:tripId")
+    protected abstract fun checklistStorageBounded(tripId:String):Boolean
+    @Query("SELECT COUNT(*) BETWEEN 1 AND 501 AND COALESCE(SUM(LENGTH(CAST(cells AS BLOB))),0)<=8000000 AND COALESCE(MAX(LENGTH(CAST(cells AS BLOB))),0)<=100000 FROM trip_sync_canonical_rows WHERE tripId=:tripId")
+    protected abstract fun checklistCanonicalBounded(tripId:String):Boolean
+    @Query("SELECT COUNT(*) BETWEEN 1 AND 501 AND COALESCE(SUM(LENGTH(CAST(cells AS BLOB))),0)<=8000000 AND COALESCE(MAX(LENGTH(CAST(cells AS BLOB))),0)<=100000 FROM trip_sync_draft_rows WHERE tripId=:tripId")
+    protected abstract fun checklistDraftBounded(tripId:String):Boolean
+    @Query("SELECT * FROM trip_checklist_operation WHERE tripId=:tripId ORDER BY revision")
+    protected abstract fun checklistOperations(tripId:String):List<TripChecklistOperationRow>
+    @Insert(onConflict=OnConflictStrategy.ABORT)
+    protected abstract fun insertChecklistOperation(row:TripChecklistOperationRow)
+
+    @Transaction internal open fun readChecklistState(tripId:String,binding:GoogleTripReadContract.Binding?):TripChecklistLocalStorage.State {
+        val hasHistory=checklistOperationCount(tripId)>0
+        val unavailable=if(hasHistory)TripChecklistLocalStorage.State.Held else TripChecklistLocalStorage.State.Unavailable
+        val anchor=readSyncAnchor(tripId)?:return unavailable
+        val state=syncCanonicalState(tripId)?:return unavailable
+        val journal=syncJournal(tripId)?:return unavailable
+        val origin=localTripIncarnation(tripId)?:return unavailable
+        if(anchor.trip.demo||state.state!=TripSyncCanonical.LOCAL_ONLY||state.needsRemoteWrite||
+            journal.state!=TripSyncCanonical.LOCAL_ONLY||journal.needsRemoteWrite||
+            journal.reviewKey!=state.sourceReviewKey||journal.tripId!=tripId||state.tripId!=tripId||
+            journal.selectedFileId!=state.selectedFileId||journal.format!=state.format||
+            journal.selectionNonce!=state.selectionNonce||journal.remoteVersion!=state.remoteVersion||
+            journal.payloadHash!=state.payloadHash||journal.sourceRevision!=state.sourceRevision||
+            origin.tripId!=tripId||origin.generation<=0||anchor.trip.revision<state.committedRevision||
+            anchor.metadataFingerprint!=state.metadataFingerprint||TripSyncPersistence.anchorHash(anchor)!=state.anchorHash||
+            syncFileAlreadyBoundElsewhere(state.selectedFileId,tripId)||
+            !checklistStorageBounded(tripId)||!checklistCanonicalBounded(tripId)||!checklistDraftBounded(tripId))
+            return unavailable
+        // Only exact actual retained account/file evidence may unlock a Google-linked baseline.
+        // Local-file baselines must not be paired with an unrelated retained Google binding.
+        if(binding!=null){
+            val exact=binding.canonicalBinding()
+            if(exact.tripUid!=tripId||exact.selectedFileId!=state.selectedFileId||exact.format.name!=state.format||
+                exact.selectionNonce!=state.selectionNonce||binding.observedVersion()!=state.remoteVersion)return unavailable
+        }else if(state.selectedFileId.startsWith("gdrive-"))return unavailable
+        return try {
+            val rows=syncCanonicalRows(tripId)
+            val draft=syncDraftRows(tripId)
+            val canonicalCells=rows.map{TripSyncDraftRow(it.tripId,it.section,it.rowUid,it.cells)}
+            require(draft==canonicalCells&&TripSyncPersistence.payloadHash(draft)==journal.payloadHash)
+            val current=TripSyncCanonical.read(anchor.copy(trip=anchor.trip.copy(revision=state.committedRevision)),
+                state,rows) as? TripSyncCanonicalRead.Current?:return unavailable
+            val base=current.workbook.extras.checklist
+            require(base.all{current.projection["CHECK" to it.uid]==TripSyncProjection.CANONICAL ||
+                it.deleted&&current.projection["CHECK" to it.uid]==TripSyncProjection.PENDING_TOMBSTONE})
+            val operations=checklistOperations(tripId).map(TripChecklistLocalStorage::decode)
+            val context=TripChecklistCausalOverlay.Context(tripId,origin.generation,TripSyncCanonical.priorKey(state),
+                state.payloadHash,state.anchorHash,state.remoteVersion,state.selectedFileId,state.selectionNonce,
+                current.workbook.core.trip.selectedScenario,state.committedRevision,anchor.trip.revision,base)
+            val view=TripChecklistCausalOverlay.view(context,operations)?:return unavailable
+            TripChecklistLocalStorage.State.Ready(TripChecklistLocalStorage.Snapshot(context,operations,view))
+        }catch(c:kotlinx.coroutines.CancellationException){throw c}
+        catch(_:Exception){unavailable}
+    }
+
+    @Transaction internal open fun commitChecklistOperation(tripId:String,binding:GoogleTripReadContract.Binding?,
+        reviewed:TripChecklistCausalOverlay.Review.Ready,active:()->Boolean):TripChecklistLocalStorage.Commit {
+        val before=(readChecklistState(tripId,binding) as? TripChecklistLocalStorage.State.Ready)?.snapshot
+            ?:return TripChecklistLocalStorage.Commit.STALE
+        val requested=run{
+            val row=before.view.rows.singleOrNull{it.uid==reviewed.operation.rowUid}
+                ?:return TripChecklistLocalStorage.Commit.STALE
+            row.fields["status"]=="OPEN"
+        }
+        val operation=TripChecklistCausalOverlay.authorize(before.context,before.operations,reviewed.operation.rowUid,
+            requested,reviewed,reviewed.approvalKey)?:return TripChecklistLocalStorage.Commit.STALE
+        val encoded=TripChecklistLocalStorage.encode(operation)
+        if(!active())return TripChecklistLocalStorage.Commit.CANCELED
+        if(advanceLocalLodgingIncarnation(tripId,before.context.currentRevision,operation.revision,before.context.incarnation)!=1)
+            return TripChecklistLocalStorage.Commit.STALE
+        insertChecklistOperation(encoded)
+        check(checklistStorageBounded(tripId))
+        val after=(readChecklistState(tripId,binding) as? TripChecklistLocalStorage.State.Ready)?.snapshot
+            ?:error("Checklist readback failed")
+        check(after.operations==before.operations+operation&&after.context==before.context.copy(currentRevision=operation.revision))
+        return TripChecklistLocalStorage.Commit.SAVED
+    }
+
     @Query("SELECT * FROM trip_sync_journal WHERE tripId=:tripId")
     internal abstract fun syncJournal(tripId: String): TripSyncJournalRow?
     @Query("SELECT * FROM trip_sync_draft_rows WHERE tripId=:tripId ORDER BY section,rowUid")
@@ -204,6 +285,7 @@ abstract class TravelDao {
     @Transaction internal open fun previewLinkedTripRefresh(binding:TripSyncIntegration.Binding,
         priorVersion:String,remote:TripSyncIntegration.Remote):TripLinkedRefreshPreview {
         val uid=binding.tripUid
+        if(checklistOperationCount(uid)>0)return TripLinkedRefreshPreview.WaitingRemote
         val anchor=readSyncAnchor(uid) ?:return TripLinkedRefreshPreview.Blocked
         val current=readCanonicalSync(uid) as? TripSyncCanonicalRead.Current ?:return TripLinkedRefreshPreview.Blocked
         val state=current.state
@@ -306,6 +388,7 @@ abstract class TravelDao {
     /** Durable review draft only. The revision CAS and all cells commit together or roll back. */
     @Transaction internal open fun stageSyncDraft(anchor: TripSyncAnchor,
         reviewed: TripSyncDraftReview): TripSyncDraftResult {
+        if(checklistOperationCount(anchor.trip.id)>0)return TripSyncDraftResult.CONFLICT
         val prepared=try { TripSyncPersistence.prepare(anchor,reviewed) }
             catch (_: RuntimeException) { return TripSyncDraftResult.INVALID }
         val current=readSyncAnchor(anchor.trip.id) ?: return TripSyncDraftResult.STALE
@@ -373,18 +456,20 @@ abstract class TravelDao {
             return TripWorkbookLocalOutboxStatus.Unavailable
         val state=syncCanonicalState(tripId)?:return TripWorkbookLocalOutboxStatus.Unavailable
         val journal=syncJournal(tripId)
-        val context=if(journal?.state==TripSyncCanonical.LOCAL_ONLY&&journal.reviewKey==state.sourceReviewKey)
+        val context=if(checklistOperationCount(tripId)==0&&journal?.state==TripSyncCanonical.LOCAL_ONLY&&journal.reviewKey==state.sourceReviewKey)
             TripSyncCanonical.workbookOutboxContinuation(anchor,state,syncCanonicalRows(tripId)) else null
         return workbookLocalOutboxIdentity(state,binding,expectedOrigin,context)
     }
 
     @Transaction internal open fun canonicalContinuation(tripId: String): TripSyncCanonicalContext? {
+        if(checklistOperationCount(tripId)>0)return null
         val anchor=readSyncAnchor(tripId) ?: return null
         val prior=syncCanonicalState(tripId) ?: return null
         return TripSyncCanonical.continuation(anchor,prior,syncCanonicalRows(tripId))
     }
 
     @Transaction internal open fun reviewCanonicalSync(tripId: String): TripSyncCanonicalReview {
+        if(checklistOperationCount(tripId)>0)return TripSyncCanonicalReview.Blocked("LOCAL_CHECKLIST_PENDING")
         val anchor=readSyncAnchor(tripId) ?: return TripSyncCanonicalReview.Blocked("MISSING_TRIP")
         val journal=syncJournal(tripId) ?: return TripSyncCanonicalReview.Blocked("MISSING_APPROVED_DRAFT")
         val stored=TripSyncStoredDraft(journal,syncDraftRows(tripId))
@@ -435,6 +520,7 @@ abstract class TravelDao {
     /** Reviewed local commit. Nested existing calendar/timing transactions run inside this
      * outer transaction. Any unexpected failure throws, rolling back every revision/row. */
     @Transaction internal open fun commitCanonicalSync(tripId: String,approvedKey: String): TripSyncCanonicalResult {
+        if(checklistOperationCount(tripId)>0)return TripSyncCanonicalResult.BLOCKED
         val existing=syncCanonicalState(tripId)
         if(existing!=null&&existing.localCommitKey==approvedKey)
             return if(readCanonicalSync(tripId) is TripSyncCanonicalRead.Current)
@@ -731,7 +817,7 @@ abstract class TravelDao {
     }
 
     @Transaction open fun deleteTrip(id:String):Int {
-        if(trip(id)==null)return 0
+        if(trip(id)==null||checklistOperationCount(id)>0)return 0
         // Retain only domain-separated anti-replay digests; the existing FK cascade removes all event payloads.
         for(row in calendarJournalForRetirement(id)){
             val digest=retiredCalendarScope(row.tripId,row.accountKey,row.calendarId,row.remoteId)
@@ -1168,7 +1254,7 @@ abstract class TravelDao {
 }
 @Database(entities=[TripRow::class,EventRow::class,StayRow::class,MetaRow::class,
     TripSyncJournalRow::class,TripSyncDraftRow::class,TripSyncCanonicalState::class,
-    TripSyncCanonicalRow::class,TripCalendarJournalRow::class,TripCalendarRetiredScope::class,TripCalendarInboundCheckpointRow::class,TripCalendarNativeOrigin::class,TripGoogleForegroundOrigin::class,TripLocalIncarnation::class],version=10,exportSchema=true)
+    TripSyncCanonicalRow::class,TripCalendarJournalRow::class,TripCalendarRetiredScope::class,TripCalendarInboundCheckpointRow::class,TripCalendarNativeOrigin::class,TripGoogleForegroundOrigin::class,TripLocalIncarnation::class,TripChecklistOperationRow::class],version=11,exportSchema=true)
 abstract class TravelDatabase:RoomDatabase(){
     abstract fun travelDao():TravelDao
     companion object{
@@ -1253,10 +1339,15 @@ abstract class TravelDatabase:RoomDatabase(){
                 }
             }
         }
+        internal val MIGRATION_10_11=object:Migration(10,11){
+            override fun migrate(db:SupportSQLiteDatabase){
+                db.execSQL("CREATE TABLE IF NOT EXISTS trip_checklist_operation (tripId TEXT NOT NULL, revision INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(tripId,revision), FOREIGN KEY(tripId) REFERENCES trips(id) ON UPDATE NO ACTION ON DELETE CASCADE)")
+            }
+        }
         @Volatile private var instance:TravelDatabase?=null
         fun get(context:Context):TravelDatabase=instance?:synchronized(this){
             instance?:Room.databaseBuilder(context.applicationContext,TravelDatabase::class.java,"vuelty.db")
-                .addMigrations(MIGRATION_1_2,MIGRATION_2_3,MIGRATION_3_4,MIGRATION_4_5,MIGRATION_5_6,MIGRATION_6_7,MIGRATION_7_8,MIGRATION_8_9,MIGRATION_9_10).build().also{instance=it}
+                .addMigrations(MIGRATION_1_2,MIGRATION_2_3,MIGRATION_3_4,MIGRATION_4_5,MIGRATION_5_6,MIGRATION_6_7,MIGRATION_7_8,MIGRATION_8_9,MIGRATION_9_10,MIGRATION_10_11).build().also{instance=it}
         }
     }
 }
@@ -1292,6 +1383,10 @@ class TripRepository internal constructor(
         book:TripSyncIntegration.Workbook)=dao.reviewNativeLodgingExport(tripId,source,book)
     internal fun commitReviewedNativeLodgingImport(tripId:String,source:TripNativeLodgingTransfer.Source,
         book:TripSyncIntegration.Workbook,approvalKey:String)=dao.commitNativeLodgingImport(tripId,source,book,approvalKey)
+
+    internal fun checklistState(tripId:String,binding:GoogleTripReadContract.Binding?)=dao.readChecklistState(tripId,binding)
+    internal fun commitChecklist(tripId:String,binding:GoogleTripReadContract.Binding?,
+        reviewed:TripChecklistCausalOverlay.Review.Ready,active:()->Boolean)=dao.commitChecklistOperation(tripId,binding,reviewed,active)
 
     internal fun syncDraft(tripId: String): TripSyncDraftRead = dao.readSyncDraft(tripId)
     internal fun canonicalSync(tripId: String): TripSyncCanonicalRead = dao.readCanonicalSync(tripId)

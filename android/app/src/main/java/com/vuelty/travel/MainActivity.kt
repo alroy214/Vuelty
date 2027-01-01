@@ -918,7 +918,7 @@ class MainActivity:ComponentActivity(){
                     }
                 }
                 else->{
-                    Column(Modifier.fillMaxSize()) {
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                         if(syncCards.isNotEmpty())TextButton(enabled=!busy,onClick={syncPanel=true}){
                             Text(stringResource(R.string.google_foreground_title))
                         }
@@ -940,6 +940,7 @@ class MainActivity:ComponentActivity(){
                             OfflineTripWalletEntry(trip.id, calendarLocale)
                             TripIcsExportEntry(trip.id, repository)
                             TripNativeLodgingEntry(ctx,repository,trip.id,!busy,onImported={model.load()})
+                            TripChecklistEntry(ctx,repository,trip.id,snapshot.revision,!busy,onChanged={model.load()})
                             TripBackupEntry(trip.id, repository, onBackupRestored)
                         }
                         BookingTextPreview(workspace, busy) { approval ->
