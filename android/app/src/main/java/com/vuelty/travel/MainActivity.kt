@@ -939,6 +939,7 @@ class MainActivity:ComponentActivity(){
                         if (!trip.demo) {
                             OfflineTripWalletEntry(trip.id, calendarLocale)
                             TripIcsExportEntry(trip.id, repository)
+                            TripNativeLodgingEntry(ctx,repository,trip.id,!busy,onImported={model.load()})
                             TripBackupEntry(trip.id, repository, onBackupRestored)
                         }
                         BookingTextPreview(workspace, busy) { approval ->

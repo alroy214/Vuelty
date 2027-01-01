@@ -55,7 +55,13 @@ internal fun rememberTripDocumentPickers(onSource:(TripPickedSource?)->Unit,
 
 /** ContentResolver only; no broad storage permission, directory traversal, persisted grant,
  * account ID, token, upload API, auto-export, or logging of private URIs. Call from a background thread. */
-internal class TripSafDocuments(private val context:Context,private val resolver:ContentResolver=context.contentResolver) {
+internal interface TripSafDocumentAccess {
+    fun read(picked:TripPickedSource):TripSafDocuments.Source
+    fun unchanged(source:TripSafDocuments.Source):Boolean
+    fun exportNew(source:TripSafDocuments.Source,destination:TripCreatedDestination,payload:ByteArray):TripSafBytes.Result
+}
+
+internal class TripSafDocuments(private val context:Context,private val resolver:ContentResolver=context.contentResolver):TripSafDocumentAccess {
     private fun documentId(uri:Uri):String {
         require(uri.scheme==ContentResolver.SCHEME_CONTENT&& !uri.authority.isNullOrBlank()&&
             DocumentsContract.isDocumentUri(context,uri)&&!DocumentsContract.isTreeUri(uri))
@@ -97,14 +103,14 @@ internal class TripSafDocuments(private val context:Context,private val resolver
         val contentSha256:String get()=snapshot.sha256
         fun bytes():ByteArray=snapshot.bytes()
     }
-    fun read(picked:TripPickedSource):Source {
+    override fun read(picked:TripPickedSource):Source {
         val uri=picked.uri
         val kind=format(uri)
         val snap=TripSafBytes.capture(access,uri.toString())
         require(snap.bytes().isNotEmpty()&&format(uri)==kind)
         return Source(uri,documentId(uri),kind,snap,UUID.randomUUID().toString())
     }
-    fun unchanged(source:Source):Boolean = try {
+    override fun unchanged(source:Source):Boolean = try {
         source.selectedFileId==documentId(source.uri)&&source.format==format(source.uri)&&
             source.snapshot.matches(TripSafBytes.capture(access,source.uri.toString()))
     }catch(_:Exception){false}
@@ -112,7 +118,7 @@ internal class TripSafDocuments(private val context:Context,private val resolver
     /** Write only a freshly created, explicitly picked empty distinct file, never selected original.
      * A provider can change between operations: no same-file CAS is claimed and write ambiguity is
      * terminal, not an invitation to retry or delete. */
-    fun exportNew(source:Source,destination:TripCreatedDestination,payload:ByteArray):TripSafBytes.Result {
+    override fun exportNew(source:Source,destination:TripCreatedDestination,payload:ByteArray):TripSafBytes.Result {
         if(!destination.consume())return TripSafBytes.Result.INVALID
         return try {
             if(!unchanged(source)||source.selectedFileId==documentId(destination.uri)||
@@ -138,7 +144,7 @@ internal interface TripLocalDocumentCodec {
  * A first import requires a matching empty trip or a genuinely reviewed local/base projection; caller cannot present legacy
  * rows as a fabricated baseline. Existing canonical continuation is obtained from repository.
  * New export is a separate user confirmation + CreateDocument choice, never an import side effect. */
-internal class TripSafImportExport(private val documents:TripSafDocuments,private val repo:TripRepository,
+internal class TripSafImportExport(private val documents:TripSafDocumentAccess,private val repo:TripRepository,
     codecs:List<TripLocalDocumentCodec>) {
     private val codecs=codecs.associateBy(TripLocalDocumentCodec::fileFormat).also { require(it.size==codecs.size) }
     internal class ImportReview internal constructor(val source:TripSafDocuments.Source,
