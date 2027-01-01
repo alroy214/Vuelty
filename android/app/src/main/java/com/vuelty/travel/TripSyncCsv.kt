@@ -23,6 +23,7 @@ internal object TripSyncCsv {
         "status", "time_precision", "scenario", "include_default", "revision", "activity_type", "start_offset",
         "end_offset", "locked", "deleted", "stay_uid", "check_in", "check_out", "area", "budget_uid",
         "quantity", "unit_price", "exchange_rate_ils", "actual_amount", "check_uid", "due_date")
+    val lodgingHeader get() = header + TripSyncExtras.lodgingFields
     private const val TRIP = "Trip"
     private const val EVENT = "Event"
     private val kinds = linkedMapOf("Stay" to TripSyncExtras.Kind.STAY,
@@ -63,31 +64,31 @@ internal object TripSyncCsv {
     }
     private fun quote(value: String) = "\"" + value.replace("\"", "\"\"") + "\""
 
-    private fun union(kind: String, fields: List<String>, values: List<String>): List<String> {
+    private fun union(wireHeader:List<String>,kind: String, fields: List<String>, values: List<String>): List<String> {
         require(fields.size == values.size)
         val cells = fields.zip(values).toMap()
-        return header.map { if (it == "record_kind") kind else cells[it].orEmpty() }
+        return wireHeader.map { if (it == "record_kind") kind else cells[it].orEmpty() }
     }
-    private fun rows(workbook: TripSyncIntegration.Workbook): List<List<String>> {
+    private fun rows(workbook: TripSyncIntegration.Workbook,wireHeader:List<String>): List<List<String>> {
         DriveTripSyncSchema.validate(workbook.core)
         val extras = TripSyncExtras.validate(workbook.extras)
         val trip = workbook.core.trip
         require(trip.tripUid == extras.tripUid && trip.startDate == extras.first && trip.endDate == extras.last)
         require(workbook.core.events.size + kinds.values.sumOf { extras.rows(it).size } <= DriveTripSyncSchema.MAX_EVENTS)
         return buildList {
-            add(union(TRIP, DriveTripSyncSchema.tripHeaders, DriveTripSyncSchema.encodeTrip(trip.normalized())))
+            add(union(wireHeader,TRIP, DriveTripSyncSchema.tripHeaders, DriveTripSyncSchema.encodeTrip(trip.normalized())))
             workbook.core.events.sortedBy { it.eventUid }.forEach {
-                add(union(EVENT, DriveTripSyncSchema.eventHeaders, DriveTripSyncSchema.encodeEvent(it)))
+                add(union(wireHeader,EVENT, DriveTripSyncSchema.eventHeaders, DriveTripSyncSchema.encodeEvent(it)))
             }
             kinds.forEach { (name, kind) -> extras.rows(kind).sortedBy { it.uid }.forEach {
-                add(union(name, kind.headers, TripSyncExtras.encode(it)))
+                add(union(wireHeader,name,TripSyncExtras.rowHeaders(it),TripSyncExtras.encode(it)))
             } }
         }
     }
-    private fun bound(rows: List<List<String>>) {
+    private fun bound(wireHeader:List<String>,rows: List<List<String>>) {
         require(rows.size in 1 until MAX_ROWS)
-        val count = header.sumOf { bytes(it).size.toLong() } + rows.sumOf { row ->
-            require(row.size == header.size)
+        val count = wireHeader.sumOf { bytes(it).size.toLong() } + rows.sumOf { row ->
+            require(row.size == wireHeader.size)
             row.sumOf { value ->
                 require(value.length <= MAX_FIELD && '\u0000' !in value)
                 bytes(value).size.toLong()
@@ -98,11 +99,12 @@ internal object TripSyncCsv {
 
     /** Deterministic UTF-8 BOM and CRLF, RFC4180 quotes/doubled quotes; all cells are literals. */
     fun encode(workbook: TripSyncIntegration.Workbook): ByteArray {
-        val rows = rows(workbook)
-        bound(rows)
+        val wireHeader=if(workbook.extras.stays.any{it.nativeLodging!=null})lodgingHeader else header
+        val rows = rows(workbook,wireHeader)
+        bound(wireHeader,rows)
         val result = buildString {
             append('\uFEFF')
-            append(header.joinToString(",", transform = ::quote)); append("\r\n")
+            append(wireHeader.joinToString(",", transform = ::quote)); append("\r\n")
             rows.forEach { row -> append(row.joinToString(",") { quote(safe(it)) }); append("\r\n") }
         }
         return bytes(result).also { require(it.size <= MAX_BYTES) }
@@ -117,17 +119,22 @@ internal object TripSyncCsv {
         val row = mutableListOf<String>()
         val field = StringBuilder()
         var state = 0 // 0 starting field; 1 unquoted; 2 quoted; 3 just closed quote
+        var width=lodgingHeader.size
         fun append(ch: Char) {
             require(ch != '\u0000' && field.length < MAX_WIRE_FIELD) { "CSV field limit or NUL" }
             field.append(ch)
         }
         fun finishField() {
-            require(row.size < header.size) { "Too many CSV columns" }
+            require(row.size < width) { "Too many CSV columns" }
             row.add(field.toString()); field.setLength(0); state = 0
         }
         fun finishRow() {
             finishField()
-            require(row.size == header.size && out.size < MAX_ROWS) { "CSV record width/count" }
+            if(out.isEmpty()){
+                require(row==header||row==lodgingHeader){"Exact CSV header required"}
+                width=row.size
+            }
+            require(row.size == width && out.size < MAX_ROWS) { "CSV record width/count" }
             out.add(row.toList()); row.clear()
         }
         var i = 0
@@ -151,21 +158,26 @@ internal object TripSyncCsv {
         }
         require(state != 2) { "Unclosed CSV quote" }
         if (state != 0 || row.isNotEmpty()) finishRow()
-        require(out.isNotEmpty() && out.first() == header) { "Exact CSV header required" }
-        return out.drop(1)
+        require(out.isNotEmpty()) { "Exact CSV header required" }
+        return out
     }
 
     /** Imports one literal workbook; no partial results or implicit event booking. */
     fun decode(raw: ByteArray): TripSyncIntegration.Workbook {
-        val all = parse(text(raw)).map { row -> row.map(::restore) }
-        bound(all)
+        val parsed=parse(text(raw))
+        val wireHeader=parsed.first()
+        val all=parsed.drop(1).map{row->row.map(::restore)}
+        bound(wireHeader,all)
         val byKind = linkedMapOf<String, MutableList<List<String>>>()
         all.forEach { row ->
-            val fields = header.zip(row).toMap()
+            val fields = wireHeader.zip(row).toMap()
             val kind = fields.getValue("record_kind")
-            val applicable = requireNotNull(columns[kind]) { "Unknown CSV record kind" }
-            require(fields.getValue("schema_version") == DriveTripSyncSchema.VERSION)
-            require(header.all { it == "record_kind" || it in applicable || fields.getValue(it).isEmpty() }) {
+            val standard = requireNotNull(columns[kind]) { "Unknown CSV record kind" }
+            val applicable=if(kind=="Stay"&&wireHeader==lodgingHeader)TripSyncExtras.lodgingHeaders else standard
+            val version=fields.getValue("schema_version")
+            require(version==DriveTripSyncSchema.VERSION ||
+                kind=="Stay"&&wireHeader==lodgingHeader&&version==TripSyncExtras.LODGING_VERSION)
+            require(wireHeader.all { it == "record_kind" || it in applicable || fields.getValue(it).isEmpty() }) {
                 "Unexpected nonempty CSV cell for record kind"
             }
             byKind.getOrPut(kind) { mutableListOf() }.add(applicable.map(fields::getValue))
@@ -175,7 +187,8 @@ internal object TripSyncCsv {
             DriveTripSyncSchema.eventHeaders, byKind[EVENT].orEmpty())
         fun extra(name: String): List<TripSyncExtras.Row> {
             val kind = kinds.getValue(name)
-            return TripSyncExtras.decode(kind, kind.headers, byKind[name].orEmpty())
+            val fields=if(name=="Stay"&&wireHeader==lodgingHeader)TripSyncExtras.lodgingHeaders else kind.headers
+            return TripSyncExtras.decode(kind,fields,byKind[name].orEmpty())
         }
         val extras = TripSyncExtras.validate(TripSyncExtras.Snapshot(core.trip.tripUid, core.trip.startDate,
             core.trip.endDate, extra("Stay"), extra("Budget"), extra("Checklist")))

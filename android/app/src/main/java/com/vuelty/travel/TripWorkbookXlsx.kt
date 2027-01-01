@@ -46,10 +46,11 @@ internal object TripWorkbookXlsx {
         val trip=workbook.core.trip
         val extras=TripSyncExtras.validate(workbook.extras)
         require(extras.tripUid==trip.tripUid&&extras.first==trip.startDate&&extras.last==trip.endDate)
+        val stayHeader=TripSyncExtras.tableHeaders(TripSyncExtras.Kind.STAY,extras.stays)
         return linkedMapOf(
             "Trip" to XlsxLiteralWorkbook.Table(DriveTripSyncSchema.tripHeaders,listOf(DriveTripSyncSchema.encodeTrip(trip))),
             "Vuelty Sync" to XlsxLiteralWorkbook.Table(DriveTripSyncSchema.eventHeaders,workbook.core.events.map(DriveTripSyncSchema::encodeEvent)),
-            "Stays" to XlsxLiteralWorkbook.Table(TripSyncExtras.Kind.STAY.headers,extras.stays.map(TripSyncExtras::encode)),
+            "Stays" to XlsxLiteralWorkbook.Table(stayHeader,extras.stays.map{TripSyncExtras.encodeTableRow(it,stayHeader)}),
             "Budget" to XlsxLiteralWorkbook.Table(TripSyncExtras.Kind.BUDGET.headers,extras.budget.map(TripSyncExtras::encode)),
             "Checklist" to XlsxLiteralWorkbook.Table(TripSyncExtras.Kind.CHECK.headers,extras.checklist.map(TripSyncExtras::encode)))
     }

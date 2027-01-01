@@ -104,7 +104,8 @@ internal object TripSyncIntegration {
         val all=books.map(::encodeRows)
         val keys=all.flatMap { it.keys }.toSet()
         val headers=DriveTripSyncSchema.tripHeaders+DriveTripSyncSchema.eventHeaders+
-            TripSyncExtras.Kind.entries.flatMap { it.headers }
+            TripSyncExtras.Kind.entries.flatMap { it.headers }+
+            (if(books.any{book->book.extras.stays.any{it.nativeLodging!=null}})TripSyncExtras.lodgingFields else emptyList())
         val chars=headers.sumOf { it.length.toLong() } + keys.sumOf { key ->
             key.length.toLong() + all.mapNotNull { it[key] }.maxOf { row -> row.sumOf { it.length.toLong() } }
         }
