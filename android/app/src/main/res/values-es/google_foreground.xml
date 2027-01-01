@@ -27,4 +27,6 @@
     <string name="google_foreground_writer_review">Actualizaciones automáticas en pausa. Revisa la conexión antes de activarlas de nuevo.</string>
     <string name="google_foreground_writer_disable_failed">No se pudieron desactivar las actualizaciones automáticas. Inténtalo de nuevo; están en pausa durante esta sesión.</string>
     <string name="google_foreground_writer_enable_failed">No se pudieron activar las actualizaciones automáticas.</string>
+    <string name="google_workbook_local_pending">Cambios locales guardados para revisión. No se actualizó el archivo vinculado.</string>
+    <string name="google_workbook_local_held">Hay cambios locales que requieren revisión. No se actualizó el archivo vinculado.</string>
 </resources>
