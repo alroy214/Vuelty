@@ -239,6 +239,48 @@ abstract class TravelDao {
             TripSyncPersistence.metadataFingerprint(metadataWithPrefix("")))
     }
 
+    /** Same-trip local lodging transfer review; no origin is minted by this read. */
+    @Transaction internal open fun reviewNativeLodgingImport(tripId:String,source:TripNativeLodgingTransfer.Source,
+        book:TripSyncIntegration.Workbook):TripNativeLodgingTransfer.ImportReview {
+        val anchor=readSyncAnchor(tripId) ?:return TripNativeLodgingTransfer.ImportReview.Blocked(
+            TripNativeLodgingTransfer.Block.INVALID_DOCUMENT_OR_TRIP)
+        if(syncFileAlreadyBoundElsewhere(source.binding.selectedFileId,tripId))return TripNativeLodgingTransfer.ImportReview.Blocked(TripNativeLodgingTransfer.Block.INVALID_DOCUMENT_OR_TRIP)
+        return TripNativeLodgingTransfer.reviewImport(anchor,googleForegroundOrigin(tripId),source,book)
+    }
+
+    @Transaction internal open fun reviewNativeLodgingExport(tripId:String,source:TripNativeLodgingTransfer.Source,
+        book:TripSyncIntegration.Workbook):TripNativeLodgingTransfer.ExportDecision {
+        val anchor=readSyncAnchor(tripId) ?:return TripNativeLodgingTransfer.ExportDecision.Blocked(
+            TripNativeLodgingTransfer.Block.INVALID_DOCUMENT_OR_TRIP)
+        if(syncFileAlreadyBoundElsewhere(source.binding.selectedFileId,tripId))
+            return TripNativeLodgingTransfer.ExportDecision.Blocked(TripNativeLodgingTransfer.Block.INVALID_DOCUMENT_OR_TRIP)
+        return TripNativeLodgingTransfer.reviewExport(anchor,googleForegroundOrigin(tripId),source,book)
+    }
+
+    /** Recompute exact reviewed source/anchor in the write transaction. A missing lifetime
+     * marker is a blocked write, not an invitation to mint one or accept identical recreation. */
+    @Transaction internal open fun commitNativeLodgingImport(tripId:String,source:TripNativeLodgingTransfer.Source,
+        book:TripSyncIntegration.Workbook,approvedKey:String):TripNativeLodgingTransfer.Result {
+        val plan=reviewNativeLodgingImport(tripId,source,book) as? TripNativeLodgingTransfer.ImportReview.Ready
+            ?:return TripNativeLodgingTransfer.Result.BLOCKED
+        if(plan.approvalKey!=approvedKey)return TripNativeLodgingTransfer.Result.STALE
+        if(plan.additions.isEmpty())return TripNativeLodgingTransfer.Result.NO_CHANGE
+        if(!plan.canCommit)return TripNativeLodgingTransfer.Result.BLOCKED
+        val before=readSyncAnchor(tripId)?:return TripNativeLodgingTransfer.Result.STALE
+        if(before.trip.revision!=plan.revision||googleForegroundOrigin(tripId)!=plan.origin)
+            return TripNativeLodgingTransfer.Result.STALE
+        val rows=plan.additions.map{it.row(tripId)}
+        check(rows.none{it.id in before.stays.map(StayRow::id)})
+        check(advance(tripId,plan.revision,plan.revision+1)==1)
+        rows.forEach(::upsertStay)
+        // An ignored/partial SQLite insert rolls back *all* stays and the one revision CAS.
+        val after=checkNotNull(readSyncAnchor(tripId))
+        check(after==before.copy(trip=before.trip.copy(revision=plan.revision+1),
+            stays=(before.stays+rows).sortedWith(compareBy(StayRow::checkIn,StayRow::id))))
+        check(googleForegroundOrigin(tripId)==plan.origin)
+        return TripNativeLodgingTransfer.Result.COMMITTED
+    }
+
     /** Durable review draft only. The revision CAS and all cells commit together or roll back. */
     @Transaction internal open fun stageSyncDraft(anchor: TripSyncAnchor,
         reviewed: TripSyncDraftReview): TripSyncDraftResult {
@@ -1209,6 +1251,13 @@ class TripRepository internal constructor(
         remote:TripSyncIntegration.Remote,approvedKey:String)=dao.commitLinkedTripRefresh(binding,priorVersion,remote,approvedKey)
 
     internal fun syncAnchor(tripId: String): TripSyncAnchor? = dao.readSyncAnchor(tripId)
+    internal fun prepareNativeLodgingImport(tripId:String,source:TripNativeLodgingTransfer.Source,
+        book:TripSyncIntegration.Workbook)=dao.reviewNativeLodgingImport(tripId,source,book)
+    internal fun prepareNativeLodgingExport(tripId:String,source:TripNativeLodgingTransfer.Source,
+        book:TripSyncIntegration.Workbook)=dao.reviewNativeLodgingExport(tripId,source,book)
+    internal fun commitReviewedNativeLodgingImport(tripId:String,source:TripNativeLodgingTransfer.Source,
+        book:TripSyncIntegration.Workbook,approvalKey:String)=dao.commitNativeLodgingImport(tripId,source,book,approvalKey)
+
     internal fun syncDraft(tripId: String): TripSyncDraftRead = dao.readSyncDraft(tripId)
     internal fun canonicalSync(tripId: String): TripSyncCanonicalRead = dao.readCanonicalSync(tripId)
     internal fun prepareCanonicalSync(tripId: String): TripSyncCanonicalReview = dao.reviewCanonicalSync(tripId)

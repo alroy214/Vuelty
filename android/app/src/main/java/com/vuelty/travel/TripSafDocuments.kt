@@ -233,6 +233,74 @@ internal class TripSafImportExport(private val documents:TripSafDocuments,privat
         return repo.commitReviewedCanonicalSync(review.binding.tripUid,localApprovalKey)
     }
 
+    /** Local-only selected-document lodging review. The future UI must display the exact
+     * additions and unchanged native fields, and explain BLOCKED reasons, before confirmation. */
+    internal class NativeLodgingImport internal constructor(val source:TripSafDocuments.Source,
+        val review:TripNativeLodgingTransfer.ImportReview)
+    internal sealed interface NativeLodgingExport {
+        data class Blocked(val reason:TripNativeLodgingTransfer.Block):NativeLodgingExport
+        class Ready internal constructor(val source:TripSafDocuments.Source,
+            val review:TripNativeLodgingTransfer.ExportReview,val approvalKey:String,
+            internal val bytes:ByteArray,internal val contentSha256:String):NativeLodgingExport
+    }
+
+    private fun nativeLodgingSource(source:TripSafDocuments.Source,tripId:String,codec:TripLocalDocumentCodec)=
+        TripNativeLodgingTransfer.Source(binding(source,tripId,codec),source.sourceVersion,source.contentSha256)
+
+    fun prepareNativeLodgingImport(source:TripSafDocuments.Source,tripId:String):NativeLodgingImport? {
+        if(!documents.unchanged(source))return null
+        val codec=codecs[source.format]?:return null
+        val exact=nativeLodgingSource(source,tripId,codec)
+        return nativeLodgingDocumentOrNull {
+            val book=codec.decode(exact.binding,exact.version,source.bytes())
+            NativeLodgingImport(source,repo.prepareNativeLodgingImport(tripId,exact,book))
+        }
+    }
+
+    fun commitReviewedNativeLodgingImport(selection:NativeLodgingImport,approvalKey:String):TripNativeLodgingTransfer.Result {
+        val prior=selection.review as? TripNativeLodgingTransfer.ImportReview.Ready
+            ?:return TripNativeLodgingTransfer.Result.BLOCKED
+        if(prior.approvalKey!=approvalKey||!documents.unchanged(selection.source))
+            return TripNativeLodgingTransfer.Result.STALE
+        val codec=codecs[selection.source.format]?:return TripNativeLodgingTransfer.Result.INVALID
+        val exact=nativeLodgingSource(selection.source,prior.tripId,codec)
+        if(exact!=prior.source)return TripNativeLodgingTransfer.Result.STALE
+        return nativeLodgingDocumentOrNull {
+            val book=codec.decode(exact.binding,exact.version,selection.source.bytes())
+            repo.commitReviewedNativeLodgingImport(prior.tripId,exact,book,approvalKey)
+        }?:TripNativeLodgingTransfer.Result.BLOCKED
+    }
+
+    /** Read real native stays and encode a separate copy, never the source. XLSX shape migration
+     * is intentionally still refused by the existing literal template codec. */
+    fun prepareNativeLodgingExportCopy(source:TripSafDocuments.Source,tripId:String):NativeLodgingExport? {
+        if(!documents.unchanged(source))return null
+        val codec=codecs[source.format]?:return null
+        val exact=nativeLodgingSource(source,tripId,codec)
+        return nativeLodgingDocumentOrNull {
+            val book=codec.decode(exact.binding,exact.version,source.bytes())
+            val decision=repo.prepareNativeLodgingExport(tripId,exact,book)
+            val review=when(decision){
+                is TripNativeLodgingTransfer.ExportDecision.Blocked->return NativeLodgingExport.Blocked(decision.reason)
+                is TripNativeLodgingTransfer.ExportReview->decision
+            }
+            val bytes=codec.encodeFromTemplate(exact.binding,exact.version,source.bytes(),review.workbook)
+            val sha=TripSafBytes.hash(bytes)
+            val key=TripSyncPersistence.digest(listOf("native-stay-copy-bytes/1",review.approvalKey,sha))
+            NativeLodgingExport.Ready(source,review,key,bytes.clone(),sha)
+        }
+    }
+    fun exportReviewedNativeLodgingCopy(selection:NativeLodgingExport.Ready,approvalKey:String,
+        destination:TripCreatedDestination):TripSafBytes.Result {
+        if(approvalKey!=selection.approvalKey||destination.format!=selection.source.format||
+            TripSafBytes.hash(selection.bytes)!=selection.contentSha256)return TripSafBytes.Result.INVALID
+        val fresh=prepareNativeLodgingExportCopy(selection.source,selection.review.tripId) as? NativeLodgingExport.Ready
+            ?:return TripSafBytes.Result.STALE
+        if(fresh.review!=selection.review||fresh.approvalKey!=approvalKey||
+            !fresh.bytes.contentEquals(selection.bytes))return TripSafBytes.Result.STALE
+        return documents.exportNew(selection.source,destination,selection.bytes)
+    }
+
     /** Preserve all non-owned workbook content through the reviewed codec. Output a separate copy.
      * Never use an old canonical snapshot after local edits. */
     fun prepareExportCopy(source:TripSafDocuments.Source,tripId:String):ExportReview? {
