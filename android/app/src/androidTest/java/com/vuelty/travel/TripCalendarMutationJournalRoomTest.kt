@@ -1692,6 +1692,7 @@ class TripCalendarMutationJournalRoomTest {
                     assertEquals(prior.remoteEtag,wire.writes.last().ifMatch)
                     assertEquals(2,wire.writes.size)
                     val exchanges=wire.exchanges
+                    // A verified receipt retires the original candidate: replay must neither reauthorize nor reach the wire.
                     assertEquals(GoogleCalendarWriterStatus.STALE,sendNativeCalendarForegroundUpdate(
                         db,coordinator,writer,access,candidate,{true},{authorizations++;auth},wire))
                     assertEquals(2,authorizations);assertEquals(exchanges,wire.exchanges)
