@@ -47,12 +47,17 @@ internal class GoogleForegroundController(private val tripUid:String,private val
     }
     private val localObservation=GoogleForegroundLocalObservationGate()
     private var localObservationToken by mutableStateOf<Any?>(null)
+    private val workbookObservation=GoogleWorkbookLocalObservationGate()
+    private var workbookObservationToken by mutableStateOf<Any?>(null)
     private fun publish(next:GoogleForegroundTransition){
         localObservationToken=localObservation.observe(next.environment)
+        workbookObservationToken=workbookObservation.observe(next.environment)
         latest=next;state=next
     }
     fun localObservationToken():Any?=localObservationToken
     fun currentLocalObservation(token:Any):Boolean=localObservation.current(token)
+    fun workbookLocalObservationToken():Any?=workbookObservationToken
+    fun currentWorkbookLocalObservation(token:Any):Boolean=workbookObservation.current(token)
     fun observe(resumed:Boolean,network:Boolean){
         if(disposed)return
         publish(state.observe(GoogleForegroundEnvironment(tripUid,resumed,network,state.environment.manualOwner)))
@@ -179,7 +184,11 @@ internal data class GoogleForegroundCard(
     val status:GoogleForegroundStatus,val toggle:(Boolean)->Unit,val retry:()->Unit,val open:()->Unit,
     val localOutboxStatus:TripCalendarLocalOutboxStatus?=null,
     val writer:GoogleCalendarForegroundWriterCard?=null,
+    val workbookLocalStatus:TripWorkbookLocalOutboxStatus?=null,
 ){
+    /** Missing/retired local observation cannot reopen dirty selected-workbook actions. */
+    val workbookActionsHeld:Boolean get()=provider==GoogleForegroundProvider.DRIVE&&optedIn&&
+        workbookLocalStatus!=TripWorkbookLocalOutboxStatus.Unchanged
     val localAttention:GoogleForegroundLocalAttention? get() =
         if(provider==GoogleForegroundProvider.CALENDAR&&optedIn&&!forgetFailed)
             googleForegroundLocalAttention(localOutboxStatus) else null
@@ -232,6 +241,13 @@ internal data class GoogleCalendarForegroundWriterCard(
                     GoogleForegroundStatus.WAITING->R.string.google_foreground_waiting
                     GoogleForegroundStatus.UNAVAILABLE->R.string.google_foreground_unavailable
                 }))
+                if(card.provider==GoogleForegroundProvider.DRIVE&&card.optedIn){
+                    when(card.workbookLocalStatus){
+                        is TripWorkbookLocalOutboxStatus.Pending -> Text(stringResource(R.string.google_workbook_local_pending))
+                        TripWorkbookLocalOutboxStatus.HeldForReview -> Text(stringResource(R.string.google_workbook_local_held))
+                        else -> Unit
+                    }
+                }
                 card.localAttention?.let{attention->
                     Text(stringResource(when(attention){
                         GoogleForegroundLocalAttention.CHANGES->R.string.google_foreground_local_changes
@@ -266,8 +282,10 @@ internal data class GoogleCalendarForegroundWriterCard(
                     }
                 }
                 Row{
-                    if(card.optedIn)TextButton(enabled=!card.working,onClick=card.retry){Text(stringResource(R.string.google_foreground_retry))}
-                    TextButton(enabled=!card.working,onClick=card.open){Text(stringResource(if(card.reviewAvailable)R.string.google_foreground_review else R.string.google_foreground_open))}
+                    if(!card.workbookActionsHeld){
+                        if(card.optedIn)TextButton(enabled=!card.working,onClick=card.retry){Text(stringResource(R.string.google_foreground_retry))}
+                        TextButton(enabled=!card.working,onClick=card.open){Text(stringResource(if(card.reviewAvailable)R.string.google_foreground_review else R.string.google_foreground_open))}
+                    }
                 }
             }
         }

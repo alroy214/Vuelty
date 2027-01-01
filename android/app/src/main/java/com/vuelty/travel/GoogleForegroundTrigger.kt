@@ -59,6 +59,22 @@ internal class GoogleForegroundLocalObservationGate {
     fun current(token: Any): Boolean = current === token
 }
 
+/** Local workbook edits survive offline/online transitions; no provider ticket is issued.
+ * Manual, paused, disposed and trip transitions retire the exact observation token. */
+internal class GoogleWorkbookLocalObservationGate {
+    private var selectedTrip:String?=null
+    @Volatile private var current:Any?=null
+    fun observe(next:GoogleForegroundEnvironment):Any? {
+        val trip=next.tripUid?.takeIf{next.resumed&&!next.manualOwner}
+        if(trip!=selectedTrip){
+            selectedTrip=trip
+            current=trip?.let{Any()}
+        }
+        return current
+    }
+    fun current(token:Any)=current===token
+}
+
 internal enum class GoogleForegroundAuthDisposition { STOP, RECONNECT, AUTHORIZED }
 internal fun foregroundAuthDisposition(active:Boolean,hasResolution:Boolean,scopes:List<String>,
     expected:String,hasServerCode:Boolean):GoogleForegroundAuthDisposition=when {

@@ -299,6 +299,21 @@ abstract class TravelDao {
         return TripSyncCanonical.read(anchor,state,syncCanonicalRows(tripId))
     }
 
+    /** Local-only read; does not relax provider connection evidence or modify the journal. */
+    @Transaction internal open fun readWorkbookLocalOutbox(binding:GoogleTripReadContract.Binding,
+        expectedOrigin:TripGoogleForegroundOrigin):TripWorkbookLocalOutboxStatus {
+        val tripId=binding.tripUid
+        if(googleForegroundOrigin(tripId)!=expectedOrigin)return TripWorkbookLocalOutboxStatus.Unavailable
+        val anchor=readSyncAnchor(tripId)?:return TripWorkbookLocalOutboxStatus.Unavailable
+        if(anchor.trip.demo||syncFileAlreadyBoundElsewhere(binding.canonicalBinding().selectedFileId,tripId))
+            return TripWorkbookLocalOutboxStatus.Unavailable
+        val state=syncCanonicalState(tripId)?:return TripWorkbookLocalOutboxStatus.Unavailable
+        val journal=syncJournal(tripId)
+        val context=if(journal?.state==TripSyncCanonical.LOCAL_ONLY&&journal.reviewKey==state.sourceReviewKey)
+            TripSyncCanonical.continuation(anchor,state,syncCanonicalRows(tripId)) else null
+        return workbookLocalOutboxIdentity(state,binding,expectedOrigin,context)
+    }
+
     @Transaction internal open fun canonicalContinuation(tripId: String): TripSyncCanonicalContext? {
         val anchor=readSyncAnchor(tripId) ?: return null
         val prior=syncCanonicalState(tripId) ?: return null

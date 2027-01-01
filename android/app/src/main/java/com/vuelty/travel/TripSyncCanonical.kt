@@ -129,7 +129,8 @@ internal object TripSyncCanonical {
                 val now=actual.asEvent()
                 require(previous.date==now.date&&previous.start==now.start&&previous.end==now.end&&
                     original.interval()!=null&&original.interval()==actual.resolved())
-                val changed=original.copy(title=now.title,category=now.category,colorHex=DriveTripSyncSchema.lightColor(now.category),
+                val changed=original.copy(title=now.title,category=now.category,
+                    colorHex=if(now.category==original.category)original.colorHex else DriveTripSyncSchema.lightColor(now.category),
                     location=now.location,notes=now.notes)
                 if(changed.sameContent(original))original else {
                     require(original.revision<Long.MAX_VALUE);changed.copy(revision=original.revision+1)
