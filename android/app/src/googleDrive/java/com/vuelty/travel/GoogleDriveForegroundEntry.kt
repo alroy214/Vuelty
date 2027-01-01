@@ -11,6 +11,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.buffer
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
@@ -128,6 +133,34 @@ internal fun googleDriveForegroundSupported()=true
             }
         }finally{working=false}
     }
+    // This observer is strictly local: the remembered read-only opt-in and exact selected
+    // incarnation scope only admission. Dirty canonical rows never become provider authority.
+    val observationToken=controller.workbookLocalObservationToken()
+    var localWorkbookStatus by remember(tripUid,access,observationToken,currentRoute?.binding,changing){
+        mutableStateOf<TripWorkbookLocalOutboxStatus?>(null)
+    }
+    LaunchedEffect(access,observationToken,currentRoute?.binding,changing){
+        localWorkbookStatus=null
+        val selected=currentRoute?:return@LaunchedEffect
+        val permit=access?:return@LaunchedEffect
+        val token=observationToken?:return@LaunchedEffect
+        val origin=selected.origin?:return@LaunchedEffect
+        if(changing||selected.forgetFailed)return@LaunchedEffect
+        val db=TravelDatabase.get(context.applicationContext)
+        fun current()=controller.currentWorkbookLocalObservation(token)&&
+            permissions.current(permit)&&runCatching{bindingStore.lookup(tripUid)==selected.binding}.getOrDefault(false)
+        try{
+            db.invalidationTracker.createFlow("trips","events","stays","metadata","trip_google_foreground_origin",
+                "trip_sync_canonical","trip_sync_canonical_rows","trip_sync_journal")
+                .map{
+                    if(!current())TripWorkbookLocalOutboxStatus.Unavailable
+                    else db.travelDao().readWorkbookLocalOutbox(selected.binding,origin).takeIf{current()}
+                        ?:TripWorkbookLocalOutboxStatus.Unavailable
+                }.distinctUntilChanged().flowOn(Dispatchers.IO).buffer(0).collect { value ->
+                    localWorkbookStatus=if(withContext(Dispatchers.IO){current()})value else null
+                }
+        }finally{localWorkbookStatus=null}
+    }
     fun open(){
         val chosen=route?:return
         if(!controller.beginManual())return
@@ -150,7 +183,9 @@ internal fun googleDriveForegroundSupported()=true
     }
     val selected=currentRoute?:return null
     return GoogleForegroundCard(GoogleForegroundProvider.DRIVE,selected.access!=null,working||changing,
-        selected.forgetFailed,if(selected.eligible)status else GoogleForegroundStatus.WAITING,toggle={on->
+        selected.forgetFailed,if(selected.access!=null&&localWorkbookStatus!=TripWorkbookLocalOutboxStatus.Unchanged)
+            GoogleForegroundStatus.WAITING
+            else if(selected.eligible)status else GoogleForegroundStatus.WAITING,toggle={on->
             val lease=selected.lease
             if(on&&!selected.eligible){status=GoogleForegroundStatus.WAITING}
             else if(lease==null){if(on)open()}else if(!changing){
@@ -170,5 +205,6 @@ internal fun googleDriveForegroundSupported()=true
                     }finally{changing=false}
                 }
             }
-        },retry={controller.retry(GoogleForegroundProvider.DRIVE)},open=::open)
+        },retry={controller.retry(GoogleForegroundProvider.DRIVE)},open=::open,
+        workbookLocalStatus=localWorkbookStatus)
 }

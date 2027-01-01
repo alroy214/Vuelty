@@ -53,6 +53,10 @@ final class XlsxLiteralWorkbook {
     }
     private static List<String> words(String csv) { return Collections.unmodifiableList(Arrays.asList(csv.split(","))); }
     static List<String> headers(String name) { return HEADERS.get(name); }
+    private static final List<String> LODGING_HEADERS=words("schema_version,trip_uid,stay_uid,check_in,check_out,city,area,scenario,status,revision,deleted,lodging_name,lodging_address,lodging_reference");
+    private static boolean validHeaders(String name,List<String> header){
+        return HEADERS.get(name).equals(header)||name.equals("Stays")&&LODGING_HEADERS.equals(header);
+    }
 
     static final class Table {
         final List<String> header;
@@ -500,7 +504,8 @@ final class XlsxLiteralWorkbook {
     private static Table readTable(Document doc,String name,List<String> shared) throws IOException {
         require(S.equals(doc.getDocumentElement().getNamespaceURI()),"Worksheet namespace");
         Element sheetData=one(doc.getDocumentElement(),"sheetData");
-        int width=HEADERS.get(name).size(); List<List<String>> rows=new ArrayList<>();
+        List<String> widest=name.equals("Stays")?LODGING_HEADERS:HEADERS.get(name);
+        int width=widest.size(); List<List<String>> rows=new ArrayList<>();
         int previous=0; boolean gap=false; long total=0;
         for(Element row:direct(sheetData)) {
             require(S.equals(row.getNamespaceURI())&&"row".equals(row.getLocalName()),"Unsupported sheetData element");
@@ -517,7 +522,7 @@ final class XlsxLiteralWorkbook {
                 Matcher m=CELL.matcher(cell.getAttribute("r"));require(m.matches(),"Invalid cell coordinate");
                 int c=col(m.group(1));
                 require(Integer.parseInt(m.group(2))==index&&cols.add(c),"Cell coordinate mismatch");
-                String v=value(cell,shared,c<width?HEADERS.get(name).get(c):"",index==1);
+                String v=value(cell,shared,c<width?widest.get(c):"",index==1);
                 require(c<width||v.isEmpty(),"Extra owned column");
                 if(c<width){cells.set(c,v);total+=v.length();nonempty|=!v.isEmpty();}
             }
@@ -527,7 +532,17 @@ final class XlsxLiteralWorkbook {
                 rows.add(cells);
             } else if(index<=rows.size()+1)gap=true;
         }
-        require(!rows.isEmpty()&&rows.get(0).equals(HEADERS.get(name)),"Exact owned headers required");
+        require(!rows.isEmpty(),"Exact owned headers required");
+        if(name.equals("Stays")&&!rows.get(0).equals(LODGING_HEADERS)){
+            int legacyWidth=HEADERS.get(name).size();
+            List<List<String>> legacyRows=new ArrayList<>();
+            for(List<String> row:rows){
+                require(row.subList(legacyWidth,width).stream().allMatch(String::isEmpty),"Extra owned column");
+                legacyRows.add(new ArrayList<>(row.subList(0,legacyWidth)));
+            }
+            rows=legacyRows;
+        }
+        require(validHeaders(name,rows.get(0)),"Exact owned headers required");
         List<List<String>> data=rows.subList(1,rows.size());
         require(!name.equals("Trip")||data.size()==1,"Exactly one Trip row required");
         return new Table(rows.get(0),data);
@@ -558,7 +573,7 @@ final class XlsxLiteralWorkbook {
         int count=0; long chars=0,bytes=0;
         for(Map.Entry<String,List<String>> entry:HEADERS.entrySet()){
             Table t=tables.get(entry.getKey());
-            require(t!=null&&t.header.equals(entry.getValue()),"Header mismatch");
+            require(t!=null&&validHeaders(entry.getKey(),t.header),"Header mismatch");
             require(!entry.getKey().equals("Trip")||t.rows.size()==1,"Exactly one Trip row");
             if(!entry.getKey().equals("Trip"))count+=t.rows.size();
             Set<String> ids=new HashSet<>();
@@ -684,6 +699,8 @@ final class XlsxLiteralWorkbook {
         for(String name:HEADERS.keySet()){
             String path=original.sheetPaths.get(name);
             Table old=original.tables.get(name),table=replacement.get(name);
+            // Shape migration is a separate explicit operation, never part of a replacement export.
+            require(old.header.equals(table.header),"Owned header migration is not authorized");
             if(old.rows.equals(table.rows))continue;
             changed=true;
             require(!original.dependentFormulaOrName||!original.manualCalculation,
@@ -705,7 +722,8 @@ final class XlsxLiteralWorkbook {
         byte[] exported=bytes.toByteArray();
         require(exported.length<=MAX_INPUT,"Export size limit");
         Parsed checked=read(exported);
-        for(String name:HEADERS.keySet())require(checked.tables.get(name).rows.equals(replacement.get(name).rows),"Roundtrip mismatch");
+        for(String name:HEADERS.keySet())require(checked.tables.get(name).header.equals(replacement.get(name).header)&&
+            checked.tables.get(name).rows.equals(replacement.get(name).rows),"Roundtrip mismatch");
         Set<String> owned=new HashSet<>();for(String name:HEADERS.keySet())owned.add(original.sheetPaths.get(name));
         for(Map.Entry<String,byte[]> e:original.parts.entrySet())if(!owned.contains(e.getKey()))
             require(Arrays.equals(e.getValue(),checked.parts.get(e.getKey())),"Unrelated part changed");

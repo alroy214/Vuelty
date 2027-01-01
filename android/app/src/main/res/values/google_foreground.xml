@@ -27,4 +27,6 @@
     <string name="google_foreground_writer_review">Automatic updates paused. Review the connection before enabling again.</string>
     <string name="google_foreground_writer_disable_failed">Could not disable automatic updates. Try again; updates are paused in this session.</string>
     <string name="google_foreground_writer_enable_failed">Could not enable automatic updates.</string>
+    <string name="google_workbook_local_pending">Local changes saved for review. The linked file has not been updated.</string>
+    <string name="google_workbook_local_held">Some local changes need review. The linked file has not been updated.</string>
 </resources>

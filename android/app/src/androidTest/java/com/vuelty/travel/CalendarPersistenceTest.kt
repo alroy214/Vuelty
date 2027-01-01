@@ -39,8 +39,95 @@ class CalendarPersistenceTest {
         db.close();open()
         val restored=repo.workspace(t.id)
         assertEquals(t,restored.trip)
-        assertEquals(CalendarSnapshot(1,listOf(e)),restored.calendar)
+        assertEquals(CalendarSnapshot(2,listOf(e)),restored.calendar)
         assertEquals(listOf(stay),restored.stays)
+    }
+    @Test fun actualStaySaveAndDeleteAdvanceOnlyRealMutationsAndRetireStaleCalendarProposal(){
+        val t=trip();val other=trip()
+        assertTrue(repo.create(t));assertTrue(repo.create(other))
+        val stay=Stay(name="Original hotel",checkIn=day,checkOut=day.plusDays(2),
+            address="Original address",reference="Original reference")
+        assertTrue(repo.saveStay(t.id,stay))
+        assertEquals(1L,repo.workspace(t.id).calendar.revision)
+        assertTrue(repo.saveStay(t.id,stay))
+        assertEquals(1L,repo.workspace(t.id).calendar.revision)
+        assertFalse(repo.saveStay(t.id,Stay(name="Overlap",checkIn=day,checkOut=day.plusDays(1))))
+        assertFalse(repo.saveStay(t.id,stay.copy(checkOut=day)))
+        assertFalse(repo.deleteStay(t.id,"missing"))
+        assertEquals(1L,repo.workspace(t.id).calendar.revision)
+        assertEquals(listOf(stay),repo.stays(t.id))
+        val edited=stay.copy(name="Edited hotel",address="Edited address",reference="Edited reference")
+        val staleBeforeEdit=CalendarSnapshot(2,listOf(event()))
+        assertTrue(repo.saveStay(t.id,edited))
+        assertEquals(2L,repo.workspace(t.id).calendar.revision)
+        assertFalse(repo.persist(t.id,staleBeforeEdit))
+        assertEquals(listOf(edited),repo.stays(t.id))
+        val staleBeforeDelete=CalendarSnapshot(3,listOf(event()))
+        assertTrue(repo.deleteStay(t.id,stay.id))
+        assertEquals(3L,repo.workspace(t.id).calendar.revision)
+        assertFalse(repo.persist(t.id,staleBeforeDelete))
+        assertFalse(repo.deleteStay(t.id,stay.id))
+        assertEquals(3L,repo.workspace(t.id).calendar.revision)
+        assertTrue(repo.workspace(t.id).calendar.events.isEmpty())
+        assertTrue(repo.stays(t.id).isEmpty())
+        assertEquals(0L,repo.workspace(other.id).calendar.revision)
+
+        // An exhausted CAS cannot write or delete any actual lodging record.
+        assertTrue(repo.saveStay(other.id,stay))
+        assertEquals(1,db.travelDao().advance(other.id,1,Long.MAX_VALUE))
+        assertFalse(repo.saveStay(other.id,edited))
+        assertFalse(repo.deleteStay(other.id,stay.id))
+        assertEquals(listOf(stay),repo.stays(other.id))
+        assertEquals(Long.MAX_VALUE,repo.workspace(other.id).calendar.revision)
+        db.close();open()
+        assertEquals(3L,repo.workspace(t.id).calendar.revision)
+        assertTrue(repo.stays(t.id).isEmpty())
+        assertEquals(listOf(stay),repo.stays(other.id))
+        assertEquals(Long.MAX_VALUE,repo.workspace(other.id).calendar.revision)
+    }
+    @Test fun ignoredStayWritesRollBackRevisionAndKeepExactLodgingRows(){
+        val t=trip();assertTrue(repo.create(t))
+        val stay=Stay(name="Hotel",checkIn=day,checkOut=day.plusDays(1),
+            address="Original address",reference="Original reference")
+        val sql=db.openHelper.writableDatabase
+        sql.execSQL("CREATE TRIGGER fixture_ignore_stay_insert BEFORE INSERT ON stays BEGIN SELECT RAISE(IGNORE); END")
+        try{
+            assertTrue(runCatching{repo.saveStay(t.id,stay)}.isFailure)
+            assertEquals(0L,repo.workspace(t.id).calendar.revision)
+            assertTrue(repo.stays(t.id).isEmpty())
+        }finally{sql.execSQL("DROP TRIGGER fixture_ignore_stay_insert")}
+        assertTrue(repo.saveStay(t.id,stay))
+        assertEquals(1L,repo.workspace(t.id).calendar.revision)
+        assertEquals(listOf(stay),repo.stays(t.id))
+
+        val edited=stay.copy(name="Edited",address="Edited address",reference="Edited reference")
+        // Cover both insert-side and update-side ORM upsert paths deterministically.
+        sql.execSQL("CREATE TRIGGER fixture_ignore_stay_reinsert BEFORE INSERT ON stays BEGIN SELECT RAISE(IGNORE); END")
+        sql.execSQL("CREATE TRIGGER fixture_ignore_stay_update BEFORE UPDATE ON stays BEGIN SELECT RAISE(IGNORE); END")
+        try{
+            assertTrue(runCatching{repo.saveStay(t.id,edited)}.isFailure)
+            assertEquals(1L,repo.workspace(t.id).calendar.revision)
+            assertEquals(listOf(stay),repo.stays(t.id))
+        }finally{
+            sql.execSQL("DROP TRIGGER fixture_ignore_stay_update")
+            sql.execSQL("DROP TRIGGER fixture_ignore_stay_reinsert")
+        }
+        assertTrue(repo.saveStay(t.id,edited))
+        assertEquals(2L,repo.workspace(t.id).calendar.revision)
+        assertEquals(listOf(edited),repo.stays(t.id))
+
+        sql.execSQL("CREATE TRIGGER fixture_ignore_stay_delete BEFORE DELETE ON stays BEGIN SELECT RAISE(IGNORE); END")
+        try{
+            assertTrue(runCatching{repo.deleteStay(t.id,stay.id)}.isFailure)
+            assertEquals(2L,repo.workspace(t.id).calendar.revision)
+            assertEquals(listOf(edited),repo.stays(t.id))
+        }finally{sql.execSQL("DROP TRIGGER fixture_ignore_stay_delete")}
+        assertTrue(repo.deleteStay(t.id,stay.id))
+        assertEquals(3L,repo.workspace(t.id).calendar.revision)
+        assertTrue(repo.stays(t.id).isEmpty())
+        db.close();open()
+        assertEquals(3L,repo.workspace(t.id).calendar.revision)
+        assertTrue(repo.stays(t.id).isEmpty())
     }
     @Test fun independentTripsAndStaleRevision(){
         val a=trip();val b=trip();val e=event()

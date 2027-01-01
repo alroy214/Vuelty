@@ -160,7 +160,7 @@ internal object TripSyncPersistence {
                 cells(row).also { require(it[2]==row.rowUid) }
             })
         require(core.trip.tripUid==tripId)
-        fun extra(kind: TripSyncExtras.Kind)=TripSyncExtras.decode(kind,kind.headers,
+        fun extra(kind: TripSyncExtras.Kind)=TripSyncExtras.decodeStored(kind,
             rows.filter { it.section==kind.name }.map { row ->
                 cells(row).also { require(it[2]==row.rowUid) }
             })

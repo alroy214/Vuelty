@@ -7,6 +7,10 @@ import java.util.Currency
 /** Pure companion to the trip/event contract. Does not perform booking, storage, or transport. */
 internal object TripSyncExtras {
     const val VERSION = "vuelty-sync-proposal/1"
+    // STAY-only extension; never modifies the version or exact cells of a legacy row.
+    const val LODGING_VERSION = "vuelty-stay/2"
+    val lodgingFields = listOf("lodging_name","lodging_address","lodging_reference")
+    val lodgingHeaders get() = Kind.STAY.headers + lodgingFields
     const val MAX_ROWS = 500
     const val MAX_CHARS = 2_000_000L
     private val code = Regex("[A-Za-z0-9][A-Za-z0-9_.:@-]{0,127}")
@@ -23,9 +27,55 @@ internal object TripSyncExtras {
         val headers get() = listOf("schema_version","trip_uid",uid) + fields + listOf("revision","deleted")
     }
 
+    data class NativeLodging(val name: String,val address: String,val reference: String)
+
     data class Row(val kind: Kind, val tripUid: String, val uid: String,
-        val fields: Map<String,String>, val revision: Long, val deleted: Boolean) {
+        val fields: Map<String,String>, val revision: Long, val deleted: Boolean,
+        val nativeLodging: NativeLodging? = null) {
         val protected get() = kind == Kind.STAY && fields["status"] == "CONFIRMED"
+    }
+
+    /** A native stay carries no implied workbook city, area, scenario or booking status.
+     * Empty optional metadata cells denote unknown; the name/address/reference are literal.
+     * This descriptor is interchange data, not permission to project or book a stay. */
+    fun fromNativeStay(tripUid:String,stay:Stay,revision:Long,deleted:Boolean=false,
+        city:String?=null,area:String?=null,scenario:String?=null,status:String?=null):Row = normalize(
+        Row(Kind.STAY,tripUid,stay.id,mapOf(
+            "check_in" to stay.checkIn.toString(),"check_out" to stay.checkOut.toString(),
+            "city" to city.orEmpty(),"area" to area.orEmpty(),"scenario" to scenario.orEmpty(),
+            "status" to status.orEmpty()),revision,deleted,NativeLodging(stay.name,stay.address,stay.reference)))
+
+    /** V1 has no native identity/details to reconstruct. V2 tombstones are not live stays. */
+    fun nativeStay(row:Row):Stay? = normalize(row).let { checked ->
+        val lodging=checked.nativeLodging ?: return@let null
+        if(checked.deleted)return@let null
+        Stay(checked.uid,lodging.name,dateValue(checked.fields.getValue("check_in")),
+            dateValue(checked.fields.getValue("check_out")),lodging.address,lodging.reference)
+    }
+
+    fun rowHeaders(row:Row):List<String> = if(row.nativeLodging!=null)lodgingHeaders else row.kind.headers
+
+    fun tableHeaders(kind:Kind,rows:List<Row>):List<String> =
+        if(kind==Kind.STAY&&rows.any{it.nativeLodging!=null})lodgingHeaders else kind.headers
+
+    /** V1 rows inside a V2 table retain their own tag and empty extension columns. */
+    fun encodeTableRow(row:Row,header:List<String>):List<String>{
+        val canonical=rowHeaders(row)
+        require(header==canonical || row.kind==Kind.STAY&&canonical==Kind.STAY.headers&&header==lodgingHeaders)
+        return encode(row)+List(header.size-canonical.size){""}
+    }
+
+    /** Persisted rows use their own exact tag and width, rather than a mutable table header. */
+    fun decodeStored(kind:Kind,rows:List<List<String>>):List<Row>{
+        require(rows.size<=MAX_ROWS)
+        val parsed=rows.map{cells->
+            val header=if(kind==Kind.STAY&&cells.firstOrNull()==LODGING_VERSION)lodgingHeaders else kind.headers
+            decode(kind,header,listOf(cells)).single()
+        }
+        require(parsed.map(Row::uid).distinct().size==parsed.size)
+        require(rows.sumOf{row->row.sumOf{it.length.toLong()}}<=MAX_CHARS)
+        require(parsed.sumOf{encodedChars(it)}<=MAX_CHARS)
+        return parsed
     }
 
     data class Snapshot(val tripUid: String, val first: LocalDate, val last: LocalDate,
@@ -37,8 +87,9 @@ internal object TripSyncExtras {
         }
         fun activeStays(scenario: String): List<Row> {
             require(code.matches(scenario))
-            return stays.filter { !it.deleted && (it.fields["scenario"] == "ALL" ||
-                it.fields["scenario"] == scenario) }
+            return stays.filter { !it.deleted &&
+                (it.nativeLodging==null || it.fields["status"].orEmpty().isNotEmpty()) &&
+                (it.fields["scenario"] == "ALL" || it.fields["scenario"] == scenario) }
         }
         fun activeChecklist(scenario: String): List<Row> {
             require(code.matches(scenario))
@@ -48,12 +99,26 @@ internal object TripSyncExtras {
     }
 
     fun decode(kind: Kind, header: List<String>, cells: List<List<String>>): List<Row> {
-        require(header.size == kind.headers.size && header.toSet() == kind.headers.toSet())
+        val extended=kind==Kind.STAY&&header.size==lodgingHeaders.size&&header.toSet()==lodgingHeaders.toSet()
+        require(extended || header.size==kind.headers.size&&header.toSet()==kind.headers.toSet())
+        // Reject an ambiguous empty/legacy-only V2 table rather than silently downgrade it on export.
+        if(extended)require(cells.any{it.getOrNull(header.indexOf("schema_version"))==LODGING_VERSION})
         require(cells.size <= MAX_ROWS && cells.all { it.size == header.size })
         require(cells.sumOf { row -> row.sumOf { it.length.toLong() } } <= MAX_CHARS)
         return cells.map { values ->
             val map = header.zip(values).toMap()
-            require(map.getValue("schema_version") == VERSION)
+            val version=map.getValue("schema_version")
+            val lodging=when(version){
+                VERSION -> {
+                    if(extended)require(lodgingFields.all{map.getValue(it).isEmpty()})
+                    null
+                }
+                LODGING_VERSION -> {
+                    require(extended)
+                    NativeLodging(map.getValue("lodging_name"),map.getValue("lodging_address"),map.getValue("lodging_reference"))
+                }
+                else -> error("Unknown extra row version")
+            }
             val revision = map.getValue("revision")
             require(rev.matches(revision))
             val deleted = when(map.getValue("deleted")) {
@@ -62,12 +127,14 @@ internal object TripSyncExtras {
                 else -> throw IllegalArgumentException("Invalid deletion flag")
             }
             normalize(Row(kind,map.getValue("trip_uid"),map.getValue(kind.uid),
-                kind.fields.associateWith { map.getValue(it) },revision.toLong(),deleted))
+                kind.fields.associateWith { map.getValue(it) },revision.toLong(),deleted,lodging))
         }.also { require(it.map(Row::uid).distinct().size == it.size) }
     }
     fun encode(row: Row): List<String> = normalize(row).let { r ->
-        listOf(VERSION,r.tripUid,r.uid) + r.kind.fields.map(r.fields::getValue) +
-            listOf(r.revision.toString(),r.deleted.toString())
+        val lodging=r.nativeLodging
+        listOf(if(lodging==null)VERSION else LODGING_VERSION,r.tripUid,r.uid) +
+            r.kind.fields.map(r.fields::getValue) + listOf(r.revision.toString(),r.deleted.toString()) +
+            (lodging?.let{listOf(it.name,it.address,it.reference)} ?: emptyList())
     }
 
     private fun dateValue(v: String): LocalDate {
@@ -87,15 +154,24 @@ internal object TripSyncExtras {
         require(code.matches(row.tripUid) && code.matches(row.uid) && row.revision >= 0)
         require(row.fields.keys == row.kind.fields.toSet())
         require(row.fields.values.all { it.length <= 8192 && '\u0000' !in it })
+        row.nativeLodging?.let{
+            require(row.kind==Kind.STAY && it.name.isNotBlank())
+            fun validLiteral(value:String)=value.length<=8192 && value.codePoints().allMatch{cp->
+                cp==0x9||cp==0xA||cp==0xD||cp in 0x20..0xD7FF||cp in 0xE000..0xFFFD||cp in 0x10000..0x10FFFF
+            }
+            require((listOf(it.name,it.address,it.reference)+row.fields.values).all(::validLiteral))
+        }
         val f = row.fields.toMutableMap()
         fun value(key: String) = f.getValue(key)
         fun nonblank(key: String) { require(value(key).isNotBlank()) }
         when (row.kind) {
             Kind.STAY -> {
                 require(dateValue(value("check_in")) < dateValue(value("check_out")))
-                nonblank("city")
-                require(code.matches(value("scenario")))
-                require(value("status") in setOf("PLAN","CANDIDATE","CONFIRMED","CONDITIONAL"))
+                if(row.nativeLodging==null)nonblank("city")
+                else require(value("city").isEmpty()||value("city").isNotBlank())
+                require(code.matches(value("scenario")) || row.nativeLodging!=null&&value("scenario").isEmpty())
+                require(value("status") in setOf("PLAN","CANDIDATE","CONFIRMED","CONDITIONAL") ||
+                    row.nativeLodging!=null&&value("status").isEmpty())
             }
             Kind.BUDGET -> {
                 require(category.matches(value("category")))
@@ -165,10 +241,12 @@ internal object TripSyncExtras {
     }
 
     private fun encodedChars(row: Row): Long = encode(row).sumOf { it.length.toLong() }
-    private fun headerChars(): Long = Kind.entries.sumOf { kind -> kind.headers.sumOf { it.length.toLong() } }
+    private fun headerChars(extended:Boolean=false): Long = Kind.entries.sumOf { kind ->
+        kind.headers.sumOf { it.length.toLong() }
+    } + (if(extended)lodgingFields.sumOf{it.length.toLong()}else 0L)
     private fun metadataChars(tripUid: String, first: LocalDate, last: LocalDate, selectedScenario: String = ""): Long =
         listOf(VERSION,tripUid,first.toString(),last.toString(),selectedScenario).sumOf { it.length.toLong() }
-    private fun workbookChars(snapshot: Snapshot): Long = headerChars() +
+    private fun workbookChars(snapshot: Snapshot): Long = headerChars(snapshot.stays.any{it.nativeLodging!=null}) +
         metadataChars(snapshot.tripUid,snapshot.first,snapshot.last) +
         Kind.entries.sumOf { kind -> snapshot.rows(kind).sumOf(::encodedChars) }
 
@@ -187,7 +265,8 @@ internal object TripSyncExtras {
             ids.associateWith { id -> (original.mapNotNull { it[id] } + listOfNotNull(candidates[id])).maxOf(::encodedChars) }
         }
         val unionCount=conflicts.values.sumOf { it.size }
-        val chars=headerChars() + maxOf(metadataChars(b.tripUid,b.first,b.last),
+        val chars=headerChars(listOf(b,l,r).any{book->book.stays.any{it.nativeLodging!=null}}) +
+            maxOf(metadataChars(b.tripUid,b.first,b.last),
             metadataChars(l.tripUid,l.first,l.last),metadataChars(r.tripUid,r.first,r.last),
             metadataChars(b.tripUid,first,last,selectedScenario)) + conflicts.values.sumOf { it.values.sum() }
         fun stop(reason: String, overlaps: List<Pair<String,String>> = emptyList(), discard: Boolean = false): WorkbookPlan =
@@ -229,6 +308,11 @@ internal object TripSyncExtras {
         }
         val b=index(base); val l=index(local); val r=index(remote)
         val ids=(b.keys+l.keys+r.keys).sorted()
+        if(kind==Kind.STAY && (b.values+l.values+r.values).any{it.nativeLodging!=null}){
+            // Codec admission is not approval for merging, native projection or transport.
+            return Plan(emptyList(),ids.map{id->Conflict(kind,id,"LODGING_V2_REVIEW_REQUIRED",b[id],l[id],r[id])},
+                emptySet(),emptySet(),"LODGING_V2_REVIEW_REQUIRED")
+        }
         fun limitPlan(): Plan = Plan(emptyList(),ids.map { id ->
             Conflict(kind,id,"WORKBOOK_LIMIT",b[id],l[id],r[id])
         },emptySet(),emptySet(),"WORKBOOK_LIMIT")

@@ -106,15 +106,43 @@ internal object TripSyncCanonical {
         return TripSyncPersistence.decode(state.tripId,cells)
     }
 
-    /** Re-read actual projected ordinary PLAN edits only. Missing/new legacy IDs, changed source
-     * metadata, stays/trip edits or timing/protection changes remain unresolved, never guessed. */
-    fun continuation(anchor: TripSyncAnchor,state: TripSyncCanonicalState,rows: List<TripSyncCanonicalRow>): TripSyncCanonicalContext? {
+    /** Re-read actual projected ordinary PLAN edits only for existing draft/approval callers. */
+    fun continuation(anchor: TripSyncAnchor,state: TripSyncCanonicalState,rows: List<TripSyncCanonicalRow>): TripSyncCanonicalContext? =
+        continuation(anchor,state,rows,allowLocalBudgetObservation=false)
+
+    /** Local-only pending observation, not a new valid draft or a write authority. */
+    fun workbookOutboxContinuation(anchor: TripSyncAnchor,state: TripSyncCanonicalState,
+        rows: List<TripSyncCanonicalRow>): TripSyncCanonicalContext? =
+        continuation(anchor,state,rows,allowLocalBudgetObservation=true)
+
+    // Only exact existing ordinary PLAN fields and, for the local-only observer, one
+    // previously projected trip amount. Missing/new legacy IDs and other mutations hold.
+    private fun continuation(anchor: TripSyncAnchor,state: TripSyncCanonicalState,rows: List<TripSyncCanonicalRow>,
+        allowLocalBudgetObservation:Boolean): TripSyncCanonicalContext? {
         if(state.state!=LOCAL_ONLY||state.needsRemoteWrite||anchor.trip.demo||anchor.trip.id!=state.tripId||
             anchor.trip.revision<state.committedRevision||anchor.metadataFingerprint!=state.metadataFingerprint)return null
         return try {
             val base=storedWorkbook(state,rows)
             val map=rows.associateBy { it.section to it.rowUid }
-            require(map.getValue("TRIP" to anchor.trip.id).legacyAnchorHash==tripHash(anchor.trip))
+            val baselineTrip=map.getValue("TRIP" to anchor.trip.id)
+            val originalTrip=base.core.trip
+            val projectedTrip=if(baselineTrip.legacyAnchorHash==tripHash(anchor.trip))originalTrip else {
+                require(allowLocalBudgetObservation && baselineTrip.projection==TripSyncProjection.CANONICAL.name)
+                // Reconstruct only the previous amount. The whole-row hash proves every other
+                // field (including currency, dates and local-only preferences) is unchanged.
+                val previousAmount=originalTrip.budgetAmount?.toPlainString().orEmpty()
+                require(baselineTrip.legacyAnchorHash==tripHash(anchor.trip.copy(budget=previousAmount)))
+                val currentAmount=anchor.trip.budget.takeIf(String::isNotEmpty)?.let { value ->
+                    require(Regex("[0-9]{1,12}(\\.[0-9]{1,6})?").matches(value))
+                    value.toBigDecimal().stripTrailingZeros()
+                }
+                val changed=originalTrip.copy(budgetAmount=currentAmount)
+                DriveTripSyncSchema.validateTrip(changed)
+                // A representation-only edit is not a semantic workbook change, and the
+                // exact legacy anchor is nevertheless stale. Keep it held, not synchronized.
+                require(!changed.sameContent(originalTrip))
+                changed
+            }
             val events=anchor.events.associateBy(EventRow::id);val stays=anchor.stays.associateBy(StayRow::id)
             require(events.keys==rows.filter { it.section=="EVENT"&&it.legacyAnchorHash!=null }.map { it.rowUid }.toSet())
             require(stays.keys==rows.filter { it.section=="STAY"&&it.legacyAnchorHash!=null }.map { it.rowUid }.toSet())
@@ -129,13 +157,14 @@ internal object TripSyncCanonical {
                 val now=actual.asEvent()
                 require(previous.date==now.date&&previous.start==now.start&&previous.end==now.end&&
                     original.interval()!=null&&original.interval()==actual.resolved())
-                val changed=original.copy(title=now.title,category=now.category,colorHex=DriveTripSyncSchema.lightColor(now.category),
+                val changed=original.copy(title=now.title,category=now.category,
+                    colorHex=if(now.category==original.category)original.colorHex else DriveTripSyncSchema.lightColor(now.category),
                     location=now.location,notes=now.notes)
                 if(changed.sameContent(original))original else {
                     require(original.revision<Long.MAX_VALUE);changed.copy(revision=original.revision+1)
                 }
             }
-            val local=base.copy(core=base.core.copy(events=projected))
+            val local=base.copy(core=base.core.copy(trip=projectedTrip,events=projected))
             val digest=TripSyncPersistence.payloadHash(TripSyncPersistence.encode(local))
             TripSyncCanonicalContext(priorKey(state),base,local,digest)
         } catch (_:Exception) { null }
