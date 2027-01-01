@@ -25,7 +25,7 @@ class TripLocalIncarnationRoomTest {
 
     private data class Table(val columns:List<String>,val rows:List<List<String?>>)
     private fun oldEvidence(db:SupportSQLiteDatabase):Map<String,Table>{
-        val tables=db.query("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('android_metadata','room_master_table','trip_local_incarnation') ORDER BY name")
+        val tables=db.query("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('android_metadata','room_master_table','trip_local_incarnation','trip_checklist_operation') ORDER BY name")
             .use{c->buildList{while(c.moveToNext())add(c.getString(0))}}
         return tables.associateWith{name->db.query("SELECT * FROM `"+name+"` ORDER BY rowid").use{c->
             val columns=c.columnNames.toList()
@@ -35,9 +35,9 @@ class TripLocalIncarnationRoomTest {
 
     /** Construct v9 directly from the actual preexisting base v2 DDL and prior production
      * migrations. No v10 table ever exists in this old database. Room must run v9→v10. */
-    private fun createV9(name:String):Map<String,Table>{
+    private fun createV9(name:String,version:Int=9):Map<String,Table>{
         val helper=FrameworkSQLiteOpenHelperFactory().create(SupportSQLiteOpenHelper.Configuration.builder(context)
-            .name(name).callback(object:SupportSQLiteOpenHelper.Callback(9){
+            .name(name).callback(object:SupportSQLiteOpenHelper.Callback(version){
                 override fun onConfigure(db:SupportSQLiteDatabase){db.setForeignKeyConstraintsEnabled(true)}
                 override fun onCreate(db:SupportSQLiteDatabase){
                     db.execSQL("CREATE TABLE trips (id TEXT NOT NULL PRIMARY KEY,title TEXT NOT NULL,destinations TEXT NOT NULL,start TEXT NOT NULL,end TEXT NOT NULL,travelers INTEGER NOT NULL,budget TEXT NOT NULL,currency TEXT NOT NULL,interests TEXT NOT NULL,pace TEXT NOT NULL,demo INTEGER NOT NULL,revision INTEGER NOT NULL)")
@@ -71,12 +71,16 @@ class TripLocalIncarnationRoomTest {
             old.query("SELECT COUNT(*) FROM sqlite_master WHERE name='trip_local_incarnation'").use{c->
                 assertTrue(c.moveToFirst());assertEquals(0,c.getInt(0))
             }
-            assertEquals(9,old.version)
+            if(version==10)TravelDatabase.MIGRATION_9_10.migrate(old)
+            assertEquals(version,old.version)
+            old.query("SELECT COUNT(*) FROM sqlite_master WHERE name='trip_checklist_operation'").use{c->
+                assertTrue(c.moveToFirst());assertEquals(0,c.getInt(0))
+            }
             oldEvidence(old)
         }finally{helper.close()}
     }
     private fun open(name:String)=Room.databaseBuilder(context,TravelDatabase::class.java,name)
-        .addMigrations(TravelDatabase.MIGRATION_9_10).build()
+        .addMigrations(TravelDatabase.MIGRATION_9_10,TravelDatabase.MIGRATION_10_11).build()
     private inline fun <R> TravelDatabase.withFixture(block:(TravelDatabase)->R):R =
         try { block(this) } finally { close() }
 
@@ -88,7 +92,7 @@ class TripLocalIncarnationRoomTest {
             val ids=listOf("first","second","demo")
             open(name).withFixture{db->
                 val dao=db.travelDao()
-                assertEquals(10,db.openHelper.readableDatabase.version)
+                assertEquals(11,db.openHelper.readableDatabase.version)
                 assertEquals(evidence,oldEvidence(db.openHelper.readableDatabase))
                 markers=ids.associateWith{checkNotNull(dao.localTripIncarnation(it))}
                 assertTrue(markers.values.all{it.generation>0})
@@ -107,6 +111,32 @@ class TripLocalIncarnationRoomTest {
                 assertTrue(repo.edit(edited))
                 assertEquals(markers.getValue("second"),dao.localTripIncarnation("second"))
                 assertEquals(google,dao.googleForegroundOrigin("first"))
+            }
+        }finally{context.deleteDatabase(name)}
+    }
+
+    @Test fun actualV10ToV11MigrationPreservesAllPriorRowsAndNeutralIdentity(){
+        val name="checklist-v10-"+UUID.randomUUID()
+        try{
+            val before=createV9(name,10)
+            val helper=FrameworkSQLiteOpenHelperFactory().create(SupportSQLiteOpenHelper.Configuration.builder(context)
+                .name(name).callback(object:SupportSQLiteOpenHelper.Callback(10){
+                    override fun onCreate(db:SupportSQLiteDatabase)=error("missing v10")
+                    override fun onUpgrade(db:SupportSQLiteDatabase,oldVersion:Int,newVersion:Int)=error("unexpected upgrade")
+                }).build())
+            val exactNeutral=try{helper.readableDatabase.query("SELECT generation,tripId FROM trip_local_incarnation ORDER BY generation").use{c->
+                buildList{while(c.moveToNext())add(TripLocalIncarnation(c.getLong(0),c.getString(1)))}
+            }}finally{helper.close()}
+            open(name).withFixture{db->
+                val dao=db.travelDao()
+                assertEquals(11,db.openHelper.readableDatabase.version)
+                assertEquals(before,oldEvidence(db.openHelper.readableDatabase))
+                assertEquals(exactNeutral,exactNeutral.map{dao.localTripIncarnation(it.tripId)})
+                assertTrue(exactNeutral.all{dao.checklistOperationCount(it.tripId)==0})
+            }
+            open(name).withFixture{db->
+                assertEquals(before,oldEvidence(db.openHelper.readableDatabase))
+                assertTrue(exactNeutral.all{db.travelDao().localTripIncarnation(it.tripId)==it})
             }
         }finally{context.deleteDatabase(name)}
     }
