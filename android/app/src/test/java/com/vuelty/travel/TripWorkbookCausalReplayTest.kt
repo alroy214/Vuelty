@@ -11,7 +11,7 @@ class TripWorkbookCausalReplayTest {
     private val ck=TripWorkbookCausalReplay.RowKey(TripSyncExtras.Kind.CHECK,check.uid)
     private val bk=TripWorkbookCausalReplay.RowKey(TripSyncExtras.Kind.BUDGET,budget.uid)
     private val binding=GoogleTripReadContract.Binding("a".repeat(64),"fixture-file",GoogleTripReadContract.Mime.CSV,
-        "selected",book.core.trip.tripUid,"version-1",null,"b".repeat(64))
+        "selected",book.core.trip.tripUid,"7",null,"b".repeat(64))
     private fun context(w:TripSyncIntegration.Workbook=book)=TripWorkbookCausalReplay.Context(
         TripBudgetActualReview.Context(binding.canonicalBinding(),17,12,"c".repeat(64),"d".repeat(64),
             binding.observedVersion(),binding.accountKey,w),"e".repeat(64),12)
