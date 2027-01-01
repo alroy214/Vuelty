@@ -83,6 +83,81 @@ class GoogleTripLinkedRefreshRoomTest {
         }finally{db.close();ctx.deleteDatabase(dbName);dir.deleteRecursively()}
     }
 
+    @Test fun localTripBudgetAmountIsPendingAcrossAllFormatsWithoutAdmittingDraftOrRemoteOverwrite(){
+        val ctx=InstrumentationRegistry.getInstrumentation().targetContext
+        for(mime in GoogleTripReadContract.Mime.entries){
+            val db=Room.inMemoryDatabaseBuilder(ctx,TravelDatabase::class.java).build()
+            val dir=File(ctx.noBackupFilesDir,"budget-outbox-"+UUID.randomUUID()).also{check(it.mkdir())}
+            try{
+                val dao=db.travelDao()
+                val repo=TripRepository(dao)
+                val store=GoogleTripBindingStore(dir)
+                val original=snapshot()
+                val trip=original.workbook.core.trip.copy(budgetAmount="100".toBigDecimal())
+                val extras=original.workbook.extras.copy(
+                    budget=listOf(TripSyncExtras.Row(TripSyncExtras.Kind.BUDGET,trip.tripUid,"meal",mapOf(
+                        "category" to "FOOD","title" to "Lunch","quantity" to "2","unit_price" to "12",
+                        "currency" to "EUR","exchange_rate_ils" to "","actual_amount" to "",
+                        "status" to "ESTIMATE"),1,false)),
+                    checklist=listOf(TripSyncExtras.Row(TripSyncExtras.Kind.CHECK,trip.tripUid,"pack",mapOf(
+                        "title" to "Pack","status" to "OPEN","scenario" to "ALL","due_date" to "",
+                        "notes" to "Keep"),1,false)))
+                val initial=original.copy(binding=original.binding.copy(mime=mime),
+                    workbook=original.workbook.copy(core=original.workbook.core.copy(trip=trip),extras=extras))
+                seedLinkedTrip(repo,store,initial)
+                val prior=initial.binding
+                val origin=checkNotNull(dao.googleForegroundOriginAfterApproval(checkNotNull(dao.trip(trip.tripUid))))
+                val originalLocal=repo.storedTripsWithoutCleanup().single()
+                val before=checkNotNull(dao.syncCanonicalState(trip.tripUid))
+                val originalRows=dao.syncCanonicalRows(trip.tripUid)
+                val originalJournal=dao.syncJournal(trip.tripUid)
+                assertEquals(TripWorkbookLocalOutboxStatus.Unchanged,dao.readWorkbookLocalOutbox(prior,origin))
+                val edited=originalLocal.copy(budget="125.50")
+                assertTrue(repo.edit(edited))
+                val pending=dao.readWorkbookLocalOutbox(prior,origin) as TripWorkbookLocalOutboxStatus.Pending
+                assertNotEquals(pending.baseHash,pending.localHash)
+                assertEquals(pending,dao.readWorkbookLocalOutbox(prior,origin))
+                val anchor=checkNotNull(dao.readSyncAnchor(trip.tripUid))
+                val projected=checkNotNull(TripSyncCanonical.workbookOutboxContinuation(anchor,before,originalRows)).local
+                assertEquals(trip.copy(budgetAmount="125.5".toBigDecimal()),projected.core.trip)
+                assertEquals(initial.workbook.extras,projected.extras)
+                assertEquals(initial.workbook.core.events,projected.core.events)
+                // The generic draft route is still closed, and remote-only or conflicting
+                // incoming money cannot overwrite the actual local edit or advance its binding.
+                assertNull(dao.canonicalContinuation(trip.tripUid))
+                val refresh=GoogleTripLinkedRefresh(repo,store)
+                assertEquals(GoogleTripLinkedRefresh.Read.Blocked,refresh.planSnapshot(prior,changed(initial)))
+                val conflict=changed(initial).let { next -> next.copy(workbook=next.workbook.copy(
+                    core=next.workbook.core.copy(trip=trip.copy(budgetAmount="200".toBigDecimal())))) }
+                assertEquals(GoogleTripLinkedRefresh.Read.Blocked,refresh.planSnapshot(prior,conflict))
+                assertEquals(edited,repo.storedTripsWithoutCleanup().single())
+                assertEquals(before,dao.syncCanonicalState(trip.tripUid))
+                assertEquals(originalRows,dao.syncCanonicalRows(trip.tripUid))
+                assertEquals(originalJournal,dao.syncJournal(trip.tripUid))
+                assertEquals(prior,store.lookup(trip.tripUid))
+                assertEquals(TripWorkbookLocalOutboxStatus.Unavailable,dao.readWorkbookLocalOutbox(
+                    prior.copy(fileId="other-file"),origin))
+                assertTrue(repo.edit(edited.copy(currency="USD")))
+                assertEquals(TripWorkbookLocalOutboxStatus.HeldForReview,dao.readWorkbookLocalOutbox(prior,origin))
+                assertTrue(repo.edit(edited.copy(title="Other title")))
+                assertEquals(TripWorkbookLocalOutboxStatus.HeldForReview,dao.readWorkbookLocalOutbox(prior,origin))
+                assertTrue(repo.edit(edited.copy(budget="1e2")))
+                assertEquals(TripWorkbookLocalOutboxStatus.HeldForReview,dao.readWorkbookLocalOutbox(prior,origin))
+                assertTrue(repo.edit(edited.copy(budget="100.00")))
+                assertEquals(TripWorkbookLocalOutboxStatus.HeldForReview,dao.readWorkbookLocalOutbox(prior,origin))
+                assertTrue(repo.edit(edited))
+                assertEquals(pending,dao.readWorkbookLocalOutbox(prior,origin))
+                assertTrue(repo.edit(edited.copy(budget="")))
+                val cleared=dao.readWorkbookLocalOutbox(prior,origin) as TripWorkbookLocalOutboxStatus.Pending
+                assertNotEquals(pending,cleared)
+                assertNull(checkNotNull(TripSyncCanonical.workbookOutboxContinuation(
+                    checkNotNull(dao.readSyncAnchor(trip.tripUid)),before,originalRows)).local.core.trip.budgetAmount)
+                assertEquals(before,dao.syncCanonicalState(trip.tripUid))
+                assertEquals(prior,store.lookup(trip.tripUid))
+            }finally{db.close();dir.deleteRecursively()}
+        }
+    }
+
     @Test fun remoteOnlyRefreshReviewsAndUpdatesSameTripWithoutImplicitBaselineAdvance(){
         val ctx=InstrumentationRegistry.getInstrumentation().targetContext
         val db=Room.inMemoryDatabaseBuilder(ctx,TravelDatabase::class.java).build()
