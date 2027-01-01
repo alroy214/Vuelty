@@ -7,7 +7,8 @@ import java.io.IOException
 internal object TripCalendarOrdinaryMutation {
     fun apply(ownership:GoogleCalendarBinding,access:TripCalendarAccess,approval:TripCalendarCreateApproval,
         expected:TripCalendarMutationSnapshot,observed:TripCalendarEventRead,labels:TripCalendarLabelRead,
-        store:RoomTripCalendarMutationStore,port:TripCalendarMutationPort,continueReview:()->Boolean):TripCalendarMutationResult {
+        store:RoomTripCalendarMutationStore,port:TripCalendarMutationPort,continueReview:()->Boolean,
+        holdUnacknowledged:Boolean=false):TripCalendarMutationResult {
         val b=approval.binding;val event=approval.event
         if(expected.pending)return TripCalendarMutationResult.PENDING
         val scenario=expected.selectedScenario?:return TripCalendarMutationResult.REVIEW
@@ -34,9 +35,15 @@ internal object TripCalendarOrdinaryMutation {
             ?:return TripCalendarMutationResult.REVIEW
         val intent=TripCalendarMutationIntent(b,event,remoteId,prior,request,ownership,access,scenario)
         if(!continueReview())return TripCalendarMutationResult.REVIEW
-        if(!store.reserveWithReview(intent,expected,continueReview)||!continueReview())return TripCalendarMutationResult.PENDING
-        val reply=try{port.exchange(intent)}catch(_:IOException){null}
+        if(!store.reserveWithReview(intent,expected,continueReview)) {
+            // Writer can be denied at admission without creating a durable pending record.
+            // If reservation did commit but authority stopped before wire, keep it held.
+            return if(holdUnacknowledged&&!store.snapshot(b,remoteId).pending)TripCalendarMutationResult.REVIEW
+                else TripCalendarMutationResult.PENDING
+        }
         if(!continueReview())return TripCalendarMutationResult.PENDING
+        val reply=try{port.exchange(intent)}catch(_:IOException){null}
+        if(!continueReview()||holdUnacknowledged&&reply==null)return TripCalendarMutationResult.PENDING
         if(reply?.status==409||reply?.status==412)return TripCalendarMutationResult.CONFLICT
         if(reply!=null&&(reply.status !in 200..299||reply.eventId!=remoteId||reply.marker!=remoteId||
                 reply.etag?.let(::validVueltyCalendarEtag)!=true||reply.etag==prior?.etag))return TripCalendarMutationResult.PENDING
@@ -64,7 +71,7 @@ internal class RoomTripCalendarPlanRuntime(private val db:TravelDatabase,
      * never clear the pending journal and never cause another mutation. */
     fun recoverAfterApproval(approval:TripCalendarCreateApproval,continueReview:()->Boolean):TripCalendarMutationResult=
         coordinator.withEventAuthority(account,session,approval.binding){receipt,access->
-            if(!continueReview()||approval.ownership!=receipt)return@withEventAuthority TripCalendarMutationResult.REVIEW
+            if(!session.permitsExplicitMutation()||!continueReview()||approval.ownership!=receipt)return@withEventAuthority TripCalendarMutationResult.REVIEW
             val b=approval.binding;val event=approval.event
             val id=stableVueltyGoogleEventId(b.tripUid,event.eventUid)
             val store=RoomTripCalendarMutationStore(db,coordinator,account,session)
@@ -90,9 +97,27 @@ internal class RoomTripCalendarPlanRuntime(private val db:TravelDatabase,
                 TripCalendarMutationResult.SAVED else TripCalendarMutationResult.PENDING
         }?:TripCalendarMutationResult.REVIEW
 
-    fun saveAfterApproval(approval:TripCalendarCreateApproval,continueReview:()->Boolean):TripCalendarMutationResult=
+    fun saveAfterApproval(approval:TripCalendarCreateApproval,continueReview:()->Boolean):TripCalendarMutationResult =
+        if(!session.permitsExplicitMutation())TripCalendarMutationResult.REVIEW
+        else savePlan(approval,continueReview,false)
+
+    /** Only an already connected separately consented, candidate-bound PATCH session. The caller
+     * cannot supply manual approval or select a POST. No automatic recovery/retry. Must be called
+     * under the existing arbiter; no production caller is installed in this source slice. */
+    internal fun saveForegroundUpdate(candidate:NativeCalendarForegroundUpdateCandidate):TripCalendarMutationResult {
+        if(session.foregroundCandidate()!=candidate||!session.foregroundTransactionWitness())
+            return TripCalendarMutationResult.REVIEW
+        val store=RoomTripCalendarMutationStore(db,coordinator,account,session)
+        val approval=store.foregroundUpdateApproval(candidate)?:return TripCalendarMutationResult.REVIEW
+        return savePlan(approval,session::foregroundTransactionWitness,true)
+    }
+
+    private fun savePlan(approval:TripCalendarCreateApproval,continueReview:()->Boolean,
+        foreground:Boolean):TripCalendarMutationResult =
         coordinator.withEventAuthority(account,session,approval.binding){receipt,access->
-            if(receipt!=approval.ownership||!continueReview())return@withEventAuthority TripCalendarMutationResult.REVIEW
+            if(receipt!=approval.ownership||!continueReview()||
+                (foreground&&(session.foregroundCandidate()==null||approval.previous==null))||
+                (!foreground&&!session.permitsExplicitMutation()))return@withEventAuthority TripCalendarMutationResult.REVIEW
             val b=approval.binding;val event=approval.event
             val id=stableVueltyGoogleEventId(b.tripUid,event.eventUid)
             val store=RoomTripCalendarMutationStore(db,coordinator,account,session)
@@ -127,6 +152,7 @@ internal class RoomTripCalendarPlanRuntime(private val db:TravelDatabase,
                     return TripCalendarCreateWire.decodeEvent(session.mirrorRead(receipt,b,event,get,continueReview),b,id,desired)
                 }
             }
-            TripCalendarOrdinaryMutation.apply(receipt,access,approval,expected,observed,labels,store,port,continueReview)
+            TripCalendarOrdinaryMutation.apply(receipt,access,approval,expected,observed,labels,store,port,continueReview,
+                holdUnacknowledged=foreground)
         }?:TripCalendarMutationResult.REVIEW
 }

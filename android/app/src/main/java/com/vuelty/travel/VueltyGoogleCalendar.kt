@@ -34,7 +34,18 @@ internal class VueltyGoogleCalendarSession private constructor(
     private var accessToken: String?,
     private val transport: GoogleCalendarTransport,
     private val continueAccess: () -> Boolean = { true },
+    private val foregroundReadOnly: Boolean = false,
+    private val writer: ForegroundCalendarWriteAuthority? = null,
 ) {
+    /** A separate automatically retained read session must never become manual mutation authority. */
+    internal fun permitsExplicitMutation():Boolean = !foregroundReadOnly && writer==null
+    internal fun foregroundCandidate():NativeCalendarForegroundUpdateCandidate? = writer?.candidate
+    internal fun foregroundTransactionWitness():Boolean = writer?.transactionWitness()==true
+    // The proof is minted only from actual transport replies inside this private session. This
+    // consumer is lock-free and only accepts the same exact store, intent, snapshot and receipt.
+    internal fun consumeForegroundReadbackProof(store:RoomTripCalendarMutationStore,intent:TripCalendarMutationIntent,
+        expected:TripCalendarMutationSnapshot,receipt:TripCalendarEventReceipt):Boolean =
+        writer?.consumeReadback(store,intent,expected,receipt)==true
     // Only an actual calendars.insert response from this session can establish the destination.
     private var calendarId: String? = null
     private var creationAttempted = false
@@ -51,6 +62,7 @@ internal class VueltyGoogleCalendarSession private constructor(
         createCalendar(approved, TripCalendarSyncPlan.calendarCategoryLabels())
 
     private fun createCalendar(approved: Boolean, labels: List<TripCalendarLabel>?): String {
+        check(permitsExplicitMutation()) { "Foreground Calendar session is read-only" }
         check(approved) { "Calendar creation needs approval" }
         calendarId?.let { return it }
         check(!creationAttempted) { "Calendar creation outcome is uncertain; do not retry automatically" }
@@ -129,6 +141,7 @@ internal class VueltyGoogleCalendarSession private constructor(
         intent: TripCalendarMutationIntent, expected: TripCalendarMutationSnapshot,
         store: RoomTripCalendarMutationStore): GoogleCalendarResponse =
         coordinator.withEventAuthority(account, this, intent.binding) { receipt,access ->
+            if (!permitsExplicitMutation()) throw IOException("Foreground Calendar session is read-only")
             requireMirrorAuthority(receipt,intent.binding,intent.event)
             if (receipt != intent.ownership || access != intent.access || intent.previous != null ||
                 !TripCalendarSyncPlan.isExactConfirmedMirrorCreate(intent.binding,intent.event,intent.request) ||
@@ -145,6 +158,10 @@ internal class VueltyGoogleCalendarSession private constructor(
         intent:TripCalendarMutationIntent,expected:TripCalendarMutationSnapshot,
         store:RoomTripCalendarMutationStore,continueReview:()->Boolean):GoogleCalendarResponse =
         coordinator.withEventAuthority(account,this,intent.binding){receipt,access->
+            if(writer==null&&!permitsExplicitMutation())
+                throw IOException("Foreground Calendar session is read-only")
+            if(writer!=null&&!writer.allows(intent,expected))
+                throw IOException("Calendar mutation not authorized")
             requireMirrorAuthority(receipt,intent.binding,intent.event)
             if(receipt!=intent.ownership||access!=intent.access||
                 TripCalendarSyncPlan.ordinaryPlanRequest(intent.binding,intent.event,intent.previous,intent.selectedScenario)!=intent.request||
@@ -155,9 +172,25 @@ internal class VueltyGoogleCalendarSession private constructor(
                 else->throw IOException("Unsupported plan mutation")
             }
             if(!continueReview())throw IOException("Calendar review stopped")
-            exchangeRemembered(GoogleCalendarRequest(method,URI.create("https://www.googleapis.com"+intent.request.path),
-                JSONObject(intent.request.body),freshMirror=true,ifMatch=intent.request.headers["If-Match"]),
-                checkNotNull(accessToken))
+            val request=GoogleCalendarRequest(method,URI.create("https://www.googleapis.com"+intent.request.path),
+                JSONObject(intent.request.body),freshMirror=true,ifMatch=intent.request.headers["If-Match"])
+            val token=checkNotNull(accessToken)
+            if(writer==null)exchangeRemembered(request,token)
+            else {
+                if(!store.claimFreshWriterReservation(intent,expected)||!writer.claimWire(intent,expected))
+                    throw IOException("Foreground write already consumed or not reserved")
+                if(!writer.allowsWire(request)||!continueAccess())
+                    throw IOException("Foreground Calendar authority changed")
+                // Last slow step is the exact Room revalidation. Its authorized wrapper checks
+                // full consent before opening Room. Only a lock-free revocation witness follows;
+                // no permission/DAO/keystore lookup can advance the local source before dispatch.
+                if(!store.confirmReservedForWire(intent,expected)||!writer.transactionWitness())
+                    throw IOException("Reservation changed")
+                transport.exchange(request,token).also {
+                    if(!continueAccess())throw IOException("Connection no longer remembered")
+                    writer.recordPatchReply(store,intent,expected,it)
+                }
+            }
         }?:throw IOException("Calendar authority changed")
 
     /** Only exact receipt-bound, metadata-only list GET. The lease CAS and account are checked immediately before wire. */
@@ -235,6 +268,7 @@ internal class VueltyGoogleCalendarSession private constructor(
      */
     @Synchronized
     fun publishAfterApproval(approval: GoogleCalendarVisit, currentRevision: Long): GoogleCalendarPublish {
+        check(permitsExplicitMutation()) { "Foreground Calendar session is read-only" }
         if (approval.revision != currentRevision) return GoogleCalendarPublish.STALE
         val directory = eventPath()
         val body = approval.json()
@@ -300,6 +334,21 @@ internal class VueltyGoogleCalendarSession private constructor(
     /** All direct transport entry points must pass the same remembered lease immediately before wire.
      * A disconnection after transmission leaves the existing durable mutation pending, never retried. */
     private fun exchangeRemembered(request:GoogleCalendarRequest,token:String):GoogleCalendarResponse {
+        if(writer!=null){
+            // PATCH cannot use this generic exchange: it has the separate final Room gate.
+            if(request.method!=GoogleCalendarMethod.GET||!writer.allowsWire(request))
+                throw IOException("Foreground Calendar session permits exact selected reads only")
+            // Consume the PATCH acknowledgement at exact event readback admission, before
+            // full permission checks or transport. Failure/cancellation cannot leave a retryable
+            // proof seed; a later direct event GET is denied on this writer session.
+            val finishReadback=writer.beginReadback(request)
+            if(!continueAccess())throw IOException("Connection no longer remembered")
+            return transport.exchange(request,token).also {
+                if(!continueAccess())throw IOException("Connection no longer remembered")
+                finishReadback(it)
+            }
+        }
+        check(permitsExplicitMutation()||request.method==GoogleCalendarMethod.GET) { "Foreground Calendar session is read-only" }
         check(continueAccess()) { "Connection no longer remembered" }
         return transport.exchange(request,token).also { check(continueAccess()) }
     }
@@ -317,6 +366,113 @@ internal class VueltyGoogleCalendarSession private constructor(
             require(token.isNotBlank()&&token.length<=4096&&token.none{it.isWhitespace()||it.isISOControl()})
             check(continueAccess())
             return VueltyGoogleCalendarSession(token,transport,continueAccess)
+        }
+        /** Automatic foreground authorization uses this factory only. Manual retained dialog
+         * remains a separate explicitly approved session; no wider Google grant is requested. */
+        internal fun fromForegroundReadConsent(result:Set<String>,token:String,continueAccess:()->Boolean,
+            transport:GoogleCalendarTransport=GoogleCalendarHttps):VueltyGoogleCalendarSession {
+            require(result==setOf(VUELTY_GOOGLE_CALENDAR_SCOPE))
+            require(token.isNotBlank()&&token.length<=4096&&token.none{it.isWhitespace()||it.isISOControl()})
+            check(continueAccess())
+            return VueltyGoogleCalendarSession(token,transport,continueAccess,foregroundReadOnly=true)
+        }
+
+        /** Existing exact Calendar OAuth scope only. No account picker, broader scope, new route,
+         * or general manual authority. Candidate is derived locally from an admitted writer lease. */
+        internal fun fromForegroundWriterConsent(result:Set<String>,token:String,
+            permission:GoogleCalendarForegroundWritePermission,
+            access:GoogleCalendarForegroundWritePermission.Access,
+            candidate:NativeCalendarForegroundUpdateCandidate,active:()->Boolean,
+            transport:GoogleCalendarTransport=GoogleCalendarHttps):VueltyGoogleCalendarSession {
+            require(result==setOf(VUELTY_GOOGLE_CALENDAR_SCOPE))
+            require(token.isNotBlank()&&token.length<=4096&&token.none{it.isWhitespace()||it.isISOControl()})
+            val authority=ForegroundCalendarWriteAuthority(permission,access,candidate,active)
+            check(authority.current())
+            return VueltyGoogleCalendarSession(token,transport,authority::current,writer=authority)
+        }
+
+    }
+}
+
+/** Exact local candidate and already granted writer Access. All full checks are outside Room. */
+private class ForegroundCalendarWriteAuthority(
+    private val permission:GoogleCalendarForegroundWritePermission,
+    private val access:GoogleCalendarForegroundWritePermission.Access,
+    val candidate:NativeCalendarForegroundUpdateCandidate,
+    private val active:()->Boolean,
+) {
+    init {
+        require(candidate.binding==access.scope.binding&&candidate.origin==access.scope.origin&&
+            candidate.remoteId==stableVueltyGoogleEventId(candidate.binding.tripUid,candidate.eventUid)&&
+            validNativeCalendarMode(candidate.sourceMode)&&validVueltyCalendarEtag(candidate.priorEtag)&&
+            candidate.manualBoundary?.let{writerCandidateAfterManualBoundary(candidate,it,access.lease.generation)}!=false)
+    }
+    fun current()=permission.current(access,active)
+    fun transactionWitness()=permission.transactionWitness(access,active)
+    private val wireClaimed=java.util.concurrent.atomic.AtomicBoolean(false)
+    /** A session can consume one PATCH only, after the mutation store independently consumes
+     * its exact fresh reservation witness. Never authorize a restarted pending intent. */
+    fun claimWire(intent:TripCalendarMutationIntent,expected:TripCalendarMutationSnapshot):Boolean =
+        allows(intent,expected)&&wireClaimed.compareAndSet(false,true)
+    private data class PatchAck(val store:RoomTripCalendarMutationStore,val intent:TripCalendarMutationIntent,
+        val expected:TripCalendarMutationSnapshot,val tag:String)
+    private data class ReadbackProof(val ack:PatchAck,val receipt:TripCalendarEventReceipt)
+    private val acknowledged=java.util.concurrent.atomic.AtomicReference<PatchAck?>(null)
+    private val proved=java.util.concurrent.atomic.AtomicReference<ReadbackProof?>(null)
+    /** Only called by the actual one-shot PATCH exchange, after successful return and current scope. */
+    fun recordPatchReply(store:RoomTripCalendarMutationStore,intent:TripCalendarMutationIntent,
+        expected:TripCalendarMutationSnapshot,response:GoogleCalendarResponse) {
+        val reply=TripCalendarCreateWire.reply(response)
+        val tag=reply.etag?.takeIf(::validVueltyCalendarEtag)?:return
+        if(reply.status !in 200..299||reply.eventId!=candidate.remoteId||reply.marker!=candidate.remoteId||
+            tag==candidate.priorEtag)return
+        acknowledged.compareAndSet(null,PatchAck(store,intent,expected,tag))
+    }
+    /** Admit the one exact post-PATCH event GET. Transfer the ACK before any slow checks or
+     * wire call. Success alone can invoke the private completion; a failed/malformed read,
+     * revoked scope or lost PATCH reply leaves no ACK to mint proof on another attempt.
+     * Earlier exact prewrite GET and non-event metadata GETs never create proof. */
+    fun beginReadback(request:GoogleCalendarRequest):(GoogleCalendarResponse)->Unit {
+        val exact=URI.create("https://www.googleapis.com"+
+            TripCalendarCreateWire.readEvent(candidate.binding,candidate.remoteId).path)
+        if(request.method!=GoogleCalendarMethod.GET||request.uri!=exact||!wireClaimed.get())return {}
+        val ack=acknowledged.getAndSet(null)?:throw IOException("Foreground readback already consumed or not acknowledged")
+        return {response->recordReadback(ack,response)}
+    }
+    private fun recordReadback(ack:PatchAck,response:GoogleCalendarResponse) {
+        val intent=ack.intent
+        val read=TripCalendarCreateWire.decodeEvent(response,intent.binding,intent.remoteId,intent.request)
+            as? TripCalendarEventRead.Present?:return
+        if(read.calendarId!=intent.binding.calendarId||read.eventId!=intent.remoteId||read.marker!=intent.remoteId||
+            read.cancelled||read.hasAttendees||read.recurring||!read.defaultEvent||
+            read.projectedFields["status"]!="tentative"||read.projectedFields!=intent.request.body-"id"||
+            read.etag!=ack.tag)return
+        proved.compareAndSet(null,ReadbackProof(ack,TripCalendarEventReceipt(intent.binding,intent.event,intent.remoteId,ack.tag)))
+    }
+    fun consumeReadback(store:RoomTripCalendarMutationStore,intent:TripCalendarMutationIntent,
+        expected:TripCalendarMutationSnapshot,receipt:TripCalendarEventReceipt):Boolean {
+        val proof=proved.get()?:return false
+        return proof.ack.store===store&&proof.ack.intent==intent&&proof.ack.expected==expected&&
+            proof.receipt==receipt&&proved.compareAndSet(proof,null)
+    }
+    fun allows(intent:TripCalendarMutationIntent,expected:TripCalendarMutationSnapshot):Boolean =
+        intent.binding==candidate.binding&&intent.event.eventUid==candidate.eventUid&&
+            intent.remoteId==candidate.remoteId&&intent.event.status=="PLAN"&&intent.selectedScenario=="ALL"&&
+            expected.sourceMode==candidate.sourceMode&&expected.localRevisionKey==candidate.localRevisionKey&&
+            intent.previous?.etag==candidate.priorEtag&&intent.request.method==TripCalendarHttpMethod.PATCH&&
+            intent.request.headers==mapOf("If-Match" to candidate.priorEtag)&&current()
+    fun allowsWire(request:GoogleCalendarRequest):Boolean {
+        val host="https://www.googleapis.com"
+        val calendar="/calendar/v3/calendars/"+googleSegment(candidate.binding.calendarId)
+        return when(request.method){
+            GoogleCalendarMethod.GET -> request.body==null&&request.ifMatch==null&&
+                request.uri in setOf(URI.create(host+calendar+"?fields=id,etag"),
+                    URI.create(host+TripCalendarCreateWire.readLabels(candidate.binding).path),
+                    URI.create(host+TripCalendarCreateWire.readEvent(candidate.binding,candidate.remoteId).path))
+            GoogleCalendarMethod.PATCH -> wireClaimed.get()&&request.freshMirror&&request.ifMatch==candidate.priorEtag&&
+                request.uri==URI.create(host+calendar+"/events/"+googleSegment(candidate.remoteId)+
+                    "?eventLabelVersion=1&sendUpdates=none")
+            else -> false
         }
     }
 }
