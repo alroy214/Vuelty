@@ -5,6 +5,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.ZoneOffset
 import java.util.UUID
 import org.junit.Assert.*
 import org.junit.Test
@@ -28,6 +31,58 @@ class GoogleTripLinkedRefreshRoomTest {
     private fun changed(original:GoogleTripReadContract.Snapshot):GoogleTripReadContract.Snapshot=
         original.copy(binding=original.binding.copy(version="2",headRevision="fixture-rev-2",contentSha256="c".repeat(64)),
             workbook=original.workbook.copy(core=original.workbook.core.copy(trip=original.workbook.core.trip.copy(title="Remote title"))))
+    @Test fun committedLocalWorkbookEditIsDerivedAfterReopenAndRemoteCannotOverwrite(){
+        val ctx=InstrumentationRegistry.getInstrumentation().targetContext
+        val dbName="workbook-outbox-"+UUID.randomUUID()
+        var db=Room.databaseBuilder(ctx,TravelDatabase::class.java,dbName).build()
+        val dir=File(ctx.noBackupFilesDir,"workbook-outbox-"+UUID.randomUUID()).also{check(it.mkdir())}
+        try{
+            var dao=db.travelDao()
+            var repo=TripRepository(dao)
+            val store=GoogleTripBindingStore(dir)
+            val original=snapshot()
+            val start=DriveSyncEndpoint(original.workbook.core.trip.startDate,LocalTime.of(9,0),
+                ZoneId.of("Europe/Paris"),ZoneOffset.ofHours(2))
+            val event=DriveSyncEvent(original.binding.tripUid,"event",start,start.copy(time=LocalTime.of(10,0)),
+                "Original event",Category.SIGHTSEEING,DriveTripSyncSchema.lightColor(Category.SIGHTSEEING),
+                "City","Place","Keep notes",DriveSyncStatus.PLAN,DriveSyncPrecision.PROPOSED,
+                "ALL",true,1,"walk",false,false)
+            val initial=original.copy(binding=original.binding.copy(mime=GoogleTripReadContract.Mime.SHEET),
+                workbook=original.workbook.copy(core=original.workbook.core.copy(events=listOf(event))))
+            seedLinkedTrip(repo,store,initial)
+            val prior=initial.binding
+            val origin=checkNotNull(dao.googleForegroundOriginAfterApproval(checkNotNull(dao.trip(prior.tripUid))))
+            assertEquals(TripWorkbookLocalOutboxStatus.Unchanged,dao.readWorkbookLocalOutbox(prior,origin))
+            val row=dao.events(prior.tripUid).single()
+            val revision=checkNotNull(dao.trip(prior.tripUid)).revision
+            dao.upsertEvents(listOf(row.copy(title="Edited locally")))
+            assertEquals(1,dao.advance(prior.tripUid,revision,revision+1))
+            val pending=dao.readWorkbookLocalOutbox(prior,origin) as TripWorkbookLocalOutboxStatus.Pending
+            assertNotEquals(pending.baseHash,pending.localHash)
+            // The canonical format currently requires the exact schema palette for an event's category.
+            // Preserve the source-valid category color on title-only changes; arbitrary RGB is not supported.
+            val projected=checkNotNull(dao.canonicalContinuation(prior.tripUid)).local.core.events.single()
+            assertEquals(event.colorHex,projected.colorHex)
+            assertEquals(event.category,projected.category)
+            assertEquals("Edited locally",projected.title)
+            assertEquals(pending,dao.readWorkbookLocalOutbox(prior,origin))
+            assertEquals(TripWorkbookLocalOutboxStatus.Unavailable,dao.readWorkbookLocalOutbox(prior.copy(accountKey="d".repeat(64)),origin))
+            assertEquals(TripWorkbookLocalOutboxStatus.Unavailable,dao.readWorkbookLocalOutbox(prior.copy(fileId="other-file"),origin))
+            assertEquals(TripWorkbookLocalOutboxStatus.Unavailable,dao.readWorkbookLocalOutbox(prior.copy(version="2"),origin))
+            assertEquals(TripWorkbookLocalOutboxStatus.Unavailable,dao.readWorkbookLocalOutbox(prior,origin.copy(generation=UUID.randomUUID().toString())))
+            val refresh=GoogleTripLinkedRefresh(repo,store)
+            assertEquals(GoogleTripLinkedRefresh.Read.Blocked,refresh.planSnapshot(prior,changed(initial)))
+            assertEquals("Edited locally",dao.events(prior.tripUid).single().title)
+            db.close()
+            db=Room.databaseBuilder(ctx,TravelDatabase::class.java,dbName).build()
+            dao=db.travelDao()
+            assertEquals(pending,dao.readWorkbookLocalOutbox(prior,origin))
+            assertEquals(prior,store.lookup(prior.tripUid))
+            dao.upsertEvents(listOf(dao.events(prior.tripUid).single().copy(start="08:30")))
+            assertEquals(TripWorkbookLocalOutboxStatus.HeldForReview,dao.readWorkbookLocalOutbox(prior,origin))
+        }finally{db.close();ctx.deleteDatabase(dbName);dir.deleteRecursively()}
+    }
+
     @Test fun remoteOnlyRefreshReviewsAndUpdatesSameTripWithoutImplicitBaselineAdvance(){
         val ctx=InstrumentationRegistry.getInstrumentation().targetContext
         val db=Room.inMemoryDatabaseBuilder(ctx,TravelDatabase::class.java).build()
