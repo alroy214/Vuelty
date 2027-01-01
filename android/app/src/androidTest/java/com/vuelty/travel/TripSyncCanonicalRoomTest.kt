@@ -51,7 +51,7 @@ class TripSyncCanonicalRoomTest {
             row.end?.time.toString(),row.category.name,row.location,row.notes,row.locked,interval?.let(TravelIntervalStorage::encode))
     }
     private fun open()=Room.databaseBuilder(context,TravelDatabase::class.java,dbName)
-        .addMigrations(TravelDatabase.MIGRATION_1_2,TravelDatabase.MIGRATION_2_3,TravelDatabase.MIGRATION_3_4,TravelDatabase.MIGRATION_4_5,TravelDatabase.MIGRATION_5_6,TravelDatabase.MIGRATION_6_7,TravelDatabase.MIGRATION_7_8,TravelDatabase.MIGRATION_8_9,TravelDatabase.MIGRATION_9_10).build()
+        .addMigrations(TravelDatabase.MIGRATION_1_2,TravelDatabase.MIGRATION_2_3,TravelDatabase.MIGRATION_3_4,TravelDatabase.MIGRATION_4_5,TravelDatabase.MIGRATION_5_6,TravelDatabase.MIGRATION_6_7,TravelDatabase.MIGRATION_7_8,TravelDatabase.MIGRATION_8_9,TravelDatabase.MIGRATION_9_10,TravelDatabase.MIGRATION_10_11).build()
     private inline fun <R> TravelDatabase.withFixture(block:(TravelDatabase)->R):R =
         try { block(this) } finally { close() }
     @After fun cleanup(){context.deleteDatabase(dbName)}
@@ -296,4 +296,48 @@ class TripSyncCanonicalRoomTest {
             assertNull(repo.canonicalContinuation(id))
         }
     }
+    @Test fun freshExcelAndCsvSameCanonicalWorkbookOneUseAndStaleGuard() {
+        open().withFixture { db ->
+            val dao=db.travelDao();val repo=TripRepository(dao);create(dao)
+            val written=mutableMapOf<TripDocumentFormat,ByteArray>()
+            val access=object:TripSafDocumentAccess {
+                override fun read(picked:TripPickedSource):TripSafDocuments.Source=error("No source document")
+                override fun unchanged(source:TripSafDocuments.Source)=error("No source document")
+                override fun exportNew(source:TripSafDocuments.Source,destination:TripCreatedDestination,
+                    payload:ByteArray):TripSafBytes.Result=error("No template")
+                override fun exportFresh(destination:TripCreatedDestination,payload:ByteArray,
+                    stillCurrent:()->Boolean):TripSafBytes.Result {
+                    if(!destination.consume()||!stillCurrent())return TripSafBytes.Result.STALE
+                    check(destination.format !in written)
+                    written[destination.format]=payload.clone()
+                    return if(stillCurrent())TripSafBytes.Result.EXPORTED else TripSafBytes.Result.UNCERTAIN
+                }
+            }
+            val export=TripFreshWorkbookExport(repo,access)
+            fun dest(format:TripDocumentFormat)=TripCreatedDestination(
+                android.net.Uri.parse("content://synthetic.invalid/document/"+format.name),format)
+            assertNull(export.prepare(id,TripDocumentFormat.XLSX))
+            stage(repo,listOf(legacy,lockedEvent),listOf(legacy,lockedEvent,added,conditional))
+            val review=repo.prepareCanonicalSync(id) as TripSyncCanonicalReview.Ready
+            assertEquals(TripSyncCanonicalResult.COMMITTED,repo.commitReviewedCanonicalSync(id,review.approvalKey))
+            val before=repo.syncAnchor(id)
+            val xlsx=checkNotNull(export.prepare(id,TripDocumentFormat.XLSX))
+            val csv=checkNotNull(export.prepare(id,TripDocumentFormat.CSV))
+            assertNotEquals(xlsx.approvalKey,csv.approvalKey)
+            assertEquals(TripSafBytes.Result.INVALID,export.writeReviewed(xlsx,xlsx.approvalKey,dest(TripDocumentFormat.CSV)))
+            assertEquals(TripSafBytes.Result.INVALID,export.writeReviewed(csv,xlsx.approvalKey,dest(TripDocumentFormat.CSV)))
+            assertTrue(written.isEmpty())
+            assertEquals(TripSafBytes.Result.EXPORTED,export.writeReviewed(xlsx,xlsx.approvalKey,dest(TripDocumentFormat.XLSX)))
+            assertEquals(TripSafBytes.Result.INVALID,export.writeReviewed(xlsx,xlsx.approvalKey,dest(TripDocumentFormat.XLSX)))
+            assertEquals(TripSafBytes.Result.EXPORTED,export.writeReviewed(csv,csv.approvalKey,dest(TripDocumentFormat.CSV)))
+            assertArrayEquals(written.getValue(TripDocumentFormat.CSV),TripSyncCsv.encode(
+                TripWorkbookXlsx.decodeUnbound(written.getValue(TripDocumentFormat.XLSX))))
+            assertEquals(before,repo.syncAnchor(id))
+            val stale=checkNotNull(export.prepare(id,TripDocumentFormat.CSV))
+            dao.upsertStay(dao.stays(id).single().copy(reference="Synthetic changed reference"))
+            assertEquals(TripSafBytes.Result.STALE,export.writeReviewed(stale,stale.approvalKey,dest(TripDocumentFormat.CSV)))
+            assertEquals(2,written.size)
+        }
+    }
+
 }
