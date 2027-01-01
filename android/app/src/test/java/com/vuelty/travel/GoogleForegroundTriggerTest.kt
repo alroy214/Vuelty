@@ -102,6 +102,39 @@ class GoogleForegroundTriggerTest {
         assertFalse(gate.current(fourth));assertTrue(gate.current(another))
     }
 
+    @Test fun workbookLocalObservationSurvivesOfflineAndRetiresOnManualOrTripBoundary(){
+        val gate=GoogleWorkbookLocalObservationGate()
+        val offline=GoogleForegroundEnvironment("trip-one",true,false,false)
+        val first=checkNotNull(gate.observe(offline))
+        assertTrue(gate.current(first))
+        assertNull(GoogleForegroundTransition().observe(offline).drive)
+        assertSame(first,gate.observe(offline.copy(validatedNetwork=true)))
+        assertSame(first,gate.observe(offline))
+        assertNull(gate.observe(offline.copy(manualOwner=true)))
+        assertFalse(gate.current(first))
+        assertNull(gate.observe(offline.copy(manualOwner=true,validatedNetwork=true)))
+        val resumed=checkNotNull(gate.observe(offline))
+        assertNotSame(first,resumed)
+        assertNull(gate.observe(offline.copy(resumed=false)))
+        assertFalse(gate.current(resumed))
+        val reopened=checkNotNull(gate.observe(offline))
+        val switched=checkNotNull(gate.observe(offline.copy(tripUid="trip-two")))
+        assertFalse(gate.current(reopened));assertTrue(gate.current(switched))
+        assertNull(gate.observe(offline.copy(tripUid=null)))
+        assertFalse(gate.current(switched))
+    }
+    @Test fun workbookDirtyAndUnknownStatusCannotExposeUnsafeProviderAction(){
+        val card=GoogleForegroundCard(GoogleForegroundProvider.DRIVE,true,false,false,
+            GoogleForegroundStatus.WAITING,{}, {}, {})
+        assertTrue(card.workbookActionsHeld)
+        assertTrue(card.copy(workbookLocalStatus=TripWorkbookLocalOutboxStatus.Unavailable).workbookActionsHeld)
+        assertTrue(card.copy(workbookLocalStatus=TripWorkbookLocalOutboxStatus.HeldForReview).workbookActionsHeld)
+        assertTrue(card.copy(workbookLocalStatus=TripWorkbookLocalOutboxStatus.Pending("id","base","local","version")).workbookActionsHeld)
+        assertFalse(card.copy(workbookLocalStatus=TripWorkbookLocalOutboxStatus.Unchanged).workbookActionsHeld)
+        assertFalse(card.copy(optedIn=false).workbookActionsHeld)
+        assertFalse(card.copy(provider=GoogleForegroundProvider.CALENDAR).workbookActionsHeld)
+    }
+
     @Test fun localAttentionDoesNotClaimRemoteSuccessOrFollowDriveOrDisabledCalendar(){
         val base=GoogleForegroundCard(GoogleForegroundProvider.CALENDAR,true,false,false,
             GoogleForegroundStatus.UNCHANGED,{}, {}, {})
