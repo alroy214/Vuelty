@@ -134,6 +134,7 @@ class TripNativeLodgingEntryUiTest {
         }finally{db.close()}
     }
 
+    // The selected source remains unchanged; only a confirmed local addition or separate verified copy may write.
     @Test fun selectedCsvReviewCancelCommitNoReplayConflictAndExportVerifiedCopy(){
         val db=Room.inMemoryDatabaseBuilder(context,TravelDatabase::class.java).build()
         try{
