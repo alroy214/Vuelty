@@ -4,6 +4,8 @@ import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.IOException
+import java.io.File
+import javax.crypto.spec.SecretKeySpec
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
@@ -11,8 +13,12 @@ import java.time.ZoneOffset
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.collect
@@ -1488,6 +1494,733 @@ class TripCalendarMutationJournalRoomTest {
     }
 
 
+    private fun withWriterFixture(db:TravelDatabase,origin:TripGoogleForegroundOrigin,
+        beforeVerifiedBinding:()->Unit={},
+        test:(GoogleCalendarForegroundWritePermission,GoogleCalendarForegroundWritePermission.Scope,
+              GoogleForegroundPermission)->Unit) {
+        val dir=File(context.cacheDir,"writer-selection-"+UUID.randomUUID()).apply{check(mkdir())}
+        try {
+            val routes=GoogleRememberedAccount.fixture(dir){SecretKeySpec(ByteArray(32){11},"AES")}
+            val owner=checkNotNull(coordinator.verifiedBinding())
+            val parent=GoogleRememberedRoute.calendar(owner)
+            assertTrue(routes.remember(parent,routes.beginExplicitEnrollment(parent),account){true})
+            val parentLease=checkNotNull(routes.load(parent))
+            val read=GoogleForegroundPermission(routes){uid->db.travelDao().googleForegroundOrigin(uid)}
+            assertTrue(read.enabledAfterExplicitApproval(parent,parentLease,GoogleForegroundProvider.CALENDAR,origin){true})
+            val readAccess=checkNotNull(read.load(parent,parentLease,GoogleForegroundProvider.CALENDAR,id))
+            test(GoogleCalendarForegroundWritePermission(routes,read){
+                beforeVerifiedBinding();coordinator.verifiedBinding()
+            },
+                GoogleCalendarForegroundWritePermission.Scope(binding,origin,readAccess),read)
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun foregroundWriterSelectsOnlyEstablishedPatchWithExactCurrentLease() {
+        val event=Event(title="Writer candidate",date=first.plusDays(3),start=LocalTime.of(9,0),
+            end=LocalTime.of(10,0),category=Category.SIGHTSEEING)
+        val wire=PlanWireFixture(event.id);val remoteId=stableVueltyGoogleEventId(id,event.id)
+        open().withFixture { db ->
+            nativeTrip(db);val dao=db.travelDao();val repo=TripRepository(dao)
+            manuallyCreateNative(repo,event);resolveNativeTiming(repo,event)
+            val origin=checkNotNull(dao.googleForegroundOriginAfterApproval(checkNotNull(dao.trip(id))))
+            val session=wire.connected()
+            try { withWriterFixture(db,origin) { writer,scope,read ->
+                assertNull(writer.load(scope){true})
+                assertNull(writer.load(scope.copy(binding=binding.copy(tripUid="other-trip"))){true})
+                assertNull(writer.load(scope.copy(binding=binding.copy(calendarId="other@group.calendar.google.com"))){true})
+                assertNull(writer.load(scope.copy(binding=binding.copy(accountKey=GoogleCalendarConnectionCoordinator.accountKey("other@example.invalid")))){true})
+                val declined=checkNotNull(writer.beginExplicitEnrollment(scope){true})
+                assertFalse(writer.enabledAfterExplicitApproval(declined,{true}){false})
+                assertNull(writer.load(scope){true})
+                assertTrue(writer.enabledAfterExplicitApproval(checkNotNull(writer.beginExplicitEnrollment(scope){true}),{true}){true})
+                val access=checkNotNull(writer.load(scope){true})
+                val beforeCreate=wire.exchanges
+                assertNull(selectNativeCalendarForegroundUpdate(db,writer,access){true})
+                assertEquals(beforeCreate,wire.exchanges)
+                // Only this independently explicit fixture action establishes one prior receipt.
+                val runtime=RoomTripCalendarCreateRuntime(db,coordinator,account,session)
+                assertEquals(TripCalendarMutationResult.SAVED,runtime.createAfterApproval(checkNotNull(choices(db,session).rows.single().approval)))
+                val receipt=checkNotNull(dao.calendarMutationJournal(id,binding.accountKey,calendar,remoteId))
+                val exchanges=wire.exchanges
+                assertNull(selectNativeCalendarForegroundUpdate(db,writer,access){true})
+                val changed=event.copy(title="Offline local edit")
+                assertTrue(repo.persistManualClockEdit(id,event.id,CalendarSnapshot(repo.workspace(id).calendar.revision+1,listOf(changed)),emptySet()))
+                val firstKey=checkNotNull(selectNativeCalendarForegroundUpdate(db,writer,access){true})
+                assertEquals(binding,firstKey.binding);assertEquals(origin,firstKey.origin)
+                assertEquals(event.id,firstKey.eventUid);assertEquals(remoteId,firstKey.remoteId)
+                assertEquals(receipt.sourceMode,firstKey.sourceMode);assertEquals(receipt.remoteEtag,firstKey.priorEtag)
+                assertEquals(repo.workspace(id).calendar.revision,firstKey.tripRevision)
+                assertTrue(firstKey.localRevisionKey.matches(Regex("[0-9a-f]{64}")))
+                assertTrue(firstKey.priorReceiptKey.matches(Regex("[0-9a-f]{64}")))
+                assertEquals(firstKey,selectNativeCalendarForegroundUpdate(db,writer,access){true})
+                manuallyCreateNative(repo,event.copy(id="not-mirrored",title="Never create automatically",date=event.date.plusDays(1)))
+                val secondKey=checkNotNull(selectNativeCalendarForegroundUpdate(db,writer,access){true})
+                assertEquals(event.id,secondKey.eventUid)
+                assertNotEquals(firstKey.localRevisionKey,secondKey.localRevisionKey)
+                assertNull(selectNativeCalendarForegroundUpdate(db,writer,access){false})
+                assertTrue(writer.disable(scope));assertTrue(read.current(scope.read))
+                assertNull(selectNativeCalendarForegroundUpdate(db,writer,access){true})
+                assertTrue(writer.enabledAfterExplicitApproval(checkNotNull(writer.beginExplicitEnrollment(scope){true}),{true}){true})
+                val replacement=checkNotNull(writer.load(scope){true})
+                assertNull(selectNativeCalendarForegroundUpdate(db,writer,access){true})
+                assertNotNull(selectNativeCalendarForegroundUpdate(db,writer,replacement){true})
+                assertEquals(receipt,dao.calendarMutationJournal(id,binding.accountKey,calendar,remoteId))
+                assertEquals(exchanges,wire.exchanges);assertEquals(1,wire.writes.size)
+                // An actual separately explicit fixture PATCH becomes uncertain. Selection never
+                // replays that intent, even after a newer local revision.
+                var manualCurrent=true;wire.duringPatch={manualCurrent=false}
+                val explicit=checkNotNull(choices(db,session).rows.single{it.event.eventUid==event.id}.approval)
+                assertEquals(TripCalendarMutationResult.PENDING,runtime.createAfterApproval(explicit){manualCurrent})
+                val pending=checkNotNull(dao.calendarMutationJournal(id,binding.accountKey,calendar,remoteId))
+                assertNotNull(pending.pendingKey);assertNotNull(pending.pendingPlanIntent)
+                val pendingExchanges=wire.exchanges
+                assertNull(selectNativeCalendarForegroundUpdate(db,writer,replacement){true})
+                val newer=changed.copy(title="Newer revision while held")
+                val current=repo.workspace(id).calendar
+                assertTrue(repo.persistManualClockEdit(id,event.id,CalendarSnapshot(current.revision+1,
+                    current.events.map{if(it.id==event.id)newer else it}),emptySet()))
+                assertNull(selectNativeCalendarForegroundUpdate(db,writer,replacement){true})
+                assertEquals(pending,dao.calendarMutationJournal(id,binding.accountKey,calendar,remoteId))
+                assertEquals(pendingExchanges,wire.exchanges);assertEquals(2,wire.writes.size)
+            } } finally { session.disconnect() }
+        }
+    }
+
+    @Test fun foregroundWriterSelectionHoldsStagedInboundAndRetiredTrip() {
+        val event=Event(title="Writer hold",date=first.plusDays(3),start=LocalTime.of(9,0),
+            end=LocalTime.of(10,0),category=Category.SIGHTSEEING)
+        val wire=PlanWireFixture(event.id);val remoteId=stableVueltyGoogleEventId(id,event.id)
+        open().withFixture { db ->
+            nativeTrip(db);val dao=db.travelDao();val repo=TripRepository(dao)
+            manuallyCreateNative(repo,event);resolveNativeTiming(repo,event)
+            val origin=checkNotNull(dao.googleForegroundOriginAfterApproval(checkNotNull(dao.trip(id))))
+            val session=wire.connected()
+            try { withWriterFixture(db,origin) { writer,scope,_ ->
+                assertTrue(writer.enabledAfterExplicitApproval(checkNotNull(writer.beginExplicitEnrollment(scope){true}),{true}){true})
+                val access=checkNotNull(writer.load(scope){true})
+                val runtime=RoomTripCalendarCreateRuntime(db,coordinator,account,session)
+                assertEquals(TripCalendarMutationResult.SAVED,runtime.createAfterApproval(checkNotNull(choices(db,session).rows.single().approval)))
+                val saved=checkNotNull(dao.calendarMutationJournal(id,binding.accountKey,calendar,remoteId))
+                val changed=event.copy(title="Local edit")
+                assertTrue(repo.persistManualClockEdit(id,event.id,CalendarSnapshot(repo.workspace(id).calendar.revision+1,listOf(changed)),emptySet()))
+                assertNotNull(selectNativeCalendarForegroundUpdate(db,writer,access){true})
+                val journal=RoomTripCalendarInboundJournal(db,coordinator,account,session)
+                val revision=repo.workspace(id).calendar.revision
+                val lease=checkNotNull(journal.begin(binding))
+                val observation=checkNotNull(journal.readLeaseReceipts(lease,revision)).getValue(remoteId)
+                val baseFields=checkNotNull(TripCalendarSyncPlan.receiptMirrorCreateRequest(binding,observation.base)).body-"id"
+                val remote=TripCalendarEventRead.Present(calendar,remoteId,"\"remote-conflict\"",remoteId,false,false,false,true,
+                    baseFields+("summary" to "Remote edit"))
+                val page=TripCalendarInboundPage.Data(inboundRequest(null),calendar,listOf(remote),null,"writer-selection-sync")
+                assertEquals(TripCalendarInboundStage.STAGED,journal.stage(lease,listOf(page),workspaceRevision=revision))
+                val checkpoint=checkNotNull(dao.calendarInboundCheckpoint(id,binding.accountKey,calendar))
+                val exchanges=wire.exchanges
+                assertNull(selectNativeCalendarForegroundUpdate(db,writer,access){true})
+                assertEquals(checkpoint,dao.calendarInboundCheckpoint(id,binding.accountKey,calendar))
+                assertEquals(saved,dao.calendarMutationJournal(id,binding.accountKey,calendar,remoteId))
+                assertEquals(1,dao.deleteTrip(id))
+                nativeTrip(db);manuallyCreateNative(repo,event);resolveNativeTiming(repo,event)
+                val replacement=checkNotNull(dao.googleForegroundOriginAfterApproval(checkNotNull(dao.trip(id))))
+                assertNotEquals(origin,replacement)
+                assertNull(selectNativeCalendarForegroundUpdate(db,writer,access){true})
+                assertEquals(exchanges,wire.exchanges);assertEquals(1,wire.writes.size)
+            } } finally { session.disconnect() }
+        }
+    }
+
+    private fun writerSession(wire:PlanWireFixture,writer:GoogleCalendarForegroundWritePermission,
+        access:GoogleCalendarForegroundWritePermission.Access,candidate:NativeCalendarForegroundUpdateCandidate):
+        VueltyGoogleCalendarSession {
+        val session=VueltyGoogleCalendarSession.fromForegroundWriterConsent(
+            setOf(VUELTY_GOOGLE_CALENDAR_SCOPE),"synthetic-token",writer,access,candidate,{true},wire)
+        try {
+            coordinator.reconnectRetained(account,checkNotNull(coordinator.verifiedBinding()),session,
+                {writer.current(access){true}}){200L}
+            return session
+        }catch(e:Exception){session.disconnect();throw e}
+    }
+
+    /** One real fixture POST under manual approval, then a locally edited established native row. */
+    private fun withEstablishedWriterUpdate(db:TravelDatabase,wire:PlanWireFixture,event:Event,
+        beforeVerifiedBinding:()->Unit={},
+        test:(GoogleCalendarForegroundWritePermission,GoogleCalendarForegroundWritePermission.Scope,
+              GoogleCalendarForegroundWritePermission.Access,NativeCalendarForegroundUpdateCandidate)->Unit) {
+        nativeTrip(db);val dao=db.travelDao();val repo=TripRepository(dao)
+        manuallyCreateNative(repo,event);resolveNativeTiming(repo,event)
+        val origin=checkNotNull(dao.googleForegroundOriginAfterApproval(checkNotNull(dao.trip(id))))
+        val manual=wire.connected()
+        try {
+            assertEquals(TripCalendarMutationResult.SAVED,RoomTripCalendarCreateRuntime(db,coordinator,account,manual)
+                .createAfterApproval(checkNotNull(choices(db,manual).rows.single().approval)))
+        } finally { manual.disconnect() }
+        val changed=event.copy(title="Authorized ongoing native edit")
+        assertTrue(repo.persistManualClockEdit(id,event.id,CalendarSnapshot(repo.workspace(id).calendar.revision+1,listOf(changed)),emptySet()))
+        withWriterFixture(db,origin,beforeVerifiedBinding){writer,scope,_->
+            assertTrue(writer.enabledAfterExplicitApproval(checkNotNull(writer.beginExplicitEnrollment(scope){true}),{true}){true})
+            val access=checkNotNull(writer.load(scope){true})
+            val candidate=checkNotNull(selectNativeCalendarForegroundUpdate(db,writer,access){true})
+            test(writer,scope,access,candidate)
+        }
+    }
+
+    @Test fun foregroundWriterProductionBridgeUsesCommittedExactSelectionAndNoninteractiveGrant() {
+        val event=Event(title="Writer production bridge",date=first.plusDays(3),start=LocalTime.of(9,0),
+            end=LocalTime.of(10,0),category=Category.SIGHTSEEING)
+        val wire=PlanWireFixture(event.id)
+        open().withFixture{db->
+            withEstablishedWriterUpdate(db,wire,event){writer,_,access,candidate->
+                val dao=db.travelDao()
+                val prior=checkNotNull(dao.calendarMutationJournal(id,binding.accountKey,calendar,candidate.remoteId))
+                val initial=wire.exchanges;var authorizations=0
+                val auth=ForegroundCalendarWriterAuthorization(listOf(VUELTY_GOOGLE_CALENDAR_SCOPE),"synthetic-token",false,false)
+                runBlocking {
+                    assertEquals(GoogleCalendarWriterStatus.UNAVAILABLE,sendNativeCalendarForegroundUpdate(
+                        db,coordinator,writer,access,candidate,{false},{authorizations++;auth},wire))
+                    assertEquals(0,authorizations);assertEquals(initial,wire.exchanges)
+                    assertEquals(GoogleCalendarWriterStatus.RECONNECT,sendNativeCalendarForegroundUpdate(
+                        db,coordinator,writer,access,candidate,{true},{authorizations++;
+                            ForegroundCalendarWriterAuthorization(listOf(VUELTY_GOOGLE_CALENDAR_SCOPE),
+                                "synthetic-token",true,false)},wire))
+                    assertEquals(1,authorizations);assertEquals(initial,wire.exchanges)
+                    assertEquals(GoogleCalendarWriterStatus.READY,sendNativeCalendarForegroundUpdate(
+                        db,coordinator,writer,access,candidate,{true},{authorizations++;auth},wire))
+                    assertEquals(2,authorizations)
+                    val completed=checkNotNull(dao.calendarMutationJournal(id,binding.accountKey,calendar,candidate.remoteId))
+                    assertNull(completed.pendingKey);assertNotEquals(prior.remoteEtag,completed.remoteEtag)
+                    assertEquals(wire.remote?.getString("etag"),completed.remoteEtag)
+                    assertEquals(GoogleCalendarMethod.PATCH,wire.writes.last().method)
+                    assertEquals(prior.remoteEtag,wire.writes.last().ifMatch)
+                    assertEquals(2,wire.writes.size)
+                    val exchanges=wire.exchanges
+                    assertEquals(GoogleCalendarWriterStatus.STALE,sendNativeCalendarForegroundUpdate(
+                        db,coordinator,writer,access,candidate,{true},{authorizations++;auth},wire))
+                    assertEquals(2,authorizations);assertEquals(exchanges,wire.exchanges)
+                }
+            }
+        }
+    }
+
+    @Test fun foregroundWriterProductionBridgeHoldsConflictAcrossCandidateObservationWithoutReplay(){
+        val event=Event(title="Writer bridge conflict",date=first.plusDays(3),start=LocalTime.of(9,0),
+            end=LocalTime.of(10,0),category=Category.SIGHTSEEING)
+        val wire=PlanWireFixture(event.id)
+        open().withFixture{db->
+            withEstablishedWriterUpdate(db,wire,event){writer,_,access,candidate->
+                val dao=db.travelDao()
+                val prior=checkNotNull(dao.calendarMutationJournal(id,binding.accountKey,calendar,candidate.remoteId))
+                val gate=GoogleCalendarWriterAdmission()
+                val generation=access.lease.generation
+                var authorizations=0
+                val auth=ForegroundCalendarWriterAuthorization(listOf(VUELTY_GOOGLE_CALENDAR_SCOPE),"synthetic-token",false,false)
+                runBlocking {
+                    val channel=Channel<NativeCalendarForegroundUpdateCandidate?>(Channel.UNLIMITED)
+                    val collector=launch { RoomTripCalendarLocalOutbox(db).observeWriter(writer,access){true}.collect{channel.send(it)} }
+                    try{
+                        assertEquals(candidate,withTimeout(5000){channel.receive()})
+                        assertTrue(gate.begin(generation));wire.conflict=true
+                        val result=sendNativeCalendarForegroundUpdate(db,coordinator,writer,access,candidate,
+                            {true},{authorizations++;auth},wire)
+                        assertEquals(GoogleCalendarWriterStatus.REVIEW,result)
+                        gate.complete(generation,false)
+                        assertTrue(gate.held(generation));assertFalse(gate.begin(generation))
+                        assertEquals(1,authorizations);assertEquals(2,wire.writes.size)
+                        val pending=checkNotNull(dao.calendarMutationJournal(id,binding.accountKey,calendar,candidate.remoteId))
+                        assertNotNull(pending.pendingKey);assertEquals(prior.remoteEtag,pending.remoteEtag)
+                        assertNull(withTimeout(5000){channel.receive()})
+                        val exchanges=wire.exchanges
+                        assertEquals(GoogleCalendarWriterStatus.STALE,sendNativeCalendarForegroundUpdate(
+                            db,coordinator,writer,access,candidate,{true},{authorizations++;auth},wire))
+                        assertEquals(1,authorizations);assertEquals(exchanges,wire.exchanges)
+                        assertEquals(pending,dao.calendarMutationJournal(id,binding.accountKey,calendar,candidate.remoteId))
+                    }finally{collector.cancelAndJoin();channel.close()}
+                }
+            }
+        }
+    }
+
+    @Test fun foregroundWriterManualBoundaryCapturesBeforeReleaseAndOnlyEventEditWakes(){
+        val event=Event(title="Writer manual boundary",date=first.plusDays(3),start=LocalTime.of(9,0),
+            end=LocalTime.of(10,0),category=Category.SIGHTSEEING)
+        val wire=PlanWireFixture(event.id)
+        open().withFixture{db->
+            withEstablishedWriterUpdate(db,wire,event){writer,_,access,candidate->
+                val dao=db.travelDao();val repo=TripRepository(dao)
+                val generation=access.lease.generation
+                runBlocking {
+                    val release=CompletableDeferred<Unit>()
+                    val captured=CompletableDeferred<NativeCalendarWriterManualBoundary>()
+                    val mainScope=CoroutineScope(coroutineContext+Dispatchers.Main.immediate)
+                    val controller=withContext(Dispatchers.Main.immediate){
+                        GoogleForegroundController(id,mainScope).also{it.observe(true,true)}
+                    }
+                    try{
+                        withContext(Dispatchers.Main.immediate){
+                            controller.registerWriterManualBoundary{active->
+                                val baseline=withContext(Dispatchers.IO){
+                                    checkNotNull(captureNativeCalendarWriterManualBoundary(db,writer,access,active))}
+                                captured.complete(baseline)
+                                release.await()
+                                baseline
+                            }
+                            assertTrue(controller.beginManual());controller.awaitManual()
+                            controller.transferManualToDialog()
+                            controller.endManual()
+                            assertNull(controller.localObservationToken())
+                        }
+                        val boundary=withTimeout(5000){captured.await()}
+                        assertFalse(writerCandidateAfterManualBoundary(candidate,boundary,generation))
+                        assertNull(selectNativeCalendarForegroundUpdate(db,writer,access,boundary){true})
+                        val waiter=async(start=CoroutineStart.UNDISPATCHED){GoogleForegroundReadArbiter.read({true}){42}}
+                        assertFalse(waiter.isCompleted)
+                        val before=wire.exchanges
+                        // A real unrelated local commit advances the whole trip revision only.
+                        manuallyCreateNative(repo,event.copy(id="unrelated-boundary-row",title="Unrelated",date=event.date.plusDays(1)))
+                        val unrelated=checkNotNull(selectNativeCalendarForegroundUpdate(db,writer,access){true})
+                        assertNotEquals(candidate.localRevisionKey,unrelated.localRevisionKey)
+                        assertEquals(candidate.eventProjectionKey,unrelated.eventProjectionKey)
+                        assertFalse(writerCandidateAfterManualBoundary(unrelated,boundary,generation))
+                        assertNull(selectNativeCalendarForegroundUpdate(db,writer,access,boundary){true})
+                        // A valid-shape synthetic cursor/receipt invalidation is local-only, not
+                        // an event edit and cannot admit an existing stale queued candidate.
+                        val checkpoint=TripCalendarInboundCheckpointRow(id,binding.accountKey,calendar,"fixture-boundary",1,
+                            "a".repeat(64),null,null)
+                        dao.insertCalendarInboundCheckpoint(checkpoint)
+                        val cursorOnly=checkNotNull(selectNativeCalendarForegroundUpdate(db,writer,access){true})
+                        assertNotEquals(unrelated.checkpointKey,cursorOnly.checkpointKey)
+                        assertEquals(unrelated.eventProjectionKey,cursorOnly.eventProjectionKey)
+                        assertFalse(writerCandidateAfterManualBoundary(cursorOnly,boundary,generation))
+                        assertNull(selectNativeCalendarForegroundUpdate(db,writer,access,boundary){true})
+                        // Genuine edit immediately after the captured boundary, even BEFORE
+                        // manual ownership is released, is not suppressed by a late baseline.
+                        val snapshot=repo.workspace(id).calendar
+                        val edited=snapshot.events.map{if(it.id==event.id)it.copy(title="Exact new event edit")else it}
+                        assertTrue(repo.persistManualClockEdit(id,event.id,CalendarSnapshot(snapshot.revision+1,edited),emptySet()))
+                        val next=checkNotNull(selectNativeCalendarForegroundUpdate(db,writer,access,boundary){true})
+                        assertEquals(boundary,next.manualBoundary)
+                        assertNotEquals(candidate.eventProjectionKey,next.eventProjectionKey)
+                        assertTrue(writerCandidateAfterManualBoundary(next,boundary,generation))
+                        assertFalse(writerCandidateAfterManualBoundary(next,boundary,"wrong-generation"))
+                        assertEquals(before,wire.exchanges)
+                        release.complete(Unit);assertEquals(42,withTimeout(5000){waiter.await()})
+                        val token=withContext(Dispatchers.Main.immediate){
+                            assertEquals(boundary,controller.writerManualBoundary)
+                            assertNull(controller.ticket(GoogleForegroundProvider.CALENDAR))
+                            checkNotNull(controller.localObservationToken())
+                        }
+                        val result=sendNativeCalendarForegroundUpdate(db,coordinator,writer,access,next,
+                            {controller.currentLocalObservation(token)},{ForegroundCalendarWriterAuthorization(
+                                listOf(VUELTY_GOOGLE_CALENDAR_SCOPE),"synthetic-token",false,false)},wire)
+                        assertEquals(GoogleCalendarWriterStatus.READY,result)
+                        assertEquals("Exact new event edit",wire.remote?.getString("summary"))
+                        assertEquals(2,wire.writes.size)
+                        assertEquals(GoogleCalendarMethod.PATCH,wire.writes.last().method)
+                        // Disposal must not unlock an actually transferred manual session.
+                        withContext(Dispatchers.Main.immediate){
+                            assertTrue(controller.beginManual());controller.awaitManual()
+                            controller.transferManualToDialog();controller.dispose()
+                        }
+                        val disposedWaiter=async(start=CoroutineStart.UNDISPATCHED){GoogleForegroundReadArbiter.read({true}){7}}
+                        assertFalse(disposedWaiter.isCompleted)
+                        withContext(Dispatchers.Main.immediate){controller.endManual()}
+                        assertEquals(7,withTimeout(5000){disposedWaiter.await()})
+                    }finally{
+                        release.complete(Unit)
+                        withContext(Dispatchers.Main.immediate){controller.dispose();controller.endManual()}
+                    }
+                }
+            }
+        }
+    }
+
+    @Test fun foregroundWriterManualBoundarySelectsNewHigherIdAndDeliberateReversal(){
+        val ordered=listOf("boundary-native-a","boundary-native-b").sortedBy{stableVueltyGoogleEventId(id,it)}
+        val a=Event(id=ordered[0],title="Earlier linked row",date=first.plusDays(3),start=LocalTime.of(9,0),
+            end=LocalTime.of(10,0),category=Category.SIGHTSEEING)
+        val b=a.copy(id=ordered[1],title="Second linked row",date=first.plusDays(4))
+        val wireA=PlanWireFixture(a.id);val wireB=PlanWireFixture(b.id)
+        open().withFixture{db->
+            withEstablishedWriterUpdate(db,wireA,a){writer,_,access,_->
+                val dao=db.travelDao();val repo=TripRepository(dao)
+                manuallyCreateNative(repo,b);resolveNativeTiming(repo,b)
+                val manualB=wireB.connected()
+                try{
+                    assertEquals(TripCalendarMutationResult.SAVED,RoomTripCalendarCreateRuntime(db,coordinator,account,manualB)
+                        .createAfterApproval(checkNotNull(choices(db,manualB).rows.single{it.event.eventUid==b.id}.approval)))
+                }finally{manualB.disconnect()}
+                val lower=checkNotNull(selectNativeCalendarForegroundUpdate(db,writer,access){true})
+                assertEquals(a.id,lower.eventUid)
+                val boundary=checkNotNull(captureNativeCalendarWriterManualBoundary(db,writer,access){true})
+                assertEquals(2,boundary.eventKeys.size)
+                assertNull(selectNativeCalendarForegroundUpdate(db,writer,access,boundary){true})
+                assertNull(selectNativeCalendarForegroundUpdate(db,writer,access,boundary.copy(writerGeneration="wrong")){true})
+                val aBefore=wireA.exchanges
+                val oldB=checkNotNull(wireB.remote).getString("etag")
+                val snapshot=repo.workspace(id).calendar
+                assertTrue(repo.persistManualClockEdit(id,b.id,CalendarSnapshot(snapshot.revision+1,
+                    snapshot.events.map{if(it.id==b.id)it.copy(title="Genuine higher-ID edit")else it}),emptySet()))
+                assertEquals(a.id,selectNativeCalendarForegroundUpdate(db,writer,access){true}?.eventUid)
+                val higher=checkNotNull(selectNativeCalendarForegroundUpdate(db,writer,access,boundary){true})
+                assertEquals(b.id,higher.eventUid);assertEquals(boundary,higher.manualBoundary)
+                assertTrue(higher.remoteId>lower.remoteId)
+                val auth=ForegroundCalendarWriterAuthorization(listOf(VUELTY_GOOGLE_CALENDAR_SCOPE),"synthetic-token",false,false)
+                runBlocking {
+                    val beforeReads=wireB.eventReads
+                    assertEquals(GoogleCalendarWriterStatus.READY,sendNativeCalendarForegroundUpdate(
+                        db,coordinator,writer,access,higher,{true},{auth},wireB))
+                    assertEquals(beforeReads+2,wireB.eventReads)
+                    assertEquals(2,wireB.writes.size);assertEquals(GoogleCalendarMethod.PATCH,wireB.writes.last().method)
+                    assertEquals(oldB,wireB.writes.last().ifMatch)
+                    assertEquals("Genuine higher-ID edit",wireB.remote?.getString("summary"))
+                    val newBoundary=writerBoundaryAfterVerifiedSave(boundary,higher)
+                    assertNull(selectNativeCalendarForegroundUpdate(db,writer,access,newBoundary){true})
+                    assertEquals(boundary.eventKeys[lower.remoteId],newBoundary.eventKeys[lower.remoteId])
+                    val newB=checkNotNull(wireB.remote).getString("etag")
+                    // User explicitly changes B back to its boundary-era value; after the
+                    // verified first PATCH that is a new edit, not a stale candidate.
+                    val next=repo.workspace(id).calendar
+                    assertTrue(repo.persistManualClockEdit(id,b.id,CalendarSnapshot(next.revision+1,
+                        next.events.map{if(it.id==b.id)it.copy(title=b.title)else it}),emptySet()))
+                    val reversal=checkNotNull(selectNativeCalendarForegroundUpdate(db,writer,access,newBoundary){true})
+                    assertEquals(b.id,reversal.eventUid)
+                    assertEquals(boundary.eventKeys[reversal.remoteId],reversal.eventProjectionKey)
+                    assertEquals(GoogleCalendarWriterStatus.READY,sendNativeCalendarForegroundUpdate(
+                        db,coordinator,writer,access,reversal,{true},{auth},wireB))
+                    assertEquals(beforeReads+4,wireB.eventReads)
+                    assertEquals(3,wireB.writes.size);assertEquals(newB,wireB.writes.last().ifMatch)
+                    assertEquals(b.title,wireB.remote?.getString("summary"))
+                    assertNull(selectNativeCalendarForegroundUpdate(db,writer,access,
+                        writerBoundaryAfterVerifiedSave(newBoundary,reversal)){true})
+                }
+                assertEquals(aBefore,wireA.exchanges);assertEquals(1,wireA.writes.size)
+                assertEquals(a.id,selectNativeCalendarForegroundUpdate(db,writer,access){true}?.eventUid)
+            }
+        }
+    }
+
+    @Test fun canceledManualOpeningNeverCapturesBoundaryWithoutArbiterOwnership()=runBlocking {
+        val other=Any()
+        GoogleForegroundReadArbiter.acquireManual(other)
+        val mainScope=CoroutineScope(coroutineContext+Dispatchers.Main.immediate)
+        var captures=0
+        val controller=withContext(Dispatchers.Main.immediate){
+            GoogleForegroundController(id,mainScope).also{
+                it.observe(true,true)
+                it.registerWriterManualBoundary{captures++;null}
+                assertTrue(it.beginManual())
+            }
+        }
+        try{
+            val awaiting=async(Dispatchers.Main.immediate,start=CoroutineStart.UNDISPATCHED){controller.awaitManual()}
+            assertFalse(awaiting.isCompleted)
+            awaiting.cancelAndJoin()
+            withContext(Dispatchers.Main.immediate){
+                controller.endManual()
+                assertEquals(0,captures);assertNull(controller.writerManualBoundary)
+                assertNull(controller.ticket(GoogleForegroundProvider.CALENDAR))
+                assertNotNull(controller.localObservationToken())
+            }
+            val otherStillOwns=async(start=CoroutineStart.UNDISPATCHED){GoogleForegroundReadArbiter.read({true}){9}}
+            assertFalse(otherStillOwns.isCompleted)
+            GoogleForegroundReadArbiter.releaseManual(other)
+            assertEquals(9,withTimeout(5000){otherStillOwns.await()})
+        }finally{
+            GoogleForegroundReadArbiter.releaseManual(other)
+            withContext(Dispatchers.Main.immediate){controller.dispose()}
+        }
+    }
+
+    @Test fun foregroundWriterConditionalPatchRequiresOwnReservationAndReadback() {
+        val event=Event(title="Writer runtime",date=first.plusDays(3),start=LocalTime.of(9,0),
+            end=LocalTime.of(10,0),category=Category.SIGHTSEEING)
+        val wire=PlanWireFixture(event.id)
+        open().withFixture{db->
+            withEstablishedWriterUpdate(db,wire,event){writer,_,access,candidate->
+                val dao=db.travelDao()
+                val prior=checkNotNull(dao.calendarMutationJournal(id,binding.accountKey,calendar,candidate.remoteId))
+                val session=writerSession(wire,writer,access,candidate)
+                try {
+                    assertFalse(session.permitsExplicitMutation())
+                    val runtime=RoomTripCalendarPlanRuntime(db,coordinator,account,session)
+                    val before=wire.exchanges
+                    assertTrue(runCatching{session.createCalendarAfterApproval(true)}.isFailure)
+                    assertTrue(runCatching{session.readChangesAfterApproval(true)}.isFailure)
+                    val derived=checkNotNull(RoomTripCalendarMutationStore(db,coordinator,account,session).foregroundUpdateApproval(candidate))
+                    assertEquals(TripCalendarMutationResult.REVIEW,runtime.saveAfterApproval(derived){true})
+                    assertEquals(before,wire.exchanges)
+                    val reads=wire.eventReads
+                    assertEquals(TripCalendarMutationResult.SAVED,runtime.saveForegroundUpdate(candidate))
+                    assertEquals(reads+2,wire.eventReads)
+                    assertEquals(2,wire.writes.size)
+                    assertEquals(GoogleCalendarMethod.PATCH,wire.writes.last().method)
+                    assertEquals(prior.remoteEtag,wire.writes.last().ifMatch)
+                    val saved=checkNotNull(dao.calendarMutationJournal(id,binding.accountKey,calendar,candidate.remoteId))
+                    assertNull(saved.pendingKey);assertNull(saved.pendingPlanIntent)
+                    assertNotEquals(prior.remoteEtag,saved.remoteEtag)
+                    assertEquals(wire.remote?.getString("etag"),saved.remoteEtag)
+                    assertEquals("Authorized ongoing native edit",wire.remote?.getString("summary"))
+                    assertNull(selectNativeCalendarForegroundUpdate(db,writer,access){true})
+                    val exchanges=wire.exchanges
+                    assertEquals(TripCalendarMutationResult.REVIEW,runtime.saveForegroundUpdate(candidate))
+                    assertEquals(exchanges,wire.exchanges);assertEquals(saved,dao.calendarMutationJournal(id,binding.accountKey,calendar,candidate.remoteId))
+                }finally{session.disconnect()}
+            }
+        }
+    }
+
+    @Test fun foregroundWriterConflictHoldsWithoutSecondPatchOrReadback() {
+        val event=Event(title="Writer conflict",date=first.plusDays(3),start=LocalTime.of(9,0),
+            end=LocalTime.of(10,0),category=Category.SIGHTSEEING)
+        val wire=PlanWireFixture(event.id)
+        open().withFixture{db->
+            withEstablishedWriterUpdate(db,wire,event){writer,_,access,candidate->
+                val dao=db.travelDao();val prior=checkNotNull(dao.calendarMutationJournal(id,binding.accountKey,calendar,candidate.remoteId))
+                val session=writerSession(wire,writer,access,candidate)
+                try {
+                    val runtime=RoomTripCalendarPlanRuntime(db,coordinator,account,session)
+                    wire.conflict=true
+                    val reads=wire.eventReads
+                    assertEquals(TripCalendarMutationResult.CONFLICT,runtime.saveForegroundUpdate(candidate))
+                    assertEquals(reads+1,wire.eventReads);assertEquals(2,wire.writes.size)
+                    val pending=checkNotNull(dao.calendarMutationJournal(id,binding.accountKey,calendar,candidate.remoteId))
+                    assertNotNull(pending.pendingKey);assertEquals(prior.receiptCells,pending.receiptCells)
+                    assertEquals(prior.remoteEtag,pending.remoteEtag)
+                    assertNull(selectNativeCalendarForegroundUpdate(db,writer,access){true})
+                    val exchanges=wire.exchanges
+                    assertEquals(TripCalendarMutationResult.REVIEW,runtime.saveForegroundUpdate(candidate))
+                    assertEquals(exchanges,wire.exchanges)
+                    assertEquals(pending,dao.calendarMutationJournal(id,binding.accountKey,calendar,candidate.remoteId))
+                }finally{session.disconnect()}
+            }
+        }
+    }
+
+    @Test fun foregroundWriterRevalidatesNewInboundHoldAtReservationBoundary() {
+        val event=Event(title="Writer staged race",date=first.plusDays(3),start=LocalTime.of(9,0),
+            end=LocalTime.of(10,0),category=Category.SIGHTSEEING)
+        val wire=PlanWireFixture(event.id)
+        open().withFixture{db->
+            withEstablishedWriterUpdate(db,wire,event){writer,_,access,candidate->
+                val dao=db.travelDao();val prior=checkNotNull(dao.calendarMutationJournal(id,binding.accountKey,calendar,candidate.remoteId))
+                val session=writerSession(wire,writer,access,candidate)
+                try {
+                    val runtime=RoomTripCalendarPlanRuntime(db,coordinator,account,session)
+                    wire.afterEventRead={
+                        // A committed synthetic inbound hold after the exact prewrite GET but
+                        // before reservation. A fresh transaction must not trust the old selection.
+                        val journal=RoomTripCalendarInboundJournal(db,coordinator,account,session)
+                        val revision=TripRepository(dao).workspace(id).calendar.revision
+                        val lease=checkNotNull(journal.begin(binding))
+                        val observation=checkNotNull(journal.readLeaseReceipts(lease,revision)).getValue(candidate.remoteId)
+                        val baseFields=checkNotNull(TripCalendarSyncPlan.receiptMirrorCreateRequest(binding,observation.base)).body-"id"
+                        val remote=TripCalendarEventRead.Present(calendar,candidate.remoteId,"\"staged-race\"",
+                            candidate.remoteId,false,false,false,true,baseFields+("summary" to "Conflicting remote"))
+                        val page=TripCalendarInboundPage.Data(inboundRequest(null),calendar,listOf(remote),null,"writer-race-sync")
+                        assertEquals(TripCalendarInboundStage.STAGED,journal.stage(lease,listOf(page),workspaceRevision=revision))
+                    }
+                    assertEquals(TripCalendarMutationResult.REVIEW,runtime.saveForegroundUpdate(candidate))
+                    assertEquals(1,wire.writes.size)
+                    assertEquals(prior,dao.calendarMutationJournal(id,binding.accountKey,calendar,candidate.remoteId))
+                    assertNotNull(dao.calendarInboundCheckpoint(id,binding.accountKey,calendar)?.stagedNotices)
+                    assertNull(selectNativeCalendarForegroundUpdate(db,writer,access){true})
+                }finally{session.disconnect()}
+            }
+        }
+    }
+
+    @Test fun foregroundWriterFinalRoomCheckRejectsEditDuringPostConfirmFullPermissionLookup() {
+        val event=Event(title="Writer final gate race",date=first.plusDays(3),start=LocalTime.of(9,0),
+            end=LocalTime.of(10,0),category=Category.SIGHTSEEING)
+        val wire=PlanWireFixture(event.id);val remoteId=stableVueltyGoogleEventId(id,event.id)
+        open().withFixture{db->
+            val dao=db.travelDao()
+            var armed=false;var pendingLookups=0;var injected=false
+            val beforeVerifiedBinding:()->Unit={
+                if(armed&&dao.calendarMutationJournal(id,binding.accountKey,calendar,remoteId)?.pendingKey!=null){
+                    pendingLookups++
+                    // Every permission.current performs two binding lookups. Post-reserve:
+                    // coordinator admission 1/2, allows 3/4, first Room-confirm admission 5/6,
+                    // then the full writer claim 7/8. Inject at 7, AFTER the first Room confirm.
+                    if(pendingLookups==7){
+                        injected=true
+                        val repo=TripRepository(dao);val old=repo.workspace(id).calendar
+                        val newer=old.events.map{if(it.id==event.id)it.copy(title="Edit during final permission check")else it}
+                        assertTrue(repo.persistManualClockEdit(id,event.id,CalendarSnapshot(old.revision+1,newer),emptySet()))
+                    }
+                }
+            }
+            withEstablishedWriterUpdate(db,wire,event,beforeVerifiedBinding){writer,_,access,candidate->
+                val prior=checkNotNull(dao.calendarMutationJournal(id,binding.accountKey,calendar,remoteId))
+                val session=writerSession(wire,writer,access,candidate)
+                try {
+                    val runtime=RoomTripCalendarPlanRuntime(db,coordinator,account,session)
+                    val reads=wire.eventReads;armed=true
+                    assertEquals(TripCalendarMutationResult.PENDING,runtime.saveForegroundUpdate(candidate))
+                    assertTrue(injected);assertTrue(pendingLookups>=7)
+                    assertEquals(reads+1,wire.eventReads);assertEquals(1,wire.writes.size)
+                    val pending=checkNotNull(dao.calendarMutationJournal(id,binding.accountKey,calendar,remoteId))
+                    assertNotNull(pending.pendingKey);assertEquals(prior.remoteEtag,pending.remoteEtag)
+                    assertEquals("Edit during final permission check",dao.event(id,event.id)?.title)
+                    armed=false
+                    assertNull(selectNativeCalendarForegroundUpdate(db,writer,access){true})
+                    val exchanges=wire.exchanges
+                    assertEquals(TripCalendarMutationResult.REVIEW,runtime.saveForegroundUpdate(candidate))
+                    assertEquals(exchanges,wire.exchanges)
+                    assertEquals(pending,dao.calendarMutationJournal(id,binding.accountKey,calendar,remoteId))
+                }finally{session.disconnect()}
+            }
+        }
+    }
+
+    @Test fun foregroundWriterClaimWithoutActualWireReadbackCannotCommitFabricatedReceipt() {
+        val event=Event(title="Writer proof adversary",date=first.plusDays(3),start=LocalTime.of(9,0),
+            end=LocalTime.of(10,0),category=Category.SIGHTSEEING)
+        val wire=PlanWireFixture(event.id)
+        open().withFixture{db->
+            withEstablishedWriterUpdate(db,wire,event){writer,_,access,candidate->
+                val dao=db.travelDao();val prior=checkNotNull(dao.calendarMutationJournal(id,binding.accountKey,calendar,candidate.remoteId))
+                val session=writerSession(wire,writer,access,candidate)
+                try {
+                    val store=RoomTripCalendarMutationStore(db,coordinator,account,session)
+                    val approval=checkNotNull(store.foregroundUpdateApproval(candidate))
+                    val expected=store.snapshot(candidate.binding,candidate.remoteId)
+                    val request=checkNotNull(TripCalendarSyncPlan.ordinaryPlanRequest(candidate.binding,approval.event,approval.previous,"ALL"))
+                    val intent=TripCalendarMutationIntent(candidate.binding,approval.event,candidate.remoteId,approval.previous,
+                        request,checkNotNull(expected.ownership),checkNotNull(expected.access),"ALL")
+                    val exchanges=wire.exchanges
+                    assertTrue(store.reserveWithReview(intent,expected){true})
+                    assertTrue(store.confirmReservedForWire(intent,expected))
+                    assertTrue(store.claimFreshWriterReservation(intent,expected))
+                    val pending=checkNotNull(dao.calendarMutationJournal(id,binding.accountKey,calendar,candidate.remoteId))
+                    assertNotNull(pending.pendingKey)
+                    val fabricated=TripCalendarEventReceipt(candidate.binding,approval.event,candidate.remoteId,"\"fabricated-new-tag\"")
+                    assertFalse(store.commitWithReview(intent,expected,fabricated){true})
+                    assertFalse(store.commitWithReview(intent,expected,fabricated){true})
+                    assertEquals(pending,dao.calendarMutationJournal(id,binding.accountKey,calendar,candidate.remoteId))
+                    assertEquals(prior.remoteEtag,pending.remoteEtag)
+                    assertEquals(exchanges,wire.exchanges);assertEquals(1,wire.writes.size)
+                    assertNull(selectNativeCalendarForegroundUpdate(db,writer,access){true})
+                }finally{session.disconnect()}
+            }
+        }
+    }
+
+    @Test fun foregroundWriterFailedReadbackConsumesAckAndDeniesDirectRetry() {
+        val event=Event(title="Writer failed readback",date=first.plusDays(3),start=LocalTime.of(9,0),
+            end=LocalTime.of(10,0),category=Category.SIGHTSEEING)
+        val wire=PlanWireFixture(event.id)
+        open().withFixture{db->
+            withEstablishedWriterUpdate(db,wire,event){writer,_,access,candidate->
+                val dao=db.travelDao();val prior=checkNotNull(dao.calendarMutationJournal(id,binding.accountKey,calendar,candidate.remoteId))
+                val session=writerSession(wire,writer,access,candidate)
+                try {
+                    val store=RoomTripCalendarMutationStore(db,coordinator,account,session)
+                    val approval=checkNotNull(store.foregroundUpdateApproval(candidate))
+                    val expected=store.snapshot(candidate.binding,candidate.remoteId)
+                    val owner=checkNotNull(expected.ownership);val old=checkNotNull(approval.previous)
+                    val request=checkNotNull(TripCalendarSyncPlan.ordinaryPlanRequest(candidate.binding,approval.event,old,"ALL"))
+                    val intent=TripCalendarMutationIntent(candidate.binding,approval.event,candidate.remoteId,old,
+                        request,owner,checkNotNull(expected.access),"ALL")
+                    val labels=TripCalendarCreateWire.readLabels(candidate.binding)
+                    val readEvent=TripCalendarCreateWire.readEvent(candidate.binding,candidate.remoteId)
+                    assertNotNull(TripCalendarCreateWire.decodeLabels(session.mirrorRead(owner,candidate.binding,approval.event,labels),candidate.binding,owner))
+                    val base=checkNotNull(TripCalendarSyncPlan.ordinaryPlanCreateRequest(candidate.binding,old.base,"ALL"))
+                    val observed=TripCalendarCreateWire.decodeEvent(session.mirrorRead(owner,candidate.binding,approval.event,readEvent),
+                        candidate.binding,candidate.remoteId,base) as TripCalendarEventRead.Present
+                    assertEquals(old.etag,observed.etag);assertEquals(base.body-"id",observed.projectedFields)
+                    assertTrue(store.reserveWithReview(intent,expected){true})
+                    val reply=TripCalendarCreateWire.reply(session.planWrite(coordinator,account,intent,expected,store){true})
+                    assertEquals(200,reply.status);assertNotNull(reply.etag);assertEquals(2,wire.writes.size)
+                    val pending=checkNotNull(dao.calendarMutationJournal(id,binding.accountKey,calendar,candidate.remoteId))
+                    assertNotNull(pending.pendingKey);assertEquals(prior.remoteEtag,pending.remoteEtag)
+                    assertTrue(store.confirmReservedForWire(intent,expected))
+                    val reads=wire.eventReads
+                    wire.afterEventRead={throw IOException("synthetic failed readback")}
+                    val failure=runCatching{session.mirrorRead(owner,candidate.binding,approval.event,readEvent)}.exceptionOrNull()
+                    assertTrue(failure is IOException);assertEquals("synthetic failed readback",failure?.message)
+                    assertEquals(reads+1,wire.eventReads)
+                    wire.afterEventRead={}
+                    val exchanges=wire.exchanges
+                    // The fake remote now really has the new value, but the same writer session's
+                    // readback admission is consumed. A direct second GET cannot mint proof.
+                    val retry=runCatching{session.mirrorRead(owner,candidate.binding,approval.event,readEvent)}.exceptionOrNull()
+                    assertTrue(retry is IOException);assertEquals("Foreground readback already consumed or not acknowledged",retry?.message)
+                    assertEquals(exchanges,wire.exchanges)
+                    val realTag=checkNotNull(reply.etag)
+                    assertEquals(realTag,wire.remote?.getString("etag"))
+                    val unproved=TripCalendarEventReceipt(candidate.binding,approval.event,candidate.remoteId,realTag)
+                    assertFalse(store.commitWithReview(intent,expected,unproved){true})
+                    assertEquals(pending,dao.calendarMutationJournal(id,binding.accountKey,calendar,candidate.remoteId))
+                    assertEquals(exchanges,wire.exchanges);assertEquals(2,wire.writes.size)
+                    assertNull(selectNativeCalendarForegroundUpdate(db,writer,access){true})
+                }finally{session.disconnect()}
+            }
+        }
+    }
+
+    @Test fun foregroundWriterLostAcknowledgementHoldsWithoutAutomaticReadbackOrReplay() {
+        val event=Event(title="Writer lost reply",date=first.plusDays(3),start=LocalTime.of(9,0),
+            end=LocalTime.of(10,0),category=Category.SIGHTSEEING)
+        val wire=PlanWireFixture(event.id)
+        open().withFixture{db->
+            withEstablishedWriterUpdate(db,wire,event){writer,_,access,candidate->
+                val dao=db.travelDao();val prior=checkNotNull(dao.calendarMutationJournal(id,binding.accountKey,calendar,candidate.remoteId))
+                val session=writerSession(wire,writer,access,candidate)
+                try {
+                    val runtime=RoomTripCalendarPlanRuntime(db,coordinator,account,session)
+                    wire.lost=true
+                    val reads=wire.eventReads
+                    assertEquals(TripCalendarMutationResult.PENDING,runtime.saveForegroundUpdate(candidate))
+                    assertEquals(reads+1,wire.eventReads);assertEquals(2,wire.writes.size)
+                    val pending=checkNotNull(dao.calendarMutationJournal(id,binding.accountKey,calendar,candidate.remoteId))
+                    assertNotNull(pending.pendingKey);assertEquals(prior.remoteEtag,pending.remoteEtag)
+                    assertNotEquals(prior.remoteEtag,wire.remote?.getString("etag"))
+                    assertNull(selectNativeCalendarForegroundUpdate(db,writer,access){true})
+                    val exchanges=wire.exchanges
+                    assertEquals(TripCalendarMutationResult.REVIEW,runtime.saveForegroundUpdate(candidate))
+                    assertEquals(exchanges,wire.exchanges)
+                    assertEquals(pending,dao.calendarMutationJournal(id,binding.accountKey,calendar,candidate.remoteId))
+                }finally{session.disconnect()}
+            }
+        }
+    }
+
+    @Test fun foregroundWriterRevocationBeforeAndAfterPatchStopsWithoutReplay() {
+        val event=Event(title="Writer revoked",date=first.plusDays(3),start=LocalTime.of(9,0),
+            end=LocalTime.of(10,0),category=Category.SIGHTSEEING)
+        val wire=PlanWireFixture(event.id)
+        open().withFixture{db->
+            withEstablishedWriterUpdate(db,wire,event){writer,scope,access,candidate->
+                val dao=db.travelDao();val prior=checkNotNull(dao.calendarMutationJournal(id,binding.accountKey,calendar,candidate.remoteId))
+                val session=writerSession(wire,writer,access,candidate)
+                try {
+                    wire.afterEventRead={assertTrue(writer.disable(scope))}
+                    assertEquals(TripCalendarMutationResult.REVIEW,RoomTripCalendarPlanRuntime(db,coordinator,account,session).saveForegroundUpdate(candidate))
+                    assertEquals(1,wire.writes.size)
+                    assertEquals(prior,dao.calendarMutationJournal(id,binding.accountKey,calendar,candidate.remoteId))
+                }finally{session.disconnect()}
+                wire.afterEventRead={}
+                assertTrue(writer.enabledAfterExplicitApproval(checkNotNull(writer.beginExplicitEnrollment(scope){true}),{true}){true})
+                val nextAccess=checkNotNull(writer.load(scope){true})
+                assertNull(selectNativeCalendarForegroundUpdate(db,writer,access){true})
+                val next=checkNotNull(selectNativeCalendarForegroundUpdate(db,writer,nextAccess){true})
+                val nextSession=writerSession(wire,writer,nextAccess,next)
+                try {
+                    val runtime=RoomTripCalendarPlanRuntime(db,coordinator,account,nextSession)
+                    wire.duringPatch={assertTrue(writer.disable(scope))}
+                    val reads=wire.eventReads
+                    assertEquals(TripCalendarMutationResult.PENDING,runtime.saveForegroundUpdate(next))
+                    assertEquals(reads+1,wire.eventReads);assertEquals(2,wire.writes.size)
+                    val pending=checkNotNull(dao.calendarMutationJournal(id,binding.accountKey,calendar,candidate.remoteId))
+                    assertNotNull(pending.pendingKey);assertEquals(prior.remoteEtag,pending.remoteEtag)
+                    val exchanges=wire.exchanges
+                    assertEquals(TripCalendarMutationResult.REVIEW,runtime.saveForegroundUpdate(next))
+                    assertEquals(exchanges,wire.exchanges)
+                    assertEquals(pending,dao.calendarMutationJournal(id,binding.accountKey,calendar,candidate.remoteId))
+                }finally{nextSession.disconnect()}
+            }
+        }
+    }
+
     private fun prepareNewerNativeSentPatch(db:TravelDatabase,event:Event,wire:PlanWireFixture):
         Triple<TripGoogleForegroundOrigin,VueltyGoogleCalendarSession,TripCalendarJournalRow>{
         nativeTrip(db);val dao=db.travelDao();val repo=TripRepository(dao)
@@ -1676,6 +2409,47 @@ class TripCalendarMutationJournalRoomTest {
             assertNotNull(dao.retiredCalendarMutationScope(retiredCalendarScope(id,binding.accountKey,calendar,remoteId)))
             assertEquals(calls,wire.exchanges);assertEquals(2,wire.writes.size)
             session.disconnect()
+        }
+    }
+
+
+    @Test fun foregroundReadSessionCannotReserveOrTransmitManualCalendarPlanUpdate(){
+        val event=Event(title="Read only session fixture",date=first.plusDays(3),start=LocalTime.of(9,0),
+            end=LocalTime.of(10,0),category=Category.SIGHTSEEING)
+        val wire=PlanWireFixture(event.id);val remoteId=stableVueltyGoogleEventId(id,event.id)
+        open().withFixture{db->
+            nativeTrip(db);val dao=db.travelDao();val repo=TripRepository(dao)
+            manuallyCreateNative(repo,event);resolveNativeTiming(repo,event)
+            val manual=wire.connected()
+            val manualRuntime=RoomTripCalendarCreateRuntime(db,coordinator,account,manual)
+            assertEquals(TripCalendarMutationResult.SAVED,manualRuntime.createAfterApproval(checkNotNull(choices(db,manual).rows.single().approval)))
+            val prior=checkNotNull(dao.calendarMutationJournal(id,binding.accountKey,calendar,remoteId))
+            val changed=event.copy(title="Local edit not authorized for foreground write")
+            assertTrue(repo.persistManualClockEdit(id,event.id,CalendarSnapshot(repo.workspace(id).calendar.revision+1,listOf(changed)),emptySet()))
+            manual.disconnect()
+            val read=VueltyGoogleCalendarSession.fromForegroundReadConsent(setOf(VUELTY_GOOGLE_CALENDAR_SCOPE),
+                "synthetic-token",{true},wire)
+            val oldOwner=checkNotNull(bindingMemory.load())
+            val owner=coordinator.reconnectRetained(account,oldOwner,read,{true}){500L}
+            assertFalse(read.permitsExplicitMutation())
+            val store=RoomTripCalendarMutationStore(db,coordinator,account,read)
+            val runtime=RoomTripCalendarCreateRuntime(db,coordinator,account,read)
+            val approval=checkNotNull(choices(db,read).rows.single().approval)
+            val expected=store.snapshot(binding,remoteId)
+            val desired=checkNotNull(TripCalendarSyncPlan.ordinaryPlanRequest(binding,approval.event,approval.previous,"ALL"))
+            val intent=TripCalendarMutationIntent(binding,approval.event,remoteId,approval.previous,desired,owner,
+                checkNotNull(expected.access),"ALL")
+            assertEquals(TripCalendarHttpMethod.PATCH,desired.method)
+            val calls=wire.exchanges;val anchor=checkNotNull(dao.readSyncAnchor(id))
+            assertEquals(TripCalendarMutationResult.REVIEW,runtime.createAfterApproval(approval))
+            assertEquals(TripCalendarMutationResult.REVIEW,RoomTripCalendarPlanRuntime(db,coordinator,account,read).saveAfterApproval(approval){true})
+            assertFalse(store.reserve(intent,expected))
+            try{read.planWrite(coordinator,account,intent,expected,store){true};fail("Read session accepted PATCH")}
+            catch(expectedFailure:IOException){assertTrue(expectedFailure.message.orEmpty().contains("read-only"))}
+            assertEquals(calls,wire.exchanges);assertEquals(1,wire.writes.size)
+            assertEquals(prior,dao.calendarMutationJournal(id,binding.accountKey,calendar,remoteId))
+            assertEquals(anchor,dao.readSyncAnchor(id));assertEquals(changed.title,dao.event(id,event.id)?.title)
+            read.disconnect()
         }
     }
 
