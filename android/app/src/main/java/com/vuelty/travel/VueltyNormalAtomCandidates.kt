@@ -21,14 +21,14 @@ internal object VueltyNormalAtomCandidates {
     private val normalTag = Regex("main-preview-([1-9][0-9]{0,8})")
     private val title = Regex("""Vuelty Preview ((?:0|[1-9][0-9]{0,5})\.(?:0|[1-9][0-9]{0,5})\.(?:0|[1-9][0-9]{0,5})) \(([1-9][0-9]{0,8}), normal\)""")
 
-    data class Candidate(val build: Long, val version: String) {
+    /* Feed(null): valid feed, no newer Normal build. A null Feed: invalid or inconclusive. */ data class Feed(val candidate: Candidate?); data class Candidate(val build: Long, val version: String) {
         val tag get() = "main-preview-" + build
         val apkName get() = "Vuelty-Preview-v" + version + "-build-" + build + ".apk"
         val assetRoot get() = repo + "/download/" + tag + "/"
     }
 
     /** Exact public URL, one request, no redirects or credentials; fail closed. */
-    fun fetch(installedBuild: Long, stillEligible: () -> Boolean): Candidate? {
+    fun fetch(installedBuild: Long, stillEligible: () -> Boolean): Feed? {
         if (!stillEligible()) return null
         val conn = URI.create(endpoint).toURL().openConnection() as HttpsURLConnection
         val deadline = System.nanoTime() + 15_000_000_000L
@@ -61,7 +61,7 @@ internal object VueltyNormalAtomCandidates {
         } finally { conn.disconnect() }
     }
 
-    internal fun parse(installedBuild: Long, payload: ByteArray): Candidate? {
+    internal fun parse(installedBuild: Long, payload: ByteArray): Feed? {
         if (installedBuild !in 1L..999_999_999L || payload.size !in 1..maxBytes) return null
         return try {
             val xml = payload.decodeToString(throwOnInvalidSequence = true)
@@ -92,7 +92,7 @@ internal object VueltyNormalAtomCandidates {
         private var field: String? = null
         private val text = StringBuilder()
         private val seen = mutableSetOf<Long>()
-        private val candidates = mutableListOf<Candidate>()
+        private val candidates = mutableListOf<Candidate>(); private var sawNormal = false
         override fun resolveEntity(publicId: String?, systemId: String?): InputSource = throw SAXException("External entity")
         override fun error(e: org.xml.sax.SAXParseException) { throw e }
         override fun startElement(uri: String, localName: String, qName: String, attributes: Attributes) {
@@ -150,7 +150,7 @@ internal object VueltyNormalAtomCandidates {
                 val tag = value.removePrefix(prefix)
                 if (id != entryId + tag) throw SAXException("Entry identity")
                 val match = normalTag.matchEntire(tag)
-                if (match != null) {
+                if (match != null) {                    sawNormal = true
                     val build = match.groupValues[1].toLong()
                     val parsedTitle = title.matchEntire(heading ?: "") ?: throw SAXException("Normal title")
                     if (parsedTitle.groupValues[2].toLong() != build || !seen.add(build)) throw SAXException("Normal mismatch")
@@ -159,6 +159,6 @@ internal object VueltyNormalAtomCandidates {
             }
             depth--
         }
-        fun result(): Candidate? = if (depth == 0 && self && alternate && feedIdentity == feedId && entries > 0) candidates.maxByOrNull { it.build } else null
+        fun result(): Feed? = if (depth == 0 && self && alternate && feedIdentity == feedId && entries > 0) candidates.maxByOrNull { it.build }.let { if (it != null || sawNormal) Feed(it) else null } else null
     }
 }

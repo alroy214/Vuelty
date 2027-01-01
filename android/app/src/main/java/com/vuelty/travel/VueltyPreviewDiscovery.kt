@@ -71,7 +71,7 @@ internal object VueltyPreviewDiscovery {
                         VueltyNormalAtomCandidates.fetch(installed.versionCode - versionCodeOffset, stillEligible)
                     } catch (cancelled: java.util.concurrent.CancellationException) { throw cancelled }
                     catch (_: Exception) { null }
-                    if (candidate != null && stillEligible()) return atomOffer(candidate)
+                    if (candidate != null && stillEligible()) return candidate.candidate?.let { atomOffer(it) }
                 }
                 throw failure
             }

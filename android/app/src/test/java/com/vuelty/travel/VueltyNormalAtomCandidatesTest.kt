@@ -32,11 +32,11 @@ class VueltyNormalAtomCandidatesTest {
         val engine = entry("engine-preview-2", "Vuelty optional engine Preview 2")
         val older = entry("main-preview-1219", "Vuelty Preview 0.3.0 (1219, normal)")
         val result = parse(feed(ai, engine, older, normal))
-        assertEquals(1221L, result?.build)
-        assertEquals("0.3.0", result?.version)
-        assertEquals("Vuelty-Preview-v0.3.0-build-1221.apk", result?.apkName)
-        assertEquals(repo + "/download/main-preview-1221/", result?.assetRoot)
-        assertNull(parse(feed(ai, engine, normal), 1221))
+        assertEquals(1221L, result?.candidate?.build)
+        assertEquals("0.3.0", result?.candidate?.version)
+        assertEquals("Vuelty-Preview-v0.3.0-build-1221.apk", result?.candidate?.apkName)
+        assertEquals(repo + "/download/main-preview-1221/", result?.candidate?.assetRoot)
+        assertEquals(VueltyNormalAtomCandidates.Feed(null), parse(feed(ai, engine, normal), 1221)); assertNull(parse(feed(ai, engine), 1221))
     }
     @Test fun malformedDuplicateMismatchedWrongRepoAreRejected() {
         assertNull(parse(feed(normal, normal)))
@@ -68,7 +68,7 @@ class VueltyNormalAtomCandidatesTest {
         assertEquals(false, eligible(403, installed.copy(signerDigests = setOf("0".repeat(64)))))
     }
     @Test fun candidateHasExactAssetUrlsAndPrimaryStillRejectsUnknownLengths() {
-        val candidate = requireNotNull(parse(feed(normal)))
+        val candidate = requireNotNull(parse(feed(normal))?.candidate)
         val offer = VueltyPreviewDiscovery.atomOffer(candidate)
         assertEquals(true, offer.atomCandidate)
         assertEquals(0L, offer.apk.size)
