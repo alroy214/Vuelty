@@ -55,6 +55,10 @@ internal object TripWorkbookXlsx {
             "Checklist" to XlsxLiteralWorkbook.Table(TripSyncExtras.Kind.CHECK.headers,extras.checklist.map(TripSyncExtras::encode)))
     }
 
+    /** New export bytes from validated typed workbook, never an overwrite or IO action. */
+    fun createFresh(workbook: TripSyncIntegration.Workbook): ByteArray =
+        XlsxLiteralWorkbook.createFresh(tables(workbook))
+
     /** Return replacement bytes only. No file IO, remote write, booking, or formula evaluation. */
     fun export(expected: Identity, observedBinding: TripSyncIntegration.Binding, observedRemoteVersion: String,
         currentContent: ByteArray, replacement: TripSyncIntegration.Workbook): Export {

@@ -54,6 +54,29 @@ final class TripSafBytes {
         if(first==null||!first.equals(last))throw new IOException("DOCUMENT_CHANGED");
         return new Snapshot(document,first,bytes);
     }
+    /** Fresh canonical-workbook export: exactly one new empty destination, with a read-only
+     * source freshness guard supplied by the caller. No provider CAS is claimed. */
+    static Result exportFresh(Access a,Snapshot newDestination,byte[] payload,java.util.function.BooleanSupplier stillCurrent){
+        if(a==null||newDestination==null||payload==null||payload.length==0||
+            payload.length>MAX_BYTES||stillCurrent==null)return Result.INVALID;
+        final byte[] replacement=payload.clone();
+        boolean attempted=false;
+        try{
+            if(!stillCurrent.getAsBoolean())return Result.STALE;
+            if(newDestination.bytes().length!=0)return Result.DESTINATION_NOT_EMPTY;
+            Snapshot dest=capture(a,newDestination.document);
+            if(dest.bytes().length!=0||!newDestination.matches(dest))return Result.DESTINATION_NOT_EMPTY;
+            if(!stillCurrent.getAsBoolean())return Result.STALE;
+            attempted=true;
+            try(OutputStream out=a.writeNew(dest.document)){
+                if(out==null)throw new IOException("DESTINATION_UNAVAILABLE");
+                out.write(replacement);out.flush();
+            }
+            Snapshot after=capture(a,dest.document);
+            if(!after.sha256.equals(hash(replacement))||!stillCurrent.getAsBoolean())return Result.UNCERTAIN;
+            return Result.EXPORTED;
+        }catch(IOException|RuntimeException ex){return attempted?Result.UNCERTAIN:Result.STALE;}
+    }
     /** Source never written; only a new empty document returned by CreateDocument may be written once.
      * Provider-side races after the last observation are not preventable by SAF. Readback is required;
      * any write/delivery ambiguity is terminal for this attempt, never retry or delete automatically. */

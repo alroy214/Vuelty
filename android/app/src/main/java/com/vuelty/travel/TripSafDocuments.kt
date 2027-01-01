@@ -59,6 +59,9 @@ internal interface TripSafDocumentAccess {
     fun read(picked:TripPickedSource):TripSafDocuments.Source
     fun unchanged(source:TripSafDocuments.Source):Boolean
     fun exportNew(source:TripSafDocuments.Source,destination:TripCreatedDestination,payload:ByteArray):TripSafBytes.Result
+    /** Explicit new-file choice with no selected source document. Existing adapters fail closed. */
+    fun exportFresh(destination:TripCreatedDestination,payload:ByteArray,stillCurrent:()->Boolean):TripSafBytes.Result =
+        TripSafBytes.Result.INVALID
 }
 
 internal class TripSafDocuments(private val context:Context,private val resolver:ContentResolver=context.contentResolver):TripSafDocumentAccess {
@@ -114,6 +117,16 @@ internal class TripSafDocuments(private val context:Context,private val resolver
         source.selectedFileId==documentId(source.uri)&&source.format==format(source.uri)&&
             source.snapshot.matches(TripSafBytes.capture(access,source.uri.toString()))
     }catch(_:Exception){false}
+
+    override fun exportFresh(destination:TripCreatedDestination,payload:ByteArray,
+        stillCurrent:()->Boolean):TripSafBytes.Result {
+        if(!destination.consume())return TripSafBytes.Result.INVALID
+        return try {
+            if(format(destination.uri)!=destination.format)return TripSafBytes.Result.STALE
+            val doc=TripSafBytes.capture(access,destination.uri.toString())
+            TripSafBytes.exportFresh(access,doc,payload){stillCurrent()}
+        }catch(_:Exception){TripSafBytes.Result.STALE}
+    }
 
     /** Write only a freshly created, explicitly picked empty distinct file, never selected original.
      * A provider can change between operations: no same-file CAS is claimed and write ambiguity is
