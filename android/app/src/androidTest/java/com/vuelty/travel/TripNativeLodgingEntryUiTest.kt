@@ -91,7 +91,7 @@ class TripNativeLodgingEntryUiTest {
         fun put(uri:Uri,value:ByteArray){bytes[uri.toString()]=value.clone()}
         fun bytes(uri:Uri)=checkNotNull(bytes[uri.toString()]).clone()
         override fun version(document:String)=TripSafBytes.hash(checkNotNull(bytes[document]))
-        override fun read(document:String):InputStream=checkNotNull(bytes[document]).byteInputStream()
+        override fun read(document:String):InputStream=checkNotNull(bytes[document]).inputStream()
         override fun writeNew(document:String):OutputStream{
             writes.incrementAndGet()
             return object:ByteArrayOutputStream(){
