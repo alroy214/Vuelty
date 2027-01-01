@@ -51,7 +51,7 @@ class NewTripImportRoomTest {
             row.end?.time.toString(),row.category.name,row.location,row.notes,row.locked,interval?.let(TravelIntervalStorage::encode))
     }
     private fun open()=Room.databaseBuilder(context,TravelDatabase::class.java,dbName)
-        .addMigrations(TravelDatabase.MIGRATION_1_2,TravelDatabase.MIGRATION_2_3,TravelDatabase.MIGRATION_3_4,TravelDatabase.MIGRATION_4_5,TravelDatabase.MIGRATION_5_6,TravelDatabase.MIGRATION_6_7,TravelDatabase.MIGRATION_7_8,TravelDatabase.MIGRATION_8_9).build()
+        .addMigrations(TravelDatabase.MIGRATION_1_2,TravelDatabase.MIGRATION_2_3,TravelDatabase.MIGRATION_3_4,TravelDatabase.MIGRATION_4_5,TravelDatabase.MIGRATION_5_6,TravelDatabase.MIGRATION_6_7,TravelDatabase.MIGRATION_7_8,TravelDatabase.MIGRATION_8_9,TravelDatabase.MIGRATION_9_10).build()
     private inline fun <R> TravelDatabase.withFixture(block:(TravelDatabase)->R):R =
         try { block(this) } finally { close() }
     @After fun cleanup(){context.deleteDatabase(dbName)}
@@ -60,14 +60,18 @@ class NewTripImportRoomTest {
         TripSyncIntegration.Remote(binding.selectedFileId,binding.format,"fixture-version",book)
 
     @Test fun explicitPreviewThenOneAtomicCreatePreservesCanonicalWorkbookAndExactTiming() {
+        lateinit var marker:TripLocalIncarnation
         open().withFixture { db ->
             val dao=db.travelDao();val repo=TripRepository(dao)
             val src=remote()
             val review=checkNotNull(repo.prepareNewTripImport(binding,src))
             assertNull(dao.trip(id));assertNull(dao.syncJournal(id));assertNull(dao.syncCanonicalState(id))
+            assertNull(dao.localTripIncarnation(id))
             assertEquals(TripSyncCanonicalResult.INVALID,repo.commitReviewedNewTripImport(binding,src,"wrong"))
             assertNull(dao.trip(id))
             assertEquals(TripSyncCanonicalResult.COMMITTED,repo.commitReviewedNewTripImport(binding,src,review.approvalKey))
+            marker=checkNotNull(dao.localTripIncarnation(id));assertTrue(marker.generation>0)
+            assertNull(dao.googleForegroundOrigin(id))
             assertEquals(raw(added,true),dao.event(id,added.eventUid))
             val state=repo.canonicalSync(id) as TripSyncCanonicalRead.Current
             assertEquals(src.workbook.core.events,state.workbook.core.events)
@@ -78,6 +82,7 @@ class NewTripImportRoomTest {
             assertEquals(1,dao.trips().size)
         }
         open().withFixture { db ->
+            assertEquals(marker,db.travelDao().localTripIncarnation(id))
             assertEquals(workbook(listOf(added)).core.events,
                 (TripRepository(db.travelDao()).canonicalSync(id) as TripSyncCanonicalRead.Current).workbook.core.events)
         }
@@ -147,6 +152,7 @@ class NewTripImportRoomTest {
                 "WHEN OLD.id='canonical-trip' AND OLD.revision=1 AND NEW.revision=2 BEGIN SELECT RAISE(IGNORE); END")
             assertTrue(runCatching { repo.commitReviewedNewTripImport(binding,r,review.approvalKey) }.isFailure)
             assertNull(dao.trip(id));assertNull(dao.syncJournal(id));assertTrue(dao.syncDraftRows(id).isEmpty())
+            assertNull(dao.localTripIncarnation(id));assertNotNull(dao.localTripIncarnation(other))
             assertNull(dao.syncCanonicalState(id));assertTrue(dao.syncCanonicalRows(id).isEmpty())
             assertTrue(dao.events(id).isEmpty());assertEquals(otherRow,dao.trip(other))
             assertEquals(metadata.value,dao.meta(metadata.key))

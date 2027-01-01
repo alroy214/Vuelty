@@ -37,7 +37,7 @@ class TripNativeLodgingTransferRoomTest {
         it.create(trip,listOf(fixedEvent),listOf(row(existing)))
     }
 
-    @Test fun actualRoomStaysExportWithoutInventingMetadataAndNoIncarnationMeansReadOnly(){
+    @Test fun actualRoomStaysExportWithoutInventingMetadataAndNoGoogleOriginRequired(){
         withDb{db->
             val dao=create(db);val repo=TripRepository(dao)
             val before=checkNotNull(repo.syncAnchor(id))
@@ -46,7 +46,8 @@ class TripNativeLodgingTransferRoomTest {
                 "exchange_rate_ils" to "","actual_amount" to "","status" to "ESTIMATE"),1,false)
             val template=book(emptyList()).let{it.copy(extras=it.extras.copy(budget=listOf(budget)))}
             val review=repo.prepareNativeLodgingExport(id,source(template),template) as TripNativeLodgingTransfer.ExportReview
-            assertNull(review.origin)
+            assertEquals(dao.localTripIncarnation(id),review.origin)
+            assertNotNull(review.origin)
             assertEquals(template.core,review.workbook.core)
             assertEquals(template.extras.budget,review.workbook.extras.budget)
             val nativeRow=review.workbook.extras.stays.single()
@@ -66,19 +67,26 @@ class TripNativeLodgingTransferRoomTest {
             assertEquals(before,repo.syncAnchor(id))
             assertNull(dao.googleForegroundOrigin(id))
             val incoming=book(listOf(native(added)))
+            val reviewImport=repo.prepareNativeLodgingImport(id,source(incoming),incoming) as TripNativeLodgingTransfer.ImportReview.Ready
+            assertTrue(reviewImport.canCommit)
+            assertEquals(dao.localTripIncarnation(id),reviewImport.origin)
+            assertEquals(TripNativeLodgingTransfer.Result.STALE,repo.commitReviewedNativeLodgingImport(id,source(incoming),incoming,"forged"))
+            assertEquals(before,repo.syncAnchor(id))
+            assertNull(dao.googleForegroundOrigin(id))
+            // A corrupted/missing neutral row must fail closed rather than mint one on review.
+            db.openHelper.writableDatabase.execSQL("DELETE FROM trip_local_incarnation WHERE tripId=?",arrayOf(id))
             val blocked=repo.prepareNativeLodgingImport(id,source(incoming),incoming) as TripNativeLodgingTransfer.ImportReview.Blocked
             assertEquals(TripNativeLodgingTransfer.Block.INCARNATION_REQUIRED,blocked.reason)
-            assertEquals(TripNativeLodgingTransfer.Result.BLOCKED,repo.commitReviewedNativeLodgingImport(id,source(incoming),incoming,"forged"))
-            assertEquals(before,repo.syncAnchor(id))
+            assertEquals(TripNativeLodgingTransfer.Result.BLOCKED,repo.commitReviewedNativeLodgingImport(id,source(incoming),incoming,reviewImport.approvalKey))
+            assertEquals(before,repo.syncAnchor(id));assertNull(dao.localTripIncarnation(id))
         }
     }
 
     @Test fun explicitSameTripAdditionsCommitOnceAndRejectStaleOrConflictingLodging(){
         withDb{db->
             val dao=create(db);val repo=TripRepository(dao)
-            // Existing opt-in marker from the existing authorized local lifetime mechanism;
-            // transfer itself never creates it.
-            val origin=checkNotNull(dao.googleForegroundOriginAfterApproval(trip))
+            val origin=checkNotNull(dao.localTripIncarnation(id))
+            assertNull(dao.googleForegroundOrigin(id))
             val incoming=book(listOf(native(existing),native(added),native(second)))
             val src=source(incoming)
             val plan=repo.prepareNativeLodgingImport(id,src,incoming) as TripNativeLodgingTransfer.ImportReview.Ready
@@ -112,7 +120,8 @@ class TripNativeLodgingTransferRoomTest {
     @Test fun partialIgnoredWriteRollsBackWholeBatchAndRetiredTripOriginCannotReplay(){
         withDb{db->
             val dao=create(db);val repo=TripRepository(dao)
-            val origin=checkNotNull(dao.googleForegroundOriginAfterApproval(trip))
+            val origin=checkNotNull(dao.localTripIncarnation(id))
+            assertNull(dao.googleForegroundOrigin(id))
             val incoming=book(listOf(native(added),native(second)))
             val src=source(incoming)
             val plan=repo.prepareNativeLodgingImport(id,src,incoming) as TripNativeLodgingTransfer.ImportReview.Ready
@@ -120,17 +129,20 @@ class TripNativeLodgingTransferRoomTest {
             db.openHelper.writableDatabase.execSQL("CREATE TRIGGER ignore_lodging_fixture BEFORE INSERT ON stays WHEN NEW.id='second' BEGIN SELECT RAISE(IGNORE); END")
             assertTrue(runCatching{repo.commitReviewedNativeLodgingImport(id,src,incoming,plan.approvalKey)}.isFailure)
             assertEquals(before,repo.syncAnchor(id))
-            assertEquals(origin,dao.googleForegroundOrigin(id))
+            assertEquals(origin,dao.localTripIncarnation(id))
+            assertNull(dao.googleForegroundOrigin(id))
             db.openHelper.writableDatabase.execSQL("DROP TRIGGER ignore_lodging_fixture")
             // A genuine intervening native edit invalidates the exact old review.
             assertTrue(repo.saveStay(id,existing.copy(reference="Changed")))
             assertEquals(TripNativeLodgingTransfer.Result.STALE,repo.commitReviewedNativeLodgingImport(id,src,incoming,plan.approvalKey))
             assertEquals(8L,dao.trip(id)!!.revision)
             // Recreate the exact old trip/rows/revision, but a distinct lifetime marker.
-            db.openHelper.writableDatabase.execSQL("DELETE FROM trips WHERE id=?",arrayOf(id))
+            assertEquals(1,dao.deleteTrip(id))
+            assertNull(dao.localTripIncarnation(id))
             dao.create(trip,listOf(fixedEvent),listOf(row(existing)))
-            val newOrigin=checkNotNull(dao.googleForegroundOriginAfterApproval(trip))
-            assertNotEquals(origin,newOrigin)
+            val newOrigin=checkNotNull(dao.localTripIncarnation(id))
+            assertTrue(newOrigin.generation>origin.generation)
+            assertNull(dao.googleForegroundOrigin(id))
             assertEquals(before,repo.syncAnchor(id))
             assertEquals(TripNativeLodgingTransfer.Result.STALE,repo.commitReviewedNativeLodgingImport(id,src,incoming,plan.approvalKey))
             assertEquals(listOf(row(existing)),dao.stays(id))
