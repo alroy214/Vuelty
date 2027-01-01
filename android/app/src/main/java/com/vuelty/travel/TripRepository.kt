@@ -310,7 +310,7 @@ abstract class TravelDao {
         val state=syncCanonicalState(tripId)?:return TripWorkbookLocalOutboxStatus.Unavailable
         val journal=syncJournal(tripId)
         val context=if(journal?.state==TripSyncCanonical.LOCAL_ONLY&&journal.reviewKey==state.sourceReviewKey)
-            TripSyncCanonical.continuation(anchor,state,syncCanonicalRows(tripId)) else null
+            TripSyncCanonical.workbookOutboxContinuation(anchor,state,syncCanonicalRows(tripId)) else null
         return workbookLocalOutboxIdentity(state,binding,expectedOrigin,context)
     }
 
@@ -1076,10 +1076,28 @@ abstract class TravelDao {
         }
         return true
     }
+    /** A real lodging mutation is part of the same trip revision as events and
+     * workbook anchors. Validate and advance before writing any lodging row. */
     @Transaction open fun saveStay(tripId:String,stay:Stay):Boolean{
-        val trip=trip(tripId)?.model()?:return false
-        if(validateStay(stay,trip,stays(tripId).map{it.model()})!=null)return false
-        upsertStay(stay.row(tripId))
+        val current=trip(tripId)?:return false
+        val previous=stays(tripId)
+        if(validateStay(stay,current.model(),previous.map{it.model()})!=null)return false
+        val next=stay.row(tripId)
+        if(previous.any{it==next})return true
+        if(current.revision==Long.MAX_VALUE||advance(tripId,current.revision,current.revision+1)!=1)return false
+        upsertStay(next)
+        // Upsert returns Unit: an ignored SQLite write must roll back the revision.
+        check(stays(tripId).singleOrNull{it.id==stay.id}==next)
+        return true
+    }
+
+    /** Absent/invalid/exhausted removals never advance. If the row removal
+     * cannot be proven after CAS, Room rolls back the revision and deletion. */
+    @Transaction open fun removeStay(tripId:String,stayId:String):Boolean{
+        val current=trip(tripId)?:return false
+        if(stays(tripId).none{it.id==stayId})return false
+        if(current.revision==Long.MAX_VALUE||advance(tripId,current.revision,current.revision+1)!=1)return false
+        check(deleteStay(tripId,stayId)==1)
         return true
     }
 }
@@ -1422,7 +1440,7 @@ class TripRepository internal constructor(
         return deleted
     }
     override fun saveStay(id:String,stay:Stay)=dao.saveStay(id,stay)
-    override fun deleteStay(id:String,stayId:String)=dao.deleteStay(id,stayId)==1
+    override fun deleteStay(id:String,stayId:String)=dao.removeStay(id,stayId)
     fun migrateLegacyIfNeeded(read:()->List<Event>?){
         if(dao.meta("legacy-import")==null)migrateLegacy(read())
     }
