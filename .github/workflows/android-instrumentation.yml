@@ -1,43 +1,99 @@
 name: Android persistence instrumentation
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - 'android/shared-preferences.rev'
-      - 'scripts/bootstrap-shared-preferences.sh'
-      - 'scripts/vuelty_persistence_instrumentation.sh'
-      - 'android/app/src/androidTest/**'
-      - 'android/app/src/main/java/com/vuelty/travel/TripRepository.kt'
-      - 'android/app/src/main/java/com/vuelty/travel/CalendarWorkspaceRepository.kt'
-      - 'android/app/src/main/**'
-      - 'android/app/src/debug/**'
-      - 'android/app/src/previewDistribution/**'
-      - 'android/app/src/withoutTravelModel/**'
-      - 'android/engine-companion/src/main/aidl/**'
-      - 'android/**/*.gradle'
-      - 'android/**/*.gradle.kts'
-      - 'android/**/gradle.properties'
-      - 'android/**/gradlew'
-      - 'android/**/gradlew.bat'
-      - 'android/**/gradle/**'
-      - 'android/app/lint.xml'
-      - '.github/workflows/android-instrumentation.yml'
+    inputs:
+      focused_mixed_workbook_replay:
+        description: 'Run seven pure mixed workbook and retained transition fixtures (isolated QA ref only)'
+        type: boolean
+        required: true
+        default: false
+      reviewed_workflow_child:
+        description: 'Exact reviewed workflow-only child commit SHA (40 hex)'
+        type: string
+        required: true
 permissions:
   contents: read
 concurrency:
-  group: persistence-${{ github.ref }}
-  cancel-in-progress: true
+  group: mixed-workbook-replay-proof-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
-  persistence:
+  mixed-workbook-replay-proof:
+    if: github.event_name == 'workflow_dispatch' && inputs.focused_mixed_workbook_replay == true && github.ref == 'refs/heads/review/vuelty-mixed-workbook-replay-fixturefix-source'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2 # Include both parents for the exact PR merge comparison.
-      - name: Provision pinned shared preferences
-        working-directory: .
-        run: bash scripts/bootstrap-shared-preferences.sh
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Bind one workflow-only child to exact composed pure source
+        env:
+          REVIEWED_WORKFLOW_CHILD: ${{ inputs.reviewed_workflow_child }}
+        run: |
+          set -euo pipefail
+          expected=f63284ef01568b396f4d1bd57849200b85d503a6
+          baseline=b90d664cee0c51b416208c55ae7cbb84ae8d9e33
+          mainbase=e7c6f904808350ddaba1237d8b02461a00ed767e
+          [[ "$expected" =~ ^[0-9a-f]{40}$ ]]
+          test "$GITHUB_REPOSITORY" = alroy214/Vuelty
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$GITHUB_REF" = refs/heads/review/vuelty-mixed-workbook-replay-fixturefix-source
+          [[ "$REVIEWED_WORKFLOW_CHILD" =~ ^[0-9a-f]{40}$ ]]
+          test "$REVIEWED_WORKFLOW_CHILD" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$expected"
+          test "$(git rev-list --parents -n 1 HEAD | awk '{print NF}')" = 2
+          test "$(git rev-list --count "$expected"..HEAD)" = 1
+          test "$(git diff --name-only "$expected" HEAD)" = .github/workflows/android-instrumentation.yml
+          test "$(git ls-tree HEAD -- .github/workflows/android-instrumentation.yml | awk '{print $1}')" = 100644
+          git checkout --detach "$expected"
+          test "$(git rev-parse HEAD)" = "$expected"
+          git merge-base --is-ancestor "$baseline" "$expected"
+          test "$(git rev-list --count "$baseline".."$expected")" = 3
+          test "$(git rev-list --first-parent --count "$baseline".."$expected")" = 3
+          test "$(git rev-list --min-parents=2 "$baseline".."$expected" | wc -l)" = 0
+          test "$(git rev-list --count "$mainbase".."$baseline")" = 2
+          test "$(git rev-list --count "$mainbase".."$expected")" = 5
+          git merge-base --is-ancestor "$mainbase" "$baseline"
+          prior=763a3dd046f7eb3bc4a031f403e7f5851d7fd706
+          test "$(git rev-parse "$expected"^)" = "$prior"
+          test "$(git rev-list --parents -n 1 "$expected" | awk '{print NF}')" = 2
+          test "$(git diff --name-only "$prior" "$expected")" = android/app/src/test/java/com/vuelty/travel/TripWorkbookCausalReplayTest.kt
+          diff -u <(printf 'A\t%s\n' \
+          android/app/src/main/java/com/vuelty/travel/TripChecklistCausalOverlay.kt \
+          android/app/src/main/java/com/vuelty/travel/TripWorkbookCausalReplay.kt \
+          android/app/src/test/java/com/vuelty/travel/TripChecklistCausalOverlayTest.kt \
+          android/app/src/test/java/com/vuelty/travel/TripWorkbookCausalReplayTest.kt) <(git diff --name-status --no-renames "$baseline" "$expected")
+          diff -u <(printf 'A\t%s\n' \
+          android/app/src/main/java/com/vuelty/travel/TripBudgetActualReview.kt \
+          android/app/src/main/java/com/vuelty/travel/TripChecklistCausalOverlay.kt \
+          android/app/src/main/java/com/vuelty/travel/TripWorkbookCausalReplay.kt \
+          android/app/src/test/java/com/vuelty/travel/TripBudgetActualReviewTest.kt \
+          android/app/src/test/java/com/vuelty/travel/TripChecklistCausalOverlayTest.kt \
+          android/app/src/test/java/com/vuelty/travel/TripWorkbookCausalReplayTest.kt) <(git diff --name-status --no-renames "$mainbase" "$expected")
+          sha256sum --check --strict <<'HASHES'
+          3d2dcfb890eb0a31798ecb092f384aee29a21b05e9fb9e9a0034d7f744d9eb99  android/app/src/main/java/com/vuelty/travel/TripBudgetActualReview.kt
+          ac4be0fbbdf11501fec4c36fbeb7f2afe501be583af04afe9b204f0d1fead16f  android/app/src/main/java/com/vuelty/travel/TripChecklistCausalOverlay.kt
+          144615e79a27fb52376f86844fe874eeb3abb8cdcff332749ed3b48cc62ba4b1  android/app/src/main/java/com/vuelty/travel/TripWorkbookCausalReplay.kt
+          73a6959f4ea3eece721357cc45d5611b56be857664f879fa91fdd116bffc6717  android/app/src/test/java/com/vuelty/travel/TripBudgetActualReviewTest.kt
+          a201e17acd011e6f661f75e96a58283af06202c631ace6a6e244ad924f33807b  android/app/src/test/java/com/vuelty/travel/TripChecklistCausalOverlayTest.kt
+          0ed094794ac1e6493bd08a0c4e3b495e1a81907a505573a8f0c5c1017186e97c  android/app/src/test/java/com/vuelty/travel/TripWorkbookCausalReplayTest.kt
+          a8dfc53895082944a731c87111ca8f76bfdf7a3983de284be7aaa6bb0c789bb3  .github/workflows/android-instrumentation.yml
+          c292fc23dd30316fb870601d7dd43d13a2b4bc2b8a951846793b7319aa280095  .github/workflows/vuelty-modern-main-preview.yml
+          d72861f1aeafde367520a9caf12ac5eabb9e3f283b48fd387f0dae9848d36cef  android/app/src/main/java/com/vuelty/travel/TripSyncPersistence.kt
+          b03cbd162a8ef8d9d93697127fbd151123a0872f7ac029a24bbb3cf9230e373a  scripts/bootstrap-shared-preferences.sh
+          HASHES
+          while IFS= read -r file; do
+            test "$(git ls-tree "$expected" -- "$file" | awk '{print $1}')" = 100644
+          done <<'MODES'
+          android/app/src/main/java/com/vuelty/travel/TripBudgetActualReview.kt
+          android/app/src/main/java/com/vuelty/travel/TripChecklistCausalOverlay.kt
+          android/app/src/main/java/com/vuelty/travel/TripWorkbookCausalReplay.kt
+          android/app/src/test/java/com/vuelty/travel/TripBudgetActualReviewTest.kt
+          android/app/src/test/java/com/vuelty/travel/TripChecklistCausalOverlayTest.kt
+          android/app/src/test/java/com/vuelty/travel/TripWorkbookCausalReplayTest.kt
+          MODES
+          echo "Exact composed pure source $expected; four new paths atop two verified budget paths, no emulator or release build."
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -45,37 +101,59 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.13'
-      # Resolve dependencies and build both APKs before booting the emulator.
-      # The connected test task below still installs and runs the full suite.
-      - name: Assemble app and instrumentation APKs
-        working-directory: android
-        run: gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
-      - name: Check instrumentation command syntax
-        run: bash -n scripts/vuelty_persistence_instrumentation.sh
-      - name: Enable hardware acceleration
+          cache-read-only: true
+      - name: Bootstrap pinned existing dependency
+        run: bash scripts/bootstrap-shared-preferences.sh
+      - name: Compile Debug and run exactly seven mixed workbook JVM fixtures
         run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-      - uses: reactivecircus/android-emulator-runner@v2
-        env:
-          VUELTY_PERSISTENCE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          VUELTY_PROVE_EMBEDDED_ASK: ${{ github.event_name == 'pull_request' && (github.head_ref == 'review/unified-ask-offline-settings' || github.head_ref == 'fix/schedule-seven-day-arbitrary-range') }}
-        with:
-          api-level: 35
-          arch: x86_64
-          target: google_apis
-          disable-animations: true
-          script: bash scripts/vuelty_persistence_instrumentation.sh
+          set -euo pipefail
+          proof="$RUNNER_TEMP/vuelty-mixed-workbook-jvm-proof/unit"
+          mkdir -p "$proof"
+          gradle --no-daemon -p android :app:testDebugUnitTest \
+            -PvueltyGoogleDrivePreview=false -PvueltyGoogleCalendarNormalPreview=false \
+            --tests 'com.vuelty.travel.TripWorkbookCausalReplayTest.sameUidDifferentKindsShareOneRevisionAndRejectStaleCrossKindApproval' \
+            --tests 'com.vuelty.travel.TripWorkbookCausalReplayTest.mixedReversalRestoresSemanticValuesButKeepsCompleteHistory' \
+            --tests 'com.vuelty.travel.TripWorkbookCausalReplayTest.tamperedOrIncompleteHistoryAndChangedAccountRouteIncarnationHoldWithoutReplay' \
+            --tests 'com.vuelty.travel.TripChecklistCausalOverlayTest.explicitCompletionPreservesAllCellsAndRejectsReplayAfterRevisionOrOriginChanges' \
+            --tests 'com.vuelty.travel.TripChecklistCausalOverlayTest.independentEditsAndReversalRetainCompleteHistoryWithoutClaimingRemoteCommit' \
+            --tests 'com.vuelty.travel.TripBudgetActualReviewTest.sameExactBudgetReviewFromCSVXLSXAndTypedSheetsPreservesAllOtherCells' \
+            --tests 'com.vuelty.travel.TripBudgetActualReviewTest.staleApprovalForeignIdentityAndInvalidOrProtectedRowsFailClosed'
+          cp -R android/app/build/test-results/testDebugUnitTest/. "$proof/"
+          python3 - "$proof" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          from pathlib import Path
+          import sys,xml.etree.ElementTree as ET
+          expected={
+            ('com.vuelty.travel.TripWorkbookCausalReplayTest','sameUidDifferentKindsShareOneRevisionAndRejectStaleCrossKindApproval'),
+            ('com.vuelty.travel.TripWorkbookCausalReplayTest','mixedReversalRestoresSemanticValuesButKeepsCompleteHistory'),
+            ('com.vuelty.travel.TripWorkbookCausalReplayTest','tamperedOrIncompleteHistoryAndChangedAccountRouteIncarnationHoldWithoutReplay'),
+            ('com.vuelty.travel.TripChecklistCausalOverlayTest','explicitCompletionPreservesAllCellsAndRejectsReplayAfterRevisionOrOriginChanges'),
+            ('com.vuelty.travel.TripChecklistCausalOverlayTest','independentEditsAndReversalRetainCompleteHistoryWithoutClaimingRemoteCommit'),
+            ('com.vuelty.travel.TripBudgetActualReviewTest','sameExactBudgetReviewFromCSVXLSXAndTypedSheetsPreservesAllOtherCells'),
+            ('com.vuelty.travel.TripBudgetActualReviewTest','staleApprovalForeignIdentityAndInvalidOrProtectedRowsFailClosed'),
+          }
+          reports=sorted(Path(sys.argv[1]).rglob('TEST-*.xml'))
+          if not reports:
+              raise SystemExit('Missing mixed workbook JVM XML')
+          cases=[]
+          for report in reports:
+              tree=ET.parse(report)
+              for suite in tree.iter('testsuite'):
+                  for attr in ('failures','errors','skipped','disabled'):
+                      if int(suite.get(attr,'0')) != 0:
+                          raise SystemExit(f'{report}: nonzero {attr}')
+                  if suite.get('tests') is None or int(suite.get('tests')) != len(list(suite.iter('testcase'))):
+                      raise SystemExit(f'{report}: suite count mismatch')
+              cases.extend(tree.iter('testcase'))
+          actual={(c.get('classname'),c.get('name')) for c in cases}
+          if len(cases)!=7 or actual!=expected:
+              raise SystemExit(f'Expected exactly 7 JVM selectors; observed {len(cases)}: {actual}')
+          if any(c.find(t) is not None for c in cases for t in ('skipped','failure','error','disabled')):
+              raise SystemExit('Mixed JVM fixture skipped, failed or errored')
+          print('PASS seven exact mixed workbook JVM fixtures (no emulator, provider or signed release)')
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: persistence-test-results
-          path: android/app/build/outputs/androidTest-results/
-          if-no-files-found: ignore
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: embedded-ask-test-results
-          path: ${{ runner.temp }}/vuelty-embedded-ask-results/
-          if-no-files-found: ignore
+          name: mixed-workbook-jvm-proof
+          path: android/app/build/test-results/testDebugUnitTest/
+          if-no-files-found: error
