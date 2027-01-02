@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="432" height="432" viewBox="0 0 108 108" role="img" aria-labelledby="title desc">
+  <title id="title">Vuelty app icon</title>
+  <desc id="desc">A blue-to-violet V tracing a route to a waypoint on a deep indigo tile.</desc>
+  <defs>
+    <linearGradient id="surface" gradientUnits="userSpaceOnUse" x1="15" y1="10" x2="94" y2="102">
+      <stop stop-color="#10172F"/><stop offset="1" stop-color="#2E1D51"/>
+    </linearGradient>
+    <linearGradient id="route" gradientUnits="userSpaceOnUse" x1="32" y1="34" x2="76" y2="69">
+      <stop stop-color="#73D5FF"/><stop offset="1" stop-color="#C79CFF"/>
+    </linearGradient>
+  </defs>
+  <path d="M22,0 H86 Q108,0 108,22 V86 Q108,108 86,108 H22 Q0,108 0,86 V22 Q0,0 22,0 Z" fill="url(#surface)"/>
+  <g fill="none" stroke="url(#route)" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M34,40 L51.5,69 Q52.5,70.6 53.6,69 L67,46" stroke-width="8.5"/>
+    <path d="M77.4,38 A4.4,4.4 0,1 1,68.6,38 A4.4,4.4 0,1 1,77.4,38 Z" stroke-width="3.5"/>
+  </g>
+</svg>
