@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vuelty_account_title">Cuenta de Vuelty</string>
+    <string name="vuelty_account_guest">Invitado · Los viajes se guardan en este dispositivo</string>
+    <string name="vuelty_account_unavailable">El inicio de sesión aún no está disponible. Puedes seguir usando archivos locales y la aplicación sin conexión.</string>
+    <string name="vuelty_account_connections">Google Drive y Google Calendar son conexiones opcionales e independientes; no son necesarias para la cuenta.</string>
+    <string name="vuelty_connections_title">Conexiones</string>
+    <string name="vuelty_connections_drive_description">Elige un archivo de Google solo si quieres vincularlo. La importación local no requiere Google.</string>
+    <string name="vuelty_account_sign_in">Continuar con Google</string>
+    <string name="vuelty_account_sign_out">Cerrar sesión</string>
+    <string name="vuelty_account_signed_in">Has iniciado sesión en Vuelty. Tus viajes siguen en este dispositivo.</string>
+    <string name="vuelty_account_working">En curso…</string>
+    <string name="vuelty_account_failed">No se pudo iniciar sesión o limpiar la cuenta. Inténtalo de nuevo.</string>
+</resources>
