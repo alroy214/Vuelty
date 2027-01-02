@@ -68,8 +68,8 @@ def preview_strip_diff(mid_path, target_path, exposed_side):
 if len(sys.argv) > 6:
     mid_back, back = sys.argv[5], sys.argv[6]
     rtl = len(sys.argv) > 7 and sys.argv[7] == 'rtl'
-    next_diff, next_seam = preview_strip_diff(mid, after, 'left' if rtl else 'right')
-    prev_diff, prev_seam = preview_strip_diff(mid_back, back, 'right' if rtl else 'left')
+    next_diff, next_seam = preview_strip_diff(mid, after, 'right')
+    prev_diff, prev_seam = preview_strip_diff(mid_back, back, 'left')
     print(f'next preview strip diff vs destination page: {next_diff:.3f} at seam {next_seam}')
     print(f'previous preview strip diff vs destination page: {prev_diff:.3f} at seam {prev_seam}')
     if next_diff > 0.06:

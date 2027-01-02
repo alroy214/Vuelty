@@ -124,7 +124,7 @@ def swipe_capture(prefix, y):
     # Swipe to the next page: left in LTR, right in RTL. Slow, diagonal,
     # starting mid-screen on the scrollable/event surface, with a short
     # dwell first -- the shape of a real finger swipe.
-    x_from, x_to = (130, 830) if RTL else (650, 180)
+    x_from, x_to = 650, 180  # day columns run left-to-right in both locales
     drag_steps(x_from, (x_from + x_to) // 2, y, steps=8, y_to=y + 70, dwell=0.0)
     shot(f"calendar-{file_prefix}-mid-swipe")
     drag_steps((x_from + x_to) // 2, x_to, y + 70, steps=12, y_to=y + 140, down=False)
