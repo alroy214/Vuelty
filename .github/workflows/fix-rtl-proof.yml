@@ -26,7 +26,7 @@ jobs:
             ("x_from, x_to = (130, 830) if RTL else (650, 180)", "x_from, x_to = 650, 180  # day columns run left-to-right in both locales"),
           ])
           sub('scripts/check_calendar_swipe.py', [
-            ("# argv[7] = 'rtl' when the next page is exposed on the left", "# argv[7] accepted for compatibility; day columns run left-to-right in both locales"),
+          
             ("rtl = len(sys.argv) > 7 and sys.argv[7] == 'rtl'\n", ""),
             ("next_side = 'left' if rtl else 'right'", "next_side = 'right'"),
             ("prev_side = 'right' if rtl else 'left'", "prev_side = 'left'"),
