@@ -252,7 +252,7 @@ def main():
         if not tap_text(root, "Prague", exact=False):
             assert tap_text(root, "Explore an optional sample trip", exact=False), (
                 f"no sample trip entry on home: {texts(root)}")
-    root = wait_for("ui-trip", ["View:", "Schedule", "Your trips"]); root = root if any("View:" in t or "Schedule" in t for t in texts(root)) else open_sample(root)
+    root = wait_for("ui-trip", ["View:", "Schedule"]); root = root if any("View:" in t or "Schedule" in t for t in texts(root)) else open_sample(root)
     print("trip texts:", texts(root)[:40])
     if not any("View:" in t for t in texts(root)) and not tap_id(root, "tab-calendar"):
         assert tap_text(root, "Schedule") or tap_text(root, "Calendar"), f"Schedule tab not found: {texts(root)}"
