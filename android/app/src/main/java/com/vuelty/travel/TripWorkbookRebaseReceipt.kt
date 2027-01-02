@@ -9,7 +9,7 @@ import org.json.JSONArray
 @Entity(tableName="trip_workbook_rebase_receipt", primaryKeys=["generation","sourceRevision"],
     foreignKeys=[ForeignKey(entity=TripLocalIncarnation::class,parentColumns=["generation"],
         childColumns=["generation"],onDelete=ForeignKey.CASCADE)])
-internal data class TripWorkbookRebaseReceipt(
+data class TripWorkbookRebaseReceipt(
     val generation:Long,val sourceRevision:Long,val tripId:String,
     val canonicalBefore:String,val journalBefore:String,val priorVersion:String,val freshVersion:String,
     val approvalKey:String,val priorCanonicalKey:String,val oldHistoryDigest:String,
@@ -19,7 +19,7 @@ internal data class TripWorkbookRebaseReceipt(
 @Entity(tableName="trip_workbook_rebase_archive",primaryKeys=["generation","sourceRevision","kind","ordinal"],
     foreignKeys=[ForeignKey(entity=TripWorkbookRebaseReceipt::class,parentColumns=["generation","sourceRevision"],
         childColumns=["generation","sourceRevision"],onDelete=ForeignKey.CASCADE)])
-internal data class TripWorkbookRebaseArchive(
+data class TripWorkbookRebaseArchive(
     val generation:Long,val sourceRevision:Long,val kind:String,val ordinal:Int,
     val section:String?,val rowUid:String?,val operationRevision:Long?,
     val cells:String,val projection:String?,val legacyAnchorHash:String?
