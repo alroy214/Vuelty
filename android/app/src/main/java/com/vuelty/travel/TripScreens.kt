@@ -48,19 +48,21 @@ internal fun TripHome(
     var backupWorking by remember { mutableStateOf(false) }
     var importWorking by remember { mutableStateOf(false) }
     var refreshBinding by remember { mutableStateOf<GoogleTripReadContract.Binding?>(null) }
+    var refreshMixedTicket by remember { mutableStateOf<GoogleTripMixedReconciliation.Ticket?>(null) }
     var refreshOpening by remember{mutableStateOf(false)}
     var refreshOwner by remember{mutableStateOf<Any?>(null)}
     var refreshTransferred by remember{mutableStateOf(false)}
     DisposableEffect(Unit){onDispose{if(!refreshTransferred)refreshOwner?.let{GoogleForegroundReadArbiter.releaseManual(it)}}}
     val refreshScope=rememberCoroutineScope()
-    fun openLinkedRefresh(binding:GoogleTripReadContract.Binding){
+    fun openLinkedRefresh(binding:GoogleTripReadContract.Binding,mixed:GoogleTripMixedReconciliation.Ticket?=null){
+        if(mixed!=null&&mixed.prior!=binding)return
         if(refreshOpening||refreshBinding!=null||refreshOwner!=null)return
         refreshOpening=true;refreshTransferred=false
         val owner=Any()
         refreshScope.launch(start=CoroutineStart.UNDISPATCHED){
             try{
                 GoogleForegroundReadArbiter.acquireManual(owner)
-                refreshOwner=owner;refreshBinding=binding
+                refreshOwner=owner;refreshMixedTicket=mixed;refreshBinding=binding
             }catch(c:CancellationException){GoogleForegroundReadArbiter.releaseManual(owner);throw c}
              catch(_:Exception){GoogleForegroundReadArbiter.releaseManual(owner)}
             finally{refreshOpening=false}
@@ -135,6 +137,10 @@ internal fun TripHome(
                                                     if(!busy&&draft==null&&deleting==null&&!appearanceOpen&&binding.tripUid==trip.id){
                                                         optionsOpen=false;openLinkedRefresh(binding)
                                                     }
+                                                },onSelectMixed={ticket->
+                                                    if(!busy&&draft==null&&deleting==null&&!appearanceOpen&&ticket.prior.tripUid==trip.id){
+                                                        optionsOpen=false;openLinkedRefresh(ticket.prior,ticket)
+                                                    }
                                                 })
                                             DropdownMenuItem(
                                                 text = { Text(stringResource(R.string.trip_home_edit)) },
@@ -165,8 +171,9 @@ internal fun TripHome(
         DisposableEffect(owner){if(owner!=null)refreshTransferred=true;onDispose{}}
         GoogleTripLinkedRefreshEntry(context,repository,binding,
             enabled=!ui.busy&&!importWorking&&draft==null&&deleting==null&&!appearanceOpen,
-            onFinished={refreshBinding=null},
-            onUpdated={uid->refreshBinding=null;model.openImportedTrip(uid)},
+            onFinished={refreshBinding=null;refreshMixedTicket=null},
+            onUpdated={uid->refreshBinding=null;refreshMixedTicket=null;model.openImportedTrip(uid)},
+            mixedReviewTicket=refreshMixedTicket,
             onDisposed={
                 if(owner!=null)GoogleForegroundReadArbiter.releaseManual(owner)
                 if(refreshOwner===owner){refreshOwner=null;refreshTransferred=false}
