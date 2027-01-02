@@ -1,0 +1,21 @@
+<network-security-config>
+    <!-- This release variant uses the platform TLS stack. Only approved guide, Preview update, explicitly selected Qwen model download hosts and exact opt-in Google selected-file read hosts use system TLS trust. -->
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors />
+    </base-config>
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="false">en.wikivoyage.org</domain>
+        <domain includeSubdomains="false">api.github.com</domain>
+        <domain includeSubdomains="false">github.com</domain>
+        <domain includeSubdomains="false">release-assets.githubusercontent.com</domain>
+        <domain includeSubdomains="false">huggingface.co</domain>
+        <domain includeSubdomains="false">us.aws.cdn.hf.co</domain>
+        <domain includeSubdomains="false">www.googleapis.com</domain>
+        <domain includeSubdomains="false">sheets.googleapis.com</domain>
+        <domain includeSubdomains="false">identitytoolkit.googleapis.com</domain>
+        <domain includeSubdomains="false">securetoken.googleapis.com</domain>
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </domain-config>
+</network-security-config>

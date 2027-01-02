@@ -1,0 +1,20 @@
+<network-security-config>
+    <!-- Existing Normal Preview hosts plus the explicit Calendar REST endpoint only. -->
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors />
+    </base-config>
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="false">www.googleapis.com</domain>
+        <domain includeSubdomains="false">en.wikivoyage.org</domain>
+        <domain includeSubdomains="false">api.github.com</domain>
+        <domain includeSubdomains="false">github.com</domain>
+        <domain includeSubdomains="false">release-assets.githubusercontent.com</domain>
+        <domain includeSubdomains="false">huggingface.co</domain>
+        <domain includeSubdomains="false">us.aws.cdn.hf.co</domain>
+        <domain includeSubdomains="false">identitytoolkit.googleapis.com</domain>
+        <domain includeSubdomains="false">securetoken.googleapis.com</domain>
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </domain-config>
+</network-security-config>
