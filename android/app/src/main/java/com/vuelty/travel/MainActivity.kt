@@ -1384,7 +1384,7 @@ private fun CompactScheduleActions(
     val initialHour=minOf(10,shown.minOfOrNull{it.start.hour}?:10)
     val rail=36.dp
     val currentPage by rememberUpdatedState(onPage)
-    val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+    val rtl = false // day columns run left-to-right in both locales
     val currentMove by rememberUpdatedState(onMove)
     val currentResize by rememberUpdatedState(onResize)
     BoxWithConstraints(Modifier.fillMaxSize()){
