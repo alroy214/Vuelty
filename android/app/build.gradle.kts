@@ -50,6 +50,14 @@ require(!googleCalendarInRelease || (distributionChannel == "preview" && modelRu
     "Google Calendar opt-in is limited to the slim Normal Preview distribution."
 }
 
+// Reviewed first-party identity is independent of Drive/Calendar and off by default.
+val accountPreviewInput = providers.gradleProperty("vueltyAccountPreview").orElse("false").get()
+require(accountPreviewInput in setOf("false", "true"))
+val accountInRelease = accountPreviewInput == "true"
+require(!accountInRelease || (distributionChannel == "preview" && modelRuntime == "none")) {
+    "Vuelty account is limited to the slim Normal Preview distribution."
+}
+
 val preferencesRevision = rootProject.file("shared-preferences.rev").readText().trim()
 require(preferencesRevision.matches(Regex("[0-9a-f]{40}"))) { "Invalid shared preferences revision" }
 val sharedSource = rootProject.file(".gradle/vuelty-preferences/$preferencesRevision/shared")
@@ -74,7 +82,7 @@ android {
             manifest.srcFile(when {
                 localModelInRelease -> "src/previewDistribution/AndroidManifest.xml"
                 // Shared narrow removal of unused legacy Google Sign-In service for either modern AuthorizationClient.
-                googleDriveInRelease || googleCalendarInRelease -> "src/googleCalendarRelease/AndroidManifest.xml"
+                googleDriveInRelease || googleCalendarInRelease || accountInRelease -> "src/googleCalendarRelease/AndroidManifest.xml"
                 else -> "src/previewDistribution/AndroidManifestNormal.xml"
             })
             res.srcDir("src/previewDistribution/res")
@@ -114,6 +122,11 @@ android {
         if (googleCalendarInRelease) "src/googleCalendarRelease/java" else "src/withoutGoogleCalendar/java",
     )
     if (googleCalendarInRelease) sourceSets.getByName("release").res.srcDir("src/googleCalendarRelease/res")
+    sourceSets.getByName("debug").java.srcDir("src/withoutVueltyAccount/java")
+    sourceSets.getByName("release").java.srcDir(
+        if (accountInRelease) "src/vueltyAccount/java" else "src/withoutVueltyAccount/java",
+    )
+    if (accountInRelease) sourceSets.getByName("release").res.srcDir("src/vueltyAccount/res")
     buildFeatures { compose = true; buildConfig = true; aidl = true }
     buildTypes {
         getByName("debug") {
@@ -129,6 +142,9 @@ android {
                 manifestPlaceholders["vueltyPreviewNetworkPolicy"] =
                     when {
                         localModelInRelease -> "@xml/preview_ai_guide_network"
+                        accountInRelease && googleDriveInRelease -> "@xml/preview_guide_account_drive_network"
+                        accountInRelease && googleCalendarInRelease -> "@xml/preview_guide_account_calendar_network"
+                        accountInRelease -> "@xml/preview_guide_account_network"
                         // Calendar adds only www.googleapis.com, already in the exact Drive policy.
                         // The union is therefore exactly the existing Drive allowlist, no extra host.
                         googleDriveInRelease && googleCalendarInRelease -> "@xml/preview_guide_google_drive_network"
@@ -149,6 +165,13 @@ android {
 }
 ksp { arg("room.schemaLocation", "$projectDir/schemas") }
 dependencies {
+    if (accountInRelease) {
+        releaseImplementation(platform("com.google.firebase:firebase-bom:35.3.0"))
+        releaseImplementation("com.google.firebase:firebase-auth")
+        releaseImplementation("androidx.credentials:credentials:1.3.0")
+        releaseImplementation("androidx.credentials:credentials-play-services-auth:1.3.0")
+        releaseImplementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
+    }
     if (localModelInDebug) debugImplementation("com.google.ai.edge.litertlm:litertlm-android:0.16.1")
     if (localModelInRelease) releaseImplementation("com.google.ai.edge.litertlm:litertlm-android:0.16.1")
     implementation("androidx.room:room-runtime:2.7.2")
