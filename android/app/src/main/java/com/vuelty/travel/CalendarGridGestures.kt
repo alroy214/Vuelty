@@ -135,7 +135,7 @@ internal fun Modifier.pageFromCalendarSurface(rtl: Boolean, canPage: (Long) -> B
                         if (!locked) { if (change.uptimeMillis - down.uptimeMillis > 1500L) break // a slow diagonal finger still locks; only a held long-press drag belongs to the event card
                             if (abs(total.y) > lockDistance && abs(total.y) > abs(total.x) * 1.5f) break
                             if (abs(total.x) > lockDistance && abs(total.x) > abs(total.y)) {
-                                if (CalendarSwipeClaim.owner != null && (CalendarSwipeMotion.offsetX != 0f || change.uptimeMillis - CalendarSwipeClaim.claimedAtMs <= 2000L)) break
+                                if (CalendarSwipeClaim.owner != null && (CalendarSwipeMotion.offsetX != 0f || change.uptimeMillis - CalendarSwipeClaim.claimedAtMs <= 300L)) break
                                 CalendarSwipeClaim.owner = owner; CalendarSwipeClaim.claimedAtMs = change.uptimeMillis
                                 locked = true
                                 dragOriginX = total.x
