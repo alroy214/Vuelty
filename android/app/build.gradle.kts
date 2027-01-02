@@ -166,8 +166,7 @@ android {
 ksp { arg("room.schemaLocation", "$projectDir/schemas") }
 dependencies {
     if (accountInRelease) {
-        releaseImplementation(platform("com.google.firebase:firebase-bom:35.3.0"))
-        releaseImplementation("com.google.firebase:firebase-auth")
+        releaseImplementation("com.google.firebase:firebase-auth:24.2.0")
         releaseImplementation("androidx.credentials:credentials:1.3.0")
         releaseImplementation("androidx.credentials:credentials-play-services-auth:1.3.0")
         releaseImplementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
