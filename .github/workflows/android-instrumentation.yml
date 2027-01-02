@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       exact_unsigned_pair:
-        description: "Authorize this exact source-only unsigned OFF/ON package comparison"
+        description: "Authorize this exact source-only unsigned ON package qualification"
         required: true
         type: boolean
         default: false
@@ -102,23 +102,30 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 4
+          fetch-depth: 6
           persist-credentials: false
-      - name: Verify exact product parent and QA-only addition
+      - name: Verify exact product parent, compatibility pin and QA-only addition
         run: |
           set -euo pipefail
           product=1ad68bc87be6818f4d8fd3fdd6055a1fabd44a47
+          pin=67eec584b5b7b01ae0bbf3e7d2c08f03739a29ce
+          qa=0b9a67254318f7e3ae217b74cb7c64665a542d60
           previous=6ae54956c1fc7b1b8f689790cc61a7c1907df3d5
           expected_parent=358bd0ca7af25fbb0597f66b17fe2e3198ee8b4e
           inert=.github/workflows/vuelty-firstparty-account-qualification.yml
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = "$previous"
+          test "$(git rev-parse HEAD^)" = "$pin"
+          test "$(git rev-parse "$pin^")" = "$qa"
+          test "$(git rev-parse "$qa^")" = "$previous"
+          test "$(git diff --name-status "$pin" HEAD)" = "$(printf 'M\t.github/workflows/android-instrumentation.yml')"
+          test "$(git diff --name-status "$qa" "$pin")" = "$(printf 'M\tandroid/app/build.gradle.kts')"
+          printf '%s  %s\n' 235b54ba9304d6354915d938af2c99167df86e9faf5965e6dfde570c22863a33 android/app/build.gradle.kts | sha256sum -c -
           test "$(git rev-parse "$previous^")" = "$expected_parent"
-          test "$(git diff --name-status "$previous" HEAD)" = "$(printf 'M\t.github/workflows/android-instrumentation.yml')"
+          test "$(git diff --name-status "$previous" "$qa")" = "$(printf 'M\t.github/workflows/android-instrumentation.yml')"
           test "$(git rev-parse "$expected_parent^")" = "$product"
           test "$(git diff --name-status "$product" "$expected_parent")" = "$(printf 'A\t%s' "$inert")"
-          test "$(git diff --name-status "$expected_parent" HEAD)" = "$(printf 'M\t.github/workflows/android-instrumentation.yml')"
-          test "$(git diff --name-status "$product" HEAD)" = "$(printf 'M\t.github/workflows/android-instrumentation.yml\nA\t%s' "$inert")"
+          test "$(git diff --name-status "$expected_parent" "$qa")" = "$(printf 'M\t.github/workflows/android-instrumentation.yml')"
+          test "$(git diff --name-status "$product" HEAD)" = "$(printf 'M\t.github/workflows/android-instrumentation.yml\nA\t%s\nM\tandroid/app/build.gradle.kts' "$inert")"
           printf '%s  %s\n' af0b82f8599de90edee655bb2bb0e9ed9277c748f2ad12f4d933197fb843cc25 "$inert" | sha256sum -c -
       - uses: actions/setup-java@v4
         with:
@@ -131,9 +138,9 @@ jobs:
       - name: Retain prior successful two-test native evidence and provision shared source
         run: |
           set -euo pipefail
-          # Exact product source was unchanged. Run 724 verified ACCOUNT_SYNTHETIC_UI=PASS_2_OF_2.
-          # The prior job stopped at OFF's optimized resource path before ON, so only rebuild
-          # the missing paired APK evidence, never the emulator or broad persistence suite.
+          # Run 724 verified ACCOUNT_SYNTHETIC_UI=PASS_2_OF_2. Run 726 verified OFF.
+          # Only the guarded ON-only Auth dependency changed. Build only missing ON evidence.
+          # The prior OFF and native UI evidence must be reviewed separately, not claimed anew.
           echo "Native UI 2/2: https://github.com/alroy214/Vuelty/actions/runs/53269060790/job/164965192117" >> "$GITHUB_STEP_SUMMARY"
           bash scripts/bootstrap-shared-preferences.sh
       - name: Install and test local APK resource resolver
@@ -221,7 +228,7 @@ jobs:
                   print(path)
           PYRES
           python3 "$RUNNER_TEMP/vuelty-account-resource.py" --self-test
-      - name: Build exact unsigned Normal flag OFF and ON
+      - name: Build exact unsigned Normal flag ON only
         run: |
           set -euo pipefail
           dir="$RUNNER_TEMP/account-qualification"
@@ -232,8 +239,13 @@ jobs:
           test -x "$signer"
           aapt2="$(dirname "$aapt")/aapt2"
           test -x "$aapt2"
-          for mode in false true; do
+          for mode in true; do
             args=(-PvueltyChannel=preview -PvueltyVersionCode=10004 -PvueltyModelRuntime=none "-PvueltyAccountPreview=$mode" -PvueltyGoogleDrivePreview=false -PvueltyGoogleCalendarNormalPreview=false)
+            for config in releaseCompileClasspath releaseRuntimeClasspath; do
+              gradle --no-daemon -p android :app:dependencyInsight --configuration "$config" --dependency com.google.firebase:firebase-auth "${args[@]}" > "$dir/auth-$config.txt"
+              grep -E '^com\.google\.firebase:firebase-auth:24\.2\.0([[:space:]]|$)' "$dir/auth-$config.txt"
+              if grep -E 'FAILED|Could not resolve|Could not find|UNRESOLVED' "$dir/auth-$config.txt"; then exit 1; fi
+            done
             gradle --no-daemon -p android :app:clean :app:assembleRelease "${args[@]}"
             gradle --no-daemon -p android :app:dependencies --configuration releaseRuntimeClasspath "${args[@]}" > "$dir/dependencies-$mode.txt"
             if grep -E 'FAILED|Could not resolve|Could not find|UNRESOLVED' "$dir/dependencies-$mode.txt"; then
@@ -265,24 +277,21 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/account-qualification"
-          for mode in false true; do
+          for mode in true; do
             test -s "dependencies-$mode.txt"
             test -s "manifest-$mode.txt"
             test -s "tls-$mode.txt"
             test -s "badging-$mode.txt"
           done
-          for kind in dependencies manifest tls badging; do
-            rc=0
-            diff -u "$kind-false.txt" "$kind-true.txt" > "$kind.diff" || rc=$?
-            test "$rc" -le 1
+          grep -F 'com.google.firebase:firebase-auth:24.2.0' dependencies-true.txt
+          for config in releaseCompileClasspath releaseRuntimeClasspath; do
+            test -s "auth-$config.txt"
+            grep -E '^com\.google\.firebase:firebase-auth:24\.2\.0([[:space:]]|$)' "auth-$config.txt"
           done
-          grep -F 'firebase-auth' dependencies-true.txt
-          if grep -F 'firebase-auth' dependencies-false.txt; then echo "Default-off auth dependency leak"; exit 1; fi
           for host in identitytoolkit.googleapis.com securetoken.googleapis.com; do
             grep -F "$host" tls-true.txt
-            if grep -F "$host" tls-false.txt; then echo "Default-off auth trust leak"; exit 1; fi
           done
-          echo "ACCOUNT_UNSIGNED_PAIR=COMPILED"
+          echo "ACCOUNT_UNSIGNED_ON=COMPILED"
           echo "ACCOUNT_QUALIFICATION=HOLD_REVIEW_MANIFEST_AND_DEPENDENCIES"
           echo "No login, data reads/writes, signing or publication performed." >> "$GITHUB_STEP_SUMMARY"
           # A dependency delta is expected and needs human/independent review; never treat this as approval to activate.
