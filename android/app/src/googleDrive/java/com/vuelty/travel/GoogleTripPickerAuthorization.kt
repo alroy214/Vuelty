@@ -79,11 +79,11 @@ internal class GoogleTripPickerAuthorization private constructor(
 
     companion object{
         fun begin(account:Account,mime:GoogleTripReadContract.Mime,
-            prior:GoogleTripReadContract.Binding?=null):GoogleTripPickerAuthorization{
+            prior:GoogleTripReadContract.Binding?=null,continueRead:()->Boolean={true}):GoogleTripPickerAuthorization{
             require(account.type=="com.google"&&account.name.length in 1..320&&
                 account.name.none { it.isWhitespace()||it.isISOControl() })
             require(prior==null||prior.mime==mime)
-            return GoogleTripPickerAuthorization(account,mime,prior,prior?.selectionNonce?:UUID.randomUUID().toString())
+            return GoogleTripPickerAuthorization(account,mime,prior,prior?.selectionNonce?:UUID.randomUUID().toString(),continueRead=continueRead)
         }
         /** Never used for an initial import. Fresh authorization of exactly the stored account and file. */
         fun beginRetained(account:Account,prior:GoogleTripReadContract.Binding,continueRead:()->Boolean):GoogleTripPickerAuthorization {

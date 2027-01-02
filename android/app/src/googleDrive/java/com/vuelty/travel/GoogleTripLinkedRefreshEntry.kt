@@ -26,22 +26,34 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 @Composable
 internal fun GoogleTripLinkedRefreshOption(context:Context,repository:TripRepository,tripUid:String,
-    enabled:Boolean,onSelect:(GoogleTripReadContract.Binding)->Unit) {
+    enabled:Boolean,onSelect:(GoogleTripReadContract.Binding)->Unit,onSelectMixed:(GoogleTripMixedReconciliation.Ticket)->Unit) {
     val language=LocalConfiguration.current.locales[0].language
     fun word(en:String,he:String,es:String)=when(language){"iw","he"->he;"es"->es;else->en}
     // Local only, no provider client and no account chooser on composition.
-    val evidence by produceState<GoogleTripBindingStore.LocalEvidence?>(null,repository,tripUid){
+    val evidence by produceState<Pair<GoogleTripBindingStore.LocalEvidence,GoogleTripMixedReconciliation.Ticket?>?>(null,repository,tripUid){
         value=withContext(Dispatchers.IO){
-            try{GoogleTripBindingStore.forApp(context).localEvidence(tripUid,repository)}
-            catch(c:CancellationException){throw c}catch(_:Exception){null}
+            try{
+                val store=GoogleTripBindingStore.forApp(context)
+                val ordinary=store.localEvidence(tripUid,repository)
+                val mixed=if(ordinary==GoogleTripBindingStore.LocalEvidence.Blocked)
+                    GoogleTripMixedReconciliation(repository,store).prepareForTrip(tripUid) else null
+                ordinary to mixed
+            }catch(c:CancellationException){throw c}catch(_:Exception){null}
         }
     }
-    val selected=evidence
+    val selected=evidence?.first
+    val mixed=evidence?.second
+    if(selected==GoogleTripBindingStore.LocalEvidence.Blocked&&mixed!=null){
+        DropdownMenuItem(text={Text(word("Review Google file changes","בדיקת שינויים בקובץ בגוגל","Revisar cambios del archivo de Google"))},
+            modifier=Modifier.testTag("trip-google-mixed-option"),enabled=enabled,
+            onClick={if(enabled&&evidence?.second==mixed)onSelectMixed(mixed)})
+        return
+    }
     when(selected){
         is GoogleTripBindingStore.LocalEvidence.Matched -> DropdownMenuItem(
             text={Text(word("Refresh from Google","רענון מ-Google","Actualizar desde Google"))},
             modifier=Modifier.testTag("trip-google-refresh-option"),
-            enabled=enabled,onClick={if(enabled&&evidence==selected)onSelect(selected.binding)})
+            enabled=enabled,onClick={if(enabled&&evidence?.first==selected)onSelect(selected.binding)})
         is GoogleTripBindingStore.LocalEvidence.ReconnectRequired -> DropdownMenuItem(
             text={Text(word("Google connection needs review","יש לבדוק את החיבור לגוגל","Revisa la conexión de Google"))},
             enabled=false,onClick={})
@@ -49,7 +61,7 @@ internal fun GoogleTripLinkedRefreshOption(context:Context,repository:TripReposi
     }
 }
 
-private enum class RefreshStep { INTRO,ACCOUNT,CONSENT,AUTHORIZING,RESOLUTION,READING,REVIEW,COMMITTING,RESULT }
+private enum class RefreshStep { INTRO,ACCOUNT,CONSENT,AUTHORIZING,RESOLUTION,READING,REVIEW,MIXED_REVIEW,COMMITTING,RESULT }
 
 /** Dialog lives outside the trip list. Explicit action at each external/commit step;
  * no account token, selected email, or in-flight operation survives disposal. */
@@ -57,7 +69,7 @@ private enum class RefreshStep { INTRO,ACCOUNT,CONSENT,AUTHORIZING,RESOLUTION,RE
 internal fun GoogleTripLinkedRefreshEntry(context:Context,repository:TripRepository,binding:GoogleTripReadContract.Binding,
     enabled:Boolean,onFinished:()->Unit,onUpdated:(String)->Unit,
     store:GoogleTripBindingStore=remember(context){GoogleTripBindingStore.forApp(context)},
-    onDisposed:()->Unit={}) {
+    onDisposed:()->Unit={},mixedReviewTicket:GoogleTripMixedReconciliation.Ticket?=null) {
     val language=LocalConfiguration.current.locales[0].language
     fun word(en:String,he:String,es:String)=when(language){"iw","he"->he;"es"->es;else->en}
     val scope=rememberCoroutineScope()
@@ -65,6 +77,9 @@ internal fun GoogleTripLinkedRefreshEntry(context:Context,repository:TripReposit
     val latestFinished by rememberUpdatedState(onFinished)
     val latestUpdated by rememberUpdatedState(onUpdated)
     val coordinator=remember(repository,store){GoogleTripLinkedRefresh(repository,store)}
+    val mixedCoordinator=remember(repository,store){GoogleTripMixedReconciliation(repository,store)}
+    val mixedTicket=mixedReviewTicket
+    var mixedResult by remember(binding){mutableStateOf<GoogleTripMixedReconciliation.SelectedRead.Compared?>(null)}
     fun client()=Identity.getAuthorizationClient(context)
     val routes=remember(context){GoogleRememberedAccount.forApp(context)}
     val route=remember(binding){GoogleRememberedRoute.drive(binding)}
@@ -77,8 +92,11 @@ internal fun GoogleTripLinkedRefreshEntry(context:Context,repository:TripReposit
     var enrollment by remember { mutableStateOf<GoogleRememberedAccount.Enrollment?>(null) }
     var attempt by remember { mutableStateOf(AtomicBoolean(false)) }
     LaunchedEffect(binding){
-        remembered=withContext(Dispatchers.IO){routes.load(route)}
-        forgetFailed=routes.forgetPending(route)
+        // This is a separate explicit Picker-only review, never a remembered/foreground read.
+        if(mixedTicket==null){
+            remembered=withContext(Dispatchers.IO){routes.load(route)}
+            forgetFailed=routes.forgetPending(route)
+        }
         routeReady=true
     }
     var step by remember { mutableStateOf(RefreshStep.INTRO) }
@@ -96,10 +114,15 @@ internal fun GoogleTripLinkedRefreshEntry(context:Context,repository:TripReposit
     val conflict=word("The connection or trip changed. Nothing was updated. Review the link and try again.",
         "החיבור או הטיול השתנו. לא בוצע עדכון. בדוק את הקישור ונסה שוב.",
         "La conexión o el viaje cambiaron. No se actualizó nada. Revisa el vínculo e inténtalo de nuevo.")
-    fun clear(){attempt.set(false);pending?.cancel();pending=null;accountLabel=null;review=null;generation++
+    fun clear(){attempt.set(false);pending?.cancel();pending=null;accountLabel=null;review=null;mixedResult=null;generation++
         enrollment=null;activeRoute=null;retainedAttempt=false;keepConnected=false}
     fun finish(){if(!disposed){clear();latestFinished()}}
     fun showResult(message:String,saved:Boolean=false){clear();resultMessage=message;updated=saved;step=RefreshStep.RESULT}
+    // Once a mixed attempt loses permission to continue, this exact gate stays closed
+    // even if the parent is enabled again before an outstanding SDK callback returns.
+    LaunchedEffect(latestEnabled,mixedTicket){
+        if(mixedTicket!=null&&!latestEnabled){attempt.set(false);pending?.cancel()}
+    }
     val latestDisposed by rememberUpdatedState(onDisposed)
     DisposableEffect(Unit){onDispose{
         disposed=true;attempt.set(false);generation++;pending?.cancel();pending=null;accountLabel=null
@@ -115,6 +138,38 @@ internal fun GoogleTripLinkedRefreshEntry(context:Context,repository:TripReposit
     fun readResult(result:AuthorizationResult,request:GoogleTripPickerAuthorization,g:Long,expected:RefreshStep){
         if(!active(g,request,expected))return
         step=RefreshStep.READING
+        val selectedMixed=mixedTicket
+        if(selectedMixed!=null){
+            val gate=attempt
+            scope.launch {
+                val job=coroutineContext[Job]
+                try{
+                    val compared=withContext(Dispatchers.IO){
+                        fun stillActive()=latestEnabled&&gate.get()&&job?.isActive==true
+                        if(!stillActive()||mixedCoordinator.prepare(binding)!=selectedMixed)
+                            GoogleTripMixedReconciliation.SelectedRead.Blocked
+                        else {
+                            // The existing callback performs bounded self proof and yields the
+                            // exact Picker-selected drive.file port; the mixed reader owns close.
+                            val port=request.complete(result)
+                            mixedCoordinator.readAfterExplicitAuthorization(selectedMixed,port,::stillActive)
+                        }
+                    }
+                    if(!current(g,request,RefreshStep.READING))return@launch
+                    if(!latestEnabled||cancelRead){finish();return@launch}
+                    pending=null;accountLabel=null;gate.set(false)
+                    when(compared){
+                        GoogleTripMixedReconciliation.SelectedRead.Blocked->showResult(conflict)
+                        GoogleTripMixedReconciliation.SelectedRead.Unavailable->showResult(readError)
+                        is GoogleTripMixedReconciliation.SelectedRead.Compared->{
+                            mixedResult=compared;step=RefreshStep.MIXED_REVIEW
+                        }
+                    }
+                }catch(c:CancellationException){throw c}
+                 catch(_:Exception){if(current(g,request,RefreshStep.READING)){if(cancelRead||!latestEnabled)finish()else showResult(readError)}}
+            }
+            return
+        }
         val gate=attempt;val retained=activeRoute;val enroll=enrollment;val name=accountLabel
         scope.launch {
             val job=coroutineContext[Job]
@@ -173,7 +228,9 @@ internal fun GoogleTripLinkedRefreshEntry(context:Context,repository:TripReposit
             val type=data?.getStringExtra(AccountManager.KEY_ACCOUNT_TYPE)
             if(!latestEnabled||returned.resultCode!=Activity.RESULT_OK||name.isNullOrBlank()||type!="com.google")finish()
             else try{
-                pending=GoogleTripPickerAuthorization.begin(Account(name,type),binding.mime,binding)
+                val gate=attempt
+                pending=if(mixedTicket!=null)GoogleTripPickerAuthorization.begin(Account(name,type),binding.mime,binding){latestEnabled&&gate.get()}
+                    else GoogleTripPickerAuthorization.begin(Account(name,type),binding.mime,binding)
                 accountLabel=name;step=RefreshStep.CONSENT
             }catch(_:Exception){showResult(readError)}
         }
@@ -183,10 +240,14 @@ internal fun GoogleTripLinkedRefreshEntry(context:Context,repository:TripReposit
         attempt.set(false);attempt=AtomicBoolean(true);retainedAttempt=false;activeRoute=null;enrollment=null
         generation++;val g=generation;step=RefreshStep.ACCOUNT
         scope.launch {
-            val evidence=withContext(Dispatchers.IO){coordinator.localEvidence(binding.tripUid)}
+            val selectedMixed=mixedTicket
+            val valid=withContext(Dispatchers.IO){
+                if(selectedMixed!=null)selectedMixed.prior==binding&&mixedCoordinator.prepare(binding)==selectedMixed
+                else coordinator.localEvidence(binding.tripUid)==GoogleTripBindingStore.LocalEvidence.Matched(binding)
+            }
             if(disposed||g!=generation||step!=RefreshStep.ACCOUNT)return@launch
             if(!latestEnabled){finish();return@launch}
-            if(evidence!=GoogleTripBindingStore.LocalEvidence.Matched(binding)){showResult(conflict);return@launch}
+            if(!valid){showResult(conflict);return@launch}
             try{accountPicker.launch(AccountPicker.newChooseAccountIntent(AccountPicker.AccountChooserOptions.Builder()
                 .setAllowableAccountsTypes(listOf("com.google")).setAlwaysShowAccountPicker(true).build()))}
             catch(_:Exception){showResult(readError)}
@@ -195,7 +256,7 @@ internal fun GoogleTripLinkedRefreshEntry(context:Context,repository:TripReposit
     fun authorize(){
         val request=pending?:return;val g=generation
         if(!active(g,request,RefreshStep.CONSENT))return
-        if(keepConnected&&!retainedAttempt)enrollment=routes.beginExplicitEnrollment(route)
+        if(mixedTicket==null&&keepConnected&&!retainedAttempt)enrollment=routes.beginExplicitEnrollment(route)
         step=RefreshStep.AUTHORIZING
         try{
             client().authorize(request.request()).addOnSuccessListener { result->
@@ -219,7 +280,7 @@ internal fun GoogleTripLinkedRefreshEntry(context:Context,repository:TripReposit
     }
     fun refreshRemembered(){
         val lease=remembered?:return
-        if(!latestEnabled||disposed||step!=RefreshStep.INTRO||forgetFailed)return
+        if(mixedTicket!=null||!latestEnabled||disposed||step!=RefreshStep.INTRO||forgetFailed)return
         attempt.set(false);val gate=AtomicBoolean(true);attempt=gate
         generation++;val g=generation;step=RefreshStep.ACCOUNT
         scope.launch {
@@ -251,7 +312,11 @@ internal fun GoogleTripLinkedRefreshEntry(context:Context,repository:TripReposit
         RefreshStep.INTRO->AlertDialog(onDismissRequest={finish()},modifier=Modifier.testTag("trip-google-refresh-intro"),
             title={Text(word("Refresh linked trip","רענון טיול מקושר","Actualizar viaje vinculado"))},
             text={Column {
-                if(forgetFailed){
+                if(mixedTicket!=null){
+                    Text(word("Compare your saved local edits with the original Google file. This is a review only; nothing will be changed.",
+                        "השווה את השינויים המקומיים ששמרת לקובץ המקורי בגוגל. זו בדיקה בלבד, שום דבר לא ישתנה.",
+                        "Compara tus cambios locales guardados con el archivo original de Google. Solo se revisará, no se cambiará nada."))
+                }else if(forgetFailed){
                     Text(word("Could not forget the connection. No remembered refresh will run. Try again.",
                         "לא ניתן לשכוח את החיבור. רענון מהחיבור השמור לא יופעל. נסה שוב.",
                         "No se pudo olvidar la conexión. No se realizará una actualización recordada. Inténtalo de nuevo."))
@@ -276,7 +341,7 @@ internal fun GoogleTripLinkedRefreshEntry(context:Context,repository:TripReposit
                 Text(word("Only the original linked file can be used. Nothing is saved without your confirmation.",
                     "אפשר להשתמש רק בקובץ המקושר המקורי. דבר לא יישמר ללא אישורך.",
                     "Solo se puede usar el archivo original vinculado. No se guardará nada sin tu confirmación."))
-                Row { Checkbox(checked=keepConnected,onCheckedChange={keepConnected=it})
+                if(mixedTicket==null)Row { Checkbox(checked=keepConnected,onCheckedChange={keepConnected=it})
                     Text(word("Keep connected on this device","שמור את החיבור במכשיר זה","Mantener conexión en este dispositivo")) }
             }},
             confirmButton={TextButton(enabled=enabled,onClick={authorize()}){Text(word("Continue to Google","המשך ל-Google","Continuar a Google"))}},
@@ -288,6 +353,9 @@ internal fun GoogleTripLinkedRefreshEntry(context:Context,repository:TripReposit
                 dismissButton={TextButton(enabled=!cancelRead,onClick={
                     if(step==RefreshStep.READING){attempt.set(false);cancelRead=true;pending?.cancel()}else finish()
                 }){Text(word("Cancel","ביטול","Cancelar"))}})
+        RefreshStep.MIXED_REVIEW->mixedResult?.let{selected->
+            GoogleTripMixedReviewDialog(selected,onClose={finish()})
+        }
         RefreshStep.REVIEW,RefreshStep.COMMITTING->review?.let { selected->
             GoogleTripLinkedRefreshReview(selected,enabled,step==RefreshStep.COMMITTING,onApprove={key->
                 if(latestEnabled&&!disposed&&step==RefreshStep.REVIEW&&review===selected&&key==selected.local.review.approvalKey){
