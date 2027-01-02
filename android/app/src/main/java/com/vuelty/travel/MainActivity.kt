@@ -348,7 +348,7 @@ class MainActivity:ComponentActivity(){
     fun page(delta: Long) {
         day = pageTarget(delta)
     }
-    val calendarRtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+    val calendarRtl = false // day columns run left-to-right in both locales
     val pageFromSurface by rememberUpdatedState<(Long) -> Unit> { page(it) }; fun pageWeek(delta: Long) { val target = windowStart.plusDays(delta * 7); if (target < trip.start || target > lastWindowStart) { page(delta); return }; windowDays = 7; rangeExplicit = true; day = target }; val pageWeekFromSurface by rememberUpdatedState<(Long) -> Unit> { pageWeek(it) }
     fun openMap(location:String){
         try{ctx.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("geo:0,0?q="+Uri.encode(location))))}
