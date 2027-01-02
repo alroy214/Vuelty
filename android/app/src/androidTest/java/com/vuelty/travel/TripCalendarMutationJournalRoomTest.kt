@@ -59,7 +59,7 @@ class TripCalendarMutationJournalRoomTest {
     private val event get()=locked.calendarEvent()
     private val remoteId get()=stableVueltyGoogleEventId(id,locked.eventUid)
     private fun open()=Room.databaseBuilder(context,TravelDatabase::class.java,dbName).addMigrations(
-        TravelDatabase.MIGRATION_1_2,TravelDatabase.MIGRATION_2_3,TravelDatabase.MIGRATION_3_4,TravelDatabase.MIGRATION_4_5,TravelDatabase.MIGRATION_5_6,TravelDatabase.MIGRATION_6_7,TravelDatabase.MIGRATION_7_8,TravelDatabase.MIGRATION_8_9,TravelDatabase.MIGRATION_9_10,TravelDatabase.MIGRATION_10_11).build()
+        TravelDatabase.MIGRATION_1_2,TravelDatabase.MIGRATION_2_3,TravelDatabase.MIGRATION_3_4,TravelDatabase.MIGRATION_4_5,TravelDatabase.MIGRATION_5_6,TravelDatabase.MIGRATION_6_7,TravelDatabase.MIGRATION_7_8,TravelDatabase.MIGRATION_8_9,TravelDatabase.MIGRATION_9_10,TravelDatabase.MIGRATION_10_11,TravelDatabase.MIGRATION_11_12).build()
     @After fun cleanup(){context.deleteDatabase(dbName)}
     private inline fun <R> TravelDatabase.withFixture(block:(TravelDatabase)->R):R=try { block(this) } finally { close() }
     private fun raw(row:DriveSyncEvent)=EventRow(id,row.eventUid,row.title,row.start.date.toString(),row.start.time.toString(),

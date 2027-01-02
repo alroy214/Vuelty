@@ -80,7 +80,7 @@ class TripLocalIncarnationRoomTest {
         }finally{helper.close()}
     }
     private fun open(name:String)=Room.databaseBuilder(context,TravelDatabase::class.java,name)
-        .addMigrations(TravelDatabase.MIGRATION_9_10,TravelDatabase.MIGRATION_10_11).build()
+        .addMigrations(TravelDatabase.MIGRATION_9_10,TravelDatabase.MIGRATION_10_11,TravelDatabase.MIGRATION_11_12).build()
     private inline fun <R> TravelDatabase.withFixture(block:(TravelDatabase)->R):R =
         try { block(this) } finally { close() }
 

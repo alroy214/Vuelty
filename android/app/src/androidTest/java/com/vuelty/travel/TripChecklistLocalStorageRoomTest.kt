@@ -27,7 +27,7 @@ class TripChecklistLocalStorageRoomTest {
         "fixture-nonce",id,"1",null,"b".repeat(64))
     private val snapshot=GoogleTripReadContract.Snapshot(binding,book)
     private fun open()=Room.databaseBuilder(context,TravelDatabase::class.java,dbName)
-        .addMigrations(TravelDatabase.MIGRATION_10_11).build()
+        .addMigrations(TravelDatabase.MIGRATION_10_11,TravelDatabase.MIGRATION_11_12).build()
     private inline fun fixture(action:(TravelDatabase)->Unit){
         val db=open();try{action(db)}finally{db.close()}
     }
