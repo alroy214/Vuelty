@@ -1,0 +1,147 @@
+name: Vuelty first-party account qualification
+on:
+  workflow_dispatch:
+    inputs:
+      exact_unsigned_pair:
+        description: "Authorize this exact source-only unsigned QA and synthetic UI fixture"
+        required: true
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: vuelty-firstparty-account-exact-qualification
+  cancel-in-progress: false
+jobs:
+  qualification:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'alroy214/Vuelty' &&
+      github.actor == 'alroy214' &&
+      github.run_attempt == 1 &&
+      github.ref == 'refs/heads/review/vuelty-firstparty-account-0102' &&
+      inputs.exact_unsigned_pair == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PYTHONOPTIMIZE: ""
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact product parent and QA-only addition
+        run: |
+          set -euo pipefail
+          expected=1ad68bc87be6818f4d8fd3fdd6055a1fabd44a47
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$expected"
+          test "$(git diff --name-status "$expected" HEAD)" = "$(printf 'A\t.github/workflows/vuelty-firstparty-account-qualification.yml')"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+          cache-read-only: true
+      - name: Run synthetic local import and settings UI
+        run: |
+          set -euo pipefail
+          bash scripts/bootstrap-shared-preferences.sh
+          gradle --no-daemon -p android :app:assembleDebug :app:assembleDebugAndroidTest
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: gradle --no-daemon -p android :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.vuelty.travel.GoogleTripDriveImportUiTest
+      - name: Verify exact two synthetic tests executed
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/account-qualification"
+          cp -a android/app/build/outputs/androidTest-results "$RUNNER_TEMP/account-qualification/native-results"
+          python3 - <<'PYTEST'
+          import pathlib, os, xml.etree.ElementTree as ET
+          assert not os.environ.get("PYTHONOPTIMIZE")
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])/"account-qualification/native-results"
+          expected={"homeHasOnlyDirectLocalImportAndGoogleIsOptionalInSettings","openingAndCancellingSourceMenuDoesNotCreateTrip"}
+          tests=[x for p in root.rglob("*.xml") for x in ET.parse(p).getroot().iter("testcase")]
+          assert len(tests)==2 and {x.attrib["name"] for x in tests}==expected
+          assert all(x.attrib.get("classname")=="com.vuelty.travel.GoogleTripDriveImportUiTest" and not any(x.find(n) is not None for n in ("failure","error","skipped")) for x in tests)
+          print("ACCOUNT_SYNTHETIC_UI=PASS_2_OF_2")
+          PYTEST
+      - name: Build exact unsigned Normal flag OFF and ON
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/account-qualification"
+          mkdir -p "$dir"
+          aapt="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -1)"
+          test -x "$aapt"
+          signer="$(dirname "$aapt")/apksigner"
+          test -x "$signer"
+          for mode in false true; do
+            args=(-PvueltyChannel=preview -PvueltyVersionCode=10004 -PvueltyModelRuntime=none "-PvueltyAccountPreview=$mode" -PvueltyGoogleDrivePreview=false -PvueltyGoogleCalendarNormalPreview=false)
+            gradle --no-daemon -p android :app:clean :app:assembleRelease "${args[@]}"
+            gradle --no-daemon -p android :app:dependencies --configuration releaseRuntimeClasspath "${args[@]}" > "$dir/dependencies-$mode.txt"
+            if grep -E 'FAILED|Could not resolve|Could not find|UNRESOLVED' "$dir/dependencies-$mode.txt"; then
+              echo "ACCOUNT_DEPENDENCY_GRAPH=UNRESOLVED"
+              exit 1
+            fi
+            mapfile -t apks < <(find android/app/build/outputs/apk/release -maxdepth 1 -type f -name '*.apk')
+            test "${#apks[@]}" -eq 1
+            apk="${apks[0]}"
+            "$aapt" dump badging "$apk" > "$dir/badging-$mode.txt"
+            grep -F "package: name='com.vuelty.travel.preview' versionCode='10004' versionName='0.3.0-preview'" "$dir/badging-$mode.txt"
+            if "$signer" verify "$apk"; then echo 'Unexpected signed APK'; exit 1; fi
+            "$aapt" dump xmltree "$apk" AndroidManifest.xml > "$dir/manifest-$mode.txt"
+            policy=preview_guide_network
+            if [ "$mode" = true ]; then policy=preview_guide_account_network; fi
+            "$aapt" dump xmltree "$apk" "res/xml/$policy.xml" > "$dir/tls-$mode.txt"
+            grep -F "res/xml/$policy.xml" < <(unzip -Z1 "$apk")
+            unzip -Z1 "$apk" > "$dir/entries-$mode.txt"
+            if grep -Ei '/liblitertlm_jni\.so$|\.(litertlm|tflite|gguf|safetensors)$' "$dir/entries-$mode.txt"; then
+              echo 'Unexpected bundled inference engine or model'
+              exit 1
+            fi
+            printf 'ACCOUNT_UNSIGNED_NORMAL_%s=PASS\n' "$mode"
+            rm -f "$apk"
+          done
+      - name: Report complete manifest, TLS and dependency evidence; any changes require review
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/account-qualification"
+          for mode in false true; do
+            test -s "dependencies-$mode.txt"
+            test -s "manifest-$mode.txt"
+            test -s "tls-$mode.txt"
+            test -s "badging-$mode.txt"
+          done
+          for kind in dependencies manifest tls badging; do
+            rc=0
+            diff -u "$kind-false.txt" "$kind-true.txt" > "$kind.diff" || rc=$?
+            test "$rc" -le 1
+          done
+          grep -F 'firebase-auth' dependencies-true.txt
+          if grep -F 'firebase-auth' dependencies-false.txt; then echo "Default-off auth dependency leak"; exit 1; fi
+          for host in identitytoolkit.googleapis.com securetoken.googleapis.com; do
+            grep -F "$host" tls-true.txt
+            if grep -F "$host" tls-false.txt; then echo "Default-off auth trust leak"; exit 1; fi
+          done
+          echo "ACCOUNT_UNSIGNED_PAIR=COMPILED"
+          echo "ACCOUNT_QUALIFICATION=HOLD_REVIEW_MANIFEST_AND_DEPENDENCIES"
+          echo "No login, data reads/writes, signing or publication performed." >> "$GITHUB_STEP_SUMMARY"
+          # A dependency delta is expected and needs human/independent review; never treat this as approval to activate.
+          exit 1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: first-party-account-unsigned-qualification
+          path: ${{ runner.temp }}/account-qualification/
+          if-no-files-found: error
+          retention-days: 3
