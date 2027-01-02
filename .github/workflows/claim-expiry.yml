@@ -1,0 +1,30 @@
+name: Claim expiry
+on:
+  push:
+    branches: [fix/adjacent-preview-both-directions]
+    paths: ['.github/workflows/claim-expiry.yml']
+permissions:
+  contents: write
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fix/adjacent-preview-both-directions
+      - name: Expire stale swipe claim sooner
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          p = pathlib.Path('android/app/src/main/java/com/vuelty/travel/CalendarGridGestures.kt')
+          s = p.read_text()
+          a = 'change.uptimeMillis - CalendarSwipeClaim.claimedAtMs <= 2000L'
+          assert s.count(a) == 1, s.count(a)
+          p.write_text(s.replace(a, 'change.uptimeMillis - CalendarSwipeClaim.claimedAtMs <= 300L'))
+          PY
+          rm .github/workflows/claim-expiry.yml
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          git commit -m 'Calendar: expire stale swipe claim after 300ms at rest'
+          git push origin HEAD:fix/adjacent-preview-both-directions
