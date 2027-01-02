@@ -1,5 +1,7 @@
 name: Restore swipe file
-on: workflow_dispatch
+on:
+  push:
+    branches: [fix/adjacent-preview-both-directions]
 permissions:
   contents: write
 jobs:
