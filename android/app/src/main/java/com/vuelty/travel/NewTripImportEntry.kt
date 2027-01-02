@@ -32,7 +32,6 @@ internal fun NewTripImportEntry(context:Context,repository:TripRepository,enable
     val latestWorking by rememberUpdatedState(onWorkingChanged)
     val latestImported by rememberUpdatedState(onImported)
     var picking by remember { mutableStateOf(false) }
-    var driveWorking by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var selection by remember { mutableStateOf<TripSafImportExport.NewImport?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -42,11 +41,11 @@ internal fun NewTripImportEntry(context:Context,repository:TripRepository,enable
     val verify=word("Could not confirm import. Refresh your trips before trying again.",
         "לא ניתן לאשר את הייבוא. יש לרענן את הטיולים לפני ניסיון נוסף.",
         "No se pudo confirmar la importación. Actualiza los viajes antes de intentarlo de nuevo.")
-    LaunchedEffect(picking,busy,selection,driveWorking) { latestWorking(picking||busy||selection!=null||driveWorking) }
+    LaunchedEffect(picking,busy,selection) { latestWorking(picking||busy||selection!=null) }
     DisposableEffect(Unit) { onDispose { latestWorking(false) } }
     val pickers=rememberTripDocumentPickers(onSource={ picked ->
         picking=false
-        if(picked!=null&&latestEnabled&&!busy&&!driveWorking&&selection==null) {
+        if(picked!=null&&latestEnabled&&!busy&&selection==null) {
             busy=true;error=null
             scope.launch {
                 try {
@@ -60,17 +59,14 @@ internal fun NewTripImportEntry(context:Context,repository:TripRepository,enable
             }
         }
     },onDestination={})
-    OutlinedButton(onClick={ if(latestEnabled&&!picking&&!busy&&!driveWorking&&selection==null){
+    OutlinedButton(onClick={ if(latestEnabled&&!picking&&!busy&&selection==null){
         error=null;picking=true;latestWorking(true)
         try{pickers.open()}catch(_:Exception){picking=false;latestWorking(false);error=unavailable}
-    }},enabled=enabled&&!picking&&!busy&&!driveWorking&&selection==null,
+    }},enabled=enabled&&!picking&&!busy&&selection==null,
         modifier=Modifier.fillMaxWidth().testTag("trip-home-import-workbook")) {
-        Text(word("Import Excel or CSV","ייבוא Excel או CSV","Importar Excel o CSV"))
+        Text(word("Import a trip","ייבוא טיול","Importar un viaje"))
     }
     error?.let { Text(it,color=MaterialTheme.colorScheme.error) }
-    GoogleTripDriveImportEntry(context,repository,enabled&&!picking&&!busy&&selection==null,
-        onWorkingChanged={working -> driveWorking=working;if(working)latestWorking(true)},
-        onImported=latestImported)
     val selected=selection
     if(selected!=null){
         val review=selected.review

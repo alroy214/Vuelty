@@ -47,6 +47,7 @@ internal fun TripHome(
     var appearanceOpen by rememberSaveable { mutableStateOf(false) }
     var backupWorking by remember { mutableStateOf(false) }
     var importWorking by remember { mutableStateOf(false) }
+    var driveImportWorking by remember { mutableStateOf(false) }
     var refreshBinding by remember { mutableStateOf<GoogleTripReadContract.Binding?>(null) }
     var refreshOpening by remember{mutableStateOf(false)}
     var refreshOwner by remember{mutableStateOf<Any?>(null)}
@@ -74,7 +75,7 @@ internal fun TripHome(
     val draft=ui.draft
     val deleting=ui.deleting
     val error=ui.error
-    val busy=ui.busy||importWorking||refreshBinding!=null||refreshOpening||refreshOwner!=null
+    val busy=ui.busy||importWorking||driveImportWorking||refreshBinding!=null||refreshOpening||refreshOwner!=null
     LaunchedEffect(model){model.load()}
     val current=active
     if(current!=null){
@@ -105,7 +106,7 @@ internal fun TripHome(
                         Text(stringResource(R.string.trip_home_create))
                     }
                     NewTripImportEntry(context,repository,
-                        enabled=!ui.busy && refreshBinding==null && !refreshOpening && refreshOwner==null && draft==null && deleting==null && !appearanceOpen,
+                        enabled=!ui.busy && !driveImportWorking && refreshBinding==null && !refreshOpening && refreshOwner==null && draft==null && deleting==null && !appearanceOpen,
                         onWorkingChanged={importWorking=it},onImported=model::openImportedTrip)
                 }
                 if(!busy&&trips!=null) {
@@ -173,6 +174,19 @@ internal fun TripHome(
             })
     }}
     if (appearanceOpen && options != null) {
+        val connections: (@Composable () -> Unit)? = if (googleTripDriveImportAvailable()) {
+            {
+                GoogleTripDriveImportEntry(context, repository,
+                    enabled = trips != null && !ui.busy && !importWorking && !backupWorking &&
+                        refreshBinding == null && !refreshOpening && refreshOwner == null && draft == null && deleting == null,
+                    onWorkingChanged = { driveImportWorking = it },
+                    onImported = { uid ->
+                        driveImportWorking = false
+                        appearanceOpen = false
+                        model.openImportedTrip(uid)
+                    })
+            }
+        } else null
         VueltyAppearanceDialog(
             options,
             backupEntry = {
@@ -182,7 +196,8 @@ internal fun TripHome(
                     onWorkingChanged = { backupWorking = it },
                 )
             },
-            dismissEnabled = !backupWorking,
+            connectionsEntry = connections,
+            dismissEnabled = !backupWorking && !driveImportWorking,
             dismiss = { appearanceOpen = false },
         )
     }

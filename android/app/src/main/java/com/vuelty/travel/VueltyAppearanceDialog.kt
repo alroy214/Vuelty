@@ -137,6 +137,7 @@ private fun rememberSettingsDialogInsets(): WindowInsets {
 internal fun VueltyAppearanceDialog(
     bindings: VueltyAppearanceBindings,
     backupEntry: (@Composable () -> Unit)? = null,
+    connectionsEntry: (@Composable () -> Unit)? = null,
     dismissEnabled: Boolean = true,
     dismiss: () -> Unit,
 ) {
@@ -147,7 +148,8 @@ internal fun VueltyAppearanceDialog(
     ) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             VueltyAppearanceScreen(
-                bindings, dismiss, backupEntry = backupEntry, dismissEnabled = dismissEnabled,
+                bindings, dismiss, backupEntry = backupEntry, connectionsEntry = connectionsEntry,
+                dismissEnabled = dismissEnabled,
                 nativeInsets = rememberSettingsDialogInsets(),
                 openAiSettings = { aiSettingsOpen = true },
             )
@@ -161,6 +163,7 @@ internal fun VueltyAppearanceScreen(
     bindings: VueltyAppearanceBindings,
     dismiss: () -> Unit,
     backupEntry: (@Composable () -> Unit)? = null,
+    connectionsEntry: (@Composable () -> Unit)? = null,
     dismissEnabled: Boolean = true,
     nativeInsets: WindowInsets = WindowInsets(0, 0, 0, 0),
     openAiSettings: () -> Unit,
@@ -191,6 +194,18 @@ internal fun VueltyAppearanceScreen(
                     .verticalScroll(vertical).padding(horizontal = 16.dp, vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
+                if (context.packageName == "com.vuelty.travel.preview") VueltyAccountEntry()
+                if (connectionsEntry != null) {
+                    OutlinedCard(Modifier.fillMaxWidth().testTag("appearance-connections-card")) {
+                        Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                            Text(stringResource(R.string.vuelty_connections_title),
+                                style = MaterialTheme.typography.titleSmall)
+                            Text(stringResource(R.string.vuelty_connections_drive_description),
+                                style = MaterialTheme.typography.bodySmall)
+                            connectionsEntry()
+                        }
+                    }
+                }
                 AppearanceLanguageCard(bindings.languageOptions, bindings.activeLanguage, enabled = dismissEnabled) {
                     if (dismissEnabled) {
                         dismiss()
@@ -209,7 +224,7 @@ internal fun VueltyAppearanceScreen(
                             verticalAlignment = Alignment.CenterVertically) {
                             Text(stringResource(R.string.assistant_ai_settings), Modifier.weight(1f),
                                 style = MaterialTheme.typography.titleSmall)
-                            TextButton(onClick = openAiSettings,
+                            TextButton(onClick = openAiSettings, enabled = dismissEnabled,
                                 modifier = Modifier.testTag("appearance-ai-settings-open")) {
                                 Text(stringResource(R.string.local_model_open))
                             }
