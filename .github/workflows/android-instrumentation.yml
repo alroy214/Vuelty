@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       focused_mixed_workbook:
-        description: 'Run four exact mixed workbook fixtures (isolated QA ref only)'
+        description: 'Run exact corrected checklist UI fixture (isolated QA ref only)'
         type: boolean
         required: true
         default: false
@@ -31,7 +31,7 @@ jobs:
           REVIEWED_WORKFLOW_CHILD: ${{ inputs.reviewed_workflow_child }}
         run: |
           set -euo pipefail
-          expected=f8915d6cb0e6c4a32764e809afb200e64650a05c
+          expected=a5dd3246c89e0979ba509c29b2ec988850065da4
           [[ "$expected" =~ ^[0-9a-f]{40}$ ]]
           test "$GITHUB_REF" = refs/heads/review/vuelty-mixed-native-0102
           [[ "$REVIEWED_WORKFLOW_CHILD" =~ ^[0-9a-f]{40}$ ]]
@@ -44,16 +44,17 @@ jobs:
           test "$(git ls-tree HEAD -- .github/workflows/android-instrumentation.yml | awk '{print $1}')" = 100644
           git checkout --detach "$expected"
           test "$(git rev-parse HEAD)" = "$expected"
-          # Exact Main and 28-path mixed workbook source.
+          # Exact Main and 29 product paths plus earlier isolated QA workflow.
           baseline=ecfa0de6840da9893e9b174bea012ba1311ce5fa
           test "$GITHUB_REPOSITORY" = alroy214/Vuelty
           test "$GITHUB_RUN_ATTEMPT" = 1
           test "$(git ls-tree "$baseline" -- .github/workflows/android-instrumentation.yml | awk '{print $1}')" = 100644
           git merge-base --is-ancestor "$baseline" "$expected"
-          test "$(git rev-list --count "$baseline".."$expected")" = 3
-          test "$(git rev-list --first-parent --count "$baseline".."$expected")" = 3
+          test "$(git rev-list --count "$baseline".."$expected")" = 5
+          test "$(git rev-list --first-parent --count "$baseline".."$expected")" = 5
           test "$(git rev-list --min-parents=2 "$baseline".."$expected" | wc -l)" = 0
           diff -u <(cat <<'PATHS'
+          .github/workflows/android-instrumentation.yml
           android/app/src/androidTest/java/com/vuelty/travel/NewTripImportRoomTest.kt
           android/app/src/androidTest/java/com/vuelty/travel/TravelTimingPersistenceTest.kt
           android/app/src/androidTest/java/com/vuelty/travel/TripCalendarMutationJournalRoomTest.kt
@@ -62,6 +63,7 @@ jobs:
           android/app/src/androidTest/java/com/vuelty/travel/TripLocalIncarnationRoomTest.kt
           android/app/src/androidTest/java/com/vuelty/travel/TripSyncCanonicalRoomTest.kt
           android/app/src/androidTest/java/com/vuelty/travel/TripSyncPersistenceRoomTest.kt
+          android/app/src/main/java/com/vuelty/travel/BookingTextPreview.kt
           android/app/src/main/java/com/vuelty/travel/GoogleTripBindingStore.kt
           android/app/src/main/java/com/vuelty/travel/MainActivity.kt
           android/app/src/main/java/com/vuelty/travel/TripBudgetActualReview.kt
@@ -85,6 +87,7 @@ jobs:
           PATHS
           ) <(git diff --name-only "$baseline" "$expected" | LC_ALL=C sort)
           sha256sum --check --strict <<'HASHES'
+          eccd6a18f688075972239103d3f85d7c8c924d8b56000be7e4e0340757951dc4  .github/workflows/android-instrumentation.yml
           65460020c08b17c43afee8a3cc3a1800df4194cb79f361a97da2ddea6ebfb3eb  android/app/src/androidTest/java/com/vuelty/travel/NewTripImportRoomTest.kt
           b3cda666186ad567e97cd8f573c77366635f7b242434a5c01cd9d3e7f54a38ac  android/app/src/androidTest/java/com/vuelty/travel/TravelTimingPersistenceTest.kt
           71f7f2ac19f3d3662ff479ea71786deff85b559a7828829387f8258b9aed8e99  android/app/src/androidTest/java/com/vuelty/travel/TripCalendarMutationJournalRoomTest.kt
@@ -93,8 +96,9 @@ jobs:
           b8d4434f2c61eebfec825d5a9049ea67c2b03797b3eb200cb4766d2c6366f566  android/app/src/androidTest/java/com/vuelty/travel/TripLocalIncarnationRoomTest.kt
           3fcb011df84cfcca0b73f5b4430852dc81065bcb2b1bb25907d06f84c8106c85  android/app/src/androidTest/java/com/vuelty/travel/TripSyncCanonicalRoomTest.kt
           30d3b8e8ef45ec74885bc8253c2cb21f92841c7bb0dc391632178d0686904c8b  android/app/src/androidTest/java/com/vuelty/travel/TripSyncPersistenceRoomTest.kt
+          950f85e92ad15e9799b36f82cb07064c45efca4b4cf31992f8b56a734a61c8ff  android/app/src/main/java/com/vuelty/travel/BookingTextPreview.kt
           fe91da7b5e310dc2dcfaf39b9827c60748f366f27f4d41c51a9b1fae0c3c4d7c  android/app/src/main/java/com/vuelty/travel/GoogleTripBindingStore.kt
-          ff7b5a2a565e4ee74604dac06f54dfc86ccb41ab4508e59b1f257a06d039220c  android/app/src/main/java/com/vuelty/travel/MainActivity.kt
+          49eddb7a8888586eaeb41a84d55978a6c80efb2607be2aafc675755ced0a78f0  android/app/src/main/java/com/vuelty/travel/MainActivity.kt
           3d2dcfb890eb0a31798ecb092f384aee29a21b05e9fb9e9a0034d7f744d9eb99  android/app/src/main/java/com/vuelty/travel/TripBudgetActualReview.kt
           6ff731393942d63c0452b787ce5b3e87b931d2ed46ead521e151d7b719e2d4c4  android/app/src/main/java/com/vuelty/travel/TripBudgetEntry.kt
           ac4be0fbbdf11501fec4c36fbeb7f2afe501be583af04afe9b204f0d1fead16f  android/app/src/main/java/com/vuelty/travel/TripChecklistCausalOverlay.kt
@@ -117,6 +121,7 @@ jobs:
           while IFS= read -r file; do
             test "$(git ls-tree "$expected" -- "$file" | awk '{print $1}')" = 100644
           done <<'MODES'
+          .github/workflows/android-instrumentation.yml
           android/app/src/androidTest/java/com/vuelty/travel/NewTripImportRoomTest.kt
           android/app/src/androidTest/java/com/vuelty/travel/TravelTimingPersistenceTest.kt
           android/app/src/androidTest/java/com/vuelty/travel/TripCalendarMutationJournalRoomTest.kt
@@ -125,6 +130,7 @@ jobs:
           android/app/src/androidTest/java/com/vuelty/travel/TripLocalIncarnationRoomTest.kt
           android/app/src/androidTest/java/com/vuelty/travel/TripSyncCanonicalRoomTest.kt
           android/app/src/androidTest/java/com/vuelty/travel/TripSyncPersistenceRoomTest.kt
+          android/app/src/main/java/com/vuelty/travel/BookingTextPreview.kt
           android/app/src/main/java/com/vuelty/travel/GoogleTripBindingStore.kt
           android/app/src/main/java/com/vuelty/travel/MainActivity.kt
           android/app/src/main/java/com/vuelty/travel/TripBudgetActualReview.kt
@@ -146,7 +152,7 @@ jobs:
           android/app/src/test/java/com/vuelty/travel/TripSafBytesFixture.java
           android/app/src/test/java/com/vuelty/travel/TripWorkbookCausalReplayTest.kt
           MODES
-          echo "Exact source $expected; 28 exact readback paths and preserved publisher, synthetic only."
+          echo "Exact source $expected; 29 product paths plus previous QA workflow and preserved publisher, synthetic only."
       - name: Prove KVM character device access before any build
         run: |
           set -euo pipefail
@@ -210,8 +216,8 @@ jobs:
           '
           }
           offline_network() {
-            [[ "$(a shell settings get global airplane_mode_on | tr -d '\r')" == 1 ]] || return 1
-            a shell dumpsys connectivity | python3 -I -c 'import re,sys; s=sys.stdin.read(); v=re.findall(r"(?m)^\s*Active default network:\s*(\S+)\s*$",s); assert v==["none"],"Emulator has a default network or no authoritative connectivity marker"'
+            [[ "$(a shell settings get global airplane_mode_on | tr -d '\r')" == 1 ]] || { echo AIRPLANE_MODE_NOT_PROVEN; return 1; }
+            a shell dumpsys connectivity | python3 -I -c 'import re,sys; s=sys.stdin.read(); v=re.findall(r"(?m)^\s*Active default network:\s*(\S+)\s*$",s); print("DEFAULT_NETWORK_NONE" if v==["none"] else "DEFAULT_NETWORK_MISSING" if not v else "DEFAULT_NETWORK_MULTIPLE" if len(v)!=1 else "DEFAULT_NETWORK_ACTIVE"); assert v==["none"],"Emulator default network absence not proven"'
           }
           account_probe() {
             local dump
@@ -248,14 +254,14 @@ jobs:
           offline_proof
           rc=0
           gradle --no-daemon -p android :app:connectedDebugAndroidTest \
-            '-Pandroid.testInstrumentationRunnerArguments.class=com.vuelty.travel.TripChecklistLocalStorageRoomTest#legacyChecklistPlusBudgetUseOneDurableRevisionAndFreshCopies,com.vuelty.travel.TripChecklistLocalStorageRoomTest#freshCopiesUseValidatedLocalChecklistAndInvalidatePriorApproval,com.vuelty.travel.TripChecklistEntryUiTest#actualChecklistUiCancelReopenSaveReverseThenStaleHoldAndForget,com.vuelty.travel.TripLocalIncarnationRoomTest#actualV10ToV11MigrationPreservesAllPriorRowsAndNeutralIdentity' || rc=$?
+            '-Pandroid.testInstrumentationRunnerArguments.class=com.vuelty.travel.TripChecklistEntryUiTest#actualChecklistUiCancelReopenSaveReverseThenStaleHoldAndForget' || rc=$?
           isolation_rc=0
           offline_proof || isolation_rc=$?
           echo "TEST_RC=$rc ISOLATION_RC=$isolation_rc" | tee -a "$proof/isolation.txt"
           if [[ "$isolation_rc" != 0 ]]; then exit 31; fi
           exit "$rc"
           QA_SCRIPT
-          printf '%s  %s\n' 53e5418fbf6cab514ff70d23d81ba538ad5f3048ed1f96dd02c4933a293ec7ba "$RUNNER_TEMP/local-checklist-native-proof.sh" | sha256sum --check --strict
+          printf '%s  %s\n' 0d795822671a1b97a6bb2e5fdbf6d5bcee2d7a3bd7ef6226f9d0df11b15ae1a6 "$RUNNER_TEMP/local-checklist-native-proof.sh" | sha256sum --check --strict
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -271,9 +277,9 @@ jobs:
             echo "PASS actual KVM emulator acceleration before launch"; } 2>&1 | tee "$proof/accel.txt";
             touch "$proof/accel-passed"'
           script: >-
-            bash -euo pipefail -c 'printf "%s  %s\n" 53e5418fbf6cab514ff70d23d81ba538ad5f3048ed1f96dd02c4933a293ec7ba "$RUNNER_TEMP/local-checklist-native-proof.sh" | sha256sum --check --strict;
+            bash -euo pipefail -c 'printf "%s  %s\n" 0d795822671a1b97a6bb2e5fdbf6d5bcee2d7a3bd7ef6226f9d0df11b15ae1a6 "$RUNNER_TEMP/local-checklist-native-proof.sh" | sha256sum --check --strict;
             bash "$RUNNER_TEMP/local-checklist-native-proof.sh"'
-      - name: Verify exactly four mixed workbook fixtures
+      - name: Verify exactly one corrected UI fixture
         run: |
           set -euo pipefail
           proof="$RUNNER_TEMP/vuelty-local-checklist-causal-proof/room"
@@ -283,10 +289,7 @@ jobs:
           from pathlib import Path
           import sys,xml.etree.ElementTree as ET
           expected={
-            ('com.vuelty.travel.TripChecklistLocalStorageRoomTest', 'legacyChecklistPlusBudgetUseOneDurableRevisionAndFreshCopies'),
-            ('com.vuelty.travel.TripChecklistLocalStorageRoomTest', 'freshCopiesUseValidatedLocalChecklistAndInvalidatePriorApproval'),
             ('com.vuelty.travel.TripChecklistEntryUiTest', 'actualChecklistUiCancelReopenSaveReverseThenStaleHoldAndForget'),
-            ('com.vuelty.travel.TripLocalIncarnationRoomTest', 'actualV10ToV11MigrationPreservesAllPriorRowsAndNeutralIdentity'),
           }
           reports=sorted(Path(sys.argv[1]).rglob('TEST-*.xml'))
           if not reports:
@@ -302,11 +305,11 @@ jobs:
                       raise SystemExit(f'{report}: suite count mismatch')
               cases.extend(tree.iter('testcase'))
           actual={(c.get('classname'),c.get('name')) for c in cases}
-          if len(cases)!=4 or actual!=expected:
-              raise SystemExit(f'Expected exactly 4 mixed workbook selectors; observed {len(cases)}: {actual}')
+          if len(cases)!=1 or actual!=expected:
+              raise SystemExit(f'Expected exactly 1 corrected UI selector; observed {len(cases)}: {actual}')
           if any(c.find(t) is not None for c in cases for t in ('skipped','failure','error')):
               raise SystemExit('local checklist causal test skipped, failed or errored')
-          print('PASS 4 exact mixed workbook fixtures')
+          print('PASS 1 exact corrected UI fixture')
           PY
       - uses: actions/upload-artifact@v4
         if: always()
