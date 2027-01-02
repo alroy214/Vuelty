@@ -68,7 +68,106 @@ internal fun calendarSwipeExitOffset(dragPx: Float, surfaceWidthPx: Float, pageD
         else -> surfaceWidthPx
     }
 
-    
+/**
+ * One finger may page only once, even when calendar surfaces nest. The first surface to
+ * direction-lock a gesture claims it; every other surface tracking the same finger stands down.
+ */
+private object CalendarSwipeClaim {
+    var owner: Any? = null; var claimedAtMs: Long = 0L
+}
+
+/**
+ * The shared sideways displacement of every calendar surface. The navigation row, the date
+ * and stay rows and the calendar body are siblings, so the offset cannot live on the surface
+ * being dragged alone -- the rest would stay behind and the page would tear apart. Every
+ * surface reads this one offset, so whichever part the finger grabs, the whole page moves.
+ */
+private object CalendarSwipeMotion {
+    var offsetX by mutableFloatStateOf(0f)
+    var surfaceWidthPx = 0f
+    var settleJob: Job? = null; var frameClock: androidx.compose.runtime.MonotonicFrameClock? = null; val scope get() = CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main + (frameClock ?: kotlin.coroutines.EmptyCoroutineContext))
+}
+
+/**
+ * Deliberate horizontal gestures page the entire calendar surface, including from an event card,
+ * and the page follows the finger while it does so: it tracks the drag one-to-one, slides out
+ * the side the finger was heading towards on a paging release while the next page slides in
+ * from the opposite side, and springs back to rest when the swipe falls short.
+ *
+ * This deliberately does NOT use detectHorizontalDragGestures. That detector waits for
+ * horizontal touch slop in the main pass, by which time the vertical scroller and clickable
+ * children that cover almost the whole calendar have already consumed the movement and
+ * cancelled it -- so on a real finger the swipe never started and nothing paged, in every mode.
+ * Instead this tracks the finger in the initial pass, before children and scrollers see each
+ * move, and only once the movement is unmistakably horizontal does it consume the moves, which
+ * cancels the child's click and keeps the vertical scroller out. A mostly-vertical start breaks
+ * out untouched, so scrolling the calendar still works, and a slow horizontal drag keeps
+ * following the finger for as long as it lasts instead of expiring mid-gesture.
+ */
+internal fun Modifier.pageFromCalendarSurface(rtl: Boolean, canPage: (Long) -> Boolean = { true }, onPage: (Long) -> Unit): Modifier = composed {
+    val currentRtl by rememberUpdatedState(rtl)
+    val currentOnPage by rememberUpdatedState(onPage)
+    val currentCanPage by rememberUpdatedState(canPage)
+    CalendarSwipeMotion.frameClock = androidx.compose.runtime.rememberCoroutineScope().coroutineContext[androidx.compose.runtime.MonotonicFrameClock]
+    this
+        .onSizeChanged { size ->
+            if (size.width > CalendarSwipeMotion.surfaceWidthPx) {
+                CalendarSwipeMotion.surfaceWidthPx = size.width.toFloat()
+            }
+        }
+        .pointerInput(rtl) {
+            val owner = Any()
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                val finishDistance = 48.dp.toPx()
+                val flickDistance = 24.dp.toPx()
+                val lockDistance = viewConfiguration.touchSlop * 0.75f
+                var total = Offset.Zero
+                var dragOriginX = 0f
+                var locked = false
+                var settled = false
+                try {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (event.changes.any { it.id != down.id && it.pressed }) break
+                        total = change.position - down.position
+                        if (!locked) { if (change.uptimeMillis - down.uptimeMillis > 1500L) break // a slow diagonal finger still locks; only a held long-press drag belongs to the event card
+                            if (abs(total.y) > lockDistance && abs(total.y) > abs(total.x) * 1.5f) break
+                            if (abs(total.x) > lockDistance && abs(total.x) > abs(total.y)) {
+                                if (CalendarSwipeClaim.owner != null && (CalendarSwipeMotion.offsetX != 0f || change.uptimeMillis - CalendarSwipeClaim.claimedAtMs <= 2000L)) break
+                                CalendarSwipeClaim.owner = owner; CalendarSwipeClaim.claimedAtMs = change.uptimeMillis
+                                locked = true
+                                dragOriginX = total.x
+                                CalendarSwipeMotion.settleJob?.cancel()
+                            }
+                        }
+                        if (locked) {
+                            change.consume()
+                            CalendarSwipeMotion.offsetX = calendarSwipeDisplayOffset(
+                                total.x - dragOriginX,
+                                CalendarSwipeMotion.surfaceWidthPx, currentRtl, currentCanPage,                    )
+                            if (event.type == PointerEventType.Release) {
+                                settled = true
+                                val elapsed = change.uptimeMillis - down.uptimeMillis
+                                val pageDelta =
+                                    if (abs(total.x) >= finishDistance ||
+                                        (abs(total.x) >= flickDistance && elapsed <= 300L)
+                                    ) {
+                                        calendarSwipePage(total.x, currentRtl).takeIf { currentCanPage(it) } ?: 0L
+                                    } else {
+                                        0L
+                                    }
+                                val width = CalendarSwipeMotion.surfaceWidthPx
+                                val exit = calendarSwipeExitOffset(total.x, width, pageDelta)
+                                CalendarSwipeMotion.settleJob = CalendarSwipeMotion.scope.launch {
+                                    val animation = Animatable(CalendarSwipeMotion.offsetX)
+                                    if (exit != 0f) {
+                                        animation.animateTo(
+                                            exit,
+                                            tween(170, easing = FastOutLinearInEasing),
+                                        ) { CalendarSwipeMotion.offsetX = value }
+                                        currentOnPage(pageDelta)
                                         CalendarSwipeMotion.offsetX = -exit
                                         animation.snapTo(-exit)
                                         animation.animateTo(
