@@ -691,6 +691,89 @@ final class XlsxLiteralWorkbook {
         }
         return xml(d);
     }
+    /** New explicit export only. No source template, file IO or modification of an existing workbook. */
+    static byte[] createFresh(Map<String,Table> replacement) throws IOException {
+        validateTables(replacement);
+        String base="application/vnd.openxmlformats-officedocument.";
+        StringBuilder types=new StringBuilder("<Types xmlns=\""+CT+"\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\""+base+"spreadsheetml.sheet.main+xml\"/><Override PartName=\"/xl/styles.xml\" ContentType=\""+base+"spreadsheetml.styles+xml\"/>");
+        StringBuilder book=new StringBuilder("<workbook xmlns=\""+S+"\" xmlns:r=\""+R+"\"><bookViews><workbookView activeTab=\"0\"/></bookViews><sheets>");
+        StringBuilder rels=new StringBuilder("<Relationships xmlns=\""+P+"\">");
+        Map<String,byte[]> parts=new LinkedHashMap<>();
+        int n=0;
+        for(String name:HEADERS.keySet()){
+            int id=++n; String path="worksheets/sheet"+id+".xml";
+            book.append("<sheet name=\"").append(name).append("\" sheetId=\"").append(id).append("\" r:id=\"rId").append(id).append("\"/>");
+            rels.append("<Relationship Id=\"rId").append(id).append("\" Type=\"").append(R).append("/worksheet\" Target=\"").append(path).append("\"/>");
+            types.append("<Override PartName=\"/xl/").append(path).append("\" ContentType=\"").append(base).append("spreadsheetml.worksheet+xml\"/>");
+            parts.put("xl/"+path,freshSheet(name,replacement.get(name)));
+        }
+        rels.append("<Relationship Id=\"rIdStyles\" Type=\"").append(R).append("/styles\" Target=\"styles.xml\"/></Relationships>");
+        parts.put("xl/workbook.xml",utf8(book.append("</sheets></workbook>").toString()));
+        parts.put("xl/_rels/workbook.xml.rels",utf8(rels.toString()));
+        parts.put("_rels/.rels",utf8("<Relationships xmlns=\""+P+"\"><Relationship Id=\"rId1\" Type=\""+R+"/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>"));
+        parts.put("[Content_Types].xml",utf8(types.append("</Types>").toString()));
+        parts.put("xl/styles.xml",utf8(freshStyles()));
+        ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+        try(ZipOutputStream out=new ZipOutputStream(bytes)){
+            for(Map.Entry<String,byte[]> e:parts.entrySet()){
+                out.putNextEntry(new ZipEntry(e.getKey()));out.write(e.getValue());out.closeEntry();
+            }
+        }
+        byte[] result=bytes.toByteArray();require(result.length<=MAX_INPUT,"Export size limit");
+        Parsed checked=read(result);
+        for(String name:HEADERS.keySet())require(checked.tables.get(name).header.equals(replacement.get(name).header)&&
+                checked.tables.get(name).rows.equals(replacement.get(name).rows),"Fresh export roundtrip mismatch");
+        return result;
+    }
+    private static byte[] utf8(String value){return value.getBytes(StandardCharsets.UTF_8);}
+    // Exact canonical light category palette from DriveTripSyncSchema.lightColor.
+    private static final String[] FRESH_CATEGORIES={"STAY","TRANSIT","SIGHTSEEING","FOOD","SOCIAL","OTHER"};
+    private static final String[] FRESH_COLORS={"6154A9","1E63A3","086E66","984E12","98446E","4B6669"};
+    private static int freshCategoryStyle(String category,String hex)throws IOException{
+        for(int i=0;i<FRESH_CATEGORIES.length;i++)if(FRESH_CATEGORIES[i].equals(category)){
+            require(("#"+FRESH_COLORS[i]).equals(hex),"Category color mismatch");
+            return 2+i;
+        }
+        throw new IOException("Unknown category");
+    }
+    private static String freshStyles(){
+        StringBuilder s=new StringBuilder("<styleSheet xmlns=\""+S+"\"><fonts count=\"3\">"+
+          "<font><sz val=\"11\"/><name val=\"Calibri\"/></font><font><b/><sz val=\"11\"/><color rgb=\"FFFFFFFF\"/><name val=\"Calibri\"/></font>"+
+          "<font><b/><sz val=\"11\"/><color rgb=\"FFFFFFFF\"/><name val=\"Calibri\"/></font></fonts>"+
+          "<fills count=\"9\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill>"+
+          "<fill><patternFill patternType=\"solid\"><fgColor rgb=\"FF23304D\"/><bgColor indexed=\"64\"/></patternFill></fill>");
+        for(String color:FRESH_COLORS)s.append("<fill><patternFill patternType=\"solid\"><fgColor rgb=\"FF").append(color).append("\"/><bgColor indexed=\"64\"/></patternFill></fill>");
+        s.append("</fills><borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders>"+
+           "<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>"+
+           "<cellXfs count=\"8\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/>"+
+           "<xf numFmtId=\"0\" fontId=\"1\" fillId=\"2\" borderId=\"0\" xfId=\"0\" applyFill=\"1\" applyFont=\"1\"/>");
+        for(int i=0;i<FRESH_COLORS.length;i++)s.append("<xf numFmtId=\"0\" fontId=\"2\" fillId=\"").append(3+i).append("\" borderId=\"0\" xfId=\"0\" applyFill=\"1\" applyFont=\"1\"/>");
+        return s.append("</cellXfs><cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles></styleSheet>").toString();
+    }
+    private static byte[] freshSheet(String name,Table table)throws IOException{
+        int width=table.header.size(),count=table.rows.size()+1;
+        Document doc=parse(utf8("<worksheet xmlns=\""+S+"\"><dimension ref=\"A1:"+colName(width-1)+count+"\"/><sheetViews><sheetView workbookViewId=\"0\"><pane ySplit=\"1\" topLeftCell=\"A2\" activePane=\"bottomLeft\" state=\"frozen\"/></sheetView></sheetViews><cols/><sheetData/></worksheet>"));
+        Element root=doc.getDocumentElement(),columns=one(root,"cols"),data=one(root,"sheetData");
+        int category=table.header.indexOf("category"),color=table.header.indexOf("color_hex");
+        for(int c=0;c<width;c++){
+            String key=table.header.get(c);Element col=doc.createElementNS(S,"col");
+            col.setAttribute("min",Integer.toString(c+1));col.setAttribute("max",Integer.toString(c+1));
+            col.setAttribute("width",key.equals("title")||key.equals("notes")||key.equals("location")||key.equals("lodging_address")?"34":key.endsWith("_uid")?"24":"18");
+            col.setAttribute("customWidth","1");columns.appendChild(col);
+        }
+        for(int i=0;i<count;i++){
+            List<String> values=i==0?table.header:table.rows.get(i-1);
+            int accent=i>0&&name.equals("Vuelty Sync")?freshCategoryStyle(values.get(category),values.get(color)):0;
+            Element row=doc.createElementNS(S,"row");row.setAttribute("r",Integer.toString(i+1));data.appendChild(row);
+            for(int c=0;c<width;c++){
+                Element cell=doc.createElementNS(S,"c");cell.setAttribute("r",colName(c)+(i+1));
+                if(i==0)cell.setAttribute("s","1");
+                else if(accent!=0&&(c==category||c==color))cell.setAttribute("s",Integer.toString(accent));
+                appendLiteral(doc,cell,table.header.get(c),values.get(c),i==0);row.appendChild(cell);
+            }
+        }
+        return xml(doc);
+    }
     static byte[] rewrite(byte[] source,String expectedSourceSha,Map<String,Table> replacement) throws IOException {
         require(source!=null&&expectedSourceSha!=null&&expectedSourceSha.equals(sha256(source)),"Source changed");
         validateTables(replacement);

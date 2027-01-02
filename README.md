@@ -18,7 +18,7 @@
 
 The [consolidated Android Preview](https://github.com/alroy214/Vuelty/pull/134) includes an editable 24-hour calendar, **Ask Vuelty** for day and week planning, and online travel-guide browsing for activities and stays. Guide listings are marked separately from verified opening hours and availability.
 
-This modern Preview is a test version. Vuelty does not purchase tickets or book stays. The optional model lab is separate from the normal Preview APK, and online guide use requires explicit choice. Official signed Preview updates are not yet available.
+This modern Preview is a test version. Vuelty does not purchase tickets or book stays. The optional model lab is separate from the normal Preview APK, and online guide use requires explicit choice. Official signed Normal Preview builds are available through the [release page](https://github.com/alroy214/Vuelty/releases). Use the existing in-app updater for compatible signed updates; downloading and installing remain user-controlled. The [Normal Preview 1248](https://github.com/alroy214/Vuelty/releases/tag/main-preview-1248) is a verified signed test release, not a claim that Google Calendar/Sheets sync or the next workbook changes have passed real-account acceptance.
 
 ## Project layout
 

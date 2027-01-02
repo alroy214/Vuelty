@@ -62,6 +62,16 @@ internal class GoogleTripBindingStore(directory:File) {
             require(list.map { it.tripUid }.distinct().size==list.size&&list.map { it.fileId }.distinct().size==list.size)
         }
     }
+    /** Local checklist only; keep selected binding stable across the Room transaction.
+     * The exact observedVersion is independently verified against canonical Room state.
+     * This is not authorization to contact Google or a replacement for localEvidence. */
+    internal fun <T> withChecklistBinding(tripUid:String,onCorrupt:()->T,action:(GoogleTripReadContract.Binding?)->T):T=
+        synchronized(lock){
+            val binding=try{loadAll().singleOrNull{it.tripUid==tripUid}}
+                catch(c:kotlinx.coroutines.CancellationException){throw c}
+                catch(_:Exception){return@synchronized onCorrupt()}
+            action(binding)
+        }
     // Raw lookup retained for storage fixture assertions; never use as connection evidence.
     internal fun lookup(tripUid:String):GoogleTripReadContract.Binding?=synchronized(lock){
         loadAll().singleOrNull{it.tripUid==tripUid}
