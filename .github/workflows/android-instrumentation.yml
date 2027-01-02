@@ -7,6 +7,11 @@ on:
         required: true
         type: boolean
         default: false
+      evidence_only:
+        description: "Review only exact manifest and dependency metadata"
+        required: true
+        type: boolean
+        default: false
   pull_request:
     paths:
       - 'android/shared-preferences.rev'
@@ -35,7 +40,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   persistence:
-    if: github.event_name != 'workflow_dispatch' || inputs.exact_unsigned_pair != true
+    if: github.event_name != 'workflow_dispatch' || (inputs.exact_unsigned_pair != true && inputs.evidence_only != true)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -91,9 +96,10 @@ jobs:
       github.event_name == 'workflow_dispatch' &&
       github.repository == 'alroy214/Vuelty' &&
       github.actor == 'alroy214' &&
+      github.triggering_actor == 'alroy214' &&
       github.run_attempt == 1 &&
       github.ref == 'refs/heads/review/vuelty-firstparty-account-qualification-0102' &&
-      inputs.exact_unsigned_pair == true
+      inputs.exact_unsigned_pair == true && inputs.evidence_only == true
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -102,12 +108,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 8
+          fetch-depth: 9
           persist-credentials: false
       - name: Verify exact product parent, compatibility pin and QA-only addition
         run: |
           set -euo pipefail
           product=1ad68bc87be6818f4d8fd3fdd6055a1fabd44a47
+          metadata_base=13cb59aecd5b29273b6289149278a586571b197a
           parser_base=31fa1c74087751cca404f82a389d42cfabfea6c3
           workflow_base=ab920ce8a0ca0ff827fd2d769271ab097497b32c
           pin=67eec584b5b7b01ae0bbf3e7d2c08f03739a29ce
@@ -116,7 +123,9 @@ jobs:
           expected_parent=358bd0ca7af25fbb0597f66b17fe2e3198ee8b4e
           inert=.github/workflows/vuelty-firstparty-account-qualification.yml
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = "$parser_base"
+          test "$(git rev-parse HEAD^)" = "$metadata_base"
+          test "$(git rev-parse "$metadata_base^")" = "$parser_base"
+          test "$(git diff --name-status "$metadata_base" HEAD)" = "$(printf 'M\t.github/workflows/android-instrumentation.yml')"
           test "$(git rev-parse "$parser_base^")" = "$workflow_base"
           test "$(git diff --name-status "$parser_base" HEAD)" = "$(printf 'M\t.github/workflows/android-instrumentation.yml')"
           test "$(git rev-parse "$workflow_base^")" = "$pin"
@@ -149,213 +158,173 @@ jobs:
           # The prior OFF and native UI evidence must be reviewed separately, not claimed anew.
           echo "Native UI 2/2: https://github.com/alroy214/Vuelty/actions/runs/53269060790/job/164965192117" >> "$GITHUB_STEP_SUMMARY"
           bash scripts/bootstrap-shared-preferences.sh
-      - name: Install and test local APK resource resolver
+      - name: Read only exact merged manifests and resolution metadata
         run: |
           set -euo pipefail
           test -z "${PYTHONOPTIMIZE:-}"
-          cat > "$RUNNER_TEMP/vuelty-account-resource.py" <<'PYRES'
-          import pathlib, re, sys, zipfile
-
-          PACKAGE = "com.vuelty.travel.preview"
-          REF = re.compile(r"^\s*A:\s+android:networkSecurityConfig\(0x[0-9a-fA-F]{8}\)=@0x([0-9a-fA-F]{8})(?![0-9a-fA-F])\s*$")
-          PKG = re.compile(r"^\s*Package name=(\S+) id=([0-9a-fA-F]{2})\s*$")
-          SPEC = re.compile(r"^\s*resource 0x([0-9a-fA-F]{8})\s+([^\s]+)(?:\s+.*)?$")
-          FILE = re.compile(r"^\s*\(\)\s+\(file\)\s+(res/[A-Za-z0-9_./-]+\.xml)(?:\s+type=XML)?\s*$")
-
-          def resolve(manifest, table, expected, names):
-              # Reject duplicate/malformed attribute, resource IDs and qualified name ambiguity.
-              attrs = [line for line in manifest.splitlines() if re.search(r"\bandroid:networkSecurityConfig\(", line)]
-              assert len(attrs) == 1, "NETWORK_POLICY_ATTR_COUNT"
-              ref = REF.fullmatch(attrs[0])
-              assert ref is not None, "NETWORK_POLICY_ATTR_NOT_REFERENCE"
-              rid = ref.group(1).lower()
-              current_pkg = None
-              rows = []
-              current = None
-              for line in table.splitlines():
-                  pkg = PKG.fullmatch(line)
-                  if pkg:
-                      current_pkg = pkg.group(1)
-                      current = None
-                      continue
-                  if re.match(r"^\s*(?:resource |type |Package name=)", line):
-                      current = None
-                  spec = SPEC.fullmatch(line)
-                  if spec:
-                      name = spec.group(2)
-                      qualified = name if ":" in name else (current_pkg or "") + ":" + name
-                      current = (spec.group(1).lower(), qualified, current_pkg, [])
-                      rows.append(current)
-                  elif current is not None and re.match(r"^\s*\(", line):
-                      current[3].append(line)
-              by_id = [row for row in rows if row[0] == rid]
-              by_name = [row for row in rows if row[1] == PACKAGE + ":xml/" + expected]
-              assert len(by_id) == len(by_name) == 1 and by_id[0] is by_name[0], "NETWORK_POLICY_RESOURCE_ID_OR_NAME"
-              row = by_id[0]
-              assert row[2] == PACKAGE and rid.startswith("7f"), "NETWORK_POLICY_PACKAGE"
-              assert len(row[3]) == 1, "NETWORK_POLICY_CONFIGURATION_COUNT"
-              match = FILE.fullmatch(row[3][0])
-              assert match is not None, "NETWORK_POLICY_RESOURCE_NOT_DEFAULT_FILE"
-              path = match.group(1)
-              assert all(part not in ("", ".", "..") for part in path.split("/")), "NETWORK_POLICY_PATH"
-              assert names.count(path) == 1, "NETWORK_POLICY_ZIP_ENTRY_COUNT"
-              return path
-
-          def self_test():
-              m = "  A: android:networkSecurityConfig(0x01010527)=@0x7f120001\n"
-              r = "Package name=com.vuelty.travel.preview id=7f\n  type xml id=12 entryCount=2\n    resource 0x7f120001 xml/preview_guide_network\n      () (file) res/aB.xml type=XML\n    resource 0x7f120002 xml/decoy\n      () (file) res/d.xml\n"
-              assert resolve(m,r,"preview_guide_network",["res/aB.xml","res/d.xml"])=="res/aB.xml"
-              negatives=[
-                (m+m,r,["res/aB.xml"]),
-                (m.replace("7f120001","7f120001f"),r,["res/aB.xml"]),
-                (m,r.replace("0x7f120002","0x7f120001"),["res/aB.xml"]),
-                (m,r.replace("xml/decoy","xml/preview_guide_network"),["res/aB.xml"]),
-                (m,r.replace("com.vuelty.travel.preview","foreign.app"),["res/aB.xml"]),
-                (m,r.replace("res/aB.xml","res/../x.xml"),["res/../x.xml"]),
-                (m,r.replace("() (file) res/aB.xml type=XML","(fr) (file) res/aB.xml"),["res/aB.xml"]),
-                (m,r.replace("    resource 0x7f120002","      (fr) (file) res/e.xml\n    resource 0x7f120002"),["res/aB.xml"]),
-                (m,r,[]),
-                (m,r,["res/aB.xml","res/aB.xml"]),
-              ]
-              for manifest,table,names in negatives:
-                  try: resolve(manifest,table,"preview_guide_network",names)
-                  except AssertionError: continue
-                  raise AssertionError("NETWORK_POLICY_NEGATIVE_ACCEPTED")
-              print("NETWORK_POLICY_RESOLVER=PASS_11_CASES")
-
-          if __name__=="__main__":
-              if len(sys.argv)==2 and sys.argv[1]=="--self-test":
-                  self_test()
-              else:
-                  manifest,table,apk,expected=sys.argv[1:]
-                  assert expected in ("preview_guide_network","preview_guide_account_network")
-                  with zipfile.ZipFile(apk) as z:
-                      path=resolve(pathlib.Path(manifest).read_text(),pathlib.Path(table).read_text(),expected,z.namelist())
-                  print(path)
-          PYRES
-          python3 "$RUNNER_TEMP/vuelty-account-resource.py" --self-test
-      - name: Build exact unsigned Normal flag ON only
-        run: |
-          set -euo pipefail
-          test -z "${PYTHONOPTIMIZE:-}"
-          cat > "$RUNNER_TEMP/vuelty-auth-insight.py" <<'PYAUTH'
-          import pathlib, re, sys
-          
-          PREFIX = "com.google.firebase:firebase-auth:"
-          SELECTED = PREFIX + "24.2.0"
-          ARROW = re.compile(r"(?:[^\s{}]+|\{strictly 24\.2\.0\})[ \t]+->[ \t]+24\.2\.0(?:[ \t]+\([c*]\))?")
-          
-          def valid(text):
-              lines = text.splitlines()
-              if SELECTED not in lines:
-                  return False
-              for line in lines:
-                  if PREFIX not in line:
-                      continue
-                  tail = line.split(PREFIX, 1)[1]
-                  if "->" in tail:
-                      if not ARROW.fullmatch(tail):
-                          return False
-                  elif re.fullmatch(r'24\.2\.0(?:[ \t]+\([c*]\))?',tail) is None:
-                      return False
-              return True
-          
-          def self_test():
-              strict = PREFIX + "{strictly 24.2.0} -> 24.2.0"
-              assert valid(SELECTED + "\n" + SELECTED + "\n" + strict)
-              assert valid(SELECTED + "\n" + PREFIX + "24.1.0 -> 24.2.0")
-              assert valid(SELECTED + "\n+--- " + SELECTED + " (*)")
-              for text in (
-                  strict,
-                  SELECTED + "\n" + PREFIX + "25.0.0",
-                  SELECTED + "\n+--- " + PREFIX + "25.0.0",
-                  SELECTED + "\n" + PREFIX + "24.2.0 -> 25.0.0",
-                  SELECTED + "\n" + strict.replace("-> 24.2.0", "-> 25.0.0"),
-                  SELECTED + "\n" + strict.replace("{strictly 24.2.0}", "{strictly 25.0.0}"),
-                  SELECTED + "\n+--- " + PREFIX + "24.2.0 -> 25.0.0",
-                  SELECTED + "\n" + PREFIX + "24.2.0 -> 24.2.01",
-              ):
-                  assert not valid(text), "AUTH_INSIGHT_NEGATIVE_ACCEPTED"
-              print("AUTH_INSIGHT_PARSER=PASS_11_CASES")
-          
-          if __name__ == "__main__":
-              assert len(sys.argv) == 2
-              if sys.argv[1] == "--self-test":
-                  self_test()
-              elif not valid(pathlib.Path(sys.argv[1]).read_text()):
-                  raise SystemExit("AUTH_INSIGHT_VERSION_MISMATCH")
-          PYAUTH
-          python3 "$RUNNER_TEMP/vuelty-auth-insight.py" --self-test
-          dir="$RUNNER_TEMP/account-qualification"
+          dir="$RUNNER_TEMP/account-metadata"
           mkdir -p "$dir"
-          aapt="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -1)"
-          test -x "$aapt"
-          signer="$(dirname "$aapt")/apksigner"
-          test -x "$signer"
-          aapt2="$(dirname "$aapt")/aapt2"
-          test -x "$aapt2"
-          for mode in true; do
+          cat > "$RUNNER_TEMP/account-metadata.gradle" <<'GRADLE'
+          import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+          import org.gradle.api.artifacts.result.ResolvedDependencyResult
+          import groovy.json.JsonOutput
+          gradle.projectsEvaluated {
+            def app = gradle.rootProject.project(':app')
+            app.tasks.register('accountMetadataOnly') {
+              def manifest = app.tasks.named('processReleaseMainManifest')
+              dependsOn(manifest)
+              doLast {
+                def files = manifest.get().outputs.files.asFileTree.matching {
+                  include '**/AndroidManifest.xml'
+                }.files
+                if (files.size() != 1) throw new GradleException('MANIFEST_OUTPUT_COUNT')
+                def dir = new File(System.getenv('ACCOUNT_METADATA_DIR'))
+                if (!dir.isDirectory()) throw new GradleException('METADATA_DIR')
+                new File(dir, 'manifest.xml').bytes = files.first().bytes
+                ['releaseCompileClasspath','releaseRuntimeClasspath'].each { name ->
+                  def result = app.configurations.getByName(name).incoming.resolutionResult
+                  def root = result.root.id
+                  def identity = { id ->
+                    if (id == root) return 'ROOT'
+                    if (!(id instanceof ModuleComponentIdentifier)) throw new GradleException('FOREIGN_COMPONENT')
+                    def parts = [id.group,id.module,id.version]
+                    if (!parts.every { it ==~ /[A-Za-z0-9_.+\-]{1,128}/ }) throw new GradleException('COMPONENT_SYNTAX')
+                    parts.join(':')
+                  }
+                  def nodes = result.allComponents.collect { identity(it.id) }.toSet().sort()
+                  def edges = result.allDependencies.collect { dep ->
+                    if (!(dep instanceof ResolvedDependencyResult)) throw new GradleException('UNRESOLVED_COMPONENT')
+                    [identity(dep.from.id),identity(dep.selected.id),dep.constraint]
+                  }.unique().sort { JsonOutput.toJson(it) }
+                  if (nodes.size()>512 || edges.size()>2048) throw new GradleException('GRAPH_LIMIT')
+                  new File(dir, name+'.json').text = JsonOutput.toJson([nodes:nodes,edges:edges])
+                }
+              }
+            }
+          }
+          GRADLE
+          for mode in false true; do
+            mkdir "$dir/$mode"
             args=(-PvueltyChannel=preview -PvueltyVersionCode=10004 -PvueltyModelRuntime=none "-PvueltyAccountPreview=$mode" -PvueltyGoogleDrivePreview=false -PvueltyGoogleCalendarNormalPreview=false)
-            for config in releaseCompileClasspath releaseRuntimeClasspath; do
-              gradle --no-daemon -p android :app:dependencyInsight --configuration "$config" --dependency com.google.firebase:firebase-auth "${args[@]}" > "$dir/auth-$config.txt"
-              grep -Fx 'com.google.firebase:firebase-auth:24.2.0' "$dir/auth-$config.txt"
-              python3 "$RUNNER_TEMP/vuelty-auth-insight.py" "$dir/auth-$config.txt"
-              if grep -E 'FAILED|Could not resolve|Could not find|UNRESOLVED' "$dir/auth-$config.txt"; then exit 1; fi
-            done
-            gradle --no-daemon -p android :app:clean :app:assembleRelease "${args[@]}"
-            gradle --no-daemon -p android :app:dependencies --configuration releaseRuntimeClasspath "${args[@]}" > "$dir/dependencies-$mode.txt"
-            if grep -E 'FAILED|Could not resolve|Could not find|UNRESOLVED' "$dir/dependencies-$mode.txt"; then
-              echo "ACCOUNT_DEPENDENCY_GRAPH=UNRESOLVED"
+            if ! ACCOUNT_METADATA_DIR="$dir/$mode" gradle --no-daemon -p android -I "$RUNNER_TEMP/account-metadata.gradle" :app:accountMetadataOnly "${args[@]}" > "$dir/$mode/gradle.log" 2>&1; then
+              echo "ACCOUNT_METADATA_TASK_FAILED_$mode"
               exit 1
             fi
-            mapfile -t apks < <(find android/app/build/outputs/apk/release -maxdepth 1 -type f -name '*.apk')
-            test "${#apks[@]}" -eq 1
-            apk="${apks[0]}"
-            "$aapt" dump badging "$apk" > "$dir/badging-$mode.txt"
-            grep -F "package: name='com.vuelty.travel.preview' versionCode='10004' versionName='0.3.0-preview'" "$dir/badging-$mode.txt"
-            if "$signer" verify "$apk"; then echo 'Unexpected signed APK'; exit 1; fi
-            "$aapt" dump xmltree "$apk" AndroidManifest.xml > "$dir/manifest-$mode.txt"
-            policy=preview_guide_network
-            if [ "$mode" = true ]; then policy=preview_guide_account_network; fi
-            "$aapt2" dump resources "$apk" > "$RUNNER_TEMP/vuelty-account-resources-$mode.txt"
-            actual_path="$(python3 "$RUNNER_TEMP/vuelty-account-resource.py" "$dir/manifest-$mode.txt" "$RUNNER_TEMP/vuelty-account-resources-$mode.txt" "$apk" "$policy")"
-            "$aapt" dump xmltree "$apk" "$actual_path" > "$dir/tls-$mode.txt"
-            echo "ACCOUNT_NETWORK_POLICY_$mode=$actual_path"
-            unzip -Z1 "$apk" > "$dir/entries-$mode.txt"
-            if grep -Ei '/liblitertlm_jni\.so$|\.(litertlm|tflite|gguf|safetensors)$' "$dir/entries-$mode.txt"; then
-              echo 'Unexpected bundled inference engine or model'
-              exit 1
-            fi
-            printf 'ACCOUNT_UNSIGNED_NORMAL_%s=PASS\n' "$mode"
-            rm -f "$apk"
+            echo "ACCOUNT_METADATA_TASK_PASS_$mode"
           done
-      - name: Report complete manifest, TLS and dependency evidence; any changes require review
+          python3 - "$dir" <<'PYMETA'
+          import hashlib, json, pathlib, re, sys, xml.etree.ElementTree as ET
+          root = pathlib.Path(sys.argv[1])
+          app = pathlib.Path('android/app/src')
+          android = '{http://schemas.android.com/apk/res/android}'
+          package = 'com.vuelty.travel.preview'
+          policies = {'false':'preview_guide_network','true':'preview_guide_account_network'}
+          hosts = {'en.wikivoyage.org','api.github.com','github.com','release-assets.githubusercontent.com','huggingface.co','us.aws.cdn.hf.co'}
+          auth = {'identitytoolkit.googleapis.com','securetoken.googleapis.com'}
+          def check(ok, stage):
+              if not ok: raise SystemExit(stage)
+          def sha(value):
+              return hashlib.sha256(json.dumps(value,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+          def xml(path):
+              raw=path.read_bytes()
+              check(len(raw)<=262144 and b'<!DOCTYPE' not in raw and b'<!ENTITY' not in raw and b'${' not in raw,'XML_BOUND')
+              return ET.fromstring(raw)
+          def safe(value):
+              return isinstance(value,str) and re.fullmatch(r'[A-Za-z0-9_./:@+*;,-]{1,256}',value) is not None
+          def policy(mode):
+              name=policies[mode]
+              selected=[app/'main/res',app/'release/res',app/'previewDistribution/res']
+              if mode=='true': selected.append(app/'vueltyAccount/res')
+              candidates=[p for base in selected for p in base.glob('xml*/'+name+'.xml')]
+              check(len(candidates)==1 and candidates[0].parent.name=='xml','POLICY_SOURCE_COUNT')
+              p=xml(candidates[0])
+              check(p.tag=='network-security-config' and not p.attrib and [c.tag for c in p]==['base-config','domain-config'],'POLICY_ROOT')
+              base,domain=list(p)
+              check(base.attrib==domain.attrib=={'cleartextTrafficPermitted':'false'} and len(base)==1,'POLICY_CLEARTEXT')
+              check(base[0].tag=='trust-anchors' and not base[0].attrib and not len(base[0]),'POLICY_BASE_TRUST')
+              anchors=domain.findall('trust-anchors')
+              check(len(anchors)==1 and not anchors[0].attrib and len(anchors[0])==1 and anchors[0][0].tag=='certificates' and anchors[0][0].attrib=={'src':'system'} and not len(anchors[0][0]),'POLICY_SYSTEM_TRUST')
+              ds=domain.findall('domain')
+              names=[d.text for d in ds]
+              check(len(domain)==len(ds)+1 and all(d.attrib=={'includeSubdomains':'false'} and not len(d) for d in ds) and len(names)==len(set(names)) and set(names)==(hosts|auth if mode=='true' else hosts),'POLICY_EXACT_HOSTS')
+              return sorted(names)
+          # All merged XML attributes are preserved for comparison; never print arbitrary
+          # metadata values, labels or resource strings. Public structural names only.
+          public_attrs={'name','exported','permission','readPermission','writePermission','authorities','grantUriPermissions','directBootAware','process','enabled','isolatedProcess','allowBackup','usesCleartextTraffic','networkSecurityConfig','targetActivity','scheme','host','port','path','pathPrefix','pathPattern','mimeType','protectionLevel','maxSdkVersion','minSdkVersion','targetSdkVersion','versionCode','versionName','multiprocess','foregroundServiceType','taskAffinity','sharedUserId'}
+          def tree(node):
+              check(safe(node.tag),'MANIFEST_TAG')
+              attrs={}
+              for key,value in node.attrib.items():
+                  name=key.removeprefix(android)
+                  check(safe(name) and len(value)<=4096,'MANIFEST_ATTR')
+                  if name in public_attrs:
+                      check(safe(value),'MANIFEST_PUBLIC_VALUE')
+                      attrs[key]=value
+                  else:
+                      attrs[key]='sha256:'+hashlib.sha256(value.encode()).hexdigest()
+              return [node.tag,attrs,sorted([tree(c) for c in node],key=lambda x:json.dumps(x,sort_keys=True))]
+          def manifest(mode):
+              m=xml(root/mode/'manifest.xml')
+              check(m.tag=='manifest' and m.get('package')==package,'MANIFEST_PACKAGE')
+              check(m.get(android+'versionCode') in (None,'10004') and m.get(android+'versionName') in (None,'0.3.0-preview'),'MANIFEST_VERSION')
+              apps=m.findall('application')
+              check(len(apps)==1,'MANIFEST_APP_COUNT')
+              a=apps[0]
+              check(a.get(android+'allowBackup')=='false' and a.get(android+'networkSecurityConfig')=='@xml/'+policies[mode] and a.get(android+'usesCleartextTraffic') in (None,'false') and m.get(android+'sharedUserId') is None,'MANIFEST_APP_SECURITY')
+              if mode=='true':
+                  check(not any(x.get(android+'name')=='com.google.android.gms.auth.api.signin.RevocationBoundService' for x in a.findall('service')),'LEGACY_REVOCATION_SERVICE')
+              records={}
+              def add(scope,node):
+                  name=node.get(android+'name')
+                  key=scope+'/'+node.tag+'/'+(name or '')
+                  check(key not in records,'MANIFEST_DUPLICATE')
+                  records[key]=tree(node)
+              add('document',ET.Element(m.tag,m.attrib))
+              for n in m:
+                  if n.tag=='application':
+                      # Compare application attributes independently of child records.
+                      shadow=ET.Element(n.tag,n.attrib)
+                      add('root',shadow)
+                      for c in n: add('application',c)
+                  else: add('root',n)
+              check(len(records)<=256,'MANIFEST_RECORD_LIMIT')
+              return records
+          def graph(mode,config):
+              p=root/mode/(config+'.json')
+              check(p.stat().st_size<=524288,'GRAPH_SIZE')
+              data=json.loads(p.read_text())
+              check(set(data)=={'nodes','edges'} and len(data['nodes'])<=512 and len(data['edges'])<=2048,'GRAPH_SHAPE')
+              ids=set(data['nodes'])
+              check(len(ids)==len(data['nodes']) and 'ROOT' in ids and all(n=='ROOT' or re.fullmatch(r'[A-Za-z0-9_.+\-]{1,128}:[A-Za-z0-9_.+\-]{1,128}:[A-Za-z0-9_.+\-]{1,128}',n) for n in ids),'GRAPH_IDS')
+              selected=[n for n in ids if n.startswith('com.google.firebase:firebase-auth:')]
+              check(selected==(['com.google.firebase:firebase-auth:24.2.0'] if mode=='true' else []),'AUTH_SELECTION')
+              check(all(not n.startswith(('com.google.ai.edge.litertlm:','com.google.apis:google-api-services-drive:','com.google.apis:google-api-services-calendar:')) for n in ids),'UNEXPECTED_GRAPH_MODULE')
+              check(all(isinstance(e,list) and len(e)==3 and e[0] in ids and e[1] in ids and type(e[2]) is bool for e in data['edges']),'GRAPH_EDGES')
+              return ids,{tuple(e) for e in data['edges']},sha(data)
+          off,on=manifest('false'),manifest('true')
+          report={'manifest':{'offSha':sha(off),'onSha':sha(on),'removed':{k:off[k] for k in sorted(off.keys()-on.keys())},'added':{k:on[k] for k in sorted(on.keys()-off.keys())},'changed':{k:[off[k],on[k]] for k in sorted(off.keys()&on.keys()) if off[k]!=on[k]}},
+                  'tls':{m:policy(m) for m in policies},'graphs':{}}
+          for provider in ('com.vuelty.travel.EngineCompanionInstallProvider','com.vuelty.travel.VueltyPreviewUpdateProvider'):
+              key='application/provider/'+provider
+              # Merged names may be namespace-qualified; exact unique suffix must remain unchanged.
+              matches=[k for k in off if k.startswith('application/provider/') and k.rsplit('/',1)[-1].rsplit('.',1)[-1]==provider.rsplit('.',1)[-1]]
+              check(len(matches)==1 and matches[0] in on and off[matches[0]]==on[matches[0]],'PRIVATE_PROVIDER_PARITY')
+              check(on[matches[0]][1].get(android+'exported')=='false','PRIVATE_PROVIDER_EXPORTED')
+          for config in ('releaseCompileClasspath','releaseRuntimeClasspath'):
+              a,b,ha=graph('false',config)
+              c,d,hc=graph('true',config)
+              report['graphs'][config]={'offSha':ha,'onSha':hc,'offCount':[len(a),len(b)],'onCount':[len(c),len(d)],'addedNodes':sorted(c-a),'removedNodes':sorted(a-c),'addedEdges':sorted(d-b),'removedEdges':sorted(b-d)}
+          encoded=json.dumps(report,sort_keys=True,separators=(',',':'))
+          check(len(encoded)<=65536,'REPORT_BOUND')
+          chunks=[encoded[i:i+3500] for i in range(0,len(encoded),3500)]
+          print('ACCOUNT_METADATA_REPORT_SHA256='+hashlib.sha256(encoded.encode()).hexdigest())
+          print('ACCOUNT_METADATA_REPORT_CHUNKS='+str(len(chunks)))
+          for i,chunk in enumerate(chunks,1):
+              print(f'ACCOUNT_METADATA_CHUNK_{i:02d}='+chunk)
+          print('ACCOUNT_METADATA=COMPLETE_REVIEW_REQUIRED')
+          PYMETA
+      - name: Hold for independent review of metadata-only evidence
         run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP/account-qualification"
-          for mode in true; do
-            test -s "dependencies-$mode.txt"
-            test -s "manifest-$mode.txt"
-            test -s "tls-$mode.txt"
-            test -s "badging-$mode.txt"
-          done
-          grep -F 'com.google.firebase:firebase-auth:24.2.0' dependencies-true.txt
-          for config in releaseCompileClasspath releaseRuntimeClasspath; do
-            test -s "auth-$config.txt"
-            grep -Fx 'com.google.firebase:firebase-auth:24.2.0' "auth-$config.txt"
-          done
-          for host in identitytoolkit.googleapis.com securetoken.googleapis.com; do
-            grep -F "$host" tls-true.txt
-          done
-          echo "ACCOUNT_UNSIGNED_ON=COMPILED"
-          echo "ACCOUNT_QUALIFICATION=HOLD_REVIEW_MANIFEST_AND_DEPENDENCIES"
-          echo "No login, data reads/writes, signing or publication performed." >> "$GITHUB_STEP_SUMMARY"
-          # A dependency delta is expected and needs human/independent review; never treat this as approval to activate.
+          echo "ACCOUNT_QUALIFICATION=HOLD_REVIEW_METADATA"
+          echo "No APK assembled, no emulator, login, signing or publication." >> "$GITHUB_STEP_SUMMARY"
           exit 1
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: first-party-account-unsigned-qualification
-          path: ${{ runner.temp }}/account-qualification/
-          if-no-files-found: error
-          retention-days: 3
