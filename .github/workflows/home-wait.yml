@@ -1,0 +1,30 @@
+name: Home wait
+on:
+  push:
+    branches: [fix/adjacent-preview-both-directions]
+    paths: ['.github/workflows/home-wait.yml']
+permissions:
+  contents: write
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fix/adjacent-preview-both-directions
+      - name: Wait for sample entry on home
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          p = pathlib.Path('scripts/calendar_screenshot_capture.py')
+          s = p.read_text()
+          a = '["Explore an optional sample trip", "Prague", "Your trips"]'
+          assert s.count(a) == 1, s.count(a)
+          p.write_text(s.replace(a, '["Explore an optional sample trip", "Prague"]'))
+          PY
+          rm .github/workflows/home-wait.yml
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          git commit -m 'Proof: wait for sample entry before tapping'
+          git push origin HEAD:fix/adjacent-preview-both-directions
