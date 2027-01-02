@@ -102,22 +102,25 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 6
+          fetch-depth: 7
           persist-credentials: false
       - name: Verify exact product parent, compatibility pin and QA-only addition
         run: |
           set -euo pipefail
           product=1ad68bc87be6818f4d8fd3fdd6055a1fabd44a47
+          workflow_base=ab920ce8a0ca0ff827fd2d769271ab097497b32c
           pin=67eec584b5b7b01ae0bbf3e7d2c08f03739a29ce
           qa=0b9a67254318f7e3ae217b74cb7c64665a542d60
           previous=6ae54956c1fc7b1b8f689790cc61a7c1907df3d5
           expected_parent=358bd0ca7af25fbb0597f66b17fe2e3198ee8b4e
           inert=.github/workflows/vuelty-firstparty-account-qualification.yml
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = "$pin"
+          test "$(git rev-parse HEAD^)" = "$workflow_base"
+          test "$(git rev-parse "$workflow_base^")" = "$pin"
+          test "$(git diff --name-status "$workflow_base" HEAD)" = "$(printf 'M\t.github/workflows/android-instrumentation.yml')"
           test "$(git rev-parse "$pin^")" = "$qa"
           test "$(git rev-parse "$qa^")" = "$previous"
-          test "$(git diff --name-status "$pin" HEAD)" = "$(printf 'M\t.github/workflows/android-instrumentation.yml')"
+          test "$(git diff --name-status "$pin" "$workflow_base")" = "$(printf 'M\t.github/workflows/android-instrumentation.yml')"
           test "$(git diff --name-status "$qa" "$pin")" = "$(printf 'M\tandroid/app/build.gradle.kts')"
           printf '%s  %s\n' 235b54ba9304d6354915d938af2c99167df86e9faf5965e6dfde570c22863a33 android/app/build.gradle.kts | sha256sum -c -
           test "$(git rev-parse "$previous^")" = "$expected_parent"
@@ -243,7 +246,9 @@ jobs:
             args=(-PvueltyChannel=preview -PvueltyVersionCode=10004 -PvueltyModelRuntime=none "-PvueltyAccountPreview=$mode" -PvueltyGoogleDrivePreview=false -PvueltyGoogleCalendarNormalPreview=false)
             for config in releaseCompileClasspath releaseRuntimeClasspath; do
               gradle --no-daemon -p android :app:dependencyInsight --configuration "$config" --dependency com.google.firebase:firebase-auth "${args[@]}" > "$dir/auth-$config.txt"
-              grep -E '^com\.google\.firebase:firebase-auth:24\.2\.0([[:space:]]|$)' "$dir/auth-$config.txt"
+              grep -Fx 'com.google.firebase:firebase-auth:24.2.0' "$dir/auth-$config.txt"
+              if grep -E 'com\.google\.firebase:firebase-auth:[^[:space:]]+[[:space:]]+->' "$dir/auth-$config.txt" | grep -Ev 'com\.google\.firebase:firebase-auth:[^[:space:]]+[[:space:]]+->[[:space:]]+24\.2\.0([[:space:]]|$)'; then exit 1; fi
+              if grep -E '^com\.google\.firebase:firebase-auth:' "$dir/auth-$config.txt" | grep -Ev '^com\.google\.firebase:firebase-auth:24\.2\.0$|^com\.google\.firebase:firebase-auth:[^[:space:]]+[[:space:]]+->[[:space:]]+24\.2\.0([[:space:]]|$)'; then exit 1; fi
               if grep -E 'FAILED|Could not resolve|Could not find|UNRESOLVED' "$dir/auth-$config.txt"; then exit 1; fi
             done
             gradle --no-daemon -p android :app:clean :app:assembleRelease "${args[@]}"
@@ -286,7 +291,7 @@ jobs:
           grep -F 'com.google.firebase:firebase-auth:24.2.0' dependencies-true.txt
           for config in releaseCompileClasspath releaseRuntimeClasspath; do
             test -s "auth-$config.txt"
-            grep -E '^com\.google\.firebase:firebase-auth:24\.2\.0([[:space:]]|$)' "auth-$config.txt"
+            grep -Fx 'com.google.firebase:firebase-auth:24.2.0' "auth-$config.txt"
           done
           for host in identitytoolkit.googleapis.com securetoken.googleapis.com; do
             grep -F "$host" tls-true.txt
