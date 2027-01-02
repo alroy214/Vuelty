@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vuelty_account_title">Vuelty account</string>
+    <string name="vuelty_account_guest">Guest · Trips stay on this device</string>
+    <string name="vuelty_account_unavailable">Account sign-in is not available yet. Local files and offline use remain available.</string>
+    <string name="vuelty_account_connections">Google Drive and Google Calendar are separate optional connections, not required for an account.</string>
+    <string name="vuelty_connections_title">Connections</string>
+    <string name="vuelty_connections_drive_description">Choose a Google file only if you want to link it. Local import does not require Google.</string>
+    <string name="vuelty_account_sign_in">Continue with Google</string>
+    <string name="vuelty_account_sign_out">Sign out</string>
+    <string name="vuelty_account_signed_in">Signed in to your Vuelty account. Your trips are still local.</string>
+    <string name="vuelty_account_working">Working…</string>
+    <string name="vuelty_account_failed">Could not sign in or clear your account. Please try again.</string>
+</resources>
