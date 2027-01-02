@@ -30,6 +30,8 @@ private enum class DriveImportStep { IDLE, SOURCE, ACCOUNT, CONSENT, AUTHORIZING
 /** Debug-only, explicit user actions. No implicit authorize, no token persisted or remote writes.
  * A successful result is accepted only for the current pending request and phase.
  */
+internal fun googleTripDriveImportAvailable(): Boolean = true
+
 @Composable
 internal fun GoogleTripDriveImportEntry(context:Context,repository:TripRepository,enabled:Boolean,
     onWorkingChanged:(Boolean)->Unit,onImported:(String)->Unit) {
@@ -173,7 +175,7 @@ internal fun GoogleTripDriveImportEntry(context:Context,repository:TripRepositor
                 finally{laneOpening=false}
             }
         }
-    }){Text(word("Import from Google Drive","ייבוא מ-Google Drive","Importar de Google Drive"))}
+    }){Text(word("Choose a file in Google Drive","בחירת קובץ ב-Google Drive","Elegir un archivo en Google Drive"))}
     error?.let { Text(it,color=MaterialTheme.colorScheme.error) }
     when(step){
         DriveImportStep.SOURCE->AlertDialog(onDismissRequest={reset()},modifier=Modifier.testTag("google-trip-source-chooser"),
