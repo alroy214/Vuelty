@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       exact_unsigned_pair:
-        description: "Authorize this exact source-only unsigned QA and synthetic UI fixture"
+        description: "Authorize this exact source-only unsigned OFF/ON package comparison"
         required: true
         type: boolean
         default: false
@@ -102,16 +102,19 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 3
+          fetch-depth: 4
           persist-credentials: false
       - name: Verify exact product parent and QA-only addition
         run: |
           set -euo pipefail
           product=1ad68bc87be6818f4d8fd3fdd6055a1fabd44a47
+          previous=6ae54956c1fc7b1b8f689790cc61a7c1907df3d5
           expected_parent=358bd0ca7af25fbb0597f66b17fe2e3198ee8b4e
           inert=.github/workflows/vuelty-firstparty-account-qualification.yml
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = "$expected_parent"
+          test "$(git rev-parse HEAD^)" = "$previous"
+          test "$(git rev-parse "$previous^")" = "$expected_parent"
+          test "$(git diff --name-status "$previous" HEAD)" = "$(printf 'M\t.github/workflows/android-instrumentation.yml')"
           test "$(git rev-parse "$expected_parent^")" = "$product"
           test "$(git diff --name-status "$product" "$expected_parent")" = "$(printf 'A\t%s' "$inert")"
           test "$(git diff --name-status "$expected_parent" HEAD)" = "$(printf 'M\t.github/workflows/android-instrumentation.yml')"
@@ -125,36 +128,99 @@ jobs:
         with:
           gradle-version: '8.13'
           cache-read-only: true
-      - name: Run synthetic local import and settings UI
+      - name: Retain prior successful two-test native evidence and provision shared source
         run: |
           set -euo pipefail
+          # Exact product source was unchanged. Run 724 verified ACCOUNT_SYNTHETIC_UI=PASS_2_OF_2.
+          # The prior job stopped at OFF's optimized resource path before ON, so only rebuild
+          # the missing paired APK evidence, never the emulator or broad persistence suite.
+          echo "Native UI 2/2: https://github.com/alroy214/Vuelty/actions/runs/53269060790/job/164965192117" >> "$GITHUB_STEP_SUMMARY"
           bash scripts/bootstrap-shared-preferences.sh
-          gradle --no-daemon -p android :app:assembleDebug :app:assembleDebugAndroidTest
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-      - uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 35
-          arch: x86_64
-          target: google_apis
-          disable-animations: true
-          script: gradle --no-daemon -p android :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.vuelty.travel.GoogleTripDriveImportUiTest
-      - name: Verify exact two synthetic tests executed
+      - name: Install and test local APK resource resolver
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/account-qualification"
-          cp -a android/app/build/outputs/androidTest-results "$RUNNER_TEMP/account-qualification/native-results"
-          python3 - <<'PYTEST'
-          import pathlib, os, xml.etree.ElementTree as ET
-          assert not os.environ.get("PYTHONOPTIMIZE")
-          root=pathlib.Path(os.environ["RUNNER_TEMP"])/"account-qualification/native-results"
-          expected={"homeHasOnlyDirectLocalImportAndGoogleIsOptionalInSettings","openingAndCancellingSourceMenuDoesNotCreateTrip"}
-          tests=[x for p in root.rglob("*.xml") for x in ET.parse(p).getroot().iter("testcase")]
-          assert len(tests)==2 and {x.attrib["name"] for x in tests}==expected
-          assert all(x.attrib.get("classname")=="com.vuelty.travel.GoogleTripDriveImportUiTest" and not any(x.find(n) is not None for n in ("failure","error","skipped")) for x in tests)
-          print("ACCOUNT_SYNTHETIC_UI=PASS_2_OF_2")
-          PYTEST
+          test -z "${PYTHONOPTIMIZE:-}"
+          cat > "$RUNNER_TEMP/vuelty-account-resource.py" <<'PYRES'
+          import pathlib, re, sys, zipfile
+
+          PACKAGE = "com.vuelty.travel.preview"
+          REF = re.compile(r"^\s*A:\s+android:networkSecurityConfig\(0x[0-9a-fA-F]{8}\)=@0x([0-9a-fA-F]{8})(?![0-9a-fA-F])\s*$")
+          PKG = re.compile(r"^\s*Package name=(\S+) id=([0-9a-fA-F]{2})\s*$")
+          SPEC = re.compile(r"^\s*resource 0x([0-9a-fA-F]{8})\s+([^\s]+)(?:\s+.*)?$")
+          FILE = re.compile(r"^\s*\(\)\s+\(file\)\s+(res/[A-Za-z0-9_./-]+\.xml)(?:\s+type=XML)?\s*$")
+
+          def resolve(manifest, table, expected, names):
+              # Reject duplicate/malformed attribute, resource IDs and qualified name ambiguity.
+              attrs = [line for line in manifest.splitlines() if re.search(r"\bandroid:networkSecurityConfig\(", line)]
+              assert len(attrs) == 1, "NETWORK_POLICY_ATTR_COUNT"
+              ref = REF.fullmatch(attrs[0])
+              assert ref is not None, "NETWORK_POLICY_ATTR_NOT_REFERENCE"
+              rid = ref.group(1).lower()
+              current_pkg = None
+              rows = []
+              current = None
+              for line in table.splitlines():
+                  pkg = PKG.fullmatch(line)
+                  if pkg:
+                      current_pkg = pkg.group(1)
+                      current = None
+                      continue
+                  if re.match(r"^\s*(?:resource |type |Package name=)", line):
+                      current = None
+                  spec = SPEC.fullmatch(line)
+                  if spec:
+                      name = spec.group(2)
+                      qualified = name if ":" in name else (current_pkg or "") + ":" + name
+                      current = (spec.group(1).lower(), qualified, current_pkg, [])
+                      rows.append(current)
+                  elif current is not None and re.match(r"^\s*\(", line):
+                      current[3].append(line)
+              by_id = [row for row in rows if row[0] == rid]
+              by_name = [row for row in rows if row[1] == PACKAGE + ":xml/" + expected]
+              assert len(by_id) == len(by_name) == 1 and by_id[0] is by_name[0], "NETWORK_POLICY_RESOURCE_ID_OR_NAME"
+              row = by_id[0]
+              assert row[2] == PACKAGE and rid.startswith("7f"), "NETWORK_POLICY_PACKAGE"
+              assert len(row[3]) == 1, "NETWORK_POLICY_CONFIGURATION_COUNT"
+              match = FILE.fullmatch(row[3][0])
+              assert match is not None, "NETWORK_POLICY_RESOURCE_NOT_DEFAULT_FILE"
+              path = match.group(1)
+              assert all(part not in ("", ".", "..") for part in path.split("/")), "NETWORK_POLICY_PATH"
+              assert names.count(path) == 1, "NETWORK_POLICY_ZIP_ENTRY_COUNT"
+              return path
+
+          def self_test():
+              m = "  A: android:networkSecurityConfig(0x01010527)=@0x7f120001\n"
+              r = "Package name=com.vuelty.travel.preview id=7f\n  type xml id=12 entryCount=2\n    resource 0x7f120001 xml/preview_guide_network\n      () (file) res/aB.xml type=XML\n    resource 0x7f120002 xml/decoy\n      () (file) res/d.xml\n"
+              assert resolve(m,r,"preview_guide_network",["res/aB.xml","res/d.xml"])=="res/aB.xml"
+              negatives=[
+                (m+m,r,["res/aB.xml"]),
+                (m.replace("7f120001","7f120001f"),r,["res/aB.xml"]),
+                (m,r.replace("0x7f120002","0x7f120001"),["res/aB.xml"]),
+                (m,r.replace("xml/decoy","xml/preview_guide_network"),["res/aB.xml"]),
+                (m,r.replace("com.vuelty.travel.preview","foreign.app"),["res/aB.xml"]),
+                (m,r.replace("res/aB.xml","res/../x.xml"),["res/../x.xml"]),
+                (m,r.replace("() (file) res/aB.xml type=XML","(fr) (file) res/aB.xml"),["res/aB.xml"]),
+                (m,r.replace("    resource 0x7f120002","      (fr) (file) res/e.xml\n    resource 0x7f120002"),["res/aB.xml"]),
+                (m,r,[]),
+                (m,r,["res/aB.xml","res/aB.xml"]),
+              ]
+              for manifest,table,names in negatives:
+                  try: resolve(manifest,table,"preview_guide_network",names)
+                  except AssertionError: continue
+                  raise AssertionError("NETWORK_POLICY_NEGATIVE_ACCEPTED")
+              print("NETWORK_POLICY_RESOLVER=PASS_11_CASES")
+
+          if __name__=="__main__":
+              if len(sys.argv)==2 and sys.argv[1]=="--self-test":
+                  self_test()
+              else:
+                  manifest,table,apk,expected=sys.argv[1:]
+                  assert expected in ("preview_guide_network","preview_guide_account_network")
+                  with zipfile.ZipFile(apk) as z:
+                      path=resolve(pathlib.Path(manifest).read_text(),pathlib.Path(table).read_text(),expected,z.namelist())
+                  print(path)
+          PYRES
+          python3 "$RUNNER_TEMP/vuelty-account-resource.py" --self-test
       - name: Build exact unsigned Normal flag OFF and ON
         run: |
           set -euo pipefail
@@ -164,6 +230,8 @@ jobs:
           test -x "$aapt"
           signer="$(dirname "$aapt")/apksigner"
           test -x "$signer"
+          aapt2="$(dirname "$aapt")/aapt2"
+          test -x "$aapt2"
           for mode in false true; do
             args=(-PvueltyChannel=preview -PvueltyVersionCode=10004 -PvueltyModelRuntime=none "-PvueltyAccountPreview=$mode" -PvueltyGoogleDrivePreview=false -PvueltyGoogleCalendarNormalPreview=false)
             gradle --no-daemon -p android :app:clean :app:assembleRelease "${args[@]}"
@@ -181,8 +249,10 @@ jobs:
             "$aapt" dump xmltree "$apk" AndroidManifest.xml > "$dir/manifest-$mode.txt"
             policy=preview_guide_network
             if [ "$mode" = true ]; then policy=preview_guide_account_network; fi
-            "$aapt" dump xmltree "$apk" "res/xml/$policy.xml" > "$dir/tls-$mode.txt"
-            grep -F "res/xml/$policy.xml" < <(unzip -Z1 "$apk")
+            "$aapt2" dump resources "$apk" > "$RUNNER_TEMP/vuelty-account-resources-$mode.txt"
+            actual_path="$(python3 "$RUNNER_TEMP/vuelty-account-resource.py" "$dir/manifest-$mode.txt" "$RUNNER_TEMP/vuelty-account-resources-$mode.txt" "$apk" "$policy")"
+            "$aapt" dump xmltree "$apk" "$actual_path" > "$dir/tls-$mode.txt"
+            echo "ACCOUNT_NETWORK_POLICY_$mode=$actual_path"
             unzip -Z1 "$apk" > "$dir/entries-$mode.txt"
             if grep -Ei '/liblitertlm_jni\.so$|\.(litertlm|tflite|gguf|safetensors)$' "$dir/entries-$mode.txt"; then
               echo 'Unexpected bundled inference engine or model'
