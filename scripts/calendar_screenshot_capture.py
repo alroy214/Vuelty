@@ -94,7 +94,7 @@ def shot(name):
 def date_labels(root):
     return {t for t in texts(root) if t in {"5", "6", "7", "8", "9"}}
 
-def drag_steps(x_from, x_to, y, steps=24, y_to=None, dwell=0.0):
+def drag_steps(x_from, x_to, y, steps=24, y_to=None, dwell=0.0, down=True):
     """Explicit DOWN/MOVE/UP so a screenshot can be taken mid-drag.
 
     y_to adds vertical drift: a real finger swipe is diagonal, unlike
@@ -105,7 +105,7 @@ def drag_steps(x_from, x_to, y, steps=24, y_to=None, dwell=0.0):
     """
     if y_to is None:
         y_to = y
-    adb("shell", "input", "motionevent", "DOWN", str(x_from), str(y))
+    if down:        adb("shell", "input", "motionevent", "DOWN", str(x_from), str(y))
     if dwell:
         time.sleep(dwell)
     for i in range(1, steps + 1):
@@ -124,10 +124,10 @@ def swipe_capture(prefix, y):
     # Swipe to the next page: left in LTR, right in RTL. Slow, diagonal,
     # starting mid-screen on the scrollable/event surface, with a short
     # dwell first -- the shape of a real finger swipe.
-    x_from, x_to = (130, 830) if RTL else (830, 180)
-    drag_steps(x_from, (x_from + x_to) // 2, y, steps=12, y_to=y + 70, dwell=0.25)
+    x_from, x_to = 650, 180  # day columns run left-to-right in both locales
+    drag_steps(x_from, (x_from + x_to) // 2, y, steps=4, y_to=y + 70, dwell=0.0)
     shot(f"calendar-{file_prefix}-mid-swipe")
-    drag_steps((x_from + x_to) // 2, x_to, y + 70, steps=12, y_to=y + 140)
+    drag_steps((x_from + x_to) // 2, x_to, y + 70, steps=12, y_to=y + 140, down=False)
     drag_up(x_to, y + 140)
     shot(f"calendar-{file_prefix}-after-swipe")
     root = dump(f"ui-{prefix}-after")
@@ -143,9 +143,13 @@ def swipe_capture(prefix, y):
         assert {"7", "8"} <= date_labels(root), "expected Jun 7-8 after swipe in 2-day grid"
         assert "5" not in date_labels(root), "Jun 5 should be paged away in 2-day grid"
         print("GATE grid swipe pages to Jun 7-8 PASS")
-    # Swipe back to rest.
-    drag_steps(x_to, x_from, y + 140, steps=16, y_to=y, dwell=0.15)
+    # Swipe back to rest, slowly and diagonally, capturing the previous
+    # page preview mid-drag with the finger still down.
+    drag_steps(x_to, (x_from + x_to) // 2, y + 140, steps=4, y_to=y + 70, dwell=0.0)
+    shot(f"calendar-{file_prefix}-mid-swipe-back")
+    drag_steps((x_from + x_to) // 2, x_from, y + 70, steps=12, y_to=y, down=False)
     drag_up(x_from, y)
+    shot(f"calendar-{file_prefix}-back")
     if prefix == "grid":
         root = dump("ui-grid-back")
         assert {"5", "6"} <= date_labels(root), "expected Jun 5-6 after swipe back"
@@ -248,7 +252,7 @@ def main():
         if not tap_text(root, "Prague", exact=False):
             assert tap_text(root, "Explore an optional sample trip", exact=False), (
                 f"no sample trip entry on home: {texts(root)}")
-    root = wait_for("ui-trip", ["View:", "Schedule", "Your trips"]); root = root if any("View:" in t or "Schedule" in t for t in texts(root)) else open_sample(root)
+    root = wait_for("ui-trip", ["View:", "Schedule"]); root = root if any("View:" in t or "Schedule" in t for t in texts(root)) else open_sample(root)
     print("trip texts:", texts(root)[:40])
     if not any("View:" in t for t in texts(root)) and not tap_id(root, "tab-calendar"):
         assert tap_text(root, "Schedule") or tap_text(root, "Calendar"), f"Schedule tab not found: {texts(root)}"

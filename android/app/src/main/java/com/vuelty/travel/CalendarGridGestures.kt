@@ -42,6 +42,20 @@ internal fun calendarSwipeOffsetXPx(): Float = CalendarSwipeMotion.offsetX
 internal fun calendarSwipeOffset(dragPx: Float, surfaceWidthPx: Float): Float =
     if (surfaceWidthPx <= 0f) dragPx else dragPx.coerceIn(-surfaceWidthPx, surfaceWidthPx)
 
+/** Logical page a sideways displacement is revealing: +1 next, -1 previous. */
+internal fun calendarSwipeDirection(offsetPx: Float, rtl: Boolean): Long =
+    if ((offsetPx < 0f) != rtl) 1L else -1L
+
+/**
+ * Displacement to draw while dragging. A page that exists follows the finger
+ * one-to-one so its adjacent preview stays glued to the seam; at the trip edge
+ * the preview still shows, under rubber-band resistance, and snaps back.
+ */
+internal fun calendarSwipeDisplayOffset(dragPx: Float, surfaceWidthPx: Float, rtl: Boolean, canPage: (Long) -> Boolean): Float {
+    val raw = calendarSwipeOffset(dragPx, surfaceWidthPx)
+    return if (raw == 0f || canPage(calendarSwipeDirection(raw, rtl))) raw else raw * 0.35f
+}
+
 /**
  * Where a paging swipe carries the outgoing page before the incoming page takes its place:
  * fully off the side the finger was heading towards. Zero when the swipe does not page, so
@@ -59,7 +73,7 @@ internal fun calendarSwipeExitOffset(dragPx: Float, surfaceWidthPx: Float, pageD
  * direction-lock a gesture claims it; every other surface tracking the same finger stands down.
  */
 private object CalendarSwipeClaim {
-    var owner: Any? = null
+    var owner: Any? = null; var claimedAtMs: Long = 0L
 }
 
 /**
@@ -90,9 +104,10 @@ private object CalendarSwipeMotion {
  * out untouched, so scrolling the calendar still works, and a slow horizontal drag keeps
  * following the finger for as long as it lasts instead of expiring mid-gesture.
  */
-internal fun Modifier.pageFromCalendarSurface(rtl: Boolean, onPage: (Long) -> Unit): Modifier = composed {
+internal fun Modifier.pageFromCalendarSurface(rtl: Boolean, canPage: (Long) -> Boolean = { true }, onPage: (Long) -> Unit): Modifier = composed {
     val currentRtl by rememberUpdatedState(rtl)
     val currentOnPage by rememberUpdatedState(onPage)
+    val currentCanPage by rememberUpdatedState(canPage)
     CalendarSwipeMotion.frameClock = androidx.compose.runtime.rememberCoroutineScope().coroutineContext[androidx.compose.runtime.MonotonicFrameClock]
     this
         .onSizeChanged { size ->
@@ -117,11 +132,11 @@ internal fun Modifier.pageFromCalendarSurface(rtl: Boolean, onPage: (Long) -> Un
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
                         if (event.changes.any { it.id != down.id && it.pressed }) break
                         total = change.position - down.position
-                        if (!locked) { if (change.uptimeMillis - down.uptimeMillis > 500L) break // a long-press drag belongs to the event card, not the page
+                        if (!locked) { if (change.uptimeMillis - down.uptimeMillis > 4000L) break // a slow diagonal finger still locks; only a held long-press drag belongs to the event card
                             if (abs(total.y) > lockDistance && abs(total.y) > abs(total.x) * 1.5f) break
                             if (abs(total.x) > lockDistance && abs(total.x) > abs(total.y)) {
-                                if (CalendarSwipeClaim.owner != null) break
-                                CalendarSwipeClaim.owner = owner
+                                if (CalendarSwipeClaim.owner != null && change.uptimeMillis - CalendarSwipeClaim.claimedAtMs <= 300L) break
+                                CalendarSwipeClaim.owner = owner; CalendarSwipeClaim.claimedAtMs = change.uptimeMillis
                                 locked = true
                                 dragOriginX = total.x
                                 CalendarSwipeMotion.settleJob?.cancel()
@@ -129,10 +144,9 @@ internal fun Modifier.pageFromCalendarSurface(rtl: Boolean, onPage: (Long) -> Un
                         }
                         if (locked) {
                             change.consume()
-                            CalendarSwipeMotion.offsetX = calendarSwipeOffset(
+                            CalendarSwipeMotion.offsetX = calendarSwipeDisplayOffset(
                                 total.x - dragOriginX,
-                                CalendarSwipeMotion.surfaceWidthPx,
-                            )
+                                CalendarSwipeMotion.surfaceWidthPx, currentRtl, currentCanPage,                    )
                             if (event.type == PointerEventType.Release) {
                                 settled = true
                                 val elapsed = change.uptimeMillis - down.uptimeMillis
@@ -140,7 +154,7 @@ internal fun Modifier.pageFromCalendarSurface(rtl: Boolean, onPage: (Long) -> Un
                                     if (abs(total.x) >= finishDistance ||
                                         (abs(total.x) >= flickDistance && elapsed <= 300L)
                                     ) {
-                                        calendarSwipePage(total.x, currentRtl)
+                                        calendarSwipePage(total.x, currentRtl).takeIf { currentCanPage(it) } ?: 0L
                                     } else {
                                         0L
                                     }
