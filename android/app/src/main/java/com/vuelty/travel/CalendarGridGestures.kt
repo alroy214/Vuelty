@@ -132,7 +132,7 @@ internal fun Modifier.pageFromCalendarSurface(rtl: Boolean, canPage: (Long) -> B
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
                         if (event.changes.any { it.id != down.id && it.pressed }) break
                         total = change.position - down.position
-                        if (!locked) { if (change.uptimeMillis - down.uptimeMillis > 500L) break // a long-press drag belongs to the event card, not the page
+                        if (!locked) { if (change.uptimeMillis - down.uptimeMillis > 1500L) break // a slow diagonal finger still locks; only a held long-press drag belongs to the event card
                             if (abs(total.y) > lockDistance && abs(total.y) > abs(total.x) * 1.5f) break
                             if (abs(total.x) > lockDistance && abs(total.x) > abs(total.y)) {
                                 if (CalendarSwipeClaim.owner != null) break

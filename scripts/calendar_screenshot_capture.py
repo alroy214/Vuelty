@@ -94,7 +94,7 @@ def shot(name):
 def date_labels(root):
     return {t for t in texts(root) if t in {"5", "6", "7", "8", "9"}}
 
-def drag_steps(x_from, x_to, y, steps=24, y_to=None, dwell=0.0):
+def drag_steps(x_from, x_to, y, steps=24, y_to=None, dwell=0.0, down=True):
     """Explicit DOWN/MOVE/UP so a screenshot can be taken mid-drag.
 
     y_to adds vertical drift: a real finger swipe is diagonal, unlike
@@ -105,7 +105,7 @@ def drag_steps(x_from, x_to, y, steps=24, y_to=None, dwell=0.0):
     """
     if y_to is None:
         y_to = y
-    adb("shell", "input", "motionevent", "DOWN", str(x_from), str(y))
+    if down:        adb("shell", "input", "motionevent", "DOWN", str(x_from), str(y))
     if dwell:
         time.sleep(dwell)
     for i in range(1, steps + 1):
@@ -127,7 +127,7 @@ def swipe_capture(prefix, y):
     x_from, x_to = (130, 830) if RTL else (830, 180)
     drag_steps(x_from, (x_from + x_to) // 2, y, steps=16, y_to=y + 70, dwell=0.08)
     shot(f"calendar-{file_prefix}-mid-swipe")
-    drag_steps((x_from + x_to) // 2, x_to, y + 70, steps=12, y_to=y + 140)
+    drag_steps((x_from + x_to) // 2, x_to, y + 70, steps=12, y_to=y + 140, down=False)
     drag_up(x_to, y + 140)
     shot(f"calendar-{file_prefix}-after-swipe")
     root = dump(f"ui-{prefix}-after")
@@ -147,7 +147,7 @@ def swipe_capture(prefix, y):
     # page preview mid-drag with the finger still down.
     drag_steps(x_to, (x_from + x_to) // 2, y + 140, steps=16, y_to=y + 70, dwell=0.08)
     shot(f"calendar-{file_prefix}-mid-swipe-back")
-    drag_steps((x_from + x_to) // 2, x_from, y + 70, steps=12, y_to=y)
+    drag_steps((x_from + x_to) // 2, x_from, y + 70, steps=12, y_to=y, down=False)
     drag_up(x_from, y)
     shot(f"calendar-{file_prefix}-back")
     if prefix == "grid":
