@@ -1,176 +1,43 @@
 name: Android persistence instrumentation
 on:
   workflow_dispatch:
-    inputs:
-      focused_mixed_workbook:
-        description: 'Run exact corrected checklist UI fixture (isolated QA ref only)'
-        type: boolean
-        required: true
-        default: false
-      reviewed_workflow_child:
-        description: 'Exact reviewed workflow-only child commit SHA (40 hex)'
-        type: string
-        required: true
+  pull_request:
+    paths:
+      - 'android/shared-preferences.rev'
+      - 'scripts/bootstrap-shared-preferences.sh'
+      - 'scripts/vuelty_persistence_instrumentation.sh'
+      - 'android/app/src/androidTest/**'
+      - 'android/app/src/main/java/com/vuelty/travel/TripRepository.kt'
+      - 'android/app/src/main/java/com/vuelty/travel/CalendarWorkspaceRepository.kt'
+      - 'android/app/src/main/**'
+      - 'android/app/src/debug/**'
+      - 'android/app/src/previewDistribution/**'
+      - 'android/app/src/withoutTravelModel/**'
+      - 'android/engine-companion/src/main/aidl/**'
+      - 'android/**/*.gradle'
+      - 'android/**/*.gradle.kts'
+      - 'android/**/gradle.properties'
+      - 'android/**/gradlew'
+      - 'android/**/gradlew.bat'
+      - 'android/**/gradle/**'
+      - 'android/app/lint.xml'
+      - '.github/workflows/android-instrumentation.yml'
 permissions:
   contents: read
 concurrency:
-  group: local-checklist-causal-proof-${{ github.ref }}
-  cancel-in-progress: false
+  group: persistence-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
-  local-checklist-causal-proof:
-    if: github.event_name == 'workflow_dispatch' && inputs.focused_mixed_workbook == true && github.ref == 'refs/heads/review/vuelty-mixed-native-0102'
+  persistence:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Bind exactly one workflow-only commit to exact frozen source
-        env:
-          REVIEWED_WORKFLOW_CHILD: ${{ inputs.reviewed_workflow_child }}
-        run: |
-          set -euo pipefail
-          expected=a5dd3246c89e0979ba509c29b2ec988850065da4
-          [[ "$expected" =~ ^[0-9a-f]{40}$ ]]
-          test "$GITHUB_REF" = refs/heads/review/vuelty-mixed-native-0102
-          [[ "$REVIEWED_WORKFLOW_CHILD" =~ ^[0-9a-f]{40}$ ]]
-          test "$REVIEWED_WORKFLOW_CHILD" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = "$expected"
-          test "$(git rev-list --parents -n 1 HEAD | awk '{print NF}')" = 2
-          test "$(git rev-list --count "$expected"..HEAD)" = 1
-          test "$(git diff --name-only "$expected" HEAD)" = .github/workflows/android-instrumentation.yml
-          test "$(git ls-tree HEAD -- .github/workflows/android-instrumentation.yml | awk '{print $1}')" = 100644
-          git checkout --detach "$expected"
-          test "$(git rev-parse HEAD)" = "$expected"
-          # Exact Main and 29 product paths plus earlier isolated QA workflow.
-          baseline=ecfa0de6840da9893e9b174bea012ba1311ce5fa
-          test "$GITHUB_REPOSITORY" = alroy214/Vuelty
-          test "$GITHUB_RUN_ATTEMPT" = 1
-          test "$(git ls-tree "$baseline" -- .github/workflows/android-instrumentation.yml | awk '{print $1}')" = 100644
-          git merge-base --is-ancestor "$baseline" "$expected"
-          test "$(git rev-list --count "$baseline".."$expected")" = 5
-          test "$(git rev-list --first-parent --count "$baseline".."$expected")" = 5
-          test "$(git rev-list --min-parents=2 "$baseline".."$expected" | wc -l)" = 0
-          diff -u <(cat <<'PATHS'
-          .github/workflows/android-instrumentation.yml
-          android/app/src/androidTest/java/com/vuelty/travel/NewTripImportRoomTest.kt
-          android/app/src/androidTest/java/com/vuelty/travel/TravelTimingPersistenceTest.kt
-          android/app/src/androidTest/java/com/vuelty/travel/TripCalendarMutationJournalRoomTest.kt
-          android/app/src/androidTest/java/com/vuelty/travel/TripChecklistEntryUiTest.kt
-          android/app/src/androidTest/java/com/vuelty/travel/TripChecklistLocalStorageRoomTest.kt
-          android/app/src/androidTest/java/com/vuelty/travel/TripLocalIncarnationRoomTest.kt
-          android/app/src/androidTest/java/com/vuelty/travel/TripSyncCanonicalRoomTest.kt
-          android/app/src/androidTest/java/com/vuelty/travel/TripSyncPersistenceRoomTest.kt
-          android/app/src/main/java/com/vuelty/travel/BookingTextPreview.kt
-          android/app/src/main/java/com/vuelty/travel/GoogleTripBindingStore.kt
-          android/app/src/main/java/com/vuelty/travel/MainActivity.kt
-          android/app/src/main/java/com/vuelty/travel/TripBudgetActualReview.kt
-          android/app/src/main/java/com/vuelty/travel/TripBudgetEntry.kt
-          android/app/src/main/java/com/vuelty/travel/TripChecklistCausalOverlay.kt
-          android/app/src/main/java/com/vuelty/travel/TripChecklistEntry.kt
-          android/app/src/main/java/com/vuelty/travel/TripChecklistLocalStorage.kt
-          android/app/src/main/java/com/vuelty/travel/TripFreshWorkbookEntry.kt
-          android/app/src/main/java/com/vuelty/travel/TripFreshWorkbookExport.kt
-          android/app/src/main/java/com/vuelty/travel/TripMixedWorkbookLocalStorage.kt
-          android/app/src/main/java/com/vuelty/travel/TripRepository.kt
-          android/app/src/main/java/com/vuelty/travel/TripSafBytes.java
-          android/app/src/main/java/com/vuelty/travel/TripSafDocuments.kt
-          android/app/src/main/java/com/vuelty/travel/TripWorkbookCausalReplay.kt
-          android/app/src/main/java/com/vuelty/travel/TripWorkbookXlsx.kt
-          android/app/src/main/java/com/vuelty/travel/XlsxLiteralWorkbook.java
-          android/app/src/test/java/com/vuelty/travel/TripBudgetActualReviewTest.kt
-          android/app/src/test/java/com/vuelty/travel/TripChecklistCausalOverlayTest.kt
-          android/app/src/test/java/com/vuelty/travel/TripSafBytesFixture.java
-          android/app/src/test/java/com/vuelty/travel/TripWorkbookCausalReplayTest.kt
-          PATHS
-          ) <(git diff --name-only "$baseline" "$expected" | LC_ALL=C sort)
-          sha256sum --check --strict <<'HASHES'
-          eccd6a18f688075972239103d3f85d7c8c924d8b56000be7e4e0340757951dc4  .github/workflows/android-instrumentation.yml
-          65460020c08b17c43afee8a3cc3a1800df4194cb79f361a97da2ddea6ebfb3eb  android/app/src/androidTest/java/com/vuelty/travel/NewTripImportRoomTest.kt
-          b3cda666186ad567e97cd8f573c77366635f7b242434a5c01cd9d3e7f54a38ac  android/app/src/androidTest/java/com/vuelty/travel/TravelTimingPersistenceTest.kt
-          71f7f2ac19f3d3662ff479ea71786deff85b559a7828829387f8258b9aed8e99  android/app/src/androidTest/java/com/vuelty/travel/TripCalendarMutationJournalRoomTest.kt
-          f4982470689fc4accbb2bbb6b1259883d62fd5a5945698ed81364bd79e275d12  android/app/src/androidTest/java/com/vuelty/travel/TripChecklistEntryUiTest.kt
-          e01493fc88dcf05ddb1a758365aa18ce8fd60231c3d91378113b8c526f9cd943  android/app/src/androidTest/java/com/vuelty/travel/TripChecklistLocalStorageRoomTest.kt
-          b8d4434f2c61eebfec825d5a9049ea67c2b03797b3eb200cb4766d2c6366f566  android/app/src/androidTest/java/com/vuelty/travel/TripLocalIncarnationRoomTest.kt
-          3fcb011df84cfcca0b73f5b4430852dc81065bcb2b1bb25907d06f84c8106c85  android/app/src/androidTest/java/com/vuelty/travel/TripSyncCanonicalRoomTest.kt
-          30d3b8e8ef45ec74885bc8253c2cb21f92841c7bb0dc391632178d0686904c8b  android/app/src/androidTest/java/com/vuelty/travel/TripSyncPersistenceRoomTest.kt
-          950f85e92ad15e9799b36f82cb07064c45efca4b4cf31992f8b56a734a61c8ff  android/app/src/main/java/com/vuelty/travel/BookingTextPreview.kt
-          fe91da7b5e310dc2dcfaf39b9827c60748f366f27f4d41c51a9b1fae0c3c4d7c  android/app/src/main/java/com/vuelty/travel/GoogleTripBindingStore.kt
-          49eddb7a8888586eaeb41a84d55978a6c80efb2607be2aafc675755ced0a78f0  android/app/src/main/java/com/vuelty/travel/MainActivity.kt
-          3d2dcfb890eb0a31798ecb092f384aee29a21b05e9fb9e9a0034d7f744d9eb99  android/app/src/main/java/com/vuelty/travel/TripBudgetActualReview.kt
-          6ff731393942d63c0452b787ce5b3e87b931d2ed46ead521e151d7b719e2d4c4  android/app/src/main/java/com/vuelty/travel/TripBudgetEntry.kt
-          ac4be0fbbdf11501fec4c36fbeb7f2afe501be583af04afe9b204f0d1fead16f  android/app/src/main/java/com/vuelty/travel/TripChecklistCausalOverlay.kt
-          ccaef1daf3c894ad1b8b70cc6f026ac5da4070c67c2e9f0c5257f56190e624dd  android/app/src/main/java/com/vuelty/travel/TripChecklistEntry.kt
-          0b727eca06c70700230829896bf488f0ddd6771b1c7887556774e7cb2a5d61fd  android/app/src/main/java/com/vuelty/travel/TripChecklistLocalStorage.kt
-          85d372dd4c06c262df814fa14e44513a767d87ba9c47cfc4d25115081e066e58  android/app/src/main/java/com/vuelty/travel/TripFreshWorkbookEntry.kt
-          6ab3d18693b9d4a9e7468d264194f3b727d7a5f149ee515ba4e11fdfb2599092  android/app/src/main/java/com/vuelty/travel/TripFreshWorkbookExport.kt
-          6f26bc595dd4b48f78ffe2ed3a99e34029e1d87229f53b22f50e40ecd4f1007e  android/app/src/main/java/com/vuelty/travel/TripMixedWorkbookLocalStorage.kt
-          339e2600377e0be726ed7cfa867cfb5fe0986a212c1bd721b3ad4499939620fd  android/app/src/main/java/com/vuelty/travel/TripRepository.kt
-          f30cf5bed8c08ffa2760d09489368fad3b02462a08bb0f776e66d8d72c259602  android/app/src/main/java/com/vuelty/travel/TripSafBytes.java
-          0408af6f71be3f7ae8ee1cc95f992ddfe520c04a11bf5c576a5d831e73264bb9  android/app/src/main/java/com/vuelty/travel/TripSafDocuments.kt
-          adc141848f34a19e8eaf967b8d1276fc8ceb34706e48b2a3a8fd79aba10e7b07  android/app/src/main/java/com/vuelty/travel/TripWorkbookCausalReplay.kt
-          a5491ba0bddbd05349ead9f1d97b0f2760c9e65e5118db3ebd9b779b4f2a94bc  android/app/src/main/java/com/vuelty/travel/TripWorkbookXlsx.kt
-          6780e07a3c272f8f78157f2c4ce3ca32ef625b61c1a20dbefaa2e284b44c6185  android/app/src/main/java/com/vuelty/travel/XlsxLiteralWorkbook.java
-          73a6959f4ea3eece721357cc45d5611b56be857664f879fa91fdd116bffc6717  android/app/src/test/java/com/vuelty/travel/TripBudgetActualReviewTest.kt
-          a201e17acd011e6f661f75e96a58283af06202c631ace6a6e244ad924f33807b  android/app/src/test/java/com/vuelty/travel/TripChecklistCausalOverlayTest.kt
-          7e338c92eaad7fcb9dafbcefc8a02d55019bdafeb4d6c6b9eac89ac782df4738  android/app/src/test/java/com/vuelty/travel/TripSafBytesFixture.java
-          0ed094794ac1e6493bd08a0c4e3b495e1a81907a505573a8f0c5c1017186e97c  android/app/src/test/java/com/vuelty/travel/TripWorkbookCausalReplayTest.kt
-          HASHES
-          while IFS= read -r file; do
-            test "$(git ls-tree "$expected" -- "$file" | awk '{print $1}')" = 100644
-          done <<'MODES'
-          .github/workflows/android-instrumentation.yml
-          android/app/src/androidTest/java/com/vuelty/travel/NewTripImportRoomTest.kt
-          android/app/src/androidTest/java/com/vuelty/travel/TravelTimingPersistenceTest.kt
-          android/app/src/androidTest/java/com/vuelty/travel/TripCalendarMutationJournalRoomTest.kt
-          android/app/src/androidTest/java/com/vuelty/travel/TripChecklistEntryUiTest.kt
-          android/app/src/androidTest/java/com/vuelty/travel/TripChecklistLocalStorageRoomTest.kt
-          android/app/src/androidTest/java/com/vuelty/travel/TripLocalIncarnationRoomTest.kt
-          android/app/src/androidTest/java/com/vuelty/travel/TripSyncCanonicalRoomTest.kt
-          android/app/src/androidTest/java/com/vuelty/travel/TripSyncPersistenceRoomTest.kt
-          android/app/src/main/java/com/vuelty/travel/BookingTextPreview.kt
-          android/app/src/main/java/com/vuelty/travel/GoogleTripBindingStore.kt
-          android/app/src/main/java/com/vuelty/travel/MainActivity.kt
-          android/app/src/main/java/com/vuelty/travel/TripBudgetActualReview.kt
-          android/app/src/main/java/com/vuelty/travel/TripBudgetEntry.kt
-          android/app/src/main/java/com/vuelty/travel/TripChecklistCausalOverlay.kt
-          android/app/src/main/java/com/vuelty/travel/TripChecklistEntry.kt
-          android/app/src/main/java/com/vuelty/travel/TripChecklistLocalStorage.kt
-          android/app/src/main/java/com/vuelty/travel/TripFreshWorkbookEntry.kt
-          android/app/src/main/java/com/vuelty/travel/TripFreshWorkbookExport.kt
-          android/app/src/main/java/com/vuelty/travel/TripMixedWorkbookLocalStorage.kt
-          android/app/src/main/java/com/vuelty/travel/TripRepository.kt
-          android/app/src/main/java/com/vuelty/travel/TripSafBytes.java
-          android/app/src/main/java/com/vuelty/travel/TripSafDocuments.kt
-          android/app/src/main/java/com/vuelty/travel/TripWorkbookCausalReplay.kt
-          android/app/src/main/java/com/vuelty/travel/TripWorkbookXlsx.kt
-          android/app/src/main/java/com/vuelty/travel/XlsxLiteralWorkbook.java
-          android/app/src/test/java/com/vuelty/travel/TripBudgetActualReviewTest.kt
-          android/app/src/test/java/com/vuelty/travel/TripChecklistCausalOverlayTest.kt
-          android/app/src/test/java/com/vuelty/travel/TripSafBytesFixture.java
-          android/app/src/test/java/com/vuelty/travel/TripWorkbookCausalReplayTest.kt
-          MODES
-          echo "Exact source $expected; 29 product paths plus previous QA workflow and preserved publisher, synthetic only."
-      - name: Prove KVM character device access before any build
-        run: |
-          set -euo pipefail
-          proof="$RUNNER_TEMP/vuelty-local-checklist-causal-proof"
-          mkdir -p "$proof"
-          {
-            echo "Runner image: ${ImageOS:-unknown} ${ImageVersion:-unknown}"
-            id
-            ls -l /dev/kvm || true
-            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-            sudo udevadm control --reload-rules || { echo 'KVM_UDEV_RELOAD_FAILED'; exit 1; }
-            sudo udevadm trigger --name-match=kvm || { echo 'KVM_UDEV_TRIGGER_FAILED'; exit 1; }
-            sudo udevadm settle --timeout=15 || { echo 'KVM_UDEV_SETTLE_TIMEOUT'; exit 1; }
-            ls -l /dev/kvm || true
-            if [[ ! -c /dev/kvm ]]; then echo 'KVM_DEVICE_MISSING_OR_NOT_CHARACTER'; exit 1; fi
-            if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then echo 'KVM_DEVICE_ACCESS_UNAVAILABLE'; exit 1; fi
-            echo 'PASS KVM device access; actual acceleration checked after SDK provisioning'
-          } 2>&1 | tee "$proof/kvm.txt"
+          fetch-depth: 2 # Include both parents for the exact PR merge comparison.
+      - name: Provision pinned shared preferences
+        working-directory: .
+        run: bash scripts/bootstrap-shared-preferences.sh
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -178,144 +45,37 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.13'
-          cache-read-only: true
-      - name: Bootstrap pinned local dependency
-        run: bash scripts/bootstrap-shared-preferences.sh
-      - name: Assemble Debug app and focused local checklist causal fixtures
+      # Resolve dependencies and build both APKs before booting the emulator.
+      # The connected test task below still installs and runs the full suite.
+      - name: Assemble app and instrumentation APKs
+        working-directory: android
+        run: gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Check instrumentation command syntax
+        run: bash -n scripts/vuelty_persistence_instrumentation.sh
+      - name: Enable hardware acceleration
         run: |
-          set -euo pipefail
-          gradle --no-daemon -p android :app:assembleDebug :app:assembleDebugAndroidTest
-      - name: Stage isolated emulator proof and exact focused runner
-        run: |
-          set -euo pipefail
-          cat > "$RUNNER_TEMP/local-checklist-native-proof.sh" <<'QA_SCRIPT'
-          #!/usr/bin/env bash
-          set -euo pipefail
-          proof="$RUNNER_TEMP/vuelty-local-checklist-causal-proof"
-          test -f "$proof/accel-passed"
-          serial="${ANDROID_SERIAL:-}"
-          [[ "$serial" =~ ^emulator-[0-9]+$ ]]
-          a() { adb -s "$serial" "$@"; }
-          [[ "$(a shell getprop ro.kernel.qemu | tr -d '\r')" == 1 ]]
-          # No account removal. Zero identities must be proven from sanitized count headers.
-          check_account_counts() {
-            python3 -I -c '
-          import re,sys
-          headers=re.findall(r"(?m)^[ \t]*Accounts:([^\r\n]*)\r?$",sys.stdin.read())
-          if not headers:
-              print("ACCOUNT_PROOF_MISSING")
-              raise SystemExit(22)
-          valid=[re.fullmatch(r"[ \t]*([0-9]+)[ \t]*",h) for h in headers]
-          if any(m and m.group(1).strip("0") for m in valid):
-              print("ACCOUNT_PROOF_NONZERO")
-              raise SystemExit(20)
-          if not all(valid):
-              print("ACCOUNT_PROOF_MALFORMED")
-              raise SystemExit(21)
-          print("ACCOUNT_PROOF_ZERO")
-          '
-          }
-          offline_network() {
-            [[ "$(a shell settings get global airplane_mode_on | tr -d '\r')" == 1 ]] || { echo AIRPLANE_MODE_NOT_PROVEN; return 1; }
-            a shell dumpsys connectivity | python3 -I -c 'import re,sys; s=sys.stdin.read(); v=re.findall(r"(?m)^\s*Active default network:\s*(\S+)\s*$",s); print("DEFAULT_NETWORK_NONE" if v==["none"] else "DEFAULT_NETWORK_MISSING" if not v else "DEFAULT_NETWORK_MULTIPLE" if len(v)!=1 else "DEFAULT_NETWORK_ACTIVE"); assert v==["none"],"Emulator default network absence not proven"'
-          }
-          account_probe() {
-            local dump
-            if ! dump="$(a shell dumpsys account 2>/dev/null)"; then
-              echo "ACCOUNT_PROOF_ADB_FAILED"
-              return 1
-            fi
-            printf '%s\n' "$dump" | check_account_counts
-          }
-          offline_proof() {
-            offline_network || return 1
-            local rc
-            if account_probe; then
-              :
-            else
-              rc=$?
-              # Only missing authoritative headers get a single bounded retry while offline.
-              if [[ "$rc" != 22 ]]; then return 1; fi
-              echo "ACCOUNT_PROOF_MISSING_RETRY_ONCE"
-              sleep 3
-              offline_network || return 1
-              account_probe || return 1
-            fi
-            offline_network || return 1
-            echo "PASS airplane mode, no default network, zero accounts" | tee -a "$proof/isolation.txt"
-          }
-          a shell cmd connectivity airplane-mode enable
-          a shell svc wifi disable
-          a shell svc data disable
-          sleep 2
-          # Gradle's connected instrumentation must see only this exact isolated emulator.
-          devices="$(adb devices | awk 'NR>1 && NF {print $1}')"
-          [[ "$devices" == "$serial" ]]
-          offline_proof
-          rc=0
-          gradle --no-daemon -p android :app:connectedDebugAndroidTest \
-            '-Pandroid.testInstrumentationRunnerArguments.class=com.vuelty.travel.TripChecklistEntryUiTest#actualChecklistUiCancelReopenSaveReverseThenStaleHoldAndForget' || rc=$?
-          isolation_rc=0
-          offline_proof || isolation_rc=$?
-          echo "TEST_RC=$rc ISOLATION_RC=$isolation_rc" | tee -a "$proof/isolation.txt"
-          if [[ "$isolation_rc" != 0 ]]; then exit 31; fi
-          exit "$rc"
-          QA_SCRIPT
-          printf '%s  %s\n' 0d795822671a1b97a6bb2e5fdbf6d5bcee2d7a3bd7ef6226f9d0df11b15ae1a6 "$RUNNER_TEMP/local-checklist-native-proof.sh" | sha256sum --check --strict
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2
+        env:
+          VUELTY_PERSISTENCE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          VUELTY_PROVE_EMBEDDED_ASK: ${{ github.event_name == 'pull_request' && (github.head_ref == 'review/unified-ask-offline-settings' || github.head_ref == 'fix/schedule-seven-day-arbitrary-range') }}
         with:
           api-level: 35
           arch: x86_64
           target: google_apis
           disable-animations: true
-          disable-linux-hw-accel: false
-          pre-emulator-launch-script: >-
-            bash -euo pipefail -c 'proof="$RUNNER_TEMP/vuelty-local-checklist-causal-proof";
-            { emulator="$ANDROID_HOME/emulator/emulator";
-            test -x "$emulator" || { echo "ANDROID_EMULATOR_NOT_PROVISIONED"; exit 1; };
-            "$emulator" -accel-check || { echo "KVM_ACCEL_CHECK_FAILED"; exit 1; };
-            echo "PASS actual KVM emulator acceleration before launch"; } 2>&1 | tee "$proof/accel.txt";
-            touch "$proof/accel-passed"'
-          script: >-
-            bash -euo pipefail -c 'printf "%s  %s\n" 0d795822671a1b97a6bb2e5fdbf6d5bcee2d7a3bd7ef6226f9d0df11b15ae1a6 "$RUNNER_TEMP/local-checklist-native-proof.sh" | sha256sum --check --strict;
-            bash "$RUNNER_TEMP/local-checklist-native-proof.sh"'
-      - name: Verify exactly one corrected UI fixture
-        run: |
-          set -euo pipefail
-          proof="$RUNNER_TEMP/vuelty-local-checklist-causal-proof/room"
-          mkdir -p "$proof"
-          cp -R android/app/build/outputs/androidTest-results/. "$proof/"
-          python3 - "$proof" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
-          from pathlib import Path
-          import sys,xml.etree.ElementTree as ET
-          expected={
-            ('com.vuelty.travel.TripChecklistEntryUiTest', 'actualChecklistUiCancelReopenSaveReverseThenStaleHoldAndForget'),
-          }
-          reports=sorted(Path(sys.argv[1]).rglob('TEST-*.xml'))
-          if not reports:
-              raise SystemExit('Missing local checklist causal XML results')
-          cases=[]
-          for report in reports:
-              tree=ET.parse(report)
-              for suite in tree.iter('testsuite'):
-                  for attr in ('failures','errors','skipped','disabled'):
-                      if int(suite.get(attr,'0')) != 0:
-                          raise SystemExit(f'{report}: nonzero {attr}')
-                  if suite.get('tests') is not None and int(suite.get('tests')) != len(list(suite.iter('testcase'))):
-                      raise SystemExit(f'{report}: suite count mismatch')
-              cases.extend(tree.iter('testcase'))
-          actual={(c.get('classname'),c.get('name')) for c in cases}
-          if len(cases)!=1 or actual!=expected:
-              raise SystemExit(f'Expected exactly 1 corrected UI selector; observed {len(cases)}: {actual}')
-          if any(c.find(t) is not None for c in cases for t in ('skipped','failure','error')):
-              raise SystemExit('local checklist causal test skipped, failed or errored')
-          print('PASS 1 exact corrected UI fixture')
-          PY
+          script: bash scripts/vuelty_persistence_instrumentation.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: local-checklist-causal-proof
-          path: |
-            ${{ runner.temp }}/vuelty-local-checklist-causal-proof/
-            android/app/build/outputs/androidTest-results/
-          if-no-files-found: error
+          name: persistence-test-results
+          path: android/app/build/outputs/androidTest-results/
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: embedded-ask-test-results
+          path: ${{ runner.temp }}/vuelty-embedded-ask-results/
+          if-no-files-found: ignore
