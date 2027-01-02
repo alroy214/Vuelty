@@ -161,6 +161,122 @@ abstract class TravelDao {
     @Insert(onConflict=OnConflictStrategy.ABORT)
     internal abstract fun insertChecklistOperation(row:TripChecklistOperationRow)
 
+    @Query("SELECT * FROM trip_workbook_rebase_receipt WHERE generation=:generation ORDER BY sourceRevision")
+    internal abstract fun workbookRebaseReceipts(generation:Long):List<TripWorkbookRebaseReceipt>
+    @Query("SELECT * FROM trip_workbook_rebase_archive WHERE generation=:generation AND sourceRevision=:revision ORDER BY kind,ordinal")
+    internal abstract fun workbookRebaseArchive(generation:Long,revision:Long):List<TripWorkbookRebaseArchive>
+    @Query("SELECT COUNT(*) FROM trip_workbook_rebase_archive WHERE generation=:generation")
+    protected abstract fun workbookArchiveCount(generation:Long):Int
+    @Query("SELECT COALESCE(SUM(LENGTH(CAST(cells AS BLOB))+COALESCE(LENGTH(CAST(section AS BLOB)),0)+"+
+        "COALESCE(LENGTH(CAST(rowUid AS BLOB)),0)+COALESCE(LENGTH(CAST(projection AS BLOB)),0)+"+
+        "COALESCE(LENGTH(CAST(legacyAnchorHash AS BLOB)),0)),0) FROM trip_workbook_rebase_archive WHERE generation=:generation")
+    protected abstract fun workbookArchiveBytes(generation:Long):Long
+    @Insert(onConflict=OnConflictStrategy.ABORT)
+    protected abstract fun insertWorkbookRebaseReceipt(receipt:TripWorkbookRebaseReceipt)
+    @Insert(onConflict=OnConflictStrategy.ABORT)
+    protected abstract fun insertWorkbookRebaseArchive(rows:List<TripWorkbookRebaseArchive>)
+    @Query("DELETE FROM trip_checklist_operation WHERE tripId=:tripId AND revision IN (:revisions)")
+    protected abstract fun removeArchivedWorkbookOperations(tripId:String,revisions:List<Long>):Int
+
+    /** Explicit local-only transaction. No provider writes, retained binding updates or UI mount.
+     * Existing ordinary refresh/stage/commit/delete guards remain intact. After the first write,
+     * any failed invariant or cancellation must throw to make Room roll back all old/new rows. */
+    @Transaction internal open fun commitMixedWorkbookRebase(prior:GoogleTripReadContract.Binding,
+        fresh:GoogleTripReadContract.Snapshot,reviewed:TripWorkbookReconciliation.Plan,approvedKey:String,
+        active:()->Boolean):TripWorkbookRebaseResult {
+        val uid=prior.tripUid
+        if(!active())return TripWorkbookRebaseResult.CANCELED
+        val before=(readMixedWorkbookState(uid,prior) as? TripMixedWorkbookLocalStorage.State.Ready)?.snapshot
+            ?:return TripWorkbookRebaseResult.STALE
+        if(before.operations.isEmpty()||!TripWorkbookReconciliation.matchesApproval(
+                before.base.context,before.operations,prior,fresh,reviewed,approvedKey))
+            return TripWorkbookRebaseResult.STALE
+        if(!reviewed.needsRemoteWrite)return TripWorkbookRebaseResult.BLOCKED
+        val anchor=readSyncAnchor(uid)?:return TripWorkbookRebaseResult.STALE
+        val oldCanonical=syncCanonicalState(uid)?:return TripWorkbookRebaseResult.STALE
+        val oldJournal=syncJournal(uid)?:return TripWorkbookRebaseResult.STALE
+        val oldCanonicalRows=syncCanonicalRows(uid)
+        val oldDraftRows=syncDraftRows(uid)
+        val oldHistory=checklistOperations(uid)
+        val generation=before.base.incarnation
+        val revision=before.base.revision
+        if(anchor.trip.revision!=revision||localTripIncarnation(uid)?.generation!=generation||
+            oldCanonical!=before.base.current.state||oldHistory.size!=before.operations.size||
+            TripMixedWorkbookLocalStorage.reconstruct(before.base,oldHistory)!=before)
+            return TripWorkbookRebaseResult.STALE
+        val context=TripSyncCanonical.continuation(anchor,oldCanonical,oldCanonicalRows)
+            ?:return TripWorkbookRebaseResult.BLOCKED
+        if(context.base!=before.base.current.workbook||context.local!=context.base||
+            context.localPayloadHash!=oldCanonical.payloadHash)return TripWorkbookRebaseResult.BLOCKED
+        // Review the actual remote baseline R independently of merged M. Never stage M as
+        // remotely observed, nor bypass the projection/protection and timing kernel.
+        val binding=prior.canonicalBinding()
+        val draft=TripSyncPersistence.review(anchor,binding,TripSyncIntegration.Base(binding,context.base),
+            TripSyncIntegration.Local(revision,context.local),fresh.remote(),context.priorKey,context.localPayloadHash)
+            ?:return TripWorkbookRebaseResult.BLOCKED
+        val incoming=TripSyncPersistence.encode(fresh.workbook)
+        val merged=TripSyncPersistence.encode(reviewed.proposal.merged)
+        if(draft.proposal.needsRemoteWrite||TripSyncPersistence.encode(draft.proposal.merged)!=incoming)
+            return TripWorkbookRebaseResult.BLOCKED
+        val stored=TripSyncPersistence.prepare(anchor,draft)
+        val reserved=anchor.copy(trip=anchor.trip.copy(revision=stored.journal.reservedRevision))
+        val projection=TripSyncCanonical.review(reserved,stored,syncProtectedIds(reserved,draft.proposal.merged))
+            as? TripSyncCanonicalReview.Ready ?:return TripWorkbookRebaseResult.BLOCKED
+        if(projection.expectedCommitRevision>Long.MAX_VALUE-oldHistory.size)
+            return TripWorkbookRebaseResult.BLOCKED
+        val archive=TripWorkbookRebaseEvidence.rows(generation,revision,oldCanonicalRows,oldDraftRows,oldHistory)
+        if(workbookRebaseReceipts(generation).size>=TripWorkbookRebaseEvidence.MAX_RECEIPTS||
+            workbookArchiveCount(generation).toLong()+archive.size>TripWorkbookRebaseEvidence.MAX_ARCHIVE_ROWS||
+            workbookArchiveBytes(generation)>TripWorkbookRebaseEvidence.MAX_ARCHIVE_BYTES-TripWorkbookRebaseEvidence.bytes(archive))
+            return TripWorkbookRebaseResult.BLOCKED
+        val receipt=TripWorkbookRebaseReceipt(generation,revision,uid,
+            TripWorkbookRebaseEvidence.canonical(oldCanonical),TripWorkbookRebaseEvidence.journal(oldJournal),
+            prior.observedVersion(),fresh.binding.observedVersion(),approvedKey,context.priorKey,
+            TripWorkbookRebaseEvidence.historyDigest(oldHistory),TripSyncPersistence.payloadHash(incoming),
+            TripSyncPersistence.payloadHash(merged),archive.size)
+        if(!active())return TripWorkbookRebaseResult.CANCELED
+        insertWorkbookRebaseReceipt(receipt)
+        insertWorkbookRebaseArchive(archive)
+        check(workbookRebaseReceipts(generation).single{it.sourceRevision==revision}==receipt)
+        check(workbookRebaseArchive(generation,revision)==archive.sortedWith(compareBy(
+            TripWorkbookRebaseArchive::kind,TripWorkbookRebaseArchive::ordinal)))
+        check(checklistOperations(uid)==oldHistory)
+        check(removeArchivedWorkbookOperations(uid,oldHistory.map{it.revision})==oldHistory.size)
+        check(checklistOperationCount(uid)==0)
+        fun requireActive(){if(!active())throw kotlinx.coroutines.CancellationException("Local workbook rebase cancelled")}
+        requireActive()
+        check(stageSyncDraft(anchor,draft)==TripSyncDraftResult.STAGED)
+        check(reviewCanonicalSync(uid)==projection)
+        check(commitCanonicalSync(uid,projection.approvalKey)==TripSyncCanonicalResult.COMMITTED)
+        requireActive()
+        val current=(readMixedWorkbookState(uid,fresh.binding) as? TripMixedWorkbookLocalStorage.State.Ready)?.snapshot
+            ?:error("Rebased baseline unavailable")
+        check(current.base.incarnation==generation&&current.operations.isEmpty()&&
+            current.base.current.state.state==TripSyncCanonical.LOCAL_ONLY&&!current.base.current.state.needsRemoteWrite&&
+            TripSyncPersistence.encode(current.base.current.workbook)==incoming)
+        val rebound=TripWorkbookCausalReplay.rebase(current.base.context,before.operations)
+            ?:error("Replayed workbook history rejected")
+        check(rebound.size==oldHistory.size)
+        var expected=current.base.revision
+        for(operation in rebound){
+            requireActive()
+            check(operation.revision==expected+1)
+            check(advanceLocalLodgingIncarnation(uid,expected,operation.revision,generation)==1)
+            insertChecklistOperation(TripMixedWorkbookLocalStorage.encode(operation))
+            expected=operation.revision
+        }
+        check(checklistStorageBounded(uid))
+        val after=(readMixedWorkbookState(uid,fresh.binding) as? TripMixedWorkbookLocalStorage.State.Ready)?.snapshot
+            ?:error("Rebased workbook readback failed")
+        check(after.base==current.base.copy(revision=expected)&&after.operations==rebound&&
+            after.view.pending==reviewed.pending&&TripSyncPersistence.encode(after.view.workbook)==merged)
+        check(checklistOperations(uid)==rebound.map(TripMixedWorkbookLocalStorage::encode))
+        check(workbookRebaseArchive(generation,revision)==archive.sortedWith(compareBy(
+            TripWorkbookRebaseArchive::kind,TripWorkbookRebaseArchive::ordinal)))
+        requireActive()
+        return TripWorkbookRebaseResult.REBASED_LOCAL_PENDING_REMOTE
+    }
+
     /** Shared authoritative baseline; called only inside a local Room transaction. */
     private fun workbookLocalBase(tripId:String,binding:GoogleTripReadContract.Binding?):TripMixedWorkbookLocalStorage.Base? {
         val anchor=readSyncAnchor(tripId)?:return null
@@ -1307,7 +1423,7 @@ abstract class TravelDao {
 }
 @Database(entities=[TripRow::class,EventRow::class,StayRow::class,MetaRow::class,
     TripSyncJournalRow::class,TripSyncDraftRow::class,TripSyncCanonicalState::class,
-    TripSyncCanonicalRow::class,TripCalendarJournalRow::class,TripCalendarRetiredScope::class,TripCalendarInboundCheckpointRow::class,TripCalendarNativeOrigin::class,TripGoogleForegroundOrigin::class,TripLocalIncarnation::class,TripChecklistOperationRow::class],version=11,exportSchema=true)
+    TripSyncCanonicalRow::class,TripCalendarJournalRow::class,TripCalendarRetiredScope::class,TripCalendarInboundCheckpointRow::class,TripCalendarNativeOrigin::class,TripGoogleForegroundOrigin::class,TripLocalIncarnation::class,TripChecklistOperationRow::class,TripWorkbookRebaseReceipt::class,TripWorkbookRebaseArchive::class],version=12,exportSchema=true)
 abstract class TravelDatabase:RoomDatabase(){
     abstract fun travelDao():TravelDao
     companion object{
@@ -1397,10 +1513,16 @@ abstract class TravelDatabase:RoomDatabase(){
                 db.execSQL("CREATE TABLE IF NOT EXISTS trip_checklist_operation (tripId TEXT NOT NULL, revision INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(tripId,revision), FOREIGN KEY(tripId) REFERENCES trips(id) ON UPDATE NO ACTION ON DELETE CASCADE)")
             }
         }
+        internal val MIGRATION_11_12=object:Migration(11,12){
+            override fun migrate(db:SupportSQLiteDatabase){
+                db.execSQL("CREATE TABLE IF NOT EXISTS trip_workbook_rebase_receipt (generation INTEGER NOT NULL, sourceRevision INTEGER NOT NULL, tripId TEXT NOT NULL, canonicalBefore TEXT NOT NULL, journalBefore TEXT NOT NULL, priorVersion TEXT NOT NULL, freshVersion TEXT NOT NULL, approvalKey TEXT NOT NULL, priorCanonicalKey TEXT NOT NULL, oldHistoryDigest TEXT NOT NULL, incomingPayloadHash TEXT NOT NULL, mergedPayloadHash TEXT NOT NULL, archivedRows INTEGER NOT NULL, PRIMARY KEY(generation,sourceRevision), FOREIGN KEY(generation) REFERENCES trip_local_incarnation(generation) ON UPDATE NO ACTION ON DELETE CASCADE)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS trip_workbook_rebase_archive (generation INTEGER NOT NULL, sourceRevision INTEGER NOT NULL, kind TEXT NOT NULL, ordinal INTEGER NOT NULL, section TEXT, rowUid TEXT, operationRevision INTEGER, cells TEXT NOT NULL, projection TEXT, legacyAnchorHash TEXT, PRIMARY KEY(generation,sourceRevision,kind,ordinal), FOREIGN KEY(generation,sourceRevision) REFERENCES trip_workbook_rebase_receipt(generation,sourceRevision) ON UPDATE NO ACTION ON DELETE CASCADE)")
+            }
+        }
         @Volatile private var instance:TravelDatabase?=null
         fun get(context:Context):TravelDatabase=instance?:synchronized(this){
             instance?:Room.databaseBuilder(context.applicationContext,TravelDatabase::class.java,"vuelty.db")
-                .addMigrations(MIGRATION_1_2,MIGRATION_2_3,MIGRATION_3_4,MIGRATION_4_5,MIGRATION_5_6,MIGRATION_6_7,MIGRATION_7_8,MIGRATION_8_9,MIGRATION_9_10,MIGRATION_10_11).build().also{instance=it}
+                .addMigrations(MIGRATION_1_2,MIGRATION_2_3,MIGRATION_3_4,MIGRATION_4_5,MIGRATION_5_6,MIGRATION_6_7,MIGRATION_7_8,MIGRATION_8_9,MIGRATION_9_10,MIGRATION_10_11,MIGRATION_11_12).build().also{instance=it}
         }
     }
 }

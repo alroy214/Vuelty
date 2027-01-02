@@ -148,6 +148,26 @@ internal object TripWorkbookCausalReplay {
         }
     }catch(_:RuntimeException){null}catch(_:CharacterCodingException){null}
 
+    /** Rebind every already-validated old intent to a freshly committed exact baseline.
+     * Literal predecessor/edited row equality proves the remote did not change a touched row.
+     * Linear and bounded; no operation is skipped, including a reversed intermediate edit. */
+    fun rebase(c:Context,old:List<Operation>):List<Operation>?=try {
+        val b=evidence(c)?:error("Missing rebase")
+        require(c.currentRevision==b.revision&&old.isNotEmpty()&&bounded(c,old.size))
+        require(b.revision<=Long.MAX_VALUE-old.size)
+        var book=c.original.workbook
+        var last:String?=null
+        old.mapIndexed{index,prior->
+            val applied=step(c,b,book,b.revision+index,last,prior.row,prior.change) as? Step.Applied
+                ?:error("Rebase transition rejected")
+            require(applied.operation.originalCells==prior.originalCells&&
+                applied.operation.previousCells==prior.previousCells&&applied.operation.editedCells==prior.editedCells)
+            book=applied.workbook
+            last=applied.operation.operationKey
+            applied.operation
+        }
+    }catch(_:RuntimeException){null}catch(_:CharacterCodingException){null}
+
     fun view(c:Context,history:List<Operation>):View?=try{replay(c,history)}
         catch(_:RuntimeException){null}catch(_:CharacterCodingException){null}
     fun review(c:Context,history:List<Operation>,key:RowKey,change:Change):Review {
