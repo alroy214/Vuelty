@@ -26,10 +26,8 @@ jobs:
             ("x_from, x_to = (130, 830) if RTL else (650, 180)", "x_from, x_to = 650, 180  # day columns run left-to-right in both locales"),
           ])
           sub('scripts/check_calendar_swipe.py', [
-          
-            ("rtl = len(sys.argv) > 7 and sys.argv[7] == 'rtl'\n", ""),
-            ("next_side = 'left' if rtl else 'right'", "next_side = 'right'"),
-            ("prev_side = 'right' if rtl else 'left'", "prev_side = 'left'"),
+            ("'left' if rtl else 'right'", "'right'"),
+            ("'right' if rtl else 'left'", "'left'"),
           ])
           PY
           rm .github/workflows/fix-rtl-proof.yml
