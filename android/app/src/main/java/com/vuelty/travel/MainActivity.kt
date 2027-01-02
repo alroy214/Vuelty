@@ -945,7 +945,7 @@ class MainActivity:ComponentActivity(){
                             TripFreshWorkbookEntry(ctx,repository,trip.id,!busy)
                             TripBackupEntry(trip.id, repository, onBackupRestored)
                         }
-                        BookingTextPreview(workspace, busy) { approval ->
+                        BookingTextPreview(workspace, busy, scrollContent = false) { approval ->
                             model.applyImportedBooking(approval, repository::appendImportedBooking)
                         }
                     }

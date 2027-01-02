@@ -44,7 +44,8 @@ private class IcsPickerTicket(workspace: CalendarWorkspace) {
 
 @Composable
 internal fun BookingTextPreview(
-    workspace: CalendarWorkspace, saving: Boolean, onApproved: (ApprovedBookingImport) -> Unit,
+    workspace: CalendarWorkspace, saving: Boolean, scrollContent: Boolean = true,
+    onApproved: (ApprovedBookingImport) -> Unit,
 ) {
     val trip = workspace.trip
     // Neither pasted text nor edits are retained after leaving Import or put into saved instance state.
@@ -105,8 +106,10 @@ internal fun BookingTextPreview(
             }
         }
     }
+    // The Tools tab owns its one vertical scroll; standalone previews retain theirs.
+    val scroll = rememberScrollState()
     Column(
-        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
+        Modifier.fillMaxWidth().then(if (scrollContent) Modifier.verticalScroll(scroll) else Modifier).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(stringResource(R.string.booking_text_title), style = MaterialTheme.typography.headlineSmall)
