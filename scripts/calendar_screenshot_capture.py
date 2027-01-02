@@ -125,7 +125,7 @@ def swipe_capture(prefix, y):
     # starting mid-screen on the scrollable/event surface, with a short
     # dwell first -- the shape of a real finger swipe.
     x_from, x_to = 650, 180  # day columns run left-to-right in both locales
-    drag_steps(x_from, (x_from + x_to) // 2, y, steps=8, y_to=y + 70, dwell=0.0)
+    drag_steps(x_from, (x_from + x_to) // 2, y, steps=4, y_to=y + 70, dwell=0.0)
     shot(f"calendar-{file_prefix}-mid-swipe")
     drag_steps((x_from + x_to) // 2, x_to, y + 70, steps=12, y_to=y + 140, down=False)
     drag_up(x_to, y + 140)
@@ -145,7 +145,7 @@ def swipe_capture(prefix, y):
         print("GATE grid swipe pages to Jun 7-8 PASS")
     # Swipe back to rest, slowly and diagonally, capturing the previous
     # page preview mid-drag with the finger still down.
-    drag_steps(x_to, (x_from + x_to) // 2, y + 140, steps=8, y_to=y + 70, dwell=0.0)
+    drag_steps(x_to, (x_from + x_to) // 2, y + 140, steps=4, y_to=y + 70, dwell=0.0)
     shot(f"calendar-{file_prefix}-mid-swipe-back")
     drag_steps((x_from + x_to) // 2, x_from, y + 70, steps=12, y_to=y, down=False)
     drag_up(x_from, y)
