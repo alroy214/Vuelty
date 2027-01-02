@@ -1,42 +1,38 @@
 name: Android persistence instrumentation
+# Isolated review branch ONLY. Reuse this already registered workflow path because
+# a new workflow_dispatch file would not be discoverable until it exists on Main.
+# Never merge this branch-only diagnostic workflow to Main.
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - 'android/shared-preferences.rev'
-      - 'scripts/bootstrap-shared-preferences.sh'
-      - 'scripts/vuelty_persistence_instrumentation.sh'
-      - 'android/app/src/androidTest/**'
-      - 'android/app/src/main/java/com/vuelty/travel/TripRepository.kt'
-      - 'android/app/src/main/java/com/vuelty/travel/CalendarWorkspaceRepository.kt'
-      - 'android/app/src/main/**'
-      - 'android/app/src/debug/**'
-      - 'android/app/src/previewDistribution/**'
-      - 'android/app/src/withoutTravelModel/**'
-      - 'android/engine-companion/src/main/aidl/**'
-      - 'android/**/*.gradle'
-      - 'android/**/*.gradle.kts'
-      - 'android/**/gradle.properties'
-      - 'android/**/gradlew'
-      - 'android/**/gradlew.bat'
-      - 'android/**/gradle/**'
-      - 'android/app/lint.xml'
-      - '.github/workflows/android-instrumentation.yml'
 permissions:
   contents: read
 concurrency:
   group: persistence-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  persistence:
+  focused-mixed:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
+      - name: Require exact isolated first-attempt manual run
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          ATTEMPT: ${{ github.run_attempt }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          test "$EVENT" = workflow_dispatch
+          test "$REF" = refs/heads/review/vuelty-mixed-google-reconciliation-0102
+          test "$ATTEMPT" = 1
+          test "$ACTOR" = alroy214
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2 # Include both parents for the exact PR merge comparison.
+          ref: c28fabd85fbec3ab68c87ce7c246403e692d9e49
+          persist-credentials: false
+      - name: Verify exact reviewed product source
+        run: test "$(git rev-parse HEAD)" = c28fabd85fbec3ab68c87ce7c246403e692d9e49
       - name: Provision pinned shared preferences
-        working-directory: .
         run: bash scripts/bootstrap-shared-preferences.sh
       - uses: actions/setup-java@v4
         with:
@@ -45,37 +41,61 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.13'
-      # Resolve dependencies and build both APKs before booting the emulator.
-      # The connected test task below still installs and runs the full suite.
-      - name: Assemble app and instrumentation APKs
+          cache-read-only: true
+      - name: Compile unsigned Normal release source sets, Drive OFF then ON
+        working-directory: android
+        run: |
+          set -euo pipefail
+          for drive in false true; do
+            echo "MIXED_RELEASE_COMPILE_START drive=$drive"
+            gradle --no-daemon :app:compileReleaseKotlin :app:compileReleaseJavaWithJavac \
+              -PvueltyChannel=preview -PvueltyVersionCode=4 -PvueltyModelRuntime=none \
+              -PvueltyGoogleDrivePreview="$drive" -PvueltyGoogleCalendarNormalPreview=false
+            echo "MIXED_RELEASE_COMPILE_PASS drive=$drive"
+          done
+      - name: Assemble exact Debug app and native fixture APKs
         working-directory: android
         run: gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
-      - name: Check instrumentation command syntax
-        run: bash -n scripts/vuelty_persistence_instrumentation.sh
       - name: Enable hardware acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2
-        env:
-          VUELTY_PERSISTENCE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          VUELTY_PROVE_EMBEDDED_ASK: ${{ github.event_name == 'pull_request' && (github.head_ref == 'review/unified-ask-offline-settings' || github.head_ref == 'fix/schedule-seven-day-arbitrary-range') }}
         with:
           api-level: 35
           arch: x86_64
           target: google_apis
           disable-animations: true
-          script: bash scripts/vuelty_persistence_instrumentation.sh
+          script: >-
+            cd android && gradle --no-daemon :app:connectedDebugAndroidTest
+            '-Pandroid.testInstrumentationRunnerArguments.class=com.vuelty.travel.GoogleTripMixedReconciliationRoomTest,com.vuelty.travel.GoogleTripLinkedRefreshUiTest'
+      - name: Require exactly six successful focused native methods
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          expected = {
+              ("com.vuelty.travel.GoogleTripMixedReconciliationRoomTest", "reopenedExactMixedHistoryProducesOnlyReadOnlyReconciliationPlan"),
+              ("com.vuelty.travel.GoogleTripLinkedRefreshUiTest", "openingAndCancellingRefreshDoesNotAuthorizeOrWrite"),
+              ("com.vuelty.travel.GoogleTripLinkedRefreshUiTest", "explicitMixedReviewIntroCancelsWithoutPickerOrWritesAndComparisonHasNoApply"),
+              ("com.vuelty.travel.GoogleTripLinkedRefreshUiTest", "heldV2LodgingAndEventOnlyFieldsShowActualBothVersionsWithoutApply"),
+              ("com.vuelty.travel.GoogleTripLinkedRefreshUiTest", "eventSummaryUsesStableUidAndDistinguishesTombstoneFromChangedRow"),
+              ("com.vuelty.travel.GoogleTripLinkedRefreshUiTest", "categoryOnlyChangeShowsBothActualCategoriesAndColorSwatches"),
+          }
+          paths = list(Path("android/app/build/outputs/androidTest-results").rglob("TEST-*.xml"))
+          cases = [case for path in paths for case in ET.parse(path).iter("testcase")]
+          names = [(case.get("classname"), case.get("name")) for case in cases]
+          if len(names) != len(expected) or set(names) != expected:
+              raise SystemExit("Focused native test set did not match the six reviewed methods.")
+          if any(case.find(tag) is not None for case in cases for tag in ("skipped", "failure", "error")):
+              raise SystemExit("Focused native test did not pass.")
+          print("PASS: six exact focused mixed reconciliation native methods executed.")
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: persistence-test-results
+          name: mixed-reconciliation-native-results
           path: android/app/build/outputs/androidTest-results/
-          if-no-files-found: ignore
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: embedded-ask-test-results
-          path: ${{ runner.temp }}/vuelty-embedded-ask-results/
-          if-no-files-found: ignore
+          if-no-files-found: warn
