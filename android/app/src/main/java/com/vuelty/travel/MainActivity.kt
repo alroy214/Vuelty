@@ -1284,7 +1284,7 @@ private fun CompactScheduleActions(
     days: List<LocalDate>, events: List<Event>, stays: List<Stay>, trip: Trip,
     direction: Int, widthPx: Float, railDp: Float, colWidthDp: Float,
     hourHeightDp: Float, hours: Int, firstHour: Int,
-    arrivalCounts: Map<LocalDate, Int>, scrollPx: () -> Int,
+    arrivalCounts: Map<LocalDate, Int>, scrollPx: () -> Int, selectedDay: LocalDate,
     weekday: (LocalDate) -> String, dayNumber: (LocalDate) -> String
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -1297,7 +1297,7 @@ private fun CompactScheduleActions(
             Spacer(Modifier.width(railDp.dp))
             days.forEach { d ->
                 Column(
-                    Modifier.width(colWidthDp.dp).fillMaxHeight(),
+                    Modifier.width(colWidthDp.dp).fillMaxHeight().background(when { d == selectedDay -> scheme.primaryContainer; d !in trip.start..trip.end -> scheme.surfaceVariant.copy(alpha = 0.45f); else -> scheme.background }),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
@@ -1427,24 +1427,25 @@ private fun CompactScheduleActions(
         var dragPreview by remember(trip.id, days, hourPx, colPx) { mutableStateOf<Event?>(null) }
         Column(Modifier.fillMaxSize()){
             toolbar(zoom) { updateZoom(it, 0f) }
+                        val canPage = remember(days, trip) { { direction: Long -> days.map { it.plusDays(direction * days.size) }.any { it in trip.start..trip.end } } }
             Box(Modifier.weight(1f).clipToBounds()) {
                 val previewWidthPx = with(density) { (rail + colWidth * days.size).toPx() }
                 listOf(-1, 1).forEach { direction ->
                     val neighborDays = days.map { it.plusDays((direction * days.size).toLong()) }
-                    if (neighborDays.any { it in trip.start..trip.end }) {
+                    run {
                         CalendarAdjacentPreview(
                             days = neighborDays, events = events, stays = stays, trip = trip,
                             direction = if (rtl) -direction else direction, widthPx = previewWidthPx,
                             railDp = rail.value, colWidthDp = colWidth.value,
                             hourHeightDp = hourHeight.value, hours = hours, firstHour = firstHour,
-                            arrivalCounts = arrivalCounts, scrollPx = { scroll.value },
+                            arrivalCounts = arrivalCounts, scrollPx = { scroll.value }, selectedDay = selectedDay,
                             weekday = { labels.weekday(it) }, dayNumber = { labels.dayNumber(it) }
                         )
                     }
                 }
                 Column(Modifier.fillMaxSize()) {
-                Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).height(44.dp)
-                .testTag("calendar-grid-dates").pageFromCalendarSurface(rtl) { currentPage(it) },
+                Row(Modifier.fillMaxWidth().height(44.dp)
+                .testTag("calendar-grid-dates").pageFromCalendarSurface(rtl, canPage) { currentPage(it) }.background(MaterialTheme.colorScheme.background),
                 verticalAlignment=Alignment.CenterVertically){
                 val jumpLabel = stringResource(R.string.calendar_jump_to_hour)
                 Box(
@@ -1490,8 +1491,8 @@ private fun CompactScheduleActions(
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth().height(30.dp).background(MaterialTheme.colorScheme.background)
-                .testTag("calendar-grid-stays").pageFromCalendarSurface(rtl) { currentPage(it) },
+            Row(Modifier.fillMaxWidth().height(30.dp)
+                .testTag("calendar-grid-stays").pageFromCalendarSurface(rtl, canPage) { currentPage(it) }.background(MaterialTheme.colorScheme.background),
                 verticalAlignment=Alignment.CenterVertically){
                 Box(Modifier.width(rail),contentAlignment=Alignment.Center){Icon(Icons.Default.Hotel,stringResource(R.string.calendar_stays_label),Modifier.size(15.dp),tint=MaterialTheme.colorScheme.onSurfaceVariant)}
                 var i=0
@@ -1530,7 +1531,7 @@ private fun CompactScheduleActions(
                         }
                     }while(event.changes.any{it.pressed})
                 }
-            }.pageFromCalendarSurface(rtl) { currentPage(it) }.verticalScroll(scroll)){
+            }.pageFromCalendarSurface(rtl, canPage) { currentPage(it) }.background(MaterialTheme.colorScheme.background).verticalScroll(scroll)){
                 Box(Modifier.width(rail).height(hourHeight*hours)){
                     (firstHour until lastHour).forEach{hr->Text("%02d:00".format(hr),fontSize=9.sp,lineHeight=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.offset(y=hourHeight*(hr-firstHour)).padding(top=2.dp,end=4.dp).align(Alignment.TopEnd))}
                 }

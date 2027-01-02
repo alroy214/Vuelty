@@ -39,7 +39,7 @@ jobs:
         run: |
           python3 -m pip install --quiet Pillow
           for mode in default grid agenda compact long day month; do
-            for stage in rest mid-swipe after-swipe; do
+            for stage in rest mid-swipe after-swipe mid-swipe-back back; do
               test -s "calendar-$mode-$stage.png"
             done
             python3 scripts/check_calendar_screenshot.py "calendar-$mode-rest.png"
@@ -48,7 +48,9 @@ jobs:
                 python3 scripts/check_calendar_swipe.py "calendar-$mode-rest.png" "calendar-$mode-mid-swipe.png" "calendar-$mode-after-swipe.png" 0.001 ;;
               month|default)
                 echo "month: sample trip is within a single month, so the month pager has one page by design; rest screenshot guarded above" ;;
-              *)
+              grid)
+              python3 scripts/check_calendar_swipe.py "calendar-$mode-rest.png" "calendar-$mode-mid-swipe.png" "calendar-$mode-after-swipe.png" 0.02 "calendar-$mode-mid-swipe-back.png" "calendar-$mode-back.png" ;;
+            *)
                 python3 scripts/check_calendar_swipe.py "calendar-$mode-rest.png" "calendar-$mode-mid-swipe.png" "calendar-$mode-after-swipe.png" ;;
             esac
           done

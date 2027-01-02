@@ -143,9 +143,13 @@ def swipe_capture(prefix, y):
         assert {"7", "8"} <= date_labels(root), "expected Jun 7-8 after swipe in 2-day grid"
         assert "5" not in date_labels(root), "Jun 5 should be paged away in 2-day grid"
         print("GATE grid swipe pages to Jun 7-8 PASS")
-    # Swipe back to rest.
-    drag_steps(x_to, x_from, y + 140, steps=16, y_to=y, dwell=0.15)
+    # Swipe back to rest, slowly and diagonally, capturing the previous
+    # page preview mid-drag with the finger still down.
+    drag_steps(x_to, (x_from + x_to) // 2, y + 140, steps=12, y_to=y + 70, dwell=0.25)
+    shot(f"calendar-{file_prefix}-mid-swipe-back")
+    drag_steps((x_from + x_to) // 2, x_from, y + 70, steps=12, y_to=y)
     drag_up(x_from, y)
+    shot(f"calendar-{file_prefix}-back")
     if prefix == "grid":
         root = dump("ui-grid-back")
         assert {"5", "6"} <= date_labels(root), "expected Jun 5-6 after swipe back"
