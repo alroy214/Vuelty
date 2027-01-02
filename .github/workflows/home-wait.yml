@@ -15,12 +15,13 @@ jobs:
       - name: Wait for sample entry on home
         run: |
           python3 - <<'PY'
-          import pathlib
+          import pathlib, re
           p = pathlib.Path('scripts/calendar_screenshot_capture.py')
           s = p.read_text()
-          a = '["Explore an optional sample trip", "Prague", "Your trips"]'
-          assert s.count(a) == 1, s.count(a)
-          p.write_text(s.replace(a, '["Explore an optional sample trip", "Prague"]'))
+          s2, n = re.subn(r',\s*"Your trips"', '', s, count=1)
+          print('replacements', n)
+          assert n == 1
+          p.write_text(s2)
           PY
           rm .github/workflows/home-wait.yml
           git config user.name 'github-actions[bot]'
