@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vuelty_account_title">חשבון Vuelty</string>
+    <string name="vuelty_account_guest">אורח · הטיולים נשמרים במכשיר הזה</string>
+    <string name="vuelty_account_unavailable">עדיין אי אפשר להתחבר לחשבון. אפשר להמשיך להשתמש בקבצים מקומיים ובאפליקציה ללא אינטרנט.</string>
+    <string name="vuelty_account_connections">Google Drive ויומן Google הם חיבורים נפרדים לבחירתך, ולא נדרשים לחשבון.</string>
+    <string name="vuelty_connections_title">חיבורים</string>
+    <string name="vuelty_connections_drive_description">בחר קובץ מגוגל רק אם תרצה לקשר אותו. ייבוא מקומי לא דורש חשבון Google.</string>
+    <string name="vuelty_account_sign_in">התחברות באמצעות Google</string>
+    <string name="vuelty_account_sign_out">התנתקות</string>
+    <string name="vuelty_account_signed_in">התחברת לחשבון Vuelty. הטיולים עדיין שמורים במכשיר.</string>
+    <string name="vuelty_account_working">בתהליך…</string>
+    <string name="vuelty_account_failed">לא ניתן היה להתחבר או לנקות את החשבון. אפשר לנסות שוב.</string>
+</resources>
